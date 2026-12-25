@@ -350,7 +350,7 @@ fn pictures_from_sites_are_kept() {
     let (e, _) = start();
     assert_eq!(missing(&e), json!(["https://u.org/b"]));
     let id = id.as_str().unwrap();
-    assert!(html(&e, id, "cat").contains("<img src=\"data:image/png;base64,iVBORw0KGgo=\"><img src=\"http://u.org/b\">"));
+    assert!(html(&e, id, "cat").contains("<img src=\"data:image/png;base64,iVBORw0KGgo=\"><img src=\"data:image/svg+xml,"));
     let page = String::from_utf8(e.serve("http://x", &format!("/page/{id}/cat")).unwrap().1.to_vec()).unwrap();
     let address = page.split("<img src=\"").nth(1).unwrap().split('"').next().unwrap();
     assert!(address.starts_with("/picture/"), "{address}");

@@ -37,73 +37,125 @@ async function load(url: string) {
   throw last;
 }
 
-const listeners = new Set<{ id: string; tell: (url: string) => void }>();
-/** Tells when a picture of this dictionary is here. */
-export function onPicture(id: string, tell: (url: string) => void) {
-  const one = { id, tell };
-  listeners.add(one);
-  return () => void listeners.delete(one);
+export type State = 'wait' | 'load' | 'fail' | 'here' | '';
+/** How far the pictures of one article are. */
+export interface Progress { done: number; all: number; /** A site has asked to wait. */ waiting: boolean }
+interface Listener {
+  picture: (url: string, state: State) => void;
+  progress: (p: Progress | undefined) => void;
+}
+const listeners = new Map<string, Set<Listener>>();
+const states = new Map<string, Map<string, State>>();
+const running = new Map<string, Progress>();
+/** How many times an article is on the screen with pictures that load by themselves. */
+const watched = new Map<string, number>();
+/** The reader has asked for these, so they load to the end. */
+const insisted = new Set<string>();
+/** An article: a dictionary and its words. */
+const keyOf = (id: string, word: string) => `${id} ${word}`;
+
+/** Tells what becomes of pictures of an article, beginning with how things are. */
+export function onPictures(id: string, word: string, one: Listener) {
+  const key = keyOf(id, word);
+  if (!listeners.has(key)) listeners.set(key, new Set());
+  listeners.get(key)!.add(one);
+  states.get(key)?.forEach((state, url) => one.picture(url, state));
+  one.progress(running.get(key));
+  return () => void listeners.get(key)?.delete(one);
+}
+function mark(key: string, url: string, state: State) {
+  if (!states.has(key)) states.set(key, new Map());
+  if (state) states.get(key)!.set(url, state);
+  else states.get(key)!.delete(url);
+  listeners.get(key)?.forEach((l) => l.picture(url, state));
+}
+function report(key: string, p: Progress | undefined) {
+  if (p) running.set(key, p);
+  else running.delete(key);
+  listeners.get(key)?.forEach((l) => l.progress(p && { ...p }));
 }
 
 /** Before this moment sites do not want to hear from us. */
 let quiet = 0;
-/** Says how many were not loaded. One by one: Wikimedia soon refuses those who hurry. */
-async function loadAll(id: string, urls: string[], patience: number, go: (done: number) => boolean | void) {
+/** At the same time: Wikimedia soon refuses those who hurry. */
+const TOGETHER = 2;
+
+/** Loads pictures of an article and says how many were not loaded; undefined when that goes on already. */
+async function loadAll(id: string, word: string, urls: string[], patience: number) {
+  const key = keyOf(id, word);
+  if (running.has(key)) return;
+  const on = () => insisted.has(key) || !!watched.get(key);
+  const p: Progress = { done: 0, all: urls.length, waiting: false };
+  report(key, p);
+  for (const url of urls) mark(key, url, 'wait');
+  const left = [...urls];
   let failed = 0;
   let refusals = 0;
-  for (let i = 0; i < urls.length; i++) {
-    if (go(i) === false) return failed + urls.length - i;
-    while (quiet > Date.now()) {
-      await pause(Math.min(1000, quiet - Date.now()));
-      if (go(i) === false) return failed + urls.length - i;
-    }
-    try {
-      await backend.call('keep_picture', { id, url: urls[i], data: await load(urls[i]) });
-      refusals = 0;
-      for (const l of listeners) if (l.id === id) l.tell(urls[i]);
-    } catch (e) {
-      const seconds = wait(e);
-      if (seconds !== undefined) {
-        quiet = Date.now() + 1000 * Math.max(seconds, 5 * 2 ** refusals);
-        // The rest can be asked for later.
-        if (++refusals > patience) return failed + urls.length - i;
-        i--;
-        continue;
+  const enough = () => !on() || refusals > patience;
+  const one = async () => {
+    for (let url = left.shift(); url; url = left.shift()) {
+      while (quiet > Date.now() && !enough()) {
+        if (!p.waiting) report(key, Object.assign(p, { waiting: true }));
+        await pause(Math.min(500, quiet - Date.now()));
       }
-      failed++;
+      if (enough()) return void left.unshift(url);
+      if (p.waiting) report(key, Object.assign(p, { waiting: false }));
+      mark(key, url, 'load');
+      try {
+        await backend.call('keep_picture', { id, url, data: await load(url) });
+        refusals = 0;
+        mark(key, url, 'here');
+      } catch (e) {
+        const seconds = wait(e);
+        if (seconds !== undefined) {
+          // Both at once are refused for the same reason.
+          if (quiet <= Date.now()) quiet = Date.now() + 1000 * Math.max(seconds, 5 * 2 ** refusals++);
+          mark(key, url, 'wait');
+          left.unshift(url);
+          continue;
+        }
+        failed++;
+        mark(key, url, 'fail');
+      }
+      p.done++;
+      report(key, p);
+      await pause(100);
     }
-    await pause(250);
-  }
-  return failed;
+  };
+  await Promise.all(Array.from({ length: TOGETHER }, one));
+  // Those can be asked for later.
+  for (const url of left) mark(key, url, on() ? 'fail' : '');
+  report(key, undefined);
+  insisted.delete(key);
+  return failed + left.length;
 }
 
 /** Pictures of an article, because the reader asked for them. */
-export const loadPictures = (id: string, urls: string[], progress: (done: number) => void) => loadAll(id, urls, 3, progress);
+export function loadPictures(id: string, word: string, urls: string[]) {
+  insisted.add(keyOf(id, word));
+  return loadAll(id, word, urls, 3);
+}
 
 /** Without a tap only well-known sites are asked: a dictionary could name one of its own to learn what is read. */
-const trusted = (url: string) => /^https:\/\/upload\.wikimedia\.org\//.test(url);
-/** The rest waits for the button: some articles have hundreds. */
+export const trusted = (url: string) => /^https:\/\/upload\.wikimedia\.org\//.test(url);
+/** The rest waits for a tap: some articles have hundreds. */
 const ENOUGH = 40;
-/** Not asked for again until the app starts anew. */
-const tried = new Set<string>();
-let queue: Promise<unknown> = Promise.resolve();
 
 /** Pictures of the article on the screen, by themselves. Stops when what it returns is called. */
 export function autoPictures(id: string, word: string) {
   let on = true;
-  queue = queue.then(async () => {
-    if (!on) return;
-    const urls = (await backend.call('pictures', { id, word })).filter((u) => trusted(u) && !tried.has(u)).slice(0, ENOUGH);
-    // Nobody waits for these, so there is time: up to several minutes while the article is open.
-    let last = -1;
-    const failed = await loadAll(id, urls, 6, (i) => {
-      if (on) tried.add(urls[(last = i)]);
-      return on;
-    });
-    // Refused or left: next time it is asked for again.
-    if (failed && last >= 0 && (!on || quiet > Date.now())) tried.delete(urls[last]);
+  const key = keyOf(id, word);
+  const watch = (by: number) => watched.set(key, (watched.get(key) ?? 0) + by);
+  watch(1);
+  void backend.call('pictures', { id, word }).then((all) => {
+    // What did not load once waits for a tap.
+    const urls = all.filter((u) => trusted(u) && states.get(key)?.get(u) !== 'fail').slice(0, ENOUGH);
+    if (on && urls.length) return loadAll(id, word, urls, 6);
   }).catch(() => {});
-  return () => void (on = false);
+  return () => {
+    on = false;
+    watch(-1);
+  };
 }
 
 /** The sites that pictures come from. */

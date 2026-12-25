@@ -15,6 +15,13 @@ h4{font-size:1.05em;margin:14px 0 4px}
 [data-condensed] article{padding:0 10px 6px;line-height:1.3}
 article{overflow-x:auto;overflow-y:hidden}
 img.full-size{max-width:none}
+/* Pictures that are on sites: waiting for a tap, on their way, or not loaded. */
+img[data-notadict-far]{box-sizing:border-box;min-width:8px;border-radius:6px;cursor:pointer;background:rgba(128,128,128,.16) center/min(28px,60%) no-repeat;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v11M7.500 10.500 12 15l4.500-4.500M5 20h14'/%3E%3C/svg%3E")}
+img[data-notadict-state=wait],img[data-notadict-state=load]{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 5h16v14H4ZM4 16l4.500-4.500 4 4 2.500-2.500 5 5'/%3E%3C/svg%3E")}
+img[data-notadict-state=load]{outline:2px solid var(--notadict-link);outline-offset:-2px;animation:notadict-load 1.1s ease-in-out infinite alternate}
+img[data-notadict-state=fail]{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23c4453c' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M19 12a7 7 0 1 1-2-5l2 2M19 4v5h-5'/%3E%3C/svg%3E")}
+[data-notadict-still] img[data-notadict-state=load]{animation:none}
+@keyframes notadict-load{from{opacity:1}to{opacity:.45}}
 mark{background:#ffe08a;color:#1d1b20;border-radius:2px}
 mark.on{background:#ff9d3c}
 .notadict-tip{position:absolute;z-index:9;max-width:80vw;padding:8px 12px;border-radius:10px;background:var(--notadict-fg);color:var(--notadict-bg,#fff);font:14px/1.4 system-ui,sans-serif;box-shadow:0 3px 12px rgba(0,0,0,.33)}

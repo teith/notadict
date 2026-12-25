@@ -500,6 +500,7 @@
       const to = m.place && (page?.word === word ? page : pages.find((q) => q.word === word));
       if (to) to.place = { name: m.place!, times: to.place.times + 1 };
     }
+    else if (m.type === 'pictures') void illustrate(m.id, m.word, m.urls);
     else if (m.type === 'open') backend.open(m.url);
     else if (m.type === 'select') selection = m.text;
     else if (m.type === 'scale') prefs.scale = m.value;
@@ -555,20 +556,17 @@
     const done = list.length > 1 ? t('copiedArticles', String(list.length)) : t('copiedArticle', list[0].name);
     await backend.copy(text).then(() => say(done), fail);
   }
-  let illustrating = false;
   /** Pictures of an article from the internet, because the reader asked for them. */
-  async function illustrate(id: string, urls: string[]) {
+  async function illustrate(id: string, word: string, urls: string[]) {
     lower();
-    if (illustrating) return say(t('picturesBusy'));
-    illustrating = true;
-    const failed = await loadPictures(id, urls, (done) => say(t('picturesLoading', `${done + 1}/${urls.length}`), undefined, 60_000));
-    illustrating = false;
-    if (failed < urls.length && !prefs.pictures && !prefs.picturesOffered && !popup) {
+    const failed = await loadPictures(id, word, urls);
+    if (failed === undefined) return;
+    if (failed < urls.length && !prefs.wikiPictures && !prefs.picturesOffered && !popup) {
       // Once and never again.
       prefs.picturesOffered = true;
       return say(t('picturesOffer'), { label: t('settings'), run: () => go({ at: 'setting', part: 'article' }) }, 12_000);
     }
-    say(!failed ? t('picturesDone') : failed < urls.length ? t('picturesSome', String(failed)) : t('picturesNone'));
+    if (failed) say(failed < urls.length ? t('picturesSome', String(failed)) : t('picturesNone'));
   }
   /** From the menu of the page: with several articles the reader says which. */
   const choice = (share: boolean) => (articles.length > 1 ? raise(share ? 'share' : 'copy') : void send(articles, share));
@@ -1051,7 +1049,7 @@
       <ArticleMenu {article} voice={!!page?.voices[article.id]} several={shown.length > 1}
         oncopy={() => send([article!], false)} onshare={() => send([article!], true)}
         onplay={() => { const id = article!.id; lower(); void play(id, page!.voices[id]).catch(() => say(t('noSound'))); }}
-        onpictures={(urls) => illustrate(article!.id, urls)}
+        onpictures={(urls) => illustrate(article!.id, article!.words.join('\n'), urls)}
         ononly={() => mute(article!.id, true)} onmute={() => mute(article!.id)}
         onabout={() => { about = article!.id; raise('dict'); }} />
     </Sheet>

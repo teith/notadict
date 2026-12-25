@@ -105,6 +105,13 @@
     going = null;
   }
   function follow(e) {
+    // The place of a picture that was not loaded yet, often inside a link to its page.
+    if (e.target.matches && e.target.matches('img[data-notadict-far]')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.type === 'click' && !held) post({ type: 'pictures' });
+      return;
+    }
     const a = e.target.closest && e.target.closest('a[href], area[href]');
     if (!a || (e.type === 'auxclick' && e.button !== 1)) return;
     const href = a.getAttribute('href').trim();
@@ -357,11 +364,15 @@
       arrive();
     } else if (m.type === 'there') post({ type: 'here' });
     else if (m.type === 'picture') {
-      // One from the internet is here now; it was hidden for want of it.
-      const plain = (url) => { try { const u = new URL(url, 'https://x'); return u.host + u.pathname + u.search; } catch (e) { return ''; } };
-      for (const img of document.images) if (plain(img.getAttribute('src')) === plain(m.url)) {
-        img.style.display = '';
-        img.src = m.address;
+      // On its way, not loaded, or here at last: then it has an address.
+      for (const img of document.querySelectorAll('img[data-notadict-far]')) if (img.getAttribute('data-notadict-far') === m.url) {
+        if (m.still) root.setAttribute('data-notadict-still', '');
+        if (m.address) {
+          img.removeAttribute('data-notadict-far');
+          img.removeAttribute('data-notadict-state');
+          img.src = m.address;
+        } else if (m.state) img.setAttribute('data-notadict-state', m.state);
+        else img.removeAttribute('data-notadict-state');
       }
     } else if (m.type === 'scale') {
       document.body.style.zoom = `${m.value}%`;

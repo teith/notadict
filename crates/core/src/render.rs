@@ -185,6 +185,28 @@ fn remote(url: &str) -> Option<String> {
     (sane && !rest.contains(char::is_whitespace)).then(|| format!("https://{rest}"))
 }
 
+/// How large a picture will be that is not here yet, so that the text does not jump later.
+fn room(tag: &Tag, url: &str) -> (u32, u32) {
+    let size = |k: &str| {
+        let value = tag.attrs.iter().find(|a| a.0.eq_ignore_ascii_case(k)).and_then(|a| a.1)?;
+        value.trim().trim_end_matches("px").parse::<f32>().ok().map(|n| n as u32).filter(|n| (1..5000).contains(n))
+    };
+    // Wikis write the width into the name of a smaller copy: `250px-Cat.jpg`.
+    let named = || {
+        let (before, _) = url.rsplit('/').next()?.split_once("px-")?;
+        before.rsplit('-').next()?.parse().ok().filter(|n| (1..5000).contains(n))
+    };
+    match (size("width"), size("height")) {
+        (Some(w), Some(h)) => (w, h),
+        (None, Some(h)) => (named().unwrap_or(h * 3 / 2), h),
+        (w, None) => {
+            let w = w.or_else(named).unwrap_or(180);
+            // Small ones are signs, mostly square.
+            (w, if w > 60 { w * 2 / 3 } else { w })
+        }
+    }
+}
+
 /// Pictures of an article that are not in the dictionary but on a site.
 pub fn remote_pictures(html: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -459,12 +481,24 @@ impl Inliner<'_> {
             let new = match lower.as_str() {
                 "src" | "poster" | "background" => {
                     let value = entities(value);
+                    if let Some(url) = remote(&value).filter(|_| tag.name == "img" && lower == "src") {
+                        let mut safe = String::new();
+                        escape(&mut safe, &(self.kept)(&url).unwrap_or_else(|| {
+                            let (w, h) = room(tag, &url);
+                            format!("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}'/>")
+                        }));
+                        if safe.starts_with("data:image/svg+xml,&lt;svg") {
+                            // Its place is kept, frame.js shows what becomes of it.
+                            safe.push_str("\" data-notadict-far=\"");
+                            escape(&mut safe, &url);
+                        }
+                        out.push_str(&format!(" {key}=\"{safe}\""));
+                        continue;
+                    }
                     let found = match local_name(&value) {
                         Some(name) => self.url(&name).or_else(|| Some(format!("missing:{name}"))),
-                        None => {
-                            let kept = remote(&value).filter(|_| tag.name == "img" && lower == "src").and_then(|u| (self.kept)(&u));
-                            kept.or_else(|| if adapt == Adapt::Dark { adapt::data_svg(&value) } else { None })
-                        }
+                        None if adapt == Adapt::Dark => adapt::data_svg(&value),
+                        None => None,
                     };
                     let mut safe = String::new();
                     escape(&mut safe, &found.unwrap_or(value));
@@ -737,8 +771,11 @@ mod tests {
                     <!-- <img src=//u.org/d.png> --><script>'<img src=//u.org/e.png>'</script><img src=https://192.168.0.1/f.png>\
                     <img src=https://router/g.png><img src=https://me@u.org/h.png><video src=//u.org/i.mp4>";
         assert_eq!(remote_pictures(html), ["https://u.org/a.png?x=1&y=2", "https://u.org/b.svg"]);
-        // Those that were loaded are shown, the others stay as they are.
-        assert_eq!(inline("<img src=\"//u.org/k.png\"><img src=\"//u.org/a.png\">"), "<img src=\"/kept\"><img src=\"//u.org/a.png\">");
+        // Those that were loaded are shown, the others have a place of the right size.
+        assert_eq!(inline("<img src=\"//u.org/k.png\">"), "<img src=\"/kept\">");
+        let place = |w, h, url: &str| format!("src=\"data:image/svg+xml,&lt;svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}'/&gt;\" data-notadict-far=\"https://u.org/{url}\"");
+        assert_eq!(inline("<img src=//u.org/a.png?x&amp;y width=30 height=20>"), format!("<img {} width=\"30\" height=\"20\">", place(30, 20, "a.png?x&amp;y")));
+        assert_eq!(inline("<img src=//u.org/250px-a.png>"), format!("<img {}>", place(250, 166, "250px-a.png")));
         assert_eq!(inline("<video src=\"//u.org/k.png\">"), "<video src=\"//u.org/k.png\">");
         assert_eq!(picture_mime(b"<?xml version='1.0'?>\n<svg/>"), Some("image/svg+xml"));
         assert_eq!(picture_mime(b"<!doctype html><p>no such page"), None);

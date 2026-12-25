@@ -56,7 +56,7 @@ const defaults = {
   stopAfter: 0,
   autoplay: false,
   /** Pictures that articles only link to come from the internet by themselves. */
-  pictures: false,
+  wikiPictures: false,
   /** The reader was told once that there is such a setting. */
   picturesOffered: false,
   tapWord: true,
