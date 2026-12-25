@@ -41,6 +41,12 @@ struct Picked {
 struct Text {
     text: String,
 }
+#[derive(Deserialize)]
+struct FontFile {
+    found: bool,
+    path: Option<String>,
+    mime: Option<String>,
+}
 
 impl<R: Runtime> Host<R> {
     fn run<T: DeserializeOwned>(&self, command: &str, args: Value) -> Result<T, String> {
@@ -126,6 +132,12 @@ impl<R: Runtime> Host<R> {
 
     pub fn theme(&self, w: &WebviewWindow<R>, dark: bool, color: &str) -> Result<(), String> {
         self.run_in::<Value>(w, "theme", json!({ "dark": dark, "color": color })).map(drop)
+    }
+
+    /// Resolves the Android system font file path & mime for the requested weight/script key.
+    pub fn system_font(&self, key: &str) -> Result<Option<(String, String)>, String> {
+        let f: FontFile = self.run("systemFont", json!({ "key": key }))?;
+        Ok(if f.found { Some((f.path.unwrap_or_default(), f.mime.unwrap_or_else(|| "font/ttf".into()))) } else { None })
     }
 
     /// Whether words from other apps open on the whole screen.

@@ -169,9 +169,42 @@ impl Dictionary for Xdxf {
     }
 }
 
+/// How deep block quotes, the indents of visual XDXF, are nested.
+fn quote_depth(text: &str) -> usize {
+    let (mut depth, mut max) = (0usize, 0);
+    for (at, _) in text.match_indices("blockquote") {
+        if text[..at].ends_with("</") {
+            depth = depth.saturating_sub(1);
+        } else if text[..at].ends_with('<') {
+            depth += 1;
+            max = max.max(depth);
+        }
+    }
+    max
+}
+
+/// Leaves out the headword at the start of an article, where the app already
+/// shows the same word as the heading.
+pub fn without_heading<'a>(text: &'a str, word: &str) -> &'a str {
+    text.trim_start()
+        .strip_prefix("<k>")
+        .and_then(|t| t.split_once("</k>"))
+        .filter(|(k, _)| clean(k) == word.trim())
+        .map_or(text, |(_, rest)| rest.trim_start())
+}
+
 /// XDXF is close to HTML; only its own tags need replacing.
 pub fn to_html(out: &mut String, text: &str, abbr: &Abbreviations, logical: bool) {
-    out.push_str(if logical { "<div class=\"xd\">" } else { "<div class=\"pre\">" });
+    if logical {
+        out.push_str("<div class=\"xd\">");
+    } else {
+        // Files converted from DSL may close their indents only at the end of
+        // an article, dozens of levels deep. The steps then share a fixed width.
+        match quote_depth(text) {
+            n if n > 16 => out.push_str(&format!("<div class=\"pre\" style=\"--notadict-step:{:.3}em\">", 9.6 / n as f32)),
+            _ => out.push_str("<div class=\"pre\">"),
+        }
+    }
     let mut rest = text;
     // Meanings inside meanings.
     let mut depth = 0i32;
@@ -328,6 +361,24 @@ mod tests {
              <a href=\"entry://my%20place\">my place</a> <span class=\"com\">→</span> \
              <a href=\"entry://home-made\">home-made</a> </div><a class=\"snd\" href=\"sound://home.mp3\"></a> </section></div>"
         );
+    }
+
+    #[test]
+    fn nested_quotes() {
+        let html = |n: usize| {
+            let mut s = String::new();
+            to_html(&mut s, &format!("{}a{}", "<blockquote>".repeat(n), "</blockquote>".repeat(n)), &Abbreviations::new(), false);
+            s
+        };
+        assert!(html(16).starts_with("<div class=\"pre\"><blockquote>"));
+        assert!(html(48).starts_with("<div class=\"pre\" style=\"--notadict-step:0.200em\"><blockquote>"));
+        assert_eq!(quote_depth(&"<blockquote>a</blockquote>".repeat(20)), 1);
+    }
+
+    #[test]
+    fn heading_once() {
+        assert_eq!(without_heading("<k>a &amp; b</k>\n<b>c</b>", "a & b"), "<b>c</b>");
+        assert_eq!(without_heading("<k>go</k>\nc", "went"), "<k>go</k>\nc");
     }
 
     #[test]

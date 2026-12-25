@@ -149,6 +149,19 @@ fn answer(engine: &Engine, path: &str) -> http::Response<Vec<u8>> {
     answer.unwrap_or_default()
 }
 
+/// The font of the system, so that articles and the interface can use it.
+fn answer_sysfont(host: &Host<Wry>, key: &str) -> http::Response<Vec<u8>> {
+    let base = http::Response::builder().header("Access-Control-Allow-Origin", "*");
+    let known = matches!(key, "400" | "500" | "600" | "700" | "cyr400" | "cyr700");
+    let font = known.then(|| host.system_font(key).ok().flatten()).flatten();
+    let answer = match font.and_then(|(path, mime)| Some((std::fs::read(path).ok()?, mime))) {
+        // The address has the id of the font in it and changes together with it.
+        Some((data, mime)) => base.header("Content-Type", mime).header("Cache-Control", "max-age=86400").body(data),
+        None => base.status(404).body(Vec::new()),
+    };
+    answer.unwrap_or_default()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -157,11 +170,18 @@ pub fn run() {
     builder
         .plugin(dict_host::init())
         .register_asynchronous_uri_scheme_protocol("dict", |ctx, request, responder| {
+            let path = request.uri().path_and_query().map_or("", |p| p.as_str()).to_string();
+            let clean = path.split('?').next().unwrap_or("").trim_start_matches('/');
+            if let Some(key) = clean.strip_prefix("sysfont/") {
+                let key = key.to_string();
+                let host = ctx.app_handle().host().inner().clone();
+                spawn_blocking(move || responder.respond(answer_sysfont(&host, &key)));
+                return;
+            }
             let Some(engine) = ctx.app_handle().try_state::<Arc<Engine>>() else { return };
             let engine = engine.inner().clone();
             spawn_blocking(move || {
-                let path = request.uri().path_and_query().map_or("", |p| p.as_str());
-                responder.respond(answer(&engine, path));
+                responder.respond(answer(&engine, &path));
             });
         })
         .setup(|app| {

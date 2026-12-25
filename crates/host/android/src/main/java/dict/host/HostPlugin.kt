@@ -8,6 +8,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.text.TextRunShaper
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
@@ -79,6 +82,11 @@ class SaveArgs {
     lateinit var text: String
 }
 
+@InvokeArg
+class FontArgs {
+    var key: String = "400"
+}
+
 @TauriPlugin
 class HostPlugin(private val first: Activity) : Plugin(first) {
     private val context = first.applicationContext
@@ -95,10 +103,24 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
         val activity = window(invoke)
         activity.runOnUiThread {
             val window = activity.window
-            window.decorView.setBackgroundColor(Color.parseColor(args.color))
-            settings(context).edit().putInt(paperKey(activity), Color.parseColor(args.color)).apply()
+            val bg = Color.parseColor(args.color)
+            window.decorView.setBackgroundColor(bg)
+            settings(context).edit().putInt(paperKey(activity), bg).apply()
             // Before Android 8 the buttons on it are always white.
-            if (Build.VERSION.SDK_INT >= 26 && activity !is Popup) window.navigationBarColor = Color.parseColor(args.color)
+            if (Build.VERSION.SDK_INT >= 26 && activity !is Popup) {
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = bg
+                @Suppress("DEPRECATION")
+                window.statusBarColor = bg
+            }
+            // What the system shows before the app is there.
+            if (Build.VERSION.SDK_INT >= 31 && activity !is Popup) runCatching {
+                activity.splashScreen.setSplashScreenTheme(when {
+                    bg == Color.BLACK -> R.style.dict_start_black
+                    args.dark -> R.style.dict_start_dark
+                    else -> R.style.dict_start_light
+                })
+            }
             if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
             WindowCompat.getInsetsController(window, window.decorView).apply {
                 isAppearanceLightStatusBars = !args.dark
@@ -106,6 +128,90 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
             }
             invoke.resolve()
         }
+    }
+
+    /** Reads Android 12+ Material You (Monet) dynamic palette directly from system resources. */
+    private fun dynamicColors(activity: Activity): JSObject {
+        val out = JSObject()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return out.put("supported", false)
+        }
+        fun hex(resId: Int): String = String.format("#%06X", 0xFFFFFF and activity.getColor(resId))
+        out.put("supported", true)
+        runCatching {
+            out.put("seed", hex(android.R.color.system_accent1_500))
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching {
+                out.put("light", JSObject().apply {
+                    put("primary", hex(android.R.color.system_primary_light))
+                    put("onPrimary", hex(android.R.color.system_on_primary_light))
+                    put("primaryContainer", hex(android.R.color.system_primary_container_light))
+                    put("onPrimaryContainer", hex(android.R.color.system_on_primary_container_light))
+                    put("secondary", hex(android.R.color.system_secondary_light))
+                    put("onSecondary", hex(android.R.color.system_on_secondary_light))
+                    put("secondaryContainer", hex(android.R.color.system_secondary_container_light))
+                    put("onSecondaryContainer", hex(android.R.color.system_on_secondary_container_light))
+                    put("tertiary", hex(android.R.color.system_tertiary_light))
+                    put("onTertiary", hex(android.R.color.system_on_tertiary_light))
+                    put("tertiaryContainer", hex(android.R.color.system_tertiary_container_light))
+                    put("onTertiaryContainer", hex(android.R.color.system_on_tertiary_container_light))
+                    put("background", hex(android.R.color.system_background_light))
+                    put("onBackground", hex(android.R.color.system_on_background_light))
+                    put("surface", hex(android.R.color.system_surface_light))
+                    put("onSurface", hex(android.R.color.system_on_surface_light))
+                    put("surfaceVariant", hex(android.R.color.system_surface_variant_light))
+                    put("onSurfaceVariant", hex(android.R.color.system_on_surface_variant_light))
+                    put("surfaceDim", hex(android.R.color.system_surface_dim_light))
+                    put("surfaceBright", hex(android.R.color.system_surface_bright_light))
+                    put("surfaceContainerLowest", hex(android.R.color.system_surface_container_lowest_light))
+                    put("surfaceContainerLow", hex(android.R.color.system_surface_container_low_light))
+                    put("surfaceContainer", hex(android.R.color.system_surface_container_light))
+                    put("surfaceContainerHigh", hex(android.R.color.system_surface_container_high_light))
+                    put("surfaceContainerHighest", hex(android.R.color.system_surface_container_highest_light))
+                    put("outline", hex(android.R.color.system_outline_light))
+                    put("outlineVariant", hex(android.R.color.system_outline_variant_light))
+                    put("error", hex(android.R.color.system_error_light))
+                    put("onError", hex(android.R.color.system_on_error_light))
+                    put("errorContainer", hex(android.R.color.system_error_container_light))
+                    put("onErrorContainer", hex(android.R.color.system_on_error_container_light))
+                })
+                out.put("dark", JSObject().apply {
+                    put("primary", hex(android.R.color.system_primary_dark))
+                    put("onPrimary", hex(android.R.color.system_on_primary_dark))
+                    put("primaryContainer", hex(android.R.color.system_primary_container_dark))
+                    put("onPrimaryContainer", hex(android.R.color.system_on_primary_container_dark))
+                    put("secondary", hex(android.R.color.system_secondary_dark))
+                    put("onSecondary", hex(android.R.color.system_on_secondary_dark))
+                    put("secondaryContainer", hex(android.R.color.system_secondary_container_dark))
+                    put("onSecondaryContainer", hex(android.R.color.system_on_secondary_container_dark))
+                    put("tertiary", hex(android.R.color.system_tertiary_dark))
+                    put("onTertiary", hex(android.R.color.system_on_tertiary_dark))
+                    put("tertiaryContainer", hex(android.R.color.system_tertiary_container_dark))
+                    put("onTertiaryContainer", hex(android.R.color.system_on_tertiary_container_dark))
+                    put("background", hex(android.R.color.system_background_dark))
+                    put("onBackground", hex(android.R.color.system_on_background_dark))
+                    put("surface", hex(android.R.color.system_surface_dark))
+                    put("onSurface", hex(android.R.color.system_on_surface_dark))
+                    put("surfaceVariant", hex(android.R.color.system_surface_variant_dark))
+                    put("onSurfaceVariant", hex(android.R.color.system_on_surface_variant_dark))
+                    put("surfaceDim", hex(android.R.color.system_surface_dim_dark))
+                    put("surfaceBright", hex(android.R.color.system_surface_bright_dark))
+                    put("surfaceContainerLowest", hex(android.R.color.system_surface_container_lowest_dark))
+                    put("surfaceContainerLow", hex(android.R.color.system_surface_container_low_dark))
+                    put("surfaceContainer", hex(android.R.color.system_surface_container_dark))
+                    put("surfaceContainerHigh", hex(android.R.color.system_surface_container_high_dark))
+                    put("surfaceContainerHighest", hex(android.R.color.system_surface_container_highest_dark))
+                    put("outline", hex(android.R.color.system_outline_dark))
+                    put("outlineVariant", hex(android.R.color.system_outline_variant_dark))
+                    put("error", hex(android.R.color.system_error_dark))
+                    put("onError", hex(android.R.color.system_on_error_dark))
+                    put("errorContainer", hex(android.R.color.system_error_container_dark))
+                    put("onErrorContainer", hex(android.R.color.system_on_error_container_dark))
+                })
+            }
+        }
+        return out
     }
 
     private fun textOf(intent: Intent?): String? {
@@ -121,6 +227,83 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
         return text?.toString()?.trim()?.take(20_000)?.ifEmpty { null }
     }
 
+    /** `axes`: a variable font, whose one file draws many weights. */
+    private class SystemFont(val file: File, val mime: String, val axes: Boolean)
+
+    /**
+     * Resolves the exact TTF/OTF file rendered by Android's native Typeface.DEFAULT
+     * (including OEM / user-selected system fonts on MagicOS, OneUI, HyperOS, etc.).
+     */
+    private fun resolveSystemFont(key: String): SystemFont? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        val isCyr = key.startsWith("cyr")
+        val weight = key.removePrefix("cyr").toIntOrNull()?.coerceIn(100, 900) ?: 400
+        val sample = if (isCyr) "\u0410" else "A"
+        return runCatching {
+            val paint = Paint().apply {
+                textSize = 32f
+                typeface = Typeface.create(Typeface.DEFAULT, weight, false)
+            }
+            val glyphs = TextRunShaper.shapeTextRun(sample, 0, sample.length, 0, sample.length, 0f, 0f, false, paint)
+            if (glyphs.glyphCount() == 0) return@runCatching null
+            val font = glyphs.getFont(0)
+            if (font.ttcIndex > 0) return@runCatching null
+            val direct = font.file
+            if (direct != null && direct.name.endsWith(".ttc", ignoreCase = true)) return@runCatching null
+            val axes = font.axes?.isNotEmpty() == true
+            val mime = if (direct?.name?.endsWith(".otf", ignoreCase = true) == true) "font/otf" else "font/ttf"
+            if (direct != null && direct.isFile && direct.canRead() && direct.length() in 1_024L..(30L * 1024 * 1024)) {
+                return@runCatching SystemFont(direct, mime, axes)
+            }
+            val buf = font.buffer.duplicate().apply { rewind() }
+            val size = buf.remaining()
+            if (size !in 1_024..(30 * 1024 * 1024)) return@runCatching null
+            val cached = File(context.cacheDir, "sysfont-$key.${if (mime == "font/otf") "otf" else "ttf"}")
+            if (!cached.exists() || cached.length() != size.toLong()) {
+                val bytes = ByteArray(size)
+                buf.get(bytes)
+                cached.writeBytes(bytes)
+            }
+            SystemFont(cached, mime, axes)
+        }.getOrNull()
+    }
+
+    /** Whether it is one file. Copies in the cache have names of their own, so they are told by the length. */
+    private fun one(a: SystemFont?, b: SystemFont?) =
+        a != null && b != null && (a.file.path == b.file.path || a.file.parentFile == context.cacheDir && b.file.parentFile == context.cacheDir && a.file.length() == b.file.length())
+
+    private fun systemFontInfo(): JSObject {
+        val out = JSObject()
+        val f400 = resolveSystemFont("400") ?: return out.put("available", false)
+        val f700 = resolveSystemFont("700")
+        val fCyr400 = resolveSystemFont("cyr400")
+        val fCyr700 = resolveSystemFont("cyr700")
+        out.put("available", true)
+        out.put("id", listOfNotNull(f400, f700, fCyr400, fCyr700).joinToString("") { "${it.file.path}${it.file.length()}${it.file.lastModified()}" }.hashCode().toUInt().toString(16))
+        out.put("variable", one(f400, f700) && f700!!.axes)
+        out.put("single", one(f400, f700) && !f700!!.axes)
+        out.put("cyrFallback", fCyr400 != null && !one(f400, fCyr400))
+        out.put("cyrVariable", one(fCyr400, fCyr700) && fCyr700!!.axes)
+        out.put("cyrSingle", one(fCyr400, fCyr700) && !fCyr700!!.axes)
+        return out
+    }
+
+    @Command
+    fun systemFont(invoke: Invoke) {
+        val key = invoke.parseArgs(FontArgs::class.java).key
+        val resolved = resolveSystemFont(key)
+        if (resolved == null) {
+            invoke.resolve(JSObject().put("found", false))
+        } else {
+            invoke.resolve(
+                JSObject()
+                    .put("found", true)
+                    .put("path", resolved.file.absolutePath)
+                    .put("mime", resolved.mime)
+            )
+        }
+    }
+
     @Command
     fun takeQuery(invoke: Invoke) {
         val activity = window(invoke)
@@ -130,6 +313,8 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
         // Old WebViews do not tell the page about the theme of the system.
         val mode = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         result.put("night", mode == Configuration.UI_MODE_NIGHT_YES)
+        result.put("dynamicColors", dynamicColors(activity))
+        result.put("systemFont", systemFontInfo())
         if (intent?.getBooleanExtra(TAKEN, false) == false) {
             textOf(intent)?.let { result.put("query", it) }
             intent.putExtra(TAKEN, true)

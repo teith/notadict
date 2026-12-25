@@ -42,6 +42,8 @@ The app sets these variables on the root of every article:
 | `--notadict-accent` | notes and labels |
 | `--notadict-line` | lines between articles |
 
+`--notadict-font` is the font of the system, on Android 12 and newer. A dictionary with a font of its own keeps it.
+
 Attributes of the root element tell more: `data-theme` (`light` or `dark`) and `data-format` (`mdx`, `dsl` and so on).
 
 ## Your own JavaScript

@@ -28,7 +28,7 @@
         {#if asked.query}<button class="icon" aria-label={t('clear')} onclick={() => (asked.query = '')}><Icon name="close" /></button>{/if}
       </div>
       {#if wide || !seeking}
-        <div class="parts">
+        <div class="parts grouped">
           {#each parts as p (p.id)}
             <button class={{ on: wide && !seeking && p.id === open?.id }} onclick={() => choose(p.id)}>
               <i><Icon name={p.icon} /></i><span><b>{t(p.name)}</b><small>{t(p.about)}</small></span>{#if !wide}<Icon name="forward" />{/if}
@@ -95,15 +95,16 @@
   .seek {
     display: flex;
     align-items: center;
-    height: 46px;
+    height: 48px;
     margin: 0 12px 14px;
     padding-left: 16px;
-    border-radius: 16px;
-    background: var(--soft);
+    border-radius: 24px;
+    background: var(--m3-surface-high);
     color: var(--dim);
+    transition: background-color 0.2s ease, box-shadow 0.16s ease;
   }
   .seek:focus-within {
-    box-shadow: 0 0 0 2px var(--accent);
+    box-shadow: 0 0 0 2px var(--m3-primary);
   }
   input {
     flex: 1;
@@ -120,37 +121,68 @@
   input::placeholder {
     color: var(--dim);
   }
+  /* Android 16 / Material 3 Expressive grouped settings rows (20px outer, 6px inner, 2px gap) */
   .parts {
+    display: flex;
+    flex-direction: column;
+    gap: var(--group-gap);
     margin: 0 12px;
-    border-radius: 18px;
-    background: var(--card);
-    box-shadow: var(--shadow);
-    overflow: hidden;
   }
   .parts button {
     display: flex;
     align-items: center;
     width: 100%;
     min-height: 68px;
-    padding: 10px 14px 10px 16px;
+    padding: 10px 14px 10px 14px;
+    border-radius: var(--group-inner);
+    background: var(--m3-surface-high);
     text-align: left;
+    transition: background-color 0.18s ease;
   }
-  .parts button + button {
-    border-top: 1px solid var(--line);
+  .parts button:first-child {
+    border-top-left-radius: var(--group-outer);
+    border-top-right-radius: var(--group-outer);
   }
-  .parts button:active,
+  .parts button:last-child {
+    border-bottom-left-radius: var(--group-outer);
+    border-bottom-right-radius: var(--group-outer);
+  }
+  .parts button:only-child {
+    border-radius: var(--group-outer);
+  }
+  .parts button:active {
+    background: var(--m3-surface-highest);
+  }
   .parts .on {
-    background: var(--soft);
+    background: var(--m3-primary-container);
+    color: var(--m3-on-primary-container);
+  }
+  .parts .on small {
+    color: var(--m3-on-primary-container);
+    opacity: 0.78;
   }
   .parts > button > :global(svg) {
     width: 20px;
     height: 20px;
     color: var(--dim);
   }
+  /* APKUpdater-style 32x32px tinted icon chip (medium 12px radius) */
   i {
     flex: none;
-    margin-right: 16px;
-    color: var(--accent);
+    width: 36px;
+    height: 36px;
+    margin-right: 14px;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
+    transition: background-color 0.2s ease, color 0.2s ease;
+  }
+  i :global(svg) {
+    width: 20px;
+    height: 20px;
   }
   span {
     flex: 1;
@@ -162,7 +194,7 @@
   }
   small {
     display: block;
-    margin-top: 1px;
+    margin-top: 2px;
     color: var(--dim);
     font-size: 13px;
   }

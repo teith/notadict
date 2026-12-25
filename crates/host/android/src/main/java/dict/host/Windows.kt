@@ -27,6 +27,7 @@ import android.view.animation.DecelerateInterpolator
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.util.WeakHashMap
@@ -69,6 +70,19 @@ fun release(activity: Activity) {
     }, 500)
 }
 
+/** The colour of the page as it was last time. */
+private fun paper(activity: Activity): Int {
+    val key = paperKey(activity)
+    return settings(activity).getInt(key, Color.parseColor(if (key == "paperNight") "#0a0f0e" else "#f6faf8"))
+}
+
+/** Before there is a page: the theme of the app may differ from that of the system, and resources know only the latter. True when it is dark. */
+fun cover(activity: Activity): Boolean {
+    val paper = paper(activity)
+    activity.window.setBackgroundDrawable(ColorDrawable(paper))
+    return ColorUtils.calculateLuminance(paper) < 0.4
+}
+
 /** What every window with the interface needs. */
 fun prepare(activity: Activity, webView: WebView) {
     // Sounds start after a tap in an article frame, which the page itself
@@ -82,8 +96,7 @@ fun prepare(activity: Activity, webView: WebView) {
     if (Build.VERSION.SDK_INT >= 26) webView.defaultFocusHighlightEnabled = false
 
     // Until the page is drawn there would be a white flash.
-    val night = paperKey(activity) == "paperNight"
-    val paper = settings(activity).getInt(paperKey(activity), Color.parseColor(if (night) "#141615" else "#f5f3ef"))
+    val paper = paper(activity)
     webView.setBackgroundColor(paper)
     activity.window.decorView.setBackgroundColor(paper)
 

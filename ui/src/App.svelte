@@ -35,7 +35,8 @@
   import Settings from './lib/Settings.svelte';
   import SideArrows from './lib/SideArrows.svelte';
   import Sheet from './lib/Sheet.svelte';
-  import { load, look, paint, prefs, store } from './lib/settings.svelte.ts';
+  import { opened } from './lib/opened';
+  import { load, look, paint, prefs, setSystemDynamic, setSystemFont, store } from './lib/settings.svelte.ts';
   import { play } from './lib/sound';
   import { countDict, countWord } from './lib/stats.svelte';
   import TabCards from './lib/TabCards.svelte';
@@ -88,7 +89,15 @@
     systemDark = night;
     store('night', night);
   });
+  backend.onSystemColors((colors) => {
+    setSystemDynamic(colors);
+  });
+  backend.onSystemFont((font) => {
+    setSystemFont(font, backend.fontBase);
+  });
   let dark = $derived(prefs.theme ? prefs.theme === 'dark' : systemDark);
+  // Before anything is drawn, or it would fade in from other colours.
+  untrack(() => paint(dark));
   $effect(() => backend.theme(dark, paint(dark)));
   let looks = $derived(look(dark));
   const flip = () => (prefs.theme = dark ? 'light' : 'dark');
@@ -295,6 +304,11 @@
   let deeper = $derived(!!overlay || under.length > 0);
   /** Closes what is on top. False when there is nothing left but to leave the app. */
   function back() {
+    const close = opened[opened.length - 1];
+    if (close) {
+      close();
+      return true;
+    }
     if (overlay) {
       overlay = '';
       return true;
@@ -840,7 +854,7 @@
   function onkeydown(e: KeyboardEvent) {
     const free = !(e.target as Element).closest?.('input, textarea, select');
     if (e.key === '/' && free) type();
-    else if (e.key === 'Escape' && (overlay || screen.at === 'search')) back();
+    else if (e.key === 'Escape' && (opened.length || overlay || screen.at === 'search')) back();
     else if (e.key === 'f' && (e.ctrlKey || e.metaKey) && reading && !overlay) raise('find');
     else if (e.altKey && e.key === 'ArrowLeft' && now?.back?.length) walk(-1);
     else if (e.altKey && e.key === 'ArrowRight' && now?.next?.length) walk(1);
@@ -868,17 +882,22 @@
     {/each}
     <button class="word deeper" onclick={inTexts}><Icon name="search" /><span>{t('textsFind', query.trim())}</span></button>
   {:else}
-    {#if dicts.length && !popup}
-      <div class="ideas">
-        {#if due().length}<button onclick={() => go({ at: 'review' })}><Icon name="note" />{t('reviewStart')}<small>{due().length}</small></button>{/if}
-        {#if !helped}<button onclick={() => raise('help')}><Icon name="help" />{t('help')}</button>{/if}
-        <button onclick={random}><Icon name="shuffle" />{t('random')}</button>
-      </div>
+    <!-- Nothing here waits for the dictionaries, or it would jump in a moment after the start. -->
+    {#if due().length && !popup && !bare}
+      <div class="ideas"><button onclick={() => go({ at: 'review' })}><Icon name="note" />{t('reviewStart')}<small>{due().length}</small></button></div>
     {/if}
     {#if recent.length}
-      <p class="hint">{t('recent')}<button onclick={clearHistory}>{t('clear')}</button></p>
+      <p class="hint"><span>{t('recent')}</span>{#if !popup}<button class="dice" aria-label={t('random')} title={t('random')} onclick={random}><Icon name="shuffle" /></button>{/if}<button onclick={clearHistory}>{t('clear')}</button></p>
       {#each recent as w (w)}{@render item(w)}{/each}
-    {:else if loaded}<p class="start">{t(native ? 'startApp' : 'startWeb')}</p>{/if}
+    {:else if loaded}
+      <p class="start">{t(native ? 'startApp' : 'startWeb')}</p>
+      {#if !popup}
+        <div class="ideas first">
+          {#if !helped}<button onclick={() => raise('help')}><Icon name="help" />{t('help')}</button>{/if}
+          <button onclick={random}><Icon name="shuffle" />{t('random')}</button>
+        </div>
+      {/if}
+    {/if}
   {/if}
 {/snippet}
 {#snippet picture(id: ButtonId)}
@@ -948,10 +967,17 @@
     {/if}
   </header>{/if}
 
-  {#if ['home', 'search', 'texts'].includes(screen.at) && dicts.length && !popup}
+  <!-- A choice for those who are searching; at home there is nothing to choose yet. -->
+  {#if ['search', 'texts'].includes(screen.at) && !bare && !popup}
     <div class="kinds" role="tablist" aria-label={t('search')}>
-      <button role="tab" aria-selected={screen.at !== 'texts'} onclick={inWords}>{t('kindWords')}</button>
-      <button role="tab" aria-selected={screen.at === 'texts'} onclick={() => screen.at !== 'texts' && inTexts()}>{t('texts')}</button>
+      <button role="tab" aria-selected={screen.at !== 'texts'} onclick={inWords}>
+        {#if screen.at !== 'texts'}<svg class="seg-chk" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7.5" /></svg>{/if}
+        <span>{t('kindWords')}</span>
+      </button>
+      <button role="tab" aria-selected={screen.at === 'texts'} onclick={() => screen.at !== 'texts' && inTexts()}>
+        {#if screen.at === 'texts'}<svg class="seg-chk" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7.5" /></svg>{/if}
+        <span>{t('texts')}</span>
+      </button>
     </div>
   {/if}
   {#if strip && !full && (screen.at !== 'search' || wide)}
@@ -1101,43 +1127,65 @@
     padding-top: env(safe-area-inset-top);
   }
   header {
-    padding: 6px 10px;
+    padding: 8px 12px 6px;
   }
   form {
     display: flex;
     align-items: center;
-    height: 48px;
-    border-radius: 24px;
-    background: var(--card);
+    height: 52px;
+    border-radius: 26px;
+    background: var(--m3-surface-high);
     box-shadow: var(--shadow);
     color: var(--dim);
+    transition: background-color 0.22s ease, box-shadow 0.18s ease;
   }
   form.busy {
-    box-shadow: 0 0 0 2px var(--accent);
+    box-shadow: 0 0 0 2px var(--m3-primary);
   }
   .kinds {
     display: flex;
-    margin: 2px 10px 6px;
-    padding: 3px;
-    border-radius: 20px;
-    background: var(--soft);
+    margin: 4px 12px 6px;
+    height: 38px;
+    border-radius: 19px;
+    border: 1px solid var(--m3-outline-variant);
+    background: transparent;
+    overflow: hidden;
   }
   .kinds button {
     flex: 1;
     min-width: 0;
-    height: 34px;
-    padding: 0 10px;
-    border-radius: 17px;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 12px;
+    color: var(--dim);
+    font-size: 14px;
+    font-weight: 500;
+    transition: background-color 0.2s ease, color 0.2s ease;
+  }
+  .kinds button + button {
+    border-left: 1px solid var(--m3-outline-variant);
+  }
+  .kinds button span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--dim);
-    font-size: 15px;
+  }
+  .seg-chk {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
   .kinds [aria-selected='true'] {
-    background: var(--card);
-    box-shadow: var(--shadow);
-    color: var(--fg);
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
     font-weight: 600;
   }
   .wide .kinds {
@@ -1175,18 +1223,20 @@
     flex: none;
     display: flex;
     align-items: center;
-    max-width: 120px;
-    height: 34px;
-    padding: 0 12px 0 8px;
-    border-radius: 17px;
-    background: var(--soft);
+    max-width: 124px;
+    height: 32px;
+    padding: 0 11px 0 8px;
+    border-radius: 12px;
+    border: 1px solid var(--m3-outline-variant);
+    background: transparent;
+    color: var(--fg);
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 500;
     white-space: nowrap;
   }
   .group :global(svg) {
-    width: 18px;
-    height: 18px;
+    width: 16px;
+    height: 16px;
     margin-right: 5px;
   }
   .group span {
@@ -1194,7 +1244,10 @@
     text-overflow: ellipsis;
   }
   .group.on {
-    color: var(--accent);
+    border-color: transparent;
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
+    font-weight: 600;
   }
   form .icon {
     width: 44px;
@@ -1271,10 +1324,10 @@
     display: flex;
     align-items: center;
     width: 100%;
-    min-height: 44px;
-    padding: 5px 24px;
+    min-height: 46px;
+    padding: 6px 18px;
     text-align: left;
-    font-size: 17px;
+    font-size: 16px;
   }
   .word:active,
   .word.active {
@@ -1299,16 +1352,29 @@
   .hint {
     display: flex;
     justify-content: space-between;
+    align-items: center;
     margin: 0;
-    padding: 10px 24px 6px;
+    padding: 12px 18px 6px;
     color: var(--dim);
-    font-size: 14px;
+    font-size: 13px;
+    font-weight: 500;
   }
   .hint button {
     color: var(--accent);
     font-weight: 600;
     padding: 10px;
     margin: -10px;
+  }
+  .hint > span {
+    flex: 1;
+  }
+  .hint .dice {
+    display: flex;
+    margin-right: 14px;
+  }
+  .dice :global(svg) {
+    width: 20px;
+    height: 20px;
   }
   .start {
     margin: 30vh auto 0;
@@ -1337,32 +1403,40 @@
     left: 0;
     right: 0;
     z-index: 3;
-    background: var(--bg);
-    transition: transform 0.2s;
+    transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
   .floating header {
     top: 0;
+    background: var(--bg);
   }
   .floating footer {
     bottom: 0;
   }
 
   .floating .list {
-    padding: 64px 0 58px;
+    padding: 68px 0 88px;
   }
   .floating.away header {
     transform: translateY(-100%);
   }
   .floating.away footer {
-    transform: translateY(100%);
+    transform: translateY(calc(100% + 28px));
   }
+  /* Floating pill bottom navigation bar in APKUpdater Material 3 Expressive style */
   footer {
     display: flex;
     align-items: center;
-    padding: 2px 6px 2px;
-    padding: 2px 6px calc(2px + env(safe-area-inset-bottom));
-    border-top: 1px solid var(--line);
-    background: var(--bg);
+    margin: 4px 12px 10px;
+    margin: 4px 12px calc(10px + env(safe-area-inset-bottom));
+    padding: 4px 6px;
+    min-height: 64px;
+    border-radius: 28px;
+    background: var(--m3-surface-high);
+    box-shadow: var(--bar-shadow);
+    transition: background-color 0.26s ease;
+  }
+  footer.bold {
+    min-height: 56px;
   }
   footer button,
   .sections button {
@@ -1372,8 +1446,9 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    height: 52px;
+    height: 54px;
     color: var(--dim);
+    transition: color 0.18s ease;
   }
   .tools button {
     color: var(--fg);
@@ -1383,37 +1458,39 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 52px;
+    width: 56px;
     max-width: 100%;
-    height: 28px;
-    border-radius: 14px;
+    height: 30px;
+    border-radius: 15px;
+    transition: background-color 0.2s ease, color 0.2s ease, transform 0.14s ease;
   }
   .bold i {
     height: 40px;
     border-radius: 20px;
   }
   footer button:active:not(:disabled) i {
-    background: var(--soft);
+    background: var(--m3-surface-highest);
+    transform: scale(0.95);
   }
   .tools .main i {
-    width: 56px;
-    background: var(--accent);
-    color: var(--on-accent);
+    width: 58px;
+    background: var(--m3-primary);
+    color: var(--m3-on-primary);
   }
   .tools .main:active:not(:disabled) i {
-    background: var(--accent);
-    opacity: 0.8;
+    background: var(--m3-primary);
+    opacity: 0.85;
   }
   footer span,
   .sections span {
     /* Neighbours do not run into one another. */
     max-width: calc(100% - 4px);
-    margin-top: 2px;
+    margin-top: 3px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: inherit;
-    line-height: 1.3;
+    line-height: 1.25;
     font-weight: 500;
   }
   /* Every button is as wide as its caption needs, and what is left is shared. */
@@ -1426,17 +1503,23 @@
     width: 40px;
   }
   .snug button i {
-    width: 34px;
+    width: 36px;
   }
   .snug span {
     max-width: 100%;
   }
-  .tools .on:not(.main),
+  .tools .on:not(.main) {
+    color: var(--m3-primary);
+  }
   .sections .on {
-    color: var(--accent);
+    color: var(--fg);
+  }
+  .sections .on span {
+    font-weight: 600;
   }
   .sections .on i {
-    background: var(--soft);
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
   }
   /* Greys are hard to tell apart on electronic ink. */
   :global(.reader) .sections .on i {
@@ -1449,30 +1532,43 @@
     padding: 10px 6px 0;
     border-top: 1px solid var(--line);
   }
+  /* APKUpdater SourceActionChip style: outlined 12px rounded chips */
   .ideas {
     display: flex;
     flex-wrap: wrap;
-    padding: 8px 9px 0;
+    gap: 8px;
+    padding: 6px 12px 4px;
+  }
+  .ideas.first {
+    justify-content: center;
+    margin-top: 18px;
   }
   .ideas button {
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    height: 38px;
-    margin: 3px;
-    padding: 0 15px 0 11px;
-    border-radius: 19px;
-    background: var(--soft);
-    font-size: 15px;
+    height: 36px;
+    padding: 0 13px 0 11px;
+    border-radius: 12px;
+    border: 1px solid var(--m3-outline-variant);
+    background: transparent;
+    color: var(--m3-primary);
+    font-size: 14px;
+    font-weight: 500;
+    transition: background-color 0.16s ease, border-color 0.16s ease;
+  }
+  .ideas button:active {
+    background: var(--m3-surface-high);
   }
   .ideas :global(svg) {
-    width: 19px;
-    height: 19px;
+    width: 17px;
+    height: 17px;
     margin-right: 7px;
-    color: var(--accent);
+    color: inherit;
   }
   .ideas small {
-    margin-left: 7px;
+    margin-left: 6px;
     color: var(--dim);
+    font-weight: 500;
   }
   .quick {
     display: flex;
@@ -1511,19 +1607,19 @@
   .notice {
     position: absolute;
     left: 50%;
-    bottom: 76px;
-    bottom: calc(76px + env(safe-area-inset-bottom));
+    bottom: 88px;
+    bottom: calc(88px + env(safe-area-inset-bottom));
     transform: translateX(-50%);
     max-width: calc(100% - 32px);
     margin: 0;
-    z-index: 2;
-    box-shadow: 0 4px 16px #0004;
+    z-index: 4;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
   }
   .pick {
     display: flex;
     border-radius: 24px;
-    background: var(--accent);
-    color: var(--on-accent);
+    background: var(--m3-primary);
+    color: var(--m3-on-primary);
     font-weight: 600;
     white-space: nowrap;
   }
@@ -1545,22 +1641,22 @@
   .pick .aside {
     flex: none;
     padding: 0 16px 0 12px;
-    box-shadow: inset 1px 0 0 #8886;
+    box-shadow: inset 1px 0 0 rgba(128, 128, 128, 0.35);
   }
   .notice {
     padding: 12px 20px;
-    border-radius: 14px;
-    background: var(--fg);
-    color: var(--bg);
+    border-radius: 16px;
+    background: var(--m3-inverse-surface);
+    color: var(--m3-inverse-on-surface);
     font-size: 14px;
     width: max-content;
   }
   .notice button {
     margin: -12px -12px -12px 8px;
     padding: 12px;
+    color: var(--m3-inverse-primary);
     font-weight: 700;
-    text-decoration: underline;
-    text-underline-offset: 3px;
+    text-decoration: none;
   }
   .wide .list {
     flex: 0 0 300px;
@@ -1572,6 +1668,10 @@
     margin-right: auto;
   }
   .wide footer {
+    width: fit-content;
+    min-width: 440px;
+    max-width: calc(100% - 24px);
+    align-self: center;
     justify-content: center;
   }
   .wide footer button {
