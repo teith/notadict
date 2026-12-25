@@ -2,6 +2,7 @@ package io.github.teith.notadict
 
 import android.content.Intent
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.webkit.WebView
@@ -15,9 +16,11 @@ import dict.host.turnPage
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     // The bars of the system too: light ones over a dark page would still blink.
-    // Before Android 8 their buttons are always white and need a shade, the usual one of enableEdgeToEdge.
-    val bars = if (cover(this)) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.argb(0x80, 0x1b, 0x1b, 0x1b))
-    enableEdgeToEdge(bars, bars)
+    // Before Android 8 the buttons are always white and need a shade, the usual one of
+    // enableEdgeToEdge: over a dark page too, for the theme may change while the app is open.
+    val shade = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
+    val bars = if (cover(this)) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, shade)
+    enableEdgeToEdge(bars, if (Build.VERSION.SDK_INT < 26) SystemBarStyle.dark(shade) else bars)
     super.onCreate(savedInstanceState)
   }
 
