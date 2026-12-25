@@ -3,6 +3,7 @@ package dict.host
 import android.content.Context
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
+import okhttp3.OkHttp
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -22,7 +23,8 @@ fun download(context: Context, address: String): ByteArray {
     if (!address.startsWith("https://")) throw Exception("not https")
     val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
     val request = Request.Builder().url(address)
-        .header("User-Agent", "notadict/$version (offline dictionary for Android)")
+        // Wikimedia wants a name and a way to reach those who make the app, and limits or blocks the rest.
+        .header("User-Agent", "notadict/$version (https://github.com/teith/notadict) okhttp/${OkHttp.VERSION}")
         .header("Accept", "image/*")
         .build()
     client.newCall(request).execute().use { answer ->
