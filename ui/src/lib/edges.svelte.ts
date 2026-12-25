@@ -17,16 +17,16 @@ export function setEdges(now: Edges) {
   put('--edge-top', now.top);
   put('--edge-bottom', now.bottom);
   Object.assign(edges, now);
+  // For the next start. The window of a popup has no such bars.
+  if (native && now.top) store('edges', now);
 }
 
 if (native && /Android/.test(navigator.userAgent)) {
   // The answer comes a moment after the first frame, which would jump. A small window over another app has no such bars.
-  if (!innerHeight || innerHeight > screen.height * 0.8) setEdges(load('edges', { top: Math.round(24 * devicePixelRatio), bottom: 0, buttons: false }));
+  if (!innerHeight || innerHeight > screen.height * 0.8) setEdges(load<Edges>('edges', { top: Math.round(24 * devicePixelRatio), bottom: 0, buttons: false }));
   Object.assign(window, {
     setEdges(top: number, bottom: number, buttons: boolean) {
-      const now = { top, bottom, buttons };
-      setEdges(now);
-      if (top) store('edges', now);
+      setEdges({ top, bottom, buttons });
     },
   });
 }
