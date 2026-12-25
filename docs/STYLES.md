@@ -55,6 +55,8 @@ Scripts run at the end of the page, the common one first, before `DOMContentLoad
 document.querySelectorAll('details').forEach((d) => (d.open = true));
 ```
 
+Links inside a dictionary can be followed as in GoldenDict: `location.href = 'entry://word'`. `entry://word#name` leads to the element with that `id` or `name`, and so does a link to an entry such as `x-ab-12` when the article has an element named `x-ab-12` or `ab-12`. If a script takes the article to any other address, the app brings the article back.
+
 A script has the same rights as the scripts of the dictionary, no more. It can read and change its own article. It cannot:
 
 - call the app, read your files, favourites or notes;

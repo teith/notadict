@@ -14,7 +14,10 @@
   // A phone has no console to look for mistakes in one's own script.
   addEventListener('error', (e) => {
     const own = /user-(\d+)\.js$/.exec(e.filename || '');
-    if (own) post({ type: 'mistake', text: `${e.message} (${e.lineno - own[1]}:${e.colno})` });
+    if (!own) return;
+    // Lines are counted from the start of the page before a script runs, and from its own start after that.
+    const above = e.error instanceof SyntaxError && e.lineno > own[1] ? own[1] : 1;
+    post({ type: 'mistake', text: `${e.message} (${e.lineno - above}:${e.colno})` });
   });
 
   // ---- Links
@@ -25,24 +28,82 @@
     const m = /^(?:(?:entry|bword|d):(?:\/\/)?)?([^#]*)(?:#(.*))?$/i.exec(href);
     return { word: text(m[1]).replace(/\/$/, ''), place: text(m[2] || '') };
   }
+  const named = (name) => document.getElementById(name) || document.getElementsByName(name)[0];
+  /** The part of the article with this name, or with its end: links may add words in front. */
+  function partOf(name) {
+    if (!/-.*\d/.test(name)) return null;
+    for (let rest = name; rest.includes('-'); rest = rest.slice(rest.indexOf('-') + 1)) {
+      const el = named(rest);
+      if (el && !(el.tagName === 'A' && el.getAttribute('href'))) return el;
+    }
+    return null;
+  }
+  function show(el) {
+    for (let up = el; up; up = up.parentElement) if (up.tagName === 'DETAILS') up.open = true;
+    // What is hidden has no place of its own.
+    while (el && !el.getClientRects().length) el = el.parentElement;
+    if (el) post({ type: 'scroll', y: el.getBoundingClientRect().top });
+    return !!el;
+  }
+  /** Where the app asked to go. An article may be ready before it has a size. */
+  let going = null;
+  function arrive() {
+    if (!going || !(last > 0)) return;
+    const mark = document.querySelector('[data-notadict-place]');
+    const place = going.place || (mark && mark.getAttribute('data-notadict-place'));
+    show((place && named(place)) || partOf(going.word));
+    going = null;
+  }
   function follow(e) {
     const a = e.target.closest && e.target.closest('a[href], area[href]');
     if (!a || (e.type === 'auxclick' && e.button !== 1)) return;
     const href = a.getAttribute('href').trim();
     if (/^javascript:/i.test(href)) return;
     e.preventDefault();
-    if (held) return;
+    go(href, e.ctrlKey || e.metaKey || e.button === 1);
+  }
+  let went = '', when = 0;
+  function go(href, apart) {
+    // A script of the dictionary may follow the same tap once more.
+    if (held || (href === went && Date.now() - when < 700)) return;
+    [went, when] = [href, Date.now()];
     const to = target(href);
-    if (to && to.word) post({ type: 'lookup', word: to.word, apart: e.ctrlKey || e.metaKey || e.button === 1 });
-    else if (to) {
-      const t = to.place && (document.getElementById(to.place) || document.getElementsByName(to.place)[0]);
-      if (t) post({ type: 'scroll', y: t.getBoundingClientRect().top });
-    } else if (/^sound:/i.test(href)) post({ type: 'sound', name: href });
+    if (to && to.word) post({ type: 'lookup', word: to.word, place: to.place, apart });
+    else if (to) show(to.place && named(to.place));
+    else if (/^sound:/i.test(href)) post({ type: 'sound', name: href });
     else if (/^(https?|mailto):/i.test(href)) post({ type: 'open', url: href });
   }
   // Capture phase, so that dictionary scripts cannot swallow them.
   addEventListener('click', follow, true);
   addEventListener('auxclick', follow, true);
+
+  // Scripts follow links too: `location.href = 'entry://word'`. The browser knows no such
+  // addresses and would put an error in place of the article. `location` cannot be replaced,
+  // so the core writes this name into scripts instead of it, see script.rs.
+  const ours = (url) => /^(entry|bword|d|sound|https?|mailto):/i.test(url);
+  const leave = (how) => (to) => {
+    const url = String(to).trim();
+    if (ours(url)) go(url); else location[how](to);
+  };
+  window.notadictPlace = {
+    get href() { return location.href; },
+    set href(to) { leave('assign')(to); },
+    assign: leave('assign'),
+    replace: leave('replace'),
+  };
+  const open = window.open;
+  window.open = function (to) {
+    const url = String(to === undefined ? '' : to).trim();
+    if (!ours(url)) return open.apply(window, arguments);
+    go(url);
+    return null;
+  };
+  // A link that is not on the page: its clicks are not seen above.
+  const click = HTMLElement.prototype.click;
+  HTMLElement.prototype.click = function () {
+    const url = !document.contains(this) && this.tagName === 'A' && (this.getAttribute('href') || '').trim();
+    if (url && ours(url)) go(url); else click.call(this);
+  };
 
   document.addEventListener('selectionchange', () => {
     post({ type: 'select', text: String(getSelection()).trim().slice(0, 200) });
@@ -171,7 +232,7 @@
         if (!word) return;
         select('none');
         held = true;
-        post({ type: 'lookup', word, apart: true });
+        post({ type: 'lookup', word, place: a ? to.place : undefined, apart: true });
       };
       wait = setTimeout(act, 400);
     }, { passive: true });
@@ -241,7 +302,11 @@
   addEventListener('message', (e) => {
     if (e.source !== parent) return;
     const m = e.data;
-    if (m.type === 'scale') {
+    if (m.type === 'place') {
+      going = m;
+      arrive();
+    } else if (m.type === 'there') post({ type: 'here' });
+    else if (m.type === 'scale') {
       document.body.style.zoom = `${m.value}%`;
       pinching = m.pinch !== false;
     } else if (m.type === 'find') {
@@ -279,6 +344,7 @@
   const size = () => {
     const h = Math.ceil(root.getBoundingClientRect().height);
     if (h !== last) post({ type: 'size', height: (last = h) });
+    arrive();
   };
 
   addEventListener('DOMContentLoaded', () => {

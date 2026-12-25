@@ -1,6 +1,6 @@
 <script lang="ts">
   // Everything the dictionaries have about one word.
-  import { tick, type Snippet } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
   import type { Dict } from './backend';
   import Card, { type FrameMessage } from './Card.svelte';
   import { muted } from './groups.svelte';
@@ -39,6 +39,16 @@
   /** Set by a jump: the last cards may be too short to reach the top. */
   let pinned = '';
   let lastTop = 0;
+
+  /** Where in the article of a dictionary to go, once for every link. */
+  function placeIn(id: string) {
+    const { name, times } = page.place;
+    if (page.went[id] === times) return;
+    page.went[id] = times;
+    // The reader comes back to where they were.
+    if (!times && untrack(() => page.scroll)) return;
+    return { place: name, word: page.word };
+  }
 
   $effect(() => {
     page.view = { jump, turn, flip, free };
@@ -135,7 +145,7 @@
         {#each found.bases as b (b.word)}<p class="hint"><span><bdi>{page.word}</bdi> {arrow()}</span><button onclick={(e) => onopen(b.word, e)}>{b.word}</button><small>{t('formBy', b.form)}</small></p>{/each}
       {/if}
       {#each shown as d, i (d.id)}
-        <Card id={d.id} name={d.name} word={d.words.join('\n')} look={lookOf(d.id, looks)} scale={prefs.scale} zoom={prefs.views[d.id]?.scale} colored={prefs.colored} {dark} eager={i < 3 || !!finding}
+        <Card id={d.id} name={d.name} word={d.words.join('\n')} place={() => placeIn(d.id)} look={lookOf(d.id, looks)} scale={prefs.scale} zoom={prefs.views[d.id]?.scale} colored={prefs.colored} {dark} eager={i < 3 || !!finding}
           {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} onmessage={receive} {onsize} onmenu={() => onmenu(d.id)} />
       {/each}
       {#if shown.length < found.dicts.length}
