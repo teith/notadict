@@ -264,6 +264,16 @@ select {
   font-weight: 700;
 }
 
+/* Work that is going on. */
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* Electronic ink: every movement leaves traces, and greys are pale. */
 .reader {
   --shadow: 0 0 0 1px var(--line);
