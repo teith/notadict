@@ -200,22 +200,23 @@
 
 <style>
   section {
-    background: var(--card);
+    background: var(--m3-surface-container);
     border-radius: 16px;
-    margin: 0 10px 10px;
+    margin: 0 12px 10px;
     overflow: hidden;
     box-shadow: var(--shadow);
+    transition: background-color 0.26s ease;
   }
   .head {
     display: flex;
-    color: var(--accent);
+    color: var(--m3-primary);
   }
   .fold {
     display: flex;
     align-items: center;
     flex: 1;
     min-width: 0;
-    min-height: 44px;
+    min-height: 46px;
     padding: 0 4px 0 14px;
     text-align: left;
     font-size: 13px;
@@ -231,7 +232,7 @@
     color: var(--dim);
   }
   .menu:active {
-    background: var(--soft);
+    background: var(--m3-surface-highest);
   }
   .fold b {
     margin-left: 10px;

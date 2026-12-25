@@ -163,7 +163,7 @@
   {/if}
   {#if group && others.length}
     <h2 class="rest">{t(members.length ? 'groupOthers' : 'groupChoose')}</h2>
-    <ul>{#each others as d (d.id)}<li>{@render line(d, false)}</li>{/each}</ul>
+    <ul class="grouped">{#each others as d (d.id)}<li>{@render line(d, false)}</li>{/each}</ul>
   {/if}
   {#if !shown.length && !others.length}<p class="busy">{t('nothing')}</p>{/if}
 {/if}
@@ -202,28 +202,34 @@
   .groups {
     display: flex;
     flex-wrap: wrap;
-    margin: 0 7px 7px;
+    gap: 8px;
+    margin: 0 12px 12px;
   }
   .groups button {
-    margin: 3px;
     height: 36px;
     max-width: 100%;
     padding: 0 13px;
-    border-radius: 18px;
-    background: var(--soft);
-    font-size: 15px;
+    border-radius: 12px;
+    border: 1px solid var(--m3-outline-variant);
+    background: transparent;
+    color: var(--m3-on-surface-variant);
+    font-size: 14px;
+    font-weight: 500;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
   }
   .groups small {
     margin-left: 6px;
     color: inherit;
-    opacity: 0.65;
+    opacity: 0.72;
   }
   .groups [aria-selected='true'] {
-    background: var(--accent);
-    color: var(--on-accent);
+    border-color: transparent;
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
+    font-weight: 600;
   }
   .groups .plus {
     width: 44px;
@@ -277,44 +283,53 @@
   }
   .about input,
   .filter {
-    padding: 0 16px;
+    padding: 0 18px;
     border: 0;
-    border-radius: 20px;
-    background: var(--card);
-    box-shadow: var(--shadow);
+    border-radius: 22px;
+    background: var(--m3-surface-high);
     color: var(--fg);
     font: inherit;
   }
   .filter {
     display: block;
-    width: calc(100% - 20px);
-    height: 42px;
-    margin: 0 10px 8px;
+    width: calc(100% - 24px);
+    height: 44px;
+    margin: 0 12px 10px;
   }
   .rest {
-    margin: 16px 24px 8px;
-    font-size: 14px;
+    margin: 18px 24px 6px;
+    font-size: 13px;
     font-weight: 600;
-    color: var(--dim);
+    color: var(--m3-primary);
   }
   ul {
+    display: flex;
+    flex-direction: column;
+    gap: var(--group-gap);
     list-style: none;
-    margin: 0 10px;
+    margin: 0 12px;
     padding: 0;
-    border-radius: 16px;
-    background: var(--card);
-    box-shadow: var(--shadow);
-    overflow: hidden;
   }
   li {
     position: relative;
     display: flex;
     align-items: center;
-    min-height: 46px;
-    padding-left: 12px;
+    min-height: 54px;
+    padding-left: 14px;
+    border-radius: var(--group-inner);
+    background: var(--m3-surface-high);
+    transition: background-color 0.18s ease;
   }
-  li + li {
-    border-top: 1px solid var(--line);
+  li:first-child {
+    border-top-left-radius: var(--group-outer);
+    border-top-right-radius: var(--group-outer);
+  }
+  li:last-child {
+    border-bottom-left-radius: var(--group-outer);
+    border-bottom-right-radius: var(--group-outer);
+  }
+  li:only-child {
+    border-radius: var(--group-outer);
   }
   .text {
     flex: 1;
@@ -426,11 +441,10 @@
     font-weight: 600;
   }
   .extra {
-    margin: 4px 10px 24px;
-    padding: 2px 2px 2px 16px;
-    border-radius: 16px;
-    background: var(--card);
-    box-shadow: var(--shadow);
+    margin: 6px 12px 24px;
+    padding: 4px 4px 4px 16px;
+    border-radius: var(--group-outer);
+    background: var(--m3-surface-high);
   }
   .extra p {
     display: flex;

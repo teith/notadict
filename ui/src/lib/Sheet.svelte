@@ -60,8 +60,8 @@
     max-height: 82%;
     overflow-y: auto;
     overscroll-behavior: contain;
-    background: var(--card);
-    border-radius: 24px 24px 0 0;
+    background: var(--m3-surface-container);
+    border-radius: 28px 28px 0 0;
     padding: 0 0 12px;
     padding: 0 0 calc(12px + env(safe-area-inset-bottom));
     transition: transform 0.18s ease-out;
@@ -76,21 +76,21 @@
     top: 0;
     z-index: 1;
     min-height: 12px;
-    padding-top: 10px;
-    background: var(--card);
+    padding-top: 12px;
+    background: var(--m3-surface-container);
     touch-action: none;
   }
   i {
     display: block;
-    width: 32px;
+    width: 36px;
     height: 4px;
     margin: 0 auto;
     /* Room for a finger. */
     box-sizing: content-box;
-    background-clip: content-box;
     padding-bottom: 14px;
     border-radius: 2px;
-    background: var(--off);
+    background-color: var(--m3-outline-variant);
+    background-clip: content-box;
   }
   h2 {
     margin: 0;

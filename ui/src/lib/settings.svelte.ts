@@ -1,5 +1,14 @@
 // What the reader has chosen. Kept in the browser storage of the app itself.
 import type { ButtonId, Place } from './bars.svelte';
+import {
+  applySchemeToRoot,
+  applySystemFont,
+  articleThemeCss,
+  buildColorScheme,
+  buildSystemFontCss,
+  type SystemDynamicColors,
+  type SystemFontInfo,
+} from './theme';
 
 export const load = <T,>(key: string, or: T): T => {
   try {
@@ -98,6 +107,13 @@ const defaults = {
   js: '',
   light: {} as Palette,
   dark: {} as Palette,
+  /** Colours from the wallpaper, Android 12 and newer. */
+  useDynamicColor: false,
+  /** One of the presets in theme.ts or #RRGGBB. */
+  accentColor: 'teal',
+  paletteStyle: 0,
+  amoledBlack: false,
+  highContrast: false,
 };
 export type Prefs = typeof defaults;
 
@@ -116,6 +132,22 @@ if ((kept.version ?? 0) < 6) {
 }
 
 export const prefs: Prefs & { version: number } = $state({ ...defaults, theme: load('theme', ''), ...kept, version: VERSION });
+/** The palette of the system. The last one is kept, so that a start does not blink. */
+export const systemDynamic = $state<SystemDynamicColors>(load('systemColors', { supported: false }));
+export function setSystemDynamic(colors: SystemDynamicColors) {
+  // It comes with every return to the app, mostly the same.
+  if (JSON.stringify(colors) === JSON.stringify(load('systemColors', null))) return;
+  store('systemColors', colors);
+  const { supported, seed, light, dark } = colors;
+  Object.assign(systemDynamic, { supported, seed, light, dark });
+}
+/** The font of the system, Android 12 and newer. */
+export const systemFont = $state<SystemFontInfo & { baseUrl?: string }>({ available: false });
+export function setSystemFont(info: SystemFontInfo, baseUrl?: string) {
+  const { available, id, variable, single, cyrFallback, cyrVariable, cyrSingle } = info;
+  Object.assign(systemFont, { available, id, variable, single, cyrFallback, cyrVariable, cyrSingle, baseUrl });
+  applySystemFont(info, baseUrl);
+}
 /** Cards folded for good. */
 export const closed = $state<Record<string, boolean>>(load('closed', {}));
 
@@ -127,28 +159,39 @@ window.addEventListener('storage', (e) => {
   if (e.key === 'prefs' && e.newValue !== JSON.stringify(prefs)) Object.assign(prefs, load('prefs', {}));
 });
 
-/** Black or white, whichever is readable on the colour. */
-export function ink(color: string) {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
-  return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? '#111' : '#fff';
+/** Computes the active Material 3 Expressive color scheme. */
+export function activeScheme(dark: boolean) {
+  return buildColorScheme(
+    {
+      dark,
+      useDynamicColor: prefs.useDynamicColor,
+      accentColor: prefs.accentColor,
+      paletteStyle: prefs.paletteStyle,
+      amoledBlack: prefs.amoledBlack,
+      highContrast: prefs.highContrast,
+      own: dark ? prefs.dark : prefs.light,
+    },
+    systemDynamic,
+  );
 }
+
+/** The theme on the screen now. */
+export const painted = $state<{ theme: 'light' | 'dark' }>({ theme: 'light' });
 
 /** Applies the colours to the app; articles get the rest through `look`. */
 export function paint(dark: boolean) {
-  const root = document.documentElement;
-  const p = dark ? prefs.dark : prefs.light;
-  root.dataset.theme = dark ? 'dark' : 'light';
-  root.classList.toggle('reader', prefs.reader);
-  const set = (name: string, v?: string) => (v ? root.style.setProperty(name, v) : root.style.removeProperty(name));
-  set('--bg', p.bg);
-  set('--card', p.card);
-  set('--accent', p.accent);
-  set('--on-accent', p.accent && ink(p.accent));
-  return getComputedStyle(root).getPropertyValue('--bg').trim();
+  const bg = applySchemeToRoot(document.documentElement, activeScheme(dark), dark, prefs.reader, dark ? prefs.dark : prefs.light);
+  // For the next start, see index.html.
+  const theme = dark ? 'dark' : 'light';
+  painted.theme = theme;
+  const paper = load<Record<string, string>>('paper', {});
+  if (paper[theme] !== bg) store('paper', { ...paper, [theme]: bg });
+  return bg;
 }
 
 export function look(dark: boolean) {
-  const accent = (dark ? prefs.dark : prefs.light).accent;
+  const theme = articleThemeCss(activeScheme(dark), dark, prefs.reader, dark ? prefs.dark : prefs.light);
+  const font = buildSystemFontCss(systemFont, systemFont.baseUrl, '--notadict-font');
   return {
     dark,
     condensed: prefs.condensed,
@@ -157,7 +200,7 @@ export function look(dark: boolean) {
     colors: prefs.colors,
     tap: prefs.tapWord,
     hold: prefs.holdTab,
-    css: (prefs.reader ? `:root{--notadict-fg:${dark ? '#fff' : '#000'}!important;--notadict-dim:${dark ? '#ccc' : '#333'}!important}*{transition:none!important;animation:none!important}` : '') + (accent ? `:root{--notadict-link:${accent}!important}` : '') + (dark ? prefs.cssDark : prefs.cssLight),
+    css: font + theme + (dark ? prefs.cssDark : prefs.cssLight),
     js: prefs.scripts && prefs.js.trim() ? [prefs.js] : [],
   };
 }
