@@ -337,6 +337,7 @@
  "barWhereWord": "När en artikel är öppen",
  "barWhereMain": "På övriga skärmar",
  "barHint": "Tryck på en knapp för att flytta eller ta bort den. Plustecknet lägger till en ny.",
+ "barKept": "Det du tar bort här finns kvar i menyn ”{0}”.",
  "barLeft": "Åt vänster",
  "barRight": "Åt höger",
  "barTake": "Ta bort",

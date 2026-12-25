@@ -337,6 +337,7 @@
  "barWhereWord": "Quand un article est ouvert",
  "barWhereMain": "Sur les autres écrans",
  "barHint": "Touchez un bouton pour le déplacer ou le retirer. Le plus en ajoute un.",
+ "barKept": "Ce que vous retirez d’ici reste dans le menu « {0} ».",
  "barLeft": "Vers la gauche",
  "barRight": "Vers la droite",
  "barTake": "Retirer",

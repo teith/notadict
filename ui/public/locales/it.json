@@ -337,6 +337,7 @@
  "barWhereWord": "Quando una voce è aperta",
  "barWhereMain": "Nelle altre schermate",
  "barHint": "Tocca un pulsante per spostarlo o toglierlo. Il più ne aggiunge uno nuovo.",
+ "barKept": "Ciò che togli da qui resta nel menu «{0}».",
  "barLeft": "Sposta a sinistra",
  "barRight": "Sposta a destra",
  "barTake": "Togli",

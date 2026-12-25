@@ -337,6 +337,7 @@
  "barWhereWord": "Nyitott szócikknél",
  "barWhereMain": "A többi képernyőn",
  "barHint": "Koppintson egy gombra az áthelyezéséhez vagy eltávolításához. A plusz újat ad hozzá.",
+ "barKept": "Amit innen eltávolít, a „{0}” menüben marad.",
  "barLeft": "Balra",
  "barRight": "Jobbra",
  "barTake": "Eltávolítás",

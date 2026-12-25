@@ -62,10 +62,10 @@ export const places: Record<Place, {
       'smaller', 'bigger', 'theme', 'paste', 'random', 'favorites', 'progress', 'dicts', 'settings', 'more'],
   },
   main: {
-    start: ['home', 'favorites', 'progress', 'dicts', 'settings'],
-    most: 6,
-    locked: ['home', 'settings'],
-    offer: ['home', 'favorites', 'progress', 'dicts', 'settings', 'review', 'random', 'paste', 'newTab', 'tabs', 'groups', 'theme', 'pageDown', 'pageUp'],
+    start: ['home', 'favorites', 'progress', 'dicts', 'settings', 'more'],
+    most: 7,
+    locked: ['home', 'more'],
+    offer: ['home', 'favorites', 'progress', 'dicts', 'settings', 'review', 'random', 'paste', 'newTab', 'tabs', 'groups', 'theme', 'pageDown', 'pageUp', 'more'],
   },
 };
 

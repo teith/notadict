@@ -337,6 +337,7 @@
  "barWhereWord": "Când un articol este deschis",
  "barWhereMain": "Pe celelalte ecrane",
  "barHint": "Atingeți un buton ca să îl mutați sau să îl scoateți. Plusul adaugă altul.",
+ "barKept": "Ce scoateți de aici rămâne în meniul „{0}”.",
  "barLeft": "Spre stânga",
  "barRight": "Spre dreapta",
  "barTake": "Scoate",

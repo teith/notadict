@@ -337,6 +337,7 @@
  "barWhereWord": "Bir madde açıkken",
  "barWhereMain": "Diğer ekranlarda",
  "barHint": "Taşımak veya kaldırmak için düğmeye dokunun. Artı yeni düğme ekler.",
+ "barKept": "Buradan kaldırdıklarınız “{0}” menüsünde kalır.",
  "barLeft": "Sola",
  "barRight": "Sağa",
  "barTake": "Kaldır",

@@ -5,7 +5,7 @@
   import ArticleMenu from './lib/ArticleMenu.svelte';
   import ArticlePick from './lib/ArticlePick.svelte';
   import type { FrameMessage } from './lib/Card.svelte';
-  import { bar, buttons, type ButtonId, type Place } from './lib/bars.svelte';
+  import { bar, buttons, places, type ButtonId, type Place } from './lib/bars.svelte';
   import BarsEdit from './lib/BarsEdit.svelte';
   import DictIcon from './lib/DictIcon.svelte';
   import DictInfo from './lib/DictInfo.svelte';
@@ -789,8 +789,13 @@
   const fitting = (at: Place) => bar(at).filter((id) => (!popup || !apart.includes(id)) && (id !== 'groups' || at !== 'top' || choosable));
   let placed = $derived([...fitting('top'), ...fitting('bottom')]);
   /** Buttons that the reader has taken off the bars, and those that never were there. */
-  let spare = $derived((['search', 'toc', 'speak', 'prev', 'next', 'star', 'find', 'note', 'copy', 'copyArticle', 'share', 'newTab', 'tabs'] as ButtonId[])
-    .filter((id) => !placed.includes(id) && !(popup && apart.includes(id)) && !(id === 'tabs' && tabs.length < 2) && !act(id).off));
+  let spareHere = $derived((['search', 'toc', 'speak', 'prev', 'next', 'star', 'find', 'note', 'copy', 'copyArticle', 'share', 'groups', 'newTab', 'tabs'] as ButtonId[])
+    .filter((id) => !(id === 'groups' && !choosable) && !placed.includes(id) && !(popup && apart.includes(id)) && !(id === 'tabs' && tabs.length < 2) && !act(id).off));
+
+  /** The same for all other screens: nothing there is about a word. Arrows are only of use on a bar. */
+  let spareMain = $derived(places.main.offer.filter((id) =>
+    !bar('main').includes(id) && id !== 'pageDown' && id !== 'pageUp' && !(id === 'groups' && !choosable) && !act(id).off));
+  let spare = $derived(screen.at === 'word' ? spareHere : spareMain);
 
   let counter = $derived(!popup && !strip && tabs.length > 0 && !(screen.at === 'word' && placed.includes('tabs')));
 
@@ -1052,12 +1057,12 @@
 
   {#if overlay === 'menu'}
     <Sheet onclose={lower}>
-      <div class="quick">
+      {#if screen.at === 'word'}<div class="quick">
         <button class="icon" aria-label={t('theme')} onclick={flip}><Icon name="theme" /></button>
         <button class="icon" aria-label={t('smaller')} disabled={prefs.scale <= 50} onclick={() => (prefs.scale -= 10)}><Icon name="smaller" /></button>
         <output>{prefs.scale}%</output>
         <button class="icon" aria-label={t('bigger')} disabled={prefs.scale >= 300} onclick={() => (prefs.scale += 10)}><Icon name="bigger" /></button>
-      </div>
+      </div>{/if}
       {#each spare as id (id)}
         {const a = $derived(act(id))}
         <button class="item" onclick={() => { lower(); a.run(); }}>{@render picture(id)}{a.label ?? t(buttons[id][1])}</button>
@@ -1065,7 +1070,7 @@
       {#if !popup}
         <button class="item" onclick={() => go({ at: 'bars' })}><Icon name="gear" />{t('bars')}</button>
         <button class="item" onclick={() => (overlay = 'help')}><Icon name="help" />{t('help')}</button>
-        <div {@attach fitted} class="sections">{#each sections as id (id)}{@render button(id, true)}{/each}</div>
+        {#if screen.at === 'word'}<div {@attach fitted} class="sections">{#each [...sections, 'review'] as ButtonId[] as id (id)}{@render button(id, true)}{/each}</div>{/if}
       {/if}
     </Sheet>
   {:else if overlay === 'help'}

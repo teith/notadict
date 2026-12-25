@@ -337,6 +337,7 @@
  "barWhereWord": "항목이 열려 있을 때",
  "barWhereMain": "다른 모든 화면",
  "barHint": "버튼을 누르면 옮기거나 뺄 수 있습니다. 더하기는 새 버튼을 추가합니다.",
+ "barKept": "여기서 뺀 버튼은 “{0}” 메뉴에 남습니다.",
  "barLeft": "왼쪽으로",
  "barRight": "오른쪽으로",
  "barTake": "빼기",

@@ -337,6 +337,7 @@
  "barWhereWord": "Gdy hasło jest otwarte",
  "barWhereMain": "Na pozostałych ekranach",
  "barHint": "Dotknij przycisku, aby go przesunąć lub usunąć. Plus dodaje nowy.",
+ "barKept": "To, co stąd usuniesz, zostaje w menu „{0}”.",
  "barLeft": "W lewo",
  "barRight": "W prawo",
  "barTake": "Usuń",

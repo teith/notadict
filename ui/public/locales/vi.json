@@ -337,6 +337,7 @@
  "barWhereWord": "Khi đang mở mục từ",
  "barWhereMain": "Trên các màn hình khác",
  "barHint": "Chạm vào một nút để di chuyển hoặc bỏ nó. Dấu cộng thêm nút mới.",
+ "barKept": "Những nút bỏ khỏi đây vẫn còn trong menu “{0}”.",
  "barLeft": "Sang trái",
  "barRight": "Sang phải",
  "barTake": "Bỏ",

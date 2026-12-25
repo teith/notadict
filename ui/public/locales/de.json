@@ -337,6 +337,7 @@
  "barWhereWord": "Wenn ein Artikel offen ist",
  "barWhereMain": "Auf allen anderen Seiten",
  "barHint": "Taste antippen, um sie zu verschieben oder zu entfernen. Das Plus fügt eine neue hinzu.",
+ "barKept": "Was Sie hier entfernen, bleibt im Menü „{0}“.",
  "barLeft": "Nach links",
  "barRight": "Nach rechts",
  "barTake": "Entfernen",

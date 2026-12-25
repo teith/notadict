@@ -337,6 +337,7 @@
  "barWhereWord": "開啟詞條時",
  "barWhereMain": "其他畫面",
  "barHint": "點按按鈕可移動或移除，加號可新增按鈕。",
+ "barKept": "從這裡移除的按鈕會保留在「{0}」選單中。",
  "barLeft": "左移",
  "barRight": "右移",
  "barTake": "移除",

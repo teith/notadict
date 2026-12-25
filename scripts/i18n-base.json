@@ -338,6 +338,7 @@
  "barWhereWord": "When an article is open",
  "barWhereMain": "On all other screens",
  "barHint": "Tap a button to move or remove it. The plus adds a new one.",
+ "barKept": "What you remove here stays in the “{0}” menu.",
  "barLeft": "Move left",
  "barRight": "Move right",
  "barTake": "Remove",

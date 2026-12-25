@@ -146,6 +146,7 @@
   {@render panel(['top', 'bottom'])}
 
   <h2>{t('barWhereMain')}</h2>
+  <p class="hint kept">{t('barKept', t('moreShort'))}</p>
   <div class="screen">
     <div class="text" aria-hidden="true"><i class="title"></i><i></i></div>
     <div class={['foot', { bold: !prefs.captions }]} data-bar="main" {@attach fitted}>{#each bar('main') as id (id)}{@render piece('main', id)}{/each}{@render plus('main')}</div>
@@ -161,6 +162,9 @@
     margin: 2px 24px 0;
     color: var(--dim);
     font-size: 14px;
+  }
+  .kept {
+    margin: -4px 24px 8px;
   }
   h2 {
     margin: 16px 24px 8px;

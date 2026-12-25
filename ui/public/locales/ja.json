@@ -337,6 +337,7 @@
  "barWhereWord": "記事を開いているとき",
  "barWhereMain": "その他の画面",
  "barHint": "ボタンをタップすると移動や削除ができます。プラスで追加します。",
+ "barKept": "ここから外したボタンは「{0}」メニューに残ります。",
  "barLeft": "左へ",
  "barRight": "右へ",
  "barTake": "外す",

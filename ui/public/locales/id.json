@@ -337,6 +337,7 @@
  "barWhereWord": "Saat artikel terbuka",
  "barWhereMain": "Di layar lainnya",
  "barHint": "Ketuk tombol untuk memindahkan atau menghapusnya. Tanda plus menambah tombol baru.",
+ "barKept": "Yang dihapus dari sini tetap ada di menu “{0}”.",
  "barLeft": "Geser ke kiri",
  "barRight": "Geser ke kanan",
  "barTake": "Hapus",
