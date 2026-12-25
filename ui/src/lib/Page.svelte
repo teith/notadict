@@ -77,12 +77,13 @@
   /** The line, how high it was on the screen and where in its frame it is now; without it the whole card. */
   let held: { id: string; top: number; line?: number; at: number; until: number } | undefined;
   let shaping = false;
-  let seen = false;
+  /** The page was on the screen already. */
+  let before = false;
   $effect(() => {
     const [on, other] = [active, aside !== room];
     untrack(() => {
-      if (on && other) void reshape(seen);
-      seen = on;
+      if (on && other) void reshape(before);
+      before = on;
     });
   });
   async function reshape(fade: boolean) {
@@ -94,13 +95,13 @@
       // It may have changed its mind meanwhile.
       while (main && room !== aside) {
         await hold();
-        const below = shown.filter((d) => from(card(d.id)!) > main.clientHeight);
+        const rest = shown.filter((d) => from(card(d.id)!) > main.clientHeight);
         room = aside;
         await tick();
-        await Promise.all(shown.map((d) => !below.includes(d) && frames[d.id]?.measure()));
+        await Promise.all(shown.map((d) => !rest.includes(d) && frames[d.id]?.measure()));
         await tick();
         if (main) settle();
-        later = below.map((d) => d.id);
+        later = rest.map((d) => d.id);
       }
     } finally {
       shaping = veiled = false;
