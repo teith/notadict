@@ -868,17 +868,22 @@
     {/each}
     <button class="word deeper" onclick={inTexts}><Icon name="search" /><span>{t('textsFind', query.trim())}</span></button>
   {:else}
-    {#if dicts.length && !popup}
-      <div class="ideas">
-        {#if due().length}<button onclick={() => go({ at: 'review' })}><Icon name="note" />{t('reviewStart')}<small>{due().length}</small></button>{/if}
-        {#if !helped}<button onclick={() => raise('help')}><Icon name="help" />{t('help')}</button>{/if}
-        <button onclick={random}><Icon name="shuffle" />{t('random')}</button>
-      </div>
+    <!-- Nothing here waits for the dictionaries, or it would jump in a moment after the start. -->
+    {#if due().length && !popup && !bare}
+      <div class="ideas"><button onclick={() => go({ at: 'review' })}><Icon name="note" />{t('reviewStart')}<small>{due().length}</small></button></div>
     {/if}
     {#if recent.length}
-      <p class="hint">{t('recent')}<button onclick={clearHistory}>{t('clear')}</button></p>
+      <p class="hint"><span>{t('recent')}</span>{#if !popup}<button class="dice" aria-label={t('random')} title={t('random')} onclick={random}><Icon name="shuffle" /></button>{/if}<button onclick={clearHistory}>{t('clear')}</button></p>
       {#each recent as w (w)}{@render item(w)}{/each}
-    {:else if loaded}<p class="start">{t(native ? 'startApp' : 'startWeb')}</p>{/if}
+    {:else if loaded}
+      <p class="start">{t(native ? 'startApp' : 'startWeb')}</p>
+      {#if !popup}
+        <div class="ideas first">
+          {#if !helped}<button onclick={() => raise('help')}><Icon name="help" />{t('help')}</button>{/if}
+          <button onclick={random}><Icon name="shuffle" />{t('random')}</button>
+        </div>
+      {/if}
+    {/if}
   {/if}
 {/snippet}
 {#snippet picture(id: ButtonId)}
@@ -948,7 +953,8 @@
     {/if}
   </header>{/if}
 
-  {#if ['home', 'search', 'texts'].includes(screen.at) && dicts.length && !popup}
+  <!-- A choice for those who are searching; at home there is nothing to choose yet. -->
+  {#if ['search', 'texts'].includes(screen.at) && !bare && !popup}
     <div class="kinds" role="tablist" aria-label={t('search')}>
       <button role="tab" aria-selected={screen.at !== 'texts'} onclick={inWords}>
         {#if screen.at !== 'texts'}<svg class="seg-chk" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7.5" /></svg>{/if}
@@ -1344,6 +1350,17 @@
     padding: 10px;
     margin: -10px;
   }
+  .hint > span {
+    flex: 1;
+  }
+  .hint .dice {
+    display: flex;
+    margin-right: 14px;
+  }
+  .dice :global(svg) {
+    width: 20px;
+    height: 20px;
+  }
   .start {
     margin: 30vh auto 0;
     padding: 0 40px;
@@ -1506,6 +1523,10 @@
     flex-wrap: wrap;
     gap: 8px;
     padding: 6px 12px 4px;
+  }
+  .ideas.first {
+    justify-content: center;
+    margin-top: 18px;
   }
   .ideas button {
     display: inline-flex;
