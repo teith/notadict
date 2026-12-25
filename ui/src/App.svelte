@@ -476,11 +476,13 @@
     if (screen.at !== 'word') sought = undefined;
   }
   let building = $state<{ id: string; part: number }>();
-  async function build(ids: string[]) {
+  async function build(ids: string[], again = false) {
     for (const id of ids) {
       building = { id, part: 0 };
+      let anew = again;
       while (building.part < 1) {
-        const r = await backend.call('index_text', { id }).catch(fail);
+        const r = await backend.call('index_text', { id, again: anew }).catch(fail);
+        anew = false;
         if (!r) break;
         building.part = r.done;
       }
@@ -688,6 +690,16 @@
     working = '';
     if (page) void renew(page);
     void backend.call('warm', {}).catch(fail);
+    return next;
+  }
+  /** Asked for by the reader, who is told what came of it. */
+  async function update() {
+    // One is indexed already, and its row shows that.
+    if (working) return;
+    const files = (all: Dict[]) => all.map((d) => `${d.id} ${d.size}`).sort().join();
+    const before = files(dicts);
+    const next = await refresh();
+    if (next) say(t(files(next) === before ? 'refreshedSame' : 'refreshed'));
   }
   async function add(files?: File[]) {
     busy = files ? t('copying', '') : '';
@@ -1023,7 +1035,7 @@
           {:else if screen.at === 'texts'}
             <Texts query={screen.query} {dicts} within={here} {building} onopen={openHit} onbuild={build} ontry={(q) => { query = q; seekTexts(); }} />
           {:else}
-            <Dicts bind:dicts bind:chosen={managed} {dark} {working} {busy} onadd={add} onfolders={() => refresh()} onsay={say} oninfo={(d) => { about = d.id; raise('dict'); }} />
+            <Dicts bind:dicts bind:chosen={managed} {dark} {working} {busy} building={!!building} onadd={add} onrefresh={update} onbuild={build} onfolders={() => refresh()} onsay={say} oninfo={(d) => { about = d.id; raise('dict'); }} />
           {/if}
         </main>
       {/if}
@@ -1105,7 +1117,7 @@
     <Sheet title={chosen.name} onclose={lower}>
       <DictInfo dict={chosen} onchange={(all) => (dicts = all)} onreindex={() => reindex(chosen!)} onremove={() => remove(chosen!)}
         onwords={() => go({ at: 'headwords', id: chosen!.id })}
-        onbuild={() => { void build([chosen!.id]); lower(); }} building={building?.id === chosen.id} />
+        onbuild={() => { void build([chosen!.id]); lower(); }} building={!!building} />
     </Sheet>
   {:else if overlay === 'toc'}
     <Sheet title={t('dictsHere')} onclose={lower}>
