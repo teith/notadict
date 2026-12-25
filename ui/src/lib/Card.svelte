@@ -9,7 +9,7 @@
   import { play } from './sound';
 
   export type FrameMessage =
-    | { type: 'lookup'; word: string; apart?: boolean }
+    | { type: 'lookup'; word: string; place?: string; apart?: boolean }
     | { type: 'open'; url: string }
     | { type: 'select'; text: string }
     | { type: 'scroll'; top: number; center?: boolean }
@@ -18,11 +18,13 @@
     | { type: 'found'; id: string; count: number }
     | { type: 'voice'; id: string; name: string };
 
-  let { id, name, word, dark, look, scale: common, zoom = 100, colored, eager, finding, mark, open = $bindable(), onmessage, onsize, onmenu }: {
+  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, eager, finding, mark, open = $bindable(), onmessage, onsize, onmenu }: {
     id: string;
     name: string;
     /** Several are on lines of their own. */
     word: string;
+    /** The part of the article to show, if the reader has not been there yet. */
+    place: () => { place: string; word: string } | undefined;
     dark: boolean;
     look: Omit<Look, 'scale'>;
     scale: number;
@@ -53,6 +55,13 @@
   let error = $state('');
   let height = $state(0);
   let ready = $state(false);
+  /** Loads the article once more. */
+  let again = $state(0);
+  /** How many times in a row it was left as soon as it came. */
+  let gone = 0;
+  let since = 0;
+  /** The core has sent a message instead of an article. */
+  let failed = false;
 
   $effect(() => {
     if (eager) near = true;
@@ -74,6 +83,8 @@
     let stale = false;
     ready = false;
     error = '';
+    gone = 0;
+    failed = false;
     const page = backend.page?.(id, word, { ...look, scale: untrack(() => scale) });
     // Long styles and scripts of the reader do not fit into an address.
     if (page && page.length < 60000) return void ([src, html] = [page, '']);
@@ -98,7 +109,29 @@
     // Again after every new search: the frame forgets the current match.
     if (ready && finding) send({ type: 'mark', index: mark });
   });
+  $effect(() => {
+    const to = ready && place();
+    if (to) send({ type: 'place', ...to });
+  });
   let hue = $derived(parseInt(id.slice(0, 6), 16) % 360);
+
+  // A script may take the frame to an address that is not an article, and the browser
+  // shows an error there. Only an article answers; without it the article comes back.
+  let asking = 0;
+  function onload() {
+    const soon = Date.now() - since < 3000;
+    since = Date.now();
+    send({ type: 'there' });
+    clearTimeout(asking);
+    if (failed) return;
+    asking = window.setTimeout(() => {
+      gone = soon ? gone + 1 : 1;
+      ready = false;
+      if (gone < 3) again++;
+      else error = t('jsLeaves');
+    }, 1000);
+  }
+  $effect(() => () => clearTimeout(asking));
 
   function receive(e: MessageEvent) {
     if (!frame || e.source !== frame.contentWindow) return;
@@ -119,7 +152,8 @@
       if (mark >= 0) send({ type: 'mark', index: mark });
     }
     else if (m.type === 'scale' && m.value > 0) onmessage({ type: 'scale', value: Math.min(300, Math.max(50, Math.round((m.value * 20) / zoom) * 5)) });
-    else if (m.type === 'failed') error = String(m.text);
+    else if (m.type === 'failed') [error, failed] = [String(m.text), true];
+    else if (m.type === 'here') clearTimeout(asking);
     else if (m.type === 'mistake') error = t('jsMistake', String(m.text).slice(0, 300));
     else if (m.type === 'sound') void sound(m.name);
     else if (m.type === 'open') {
@@ -155,8 +189,8 @@
   {#if loaded}
     <div class={['body', { open }]} style:height={open ? `${height || 96}px` : '0'}>
       {#if html || src}
-        {#key html || src}
-          <iframe bind:this={frame} class={{ ready }} title={name} sandbox="allow-scripts" srcdoc={html || undefined} src={src || undefined}
+        {#key `${again} ${html || src}`}
+          <iframe bind:this={frame} class={{ ready }} title={name} sandbox="allow-scripts" srcdoc={html || undefined} src={src || undefined} {onload}
             style:height={`${height || 96}px`}></iframe>
         {/key}
       {/if}

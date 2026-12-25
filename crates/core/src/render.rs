@@ -5,7 +5,7 @@
 //! Resources are links to the app itself where the host can serve them, see
 //! `Engine::serve`, and are embedded as `data:` URLs elsewhere.
 
-use crate::{adapt::{self, Adapt}, formats::dsl::{escape, url_encode}, ink};
+use crate::{adapt::{self, Adapt}, formats::dsl::{escape, url_encode}, ink, script};
 use base64::Engine as _;
 use serde::Deserialize;
 
@@ -120,7 +120,8 @@ pub fn page(format: &str, articles: &[String], look: &Look, files: Files) -> Str
 /// A script of the user, with so many lines of the page above it.
 fn own_script(js: &str, above: usize) -> String {
     let mut out = String::from("<script>\n");
-    let mut rest = js;
+    let js = script::jumps(js);
+    let mut rest = &js[..];
     // These would end the element, or hide its end.
     while let Some(at) = rest.find('<') {
         let (before, tail) = rest.split_at(at);
@@ -341,12 +342,12 @@ impl Inliner<'_> {
                             let url = name.and_then(|n| self.url(&n));
                             out.extend(url.map(|u| format!("<script src=\"{u}\"></script>")));
                         } else if let Some(js) = name.and_then(|n| self.load(&n)) {
-                            let js = String::from_utf8_lossy(&js).replace("</script", "<\\/script");
+                            let js = script::jumps(&String::from_utf8_lossy(&js)).replace("</script", "<\\/script");
                             out.push_str(&format!("<script>{js}</script>"));
                         }
                     } else {
                         out.push_str(source);
-                        out.push_str(inner);
+                        out.push_str(&script::jumps(inner));
                         out.push_str("</script>");
                     }
                 }
@@ -366,8 +367,10 @@ impl Inliner<'_> {
 
     fn tag(&mut self, out: &mut String, tag: &Tag, source: &str) {
         let adapt = self.adapt;
+        let runs = |k: &str, v: &str| k.get(..2).is_some_and(|on| on.eq_ignore_ascii_case("on")) || v.trim_start().get(..11).is_some_and(|s| s.eq_ignore_ascii_case("javascript:"));
         let needs_work = tag.attrs.iter().any(|(k, v)| {
-            v.is_some() && ["src", "srcset", "poster", "background"].iter().any(|n| k.eq_ignore_ascii_case(n))
+            v.is_some_and(|v| v.contains("location") && runs(k, v))
+                || v.is_some() && ["src", "srcset", "poster", "background"].iter().any(|n| k.eq_ignore_ascii_case(n))
                 || k.eq_ignore_ascii_case("style") && v.is_some_and(|v| adapt != Adapt::No || v.contains("url("))
                 || adapt != Adapt::No && v.is_some() && ["color", "bgcolor", "bordercolor", "text"].iter().any(|n| k.eq_ignore_ascii_case(n))
         });
@@ -404,6 +407,7 @@ impl Inliner<'_> {
                 "color" | "bgcolor" | "bordercolor" | "text" if adapt != Adapt::No => {
                     adapt::attribute(&lower, value, adapt).unwrap_or_else(|| value.replace('"', "&quot;"))
                 }
+                _ if runs(key, value) => script::jumps(value).replace('"', "&quot;"),
                 _ => value.replace('"', "&quot;"),
             };
             out.push_str(&format!(" {key}=\"{new}\""));
@@ -523,6 +527,10 @@ pub fn served(name: &str, data: Vec<u8>, adapt: Adapt, dark: bool, folder: &str)
             let files = Files::Served("", folder.into());
             Inliner { files, left: 0, adapt, dark, depth: 0 }.css(&adapt::decode(&data), &join("", name)).into_bytes()
         }
+        "text/javascript" => match std::str::from_utf8(&data).map(script::jumps) {
+            Ok(std::borrow::Cow::Owned(js)) => js.into_bytes(),
+            _ => data,
+        },
         _ if adapt == Adapt::Dark => dark_picture(name, data),
         _ => data,
     }
@@ -634,6 +642,14 @@ mod tests {
         let own = |above| format!("\n//# sourceURL=user-{above}.js\n</script>");
         assert!(two.ends_with(&format!("x</article><script>\na<b{}<script>\nc{}</body></html>", own(above), own(above + 4 - 1))), "{two}");
         assert!(page(&["'</SCRIPT><!--ё'"]).contains("<script>\n'<\\/SCRIPT><\\!--ё'"));
+    }
+
+    #[test]
+    fn scripts_follow_links_through_the_app() {
+        assert_eq!(inline("<b onclick=\"location.href='entry://x'\">"), "<b onclick=\"notadictPlace.href='entry://x'\">");
+        assert_eq!(inline("<script>location.assign(a)</script>"), "<script>notadictPlace.assign(a)</script>");
+        assert_eq!(served("a.js", b"top.location = a".to_vec(), Adapt::No, false, "/"), b"notadictPlace.href = a");
+        assert_eq!(served("a.js", b"\xff location.href = a".to_vec(), Adapt::No, false, "/"), b"\xff location.href = a");
     }
 
     #[test]

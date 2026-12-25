@@ -222,6 +222,7 @@ const ru = {
   jsOn: 'Выполнять свои скрипты',
   jsOnAbout: 'Скрипт для одного словаря задаётся в его окне, в разделе «Вид статей»',
   jsMistake: 'Ошибка в вашем скрипте: {0}',
+  jsLeaves: 'Скрипт каждый раз уводит эту статью на другой адрес. Если он ваш, исправьте или выключите его.',
   // 0.4
   addMore: 'Добавить папку',
   dictsFilter: 'Найти словарь',
@@ -623,6 +624,7 @@ const en: typeof ru = {
   jsOn: 'Run my scripts',
   jsOnAbout: 'A script for one dictionary is set in its window, under “Look of articles”',
   jsMistake: 'A mistake in your script: {0}',
+  jsLeaves: 'A script keeps taking this article to another address. If it is yours, correct it or turn it off.',
   // 0.4
   addMore: 'Add a folder',
   dictsFilter: 'Find a dictionary',
