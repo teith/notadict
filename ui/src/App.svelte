@@ -121,11 +121,12 @@
   const anotherTab = () => 1 + Math.max(0, ...tabs.map((x) => x.id));
 
   /** Opens a word beside the one being read. */
-  function aside(word: string, behind = prefs.tabsBehind) {
+  function aside(word: string, behind = prefs.tabsBehind, from?: string) {
     const same = tabs.find((x) => x.word === word);
     if (same && same.id === tab) return;
     const id = same?.id ?? anotherTab();
-    if (!same) tabs.splice(tabs.findIndex((x) => x.id === tab) + 1 || tabs.length, 0, { id, word, scroll: 0 });
+    if (same && from) same.from = from;
+    if (!same) tabs.splice(tabs.findIndex((x) => x.id === tab) + 1 || tabs.length, 0, { id, word, scroll: 0, from });
     if (!behind) return openTab(id);
     const made = tabs.find((x) => x.id === id)!;
     // Ready before it is asked for.
@@ -179,9 +180,9 @@
   let clock = 0;
 
   function pageOf(x: Tab) {
-    let p = pages.find((p) => p.tab === x.id && p.word === x.word);
+    let p = pages.find((p) => p.tab === x.id && p.word === x.word && p.from === x.from);
     if (!p) {
-      p = new WordPage(x.id, x.word, x.scroll);
+      p = new WordPage(x.id, x.word, x.scroll, x.from);
       pages = [...pages, p];
     }
     p.seen = ++clock;
@@ -191,7 +192,7 @@
     }
     return p;
   }
-  let page = $derived(now && pages.find((p) => p.tab === tab && p.word === now.word));
+  let page = $derived(now && pages.find((p) => p.tab === tab && p.word === now.word && p.from === now.from));
   let found = $derived(page?.found);
   let reading = $derived(screen.at === 'word' && !!found?.dicts.length);
   /** Its articles are on the way: buttons look as if they were here, or the bars would blink. */
@@ -207,8 +208,9 @@
     if (p.found) return p.found;
     const r = await backend.call('lookup', { word: p.word, ...within(dicts) }).catch(fail);
     if (!r) return;
-    p.current = r.dicts[0]?.id ?? '';
-    return (p.found = r);
+    p.answer = r;
+    p.current = p.shown[0]?.id ?? '';
+    return r;
   }
   /** Puts the word of the current tab on the screen. */
   async function arrive(fresh: boolean) {
@@ -358,9 +360,9 @@
   async function renew(p: WordPage) {
     const r = await backend.call('lookup', { word: p.word, ...within(dicts) }).catch(fail);
     // The same answer must not disturb the reader.
-    if (!r || JSON.stringify(r) === JSON.stringify(p.found)) return;
-    if (!r.dicts.some((d) => d.id === p.current)) p.current = r.dicts[0]?.id ?? '';
-    p.found = r;
+    if (!r || JSON.stringify(r) === JSON.stringify(p.answer)) return;
+    p.answer = r;
+    if (!r.dicts.some((d) => d.id === p.current)) p.current = p.shown[0]?.id ?? '';
     if (!r.dicts.length && p === page && screen.at === 'word') void suggest();
   }
   let asking = 0;
@@ -419,17 +421,17 @@
     input.focus();
   }
   /** With Ctrl, the middle button or a long press words open in a new tab. */
-  function open(word: string, e?: Event | boolean) {
+  function open(word: string, e?: Event | boolean, from?: string) {
     word = word.trim();
     if (!word) return;
     const apart = typeof e === 'object' ? e.type === 'contextmenu' || (e instanceof MouseEvent && (e.ctrlKey || e.metaKey || e.button === 1)) : e;
     if (typeof e === 'object' && apart) e.preventDefault();
-    if (apart && !popup) return aside(word);
+    if (apart && !popup) return aside(word, undefined, from);
     if (prefs.eachTab && !popup && now && now.word !== word) {
-      aside(word, false);
+      aside(word, false, from);
       return void arrive(true);
     }
-    if (now) turn(now, word);
+    if (now) turn(now, word, from);
     else {
       tab = anotherTab();
       tabs.push({ id: tab, word, scroll: 0 });
@@ -475,7 +477,7 @@
 
   // ---- articles
 
-  let shown = $derived(found?.dicts.slice(0, prefs.stopAfter && !page?.everything ? prefs.stopAfter : undefined) ?? []);
+  let shown = $derived(page?.shown ?? []);
 
   /** A link leads to the start of an article, also of one in memory: its scripts may have left
       it in another state, such as a search of the dictionary over the text. */
@@ -495,7 +497,8 @@
     if (m.type === 'lookup') {
       const word = m.word.trim();
       if (m.place !== undefined) anew(word, m.apart);
-      open(word, m.apart);
+      // A word that was only tapped is looked up everywhere as usual.
+      open(word, m.apart, m.place !== undefined ? m.from : undefined);
       const to = m.place && (page?.word === word ? page : pages.find((q) => q.word === word));
       if (to) to.place = { name: m.place!, times: to.place.times + 1 };
     }
