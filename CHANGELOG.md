@@ -7,6 +7,7 @@
 - A calmer start: the search, open tabs and recent words. "Words" and "In articles" come when you start a search, a random word is a button beside "Recent", and "How it works" is offered until there are words in the history; later it is in the settings.
 - No white screen before a dark app at the start.
 - On Android 12 and newer the app and articles use the font of the system. Dictionaries with a font of their own keep it.
+- XDXF of revision 34 is shown by its structure: meanings have numbers, spaces and line ends of the file no longer make gaps. Synonyms (=), antonyms (≠), other related words (→) and topics (#) have signs. Recordings and pictures named in `lctn` are found.
 
 ## 0.7.2
 
