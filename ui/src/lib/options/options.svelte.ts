@@ -17,6 +17,7 @@ import DictsLink from './DictsLink.svelte';
 import Js from './Js.svelte';
 import HelpLink from './HelpLink.svelte';
 import History from './History.svelte';
+import PanelButton from './PanelButton.svelte';
 import Scale from './Scale.svelte';
 import TextsLink from './TextsLink.svelte';
 
@@ -38,6 +39,7 @@ type Choice = string | number;
 export const parts = [
   { id: 'look', icon: 'theme', name: 'setLook', about: 'partLook' },
   { id: 'article', icon: 'bigger', name: 'setArticle', about: 'partArticle' },
+  { id: 'panel', icon: 'words', name: 'setPanel', about: 'partPanel' },
   { id: 'touch', icon: 'touch', name: 'setTouch', about: 'partTouch' },
   { id: 'bars', icon: 'bars', name: 'setBars', about: 'partBars' },
   { id: 'search', icon: 'search', name: 'setSearch', about: 'partSearch' },
@@ -87,9 +89,11 @@ export const options: Option[] = [
   { part: 'article', name: 'customCss', about: 'customCssAbout', find: 'findCss', kind: 'view', view: Css, block: true },
   { part: 'article', name: 'customJs', about: 'customJsAbout', find: 'findJs', kind: 'view', view: Js, block: true },
 
+  { part: 'panel', name: 'setSwipe', about: () => ({ page: 'setSwipeAbout', edge: 'setSwipeEdge', bar: 'setSwipeBar', '': 'setSwipeOff' } as const)[prefs.swipe], find: 'findSwipe', when: () => !prefs.reader, kind: 'choose', key: 'swipe', choices: () => [['page', t('swipePage')], ['edge', t('swipeEdge')], ['bar', t('swipeBar')], ['', t('off')]] },
+  { part: 'panel', name: 'setSwipeFar', about: 'setSwipeFarAbout', find: 'findSwipe', when: () => !!prefs.swipe && !prefs.reader, kind: 'choose', key: 'swipeFar', choices: () => [[0, t('swipeShort')], [1, t('swipeUsual')], [2, t('swipeLong')]] },
+  { part: 'panel', name: 'panelButton', about: 'panelButtonAbout', find: 'findBars', kind: 'view', view: PanelButton },
+
   { part: 'touch', name: 'setTap', about: 'setTapAbout', find: 'findTap', kind: 'toggle', key: 'tapWord' },
-  { part: 'touch', name: 'setSwipe', about: () => ({ page: 'setSwipeAbout', edge: 'setSwipeEdge', bar: 'setSwipeBar', '': 'setSwipeOff' } as const)[prefs.swipe], find: 'findSwipe', when: () => !prefs.reader, kind: 'choose', key: 'swipe', choices: () => [['page', t('swipePage')], ['edge', t('swipeEdge')], ['bar', t('swipeBar')], ['', t('off')]] },
-  { part: 'touch', name: 'setSwipeFar', about: 'setSwipeFarAbout', find: 'findSwipe', when: () => !!prefs.swipe && !prefs.reader, kind: 'choose', key: 'swipeFar', choices: () => [[0, t('swipeShort')], [1, t('swipeUsual')], [2, t('swipeLong')]] },
   { part: 'touch', name: 'setHoldTab', about: () => (prefs.holdTab ? 'setHoldTabOn' : 'setHoldTabOff'), find: 'findHold', kind: 'toggle', key: 'holdTab' },
   { part: 'touch', name: 'help', find: 'findHelp', kind: 'view', view: HelpLink },
   { part: 'touch', name: 'setVolume', when: android, kind: 'toggle', key: 'volumeKeys' },

@@ -659,7 +659,7 @@
     settle(leafing !== enough, Math.max(0, enough ? fast : -fast));
     if (opens && !prefs.swipeTold) {
       prefs.swipeTold = true;
-      say(t('swipeTold'), { label: t('swipeSet'), run: () => go({ at: 'setting', part: 'touch' }) }, 8000);
+      say(t('swipeTold'), { label: t('swipeSet'), run: () => go({ at: 'setting', part: 'panel' }) }, 8000);
     }
   }
   /** A word from the list, in place of the one being read. */
