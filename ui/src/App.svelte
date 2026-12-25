@@ -1456,6 +1456,11 @@
   }
   .leaves {
     padding-top: var(--above);
+    transition: padding-top 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  /* The name of the dictionary takes the place of the bars. */
+  .away .leaves {
+    padding-top: var(--edge-top);
   }
   .wide .leaves {
     position: relative;
