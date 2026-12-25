@@ -197,7 +197,7 @@
  "setAutoplay": "Pronuncia subito",
  "setAutoplayAbout": "Se un dizionario ha una registrazione",
  "setWikiPictures": "Carica subito le immagini dei wiki",
- "setWikiPicturesAbout": "Attenzione, può non essere sicuro: Wikimedia vedrà il tuo indirizzo di rete e potrà capire quali voci apri. Le immagini di altri siti si caricano solo con il pulsante nel menu della voce",
+ "setWikiPicturesAbout": "Le immagini esterne da internet si caricheranno senza toccare nulla",
  "findWikiPictures": "immagini foto internet rete wikipedia wikizionario",
  "picturesOffer": "Queste immagini si possono caricare subito",
  "setHideBars": "Nascondi le barre durante lo scorrimento",

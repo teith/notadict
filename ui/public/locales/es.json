@@ -197,7 +197,7 @@
  "setAutoplay": "Pronunciar al abrir",
  "setAutoplayAbout": "Si un diccionario tiene grabación",
  "setWikiPictures": "Cargar al momento las imágenes de wikis",
- "setWikiPicturesAbout": "Cuidado, puede no ser seguro: Wikimedia verá su dirección de red y podrá saber qué artículos abre. Las imágenes de otros sitios se cargan solo con el botón del menú del artículo",
+ "setWikiPicturesAbout": "Las imágenes externas de internet se cargarán sin tocar nada",
  "findWikiPictures": "imágenes fotos internet red wikipedia wikcionario",
  "picturesOffer": "Estas imágenes se pueden cargar al momento",
  "setHideBars": "Ocultar las barras al desplazarse",

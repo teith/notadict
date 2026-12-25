@@ -197,7 +197,7 @@
  "setAutoplay": "Phát âm ngay",
  "setAutoplayAbout": "Khi từ điển có bản ghi âm",
  "setWikiPictures": "Tải ngay hình ảnh từ wiki",
- "setWikiPicturesAbout": "Cẩn thận, điều này có thể không an toàn: Wikimedia sẽ thấy địa chỉ mạng của bạn và có thể biết bạn mở bài nào. Hình ảnh từ trang khác chỉ được tải bằng nút trong menu của bài",
+ "setWikiPicturesAbout": "Hình ảnh bên ngoài từ internet sẽ tải mà không cần chạm",
  "findWikiPictures": "hình ảnh internet mạng wikipedia",
  "picturesOffer": "Có thể tải ngay những hình ảnh như vậy",
  "setHideBars": "Ẩn các thanh khi cuộn",

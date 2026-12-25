@@ -197,7 +197,7 @@
  "setAutoplay": "Sofort aussprechen",
  "setAutoplayAbout": "Wenn ein Wörterbuch eine Aufnahme hat",
  "setWikiPictures": "Bilder aus Wikis sofort laden",
- "setWikiPicturesAbout": "Vorsicht, das kann unsicher sein: Wikimedia sieht Ihre Netzwerkadresse und kann erkennen, welche Artikel Sie öffnen. Bilder von anderen Websites werden nur über die Schaltfläche im Artikelmenü geladen",
+ "setWikiPicturesAbout": "Fremde Bilder aus dem Internet werden ohne Antippen geladen",
  "findWikiPictures": "bilder internet netzwerk wikipedia wiktionary",
  "picturesOffer": "Solche Bilder können sofort geladen werden",
  "setHideBars": "Leisten beim Scrollen ausblenden",

@@ -197,7 +197,7 @@
  "setAutoplay": "Uttala direkt",
  "setAutoplayAbout": "Om en ordbok har en inspelning",
  "setWikiPictures": "Hämta bilder från wikier direkt",
- "setWikiPicturesAbout": "Var försiktig, det kan vara osäkert: Wikimedia ser din nätverksadress och kan veta vilka artiklar du öppnar. Bilder från andra webbplatser hämtas bara med knappen i artikelns meny",
+ "setWikiPicturesAbout": "Externa bilder från internet hämtas utan tryck",
  "findWikiPictures": "bilder foton internet nätverk wikipedia wiktionary",
  "picturesOffer": "Sådana bilder kan hämtas direkt",
  "setHideBars": "Dölj fälten vid rullning",

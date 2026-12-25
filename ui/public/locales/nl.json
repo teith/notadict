@@ -197,7 +197,7 @@
  "setAutoplay": "Meteen uitspreken",
  "setAutoplayAbout": "Als een woordenboek een opname heeft",
  "setWikiPictures": "Afbeeldingen uit wiki’s meteen laden",
- "setWikiPicturesAbout": "Let op, dit kan onveilig zijn: Wikimedia ziet uw netwerkadres en kan nagaan welke artikelen u opent. Afbeeldingen van andere sites worden alleen geladen met de knop in het menu van het artikel",
+ "setWikiPicturesAbout": "Afbeeldingen van derden worden zonder tikken van internet geladen",
  "findWikiPictures": "afbeeldingen foto internet netwerk wikipedia wikiwoordenboek",
  "picturesOffer": "Zulke afbeeldingen kunnen meteen worden geladen",
  "setHideBars": "Balken verbergen bij het scrollen",

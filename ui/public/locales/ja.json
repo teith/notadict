@@ -197,7 +197,7 @@
  "setAutoplay": "自動で発音",
  "setAutoplayAbout": "辞書に録音がある場合",
  "setWikiPictures": "ウィキの画像をすぐに読み込む",
- "setWikiPicturesAbout": "注意：安全でない場合があります。ウィキメディアにネットワークアドレスが伝わり、どの記事を開いたか知られる可能性があります。他のサイトの画像は記事メニューのボタンでのみ読み込まれます",
+ "setWikiPicturesAbout": "インターネット上の外部の画像がタップなしで読み込まれます",
  "findWikiPictures": "画像 写真 インターネット ネットワーク ウィキペディア",
  "picturesOffer": "このような画像はすぐに読み込むこともできます",
  "setHideBars": "スクロール時にバーを隠す",

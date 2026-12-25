@@ -197,7 +197,7 @@
  "setAutoplay": "Od razu wymawiaj",
  "setAutoplayAbout": "Jeśli słownik ma nagranie",
  "setWikiPictures": "Wczytuj obrazki z wiki od razu",
- "setWikiPicturesAbout": "Uwaga, to może być niebezpieczne: Wikimedia zobaczy Twój adres sieciowy i może ustalić, które artykuły otwierasz. Obrazki z innych stron wczytuje tylko przycisk w menu artykułu",
+ "setWikiPicturesAbout": "Zewnętrzne obrazki z internetu będą wczytywane bez dotknięcia",
  "findWikiPictures": "obrazki zdjęcia internet sieć wikipedia wikisłownik",
  "picturesOffer": "Takie obrazki można wczytywać od razu",
  "setHideBars": "Ukrywaj paski przy przewijaniu",

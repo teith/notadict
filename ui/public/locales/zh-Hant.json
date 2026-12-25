@@ -197,7 +197,7 @@
  "setAutoplay": "自動發音",
  "setAutoplayAbout": "辭典中有錄音時",
  "setWikiPictures": "立即載入維基圖片",
- "setWikiPicturesAbout": "請注意，這可能不安全：維基媒體會看到您的網路位址，並可能知道您開啟了哪些條目。其他網站的圖片只能透過文章選單中的按鈕載入",
+ "setWikiPicturesAbout": "來自網際網路的第三方圖片將自動載入，無需點按",
  "findWikiPictures": "圖片 照片 網際網路 網路 維基百科",
  "picturesOffer": "此類圖片可以立即載入",
  "setHideBars": "捲動時隱藏工具列",

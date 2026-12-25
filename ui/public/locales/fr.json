@@ -197,7 +197,7 @@
  "setAutoplay": "Prononcer aussitôt",
  "setAutoplayAbout": "Si un dictionnaire a un enregistrement",
  "setWikiPictures": "Charger aussitôt les images des wikis",
- "setWikiPicturesAbout": "Attention, cela peut être risqué : Wikimedia verra votre adresse réseau et pourra savoir quels articles vous ouvrez. Les images d’autres sites ne se chargent qu’avec le bouton du menu de l’article",
+ "setWikiPicturesAbout": "Les images externes venant d’Internet se chargeront sans toucher l’écran",
  "findWikiPictures": "images photos internet réseau wikipédia wiktionnaire",
  "picturesOffer": "Ces images peuvent être chargées aussitôt",
  "setHideBars": "Masquer les barres au défilement",

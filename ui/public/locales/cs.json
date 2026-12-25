@@ -197,7 +197,7 @@
  "setAutoplay": "Vyslovit ihned",
  "setAutoplayAbout": "Pokud má slovník nahrávku",
  "setWikiPictures": "Načítat obrázky z wiki hned",
- "setWikiPicturesAbout": "Pozor, nemusí to být bezpečné: Wikimedia uvidí vaši síťovou adresu a může poznat, které články otevíráte. Obrázky z jiných webů se načítají jen tlačítkem v nabídce článku",
+ "setWikiPicturesAbout": "Cizí obrázky z internetu se budou načítat bez klepnutí",
  "findWikiPictures": "obrázky internet síť wikipedie wikislovník",
  "picturesOffer": "Takové obrázky lze načítat hned",
  "setHideBars": "Skrývat lišty při posouvání",

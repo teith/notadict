@@ -197,7 +197,7 @@
  "setAutoplay": "Langsung ucapkan",
  "setAutoplayAbout": "Jika kamus memiliki rekaman",
  "setWikiPictures": "Langsung muat gambar dari wiki",
- "setWikiPicturesAbout": "Hati-hati, ini mungkin tidak aman: Wikimedia akan melihat alamat jaringan Anda dan dapat mengetahui artikel yang Anda buka. Gambar dari situs lain hanya dimuat dengan tombol di menu artikel",
+ "setWikiPicturesAbout": "Gambar pihak ketiga dari internet akan dimuat tanpa ketukan",
  "findWikiPictures": "gambar foto internet jaringan wikipedia",
  "picturesOffer": "Gambar seperti ini dapat langsung dimuat",
  "setHideBars": "Sembunyikan bilah saat menggulir",

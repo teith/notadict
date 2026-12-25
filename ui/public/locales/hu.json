@@ -197,7 +197,7 @@
  "setAutoplay": "Azonnali kiejtés",
  "setAutoplayAbout": "Ha a szótárban van hangfelvétel",
  "setWikiPictures": "Wikis képek azonnali betöltése",
- "setWikiPicturesAbout": "Vigyázat, ez nem biztos, hogy biztonságos: a Wikimedia látja a hálózati címét, és megtudhatja, mely szócikkeket nyitja meg. Más oldalak képei csak a szócikk menüjének gombjával töltődnek be",
+ "setWikiPicturesAbout": "A külső képek koppintás nélkül töltődnek be az internetről",
  "findWikiPictures": "képek internet hálózat wikipédia wikiszótár",
  "picturesOffer": "Az ilyen képek azonnal is betölthetők",
  "setHideBars": "Sávok elrejtése görgetéskor",

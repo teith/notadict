@@ -197,7 +197,7 @@
  "setAutoplay": "自动发音",
  "setAutoplayAbout": "词典中有录音时",
  "setWikiPictures": "立即加载维基图片",
- "setWikiPicturesAbout": "请注意，这可能不安全：维基媒体会看到您的网络地址，并可能知道您打开了哪些条目。其他网站的图片只能通过文章菜单中的按钮加载",
+ "setWikiPicturesAbout": "来自互联网的第三方图片将自动加载，无需点按",
  "findWikiPictures": "图片 照片 互联网 网络 维基百科",
  "picturesOffer": "此类图片可以立即加载",
  "setHideBars": "滚动时隐藏工具栏",

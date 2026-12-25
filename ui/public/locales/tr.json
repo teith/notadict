@@ -197,7 +197,7 @@
  "setAutoplay": "Hemen seslendir",
  "setAutoplayAbout": "Sözlükte ses kaydı varsa",
  "setWikiPictures": "Viki resimlerini hemen yükle",
- "setWikiPicturesAbout": "Dikkat, güvenli olmayabilir: Wikimedia ağ adresinizi görür ve hangi maddeleri açtığınızı anlayabilir. Diğer sitelerin resimleri yalnızca madde menüsündeki düğmeyle yüklenir",
+ "setWikiPicturesAbout": "İnternetteki harici resimler dokunmadan yüklenir",
  "findWikiPictures": "resimler görseller internet ağ vikipedi vikisözlük",
  "picturesOffer": "Böyle resimler hemen yüklenebilir",
  "setHideBars": "Kaydırırken çubukları gizle",

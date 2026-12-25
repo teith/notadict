@@ -39,7 +39,7 @@ Then choose the folder with your dictionaries in the app.
 
 ## Your data
 
-Everything stays on the device. When you load pictures from the internet, with the button in the menu of an article or by the setting, the sites that hold these pictures see what any site you open sees: your address on the network, the name of the app, and which pictures were asked for. Statistics can be turned off and erased. Dictionaries are read from the folder you choose, and are changed only when you delete them in the app.
+Everything stays on the device. Only pictures of wiki articles come from the internet, when you allow it. Statistics can be turned off and erased. Dictionaries are read from the folder you choose, and are changed only when you delete them in the app.
 
 ## Formats
 
