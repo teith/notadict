@@ -1094,7 +1094,7 @@
 
   <div class="panes" {@attach sideways(swipe)}>
     {#if leafing || pulled !== undefined}
-      <div class="leaves" style:width={wide ? null : `${panelWidth}px`}>
+      <div class={['leaves', { still: pulled === undefined }]} style:width={wide ? null : `${panelWidth}px`}>
         <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} {dark} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict); }} onfail={fail} />
       </div>
     {/if}
@@ -1412,6 +1412,10 @@
     bottom: 0;
     left: 0;
     background: var(--bg);
+  }
+  /* The letters beside the handle are seen over the article. */
+  .leaves.still {
+    z-index: 1;
   }
   .split .stage {
     margin-left: var(--words);

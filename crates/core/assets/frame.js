@@ -423,8 +423,13 @@
 
   // ---- A finger that goes sideways opens and closes the list of words. Wide tables scroll first.
   const scrolls = (el, by) => {
+    let wide = false;
     for (; el && el.nodeType === 1 && el !== document.body; el = el.parentNode) {
       const more = el.scrollWidth - el.clientWidth;
+      // The whole article scrolls with its table, but text beside the table that fits has nothing to show.
+      if (el.localName === 'article' && !wide) return false;
+      const { left, right } = el.getBoundingClientRect();
+      wide = wide || (by > 0 ? left < -1 : right > innerWidth + 1) || (el.clientWidth > 0 && more > 1);
       if (more < 2 || !/auto|scroll/.test(getComputedStyle(el).overflowX)) continue;
       const at = getComputedStyle(el).direction === 'rtl' ? el.scrollLeft + more : el.scrollLeft;
       if (by > 0 ? at > 1 : at < more - 1) return true;
