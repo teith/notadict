@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte';
+  import { flushSync, tick, untrack } from 'svelte';
   import { backend, native, type Dict, type Start, type Suggestions, type TextHit } from './lib/backend';
   import { readable, textOf, type Article } from './lib/article';
   import ArticleMenu from './lib/ArticleMenu.svelte';
@@ -42,7 +42,7 @@
   import TabCards from './lib/TabCards.svelte';
   import { step, turn, type Tab } from './lib/tabs';
   import TabStrip from './lib/TabStrip.svelte';
-  import { sideways, type Swipe } from './lib/swipe';
+  import { sideways, type Rules, type Swipe } from './lib/swipe';
   import Texts from './lib/Texts.svelte';
   import WordPanel from './lib/WordPanel.svelte';
 
@@ -553,9 +553,9 @@
   // ---- words of the dictionary beside the article
 
   let panelDict = $state('');
-  /** How much of it a finger has pulled out, in pixels. */
+  /** How much of it is out while something moves, in pixels. */
   let pulled = $state<number>();
-  /** The article moves to its new place by itself. */
+  /** The article goes to its new place by itself. */
   let gliding = $state(false);
   /** Those of the article first, then the others where words are looked up. */
   let leaves = $derived.by(() => {
@@ -580,41 +580,87 @@
     const has = leafing ? found?.dicts ?? [] : [];
     untrack(() => has.length && !has.some((d) => d.id === panelDict) && unfold());
   });
+  let stage = $state<HTMLElement>()!;
+  /** A finger moves the article now. */
+  let led = $state(false);
   let glide = 0;
+  /** How long it takes and how it runs, for `transition`. */
+  let pace = $state('');
   /** Neither a finger nor the article itself is moving anything. */
   function still() {
     clearTimeout(glide);
-    gliding = false;
+    gliding = led = false;
     pulled = undefined;
   }
-  /** Opens or closes the list, from where a finger has left it. */
-  function settle(open: boolean) {
-    const from = pulled ?? (leafing ? panelWidth : 0);
-    if (open !== panel) page?.view?.keep();
+  /**
+   * Opens or closes the list, from where a finger has left it. Articles get their new width
+   * on the way, out of sight, see Page.svelte.
+   */
+  function settle(open: boolean, speed?: number) {
+    const to = open ? panelWidth : 0;
+    if (wide || prefs.reader || (pulled ?? (leafing ? panelWidth : 0)) === to) {
+      panel = open;
+      return still();
+    }
+    if (pulled === undefined) {
+      pulled = leafing ? panelWidth : 0;
+      flushSync();
+      // Drawn where it is, or there would be nothing to start from.
+      void stage.offsetWidth;
+    }
+    // It goes on as fast as the finger did, or there would be a jerk, and stops softly.
+    const way = Math.abs(to - pulled);
+    const time = Math.round(speed === undefined ? 280 : Math.max(160, Math.min(280, (2 * way) / Math.max(speed, 0.01))));
+    const first = speed === undefined ? 2 : (speed * time) / way;
+    pace = `${time}ms cubic-bezier(0.3, ${Math.min(1, 0.3 * first).toFixed(2)}, 0.2, 1)`;
     panel = open;
-    still();
-    if (wide || prefs.reader) return;
-    pulled = from;
-    // Drawn once where it is, then on its way.
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (panel !== open || pulled !== from) return;
-      gliding = true;
-      pulled = open ? panelWidth : 0;
-      glide = window.setTimeout(still, 260);
-    }));
+    led = false;
+    gliding = true;
+    pulled = to;
+    clearTimeout(glide);
+    glide = window.setTimeout(still, time + 40);
   }
+  /**
+   * How sure a finger must be: `start` and `lean` as in swipe.ts, then the part of the list
+   * that must be out when it is lifted, or how fast it must go, in pixels per millisecond.
+   */
+  const SURE = [
+    { start: 14, lean: 1.6, part: 0.25, fast: 0.4 },
+    { start: 24, lean: 2, part: 0.4, fast: 0.6 },
+    { start: 44, lean: 2.5, part: 0.6, fast: Infinity },
+  ];
+  let sure = $derived(SURE[prefs.swipeFar] ?? SURE[1]);
   /** Screens of electronic ink cannot keep up with a finger. */
-  let pulls = $derived(screen.at === 'word' && !popup && !prefs.reader);
+  let swipes = $derived.by((): Rules | undefined => {
+    if (!prefs.swipe || prefs.reader || popup || overlay || !(leafing || reading)) return;
+    const zone = prefs.swipe === 'edge' && !leafing ? Math.round(width / 3) : 0;
+    return { dir: leafing === language.rtl ? 1 : -1, start: sure.start, lean: sure.lean, zone };
+  });
+  /** Where articles are the wrong place to begin, the bar at the bottom is the right one. */
+  let onPage = $derived(prefs.swipe === 'bar' && !leafing ? undefined : swipes);
+  /** Where the article was when a finger took it. */
+  let base = 0;
   function swipe(s: Swipe, id?: string) {
     const turned = language.rtl ? -1 : 1;
     const x = s.x * turned, speed = s.speed * turned;
-    if (pulled === undefined) {
-      if (s.end || !pulls || overlay || (leafing ? x > 0 : x < 0 || !reading)) return;
-      if (!leafing && !unfold(id)) return;
-    } else if (gliding) return;
-    if (!s.end) return void (pulled = Math.max(0, Math.min(panelWidth, (leafing ? panelWidth : 0) + x)));
-    const enough = leafing ? x < -panelWidth / 3 || (x < 0 && speed < -0.35) : x > panelWidth / 3 || (x > 0 && speed > 0.35);
-    settle(leafing !== enough);
+    if (!led) {
+      if (s.end || !swipes || (!leafing && !unfold(id))) return;
+      // It may be caught on its way.
+      base = pulled === undefined ? (leafing ? panelWidth : 0) : Math.abs(stage.getBoundingClientRect().left - stage.parentElement!.getBoundingClientRect().left);
+      still();
+      led = true;
+      pulled = base;
+    }
+    if (!s.end) return void (pulled = Math.max(0, Math.min(panelWidth, base + x)));
+    const far = leafing ? -x : x, fast = leafing ? -speed : speed;
+    // A finger that goes back at the end has thought better of it. A short jerk is not a swipe.
+    const enough = fast > -0.2 && (far > panelWidth * sure.part || (fast > sure.fast && far > 40));
+    const opens = enough && !leafing;
+    settle(leafing !== enough, Math.max(0, enough ? fast : -fast));
+    if (opens && !prefs.swipeTold) {
+      prefs.swipeTold = true;
+      say(t('swipeTold'), { label: t('swipeSet'), run: () => go({ at: 'setting', part: 'touch' }) }, 8000);
+    }
   }
   /** A word from the list, in place of the one being read. */
   function leafTo(word: string) {
@@ -877,8 +923,11 @@
   }
   let wide = $derived(broad && !popup);
   let panelWidth = $derived(Math.round(Math.min(280, Math.max(148, width * 0.44))));
-  /** Where the article stands compared with its place. */
-  let shift = $derived(pulled === undefined || wide ? 0 : (pulled - (leafing ? panelWidth : 0)) * (language.rtl ? -1 : 1));
+  /** On a wide screen nothing moves: the list has a place of its own. */
+  let moving = $derived(pulled !== undefined && !wide);
+  /** How much of the list is out, from 0 to 1. */
+  let out = $derived(moving ? pulled! / panelWidth : leafing ? 1 : 0);
+  const across = (by: number) => `translateX(${language.rtl ? -by : by}px)`;
   /** Without groups there is nothing to choose from. */
   let choosable = $derived(!!prefs.groups.length || !!muted.ids.length);
   /** From the first word on: otherwise nothing shows that there are tabs, nor how to add one. */
@@ -1105,16 +1154,17 @@
     <TabStrip {tabs} tab={screen.at === 'word' ? tab : 0} {wide} onopen={(x) => openTab(x.id)} onclose={closeTab} onnew={newTab} />
   {/if}
 
-  <div class="panes" {@attach pulls && sideways(swipe)}>
-    {#if leafing || (pulled !== undefined && !wide)}
-      <div class={['leaves', { still: pulled === undefined }]} style:width={wide ? null : `${panelWidth}px`}>
+  <div class="panes" {@attach sideways(swipe, () => onPage)}>
+    {#if leafing || moving}
+      <div class={['leaves', { still: !moving }]} style:width={wide ? null : `${panelWidth}px`} style:transition={gliding ? `transform ${pace}, opacity ${pace}` : null}
+        style:transform={moving ? across((out - 1) * 32) : null} style:opacity={moving ? 0.3 + 0.7 * out : null}>
         <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} {dark} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict); }} onfail={fail} />
       </div>
     {/if}
     {#if showList && !leafing}<nav class="list" bind:this={list}>{@render words()}</nav>{/if}
-    <div class={['stage', { gone: showList && !wide, gliding }]} style:transform={shift ? `translateX(${shift}px)` : null}>
+    <div class={['stage', { gone: showList && !wide, moving }]} bind:this={stage} style:transform={moving ? across(pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
       {#each pages as p (p.key)}
-        <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
+        <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
           onmessage={(m) => onmessage(p, m)} onmove={(by) => { bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onopen={open}
           onall={() => { muted.ids = []; choose(''); }} onnote={() => note(found?.word ?? p.word)}
           onmenu={(id) => { menuOf = id; raise('article'); }} similar={wide ? undefined : words} />
@@ -1170,7 +1220,7 @@
 
   {#if !typing && overlay !== 'find'}
     {#if screen.at === 'word'}
-      <footer {@attach fitted} class={['tools', { bold: !prefs.captions }]}>{#each fitting('bottom') as id (id)}{@render button(id)}{/each}</footer>
+      <footer {@attach fitted} {@attach sideways(swipe, () => (prefs.swipe === 'bar' ? swipes : undefined))} class={['tools', { bold: !prefs.captions }]}>{#each fitting('bottom') as id (id)}{@render button(id)}{/each}</footer>
     {:else if !popup}
       <footer {@attach fitted} class={['sections', { bold: !prefs.captions }]}>{#each bar('main') as id (id)}{@render button(id)}{/each}</footer>
     {/if}
@@ -1412,13 +1462,17 @@
     flex: 1;
     min-height: 0;
     display: flex;
+    /* Articles beside the words reach over the edge of the screen, though nothing is seen there. */
+    overflow: hidden;
+    overflow: clip;
   }
   .stage {
     position: relative;
     flex: 1;
     min-width: 0;
+    background: var(--bg);
   }
-  /* The article lies over the words and moves away from them. */
+  /* The article lies over the words and moves away from them, and they come a little closer. */
   .leaves {
     position: absolute;
     top: 0;
@@ -1431,10 +1485,28 @@
     z-index: 1;
   }
   .split .stage {
-    margin-left: var(--words);
+    left: var(--words);
   }
-  .stage.gliding {
-    transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* All of the way is in `transform`, which costs nothing. */
+  .stage.moving {
+    left: 0;
+    will-change: transform;
+  }
+  /* Its edge, seen only on the way. */
+  .stage::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -18px;
+    width: 18px;
+    background: linear-gradient(to left, rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.05) 40%, transparent);
+    opacity: 0;
+    transition: opacity 0.2s;
+    pointer-events: none;
+  }
+  .stage.moving::before {
+    opacity: 1;
   }
   .floating .leaves {
     padding: 68px 0 88px;

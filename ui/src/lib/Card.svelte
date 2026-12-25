@@ -9,7 +9,7 @@
   import { autoPictures, onPictures, trusted, type Progress } from './pictures';
   import { prefs } from './settings.svelte.ts';
   import { play, playFar } from './sound';
-  import type { Swipe } from './swipe';
+  import type { Rules, Swipe } from './swipe';
 
   export type FrameMessage =
     | { type: 'lookup'; word: string; place?: string; apart?: boolean; /** The dictionary it comes from. */ from: string }
@@ -24,7 +24,7 @@
     | { type: 'found'; id: string; count: number }
     | { type: 'voice'; id: string; name: string };
 
-  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, eager, finding, mark, active, open = $bindable(), onmessage, onsize, onmenu }: {
+  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, eager, finding, mark, active, swipes, open = $bindable(), onmessage, onsize, onmenu }: {
     id: string;
     name: string;
     /** Several are on lines of their own. */
@@ -45,9 +45,12 @@
     mark: number;
     /** The page is on the screen. */
     active: boolean;
+    /** Which swipes over the article mean something to the app. */
+    swipes?: Rules;
     open: boolean;
     onmessage: (m: FrameMessage) => void;
-    onsize: () => void;
+    /** `line` is where the line that is held has come to. */
+    onsize: (line?: number) => void;
     onmenu: () => void;
   } = $props();
 
@@ -107,6 +110,11 @@
   $effect(() => {
     // In the app the window itself follows two fingers.
     if (ready) send({ type: 'scale', value: scale, pinch: !native });
+  });
+  // Its own edge is a little farther from that of the screen, see the margin of the card.
+  let ruled = $derived(JSON.stringify({ type: 'swipes', rules: swipes ? { ...swipes, zone: swipes.zone && swipes.zone - 12 } : null }));
+  $effect(() => {
+    if (ready) send(JSON.parse(ruled));
   });
   let searched = '';
   $effect(() => {
@@ -168,6 +176,23 @@
   }
   $effect(() => () => clearTimeout(asking));
 
+  let turn = 0;
+  const waiting = new Map<number, (line?: number) => void>();
+  /** Asks the frame, but does not wait for ever: a script of the dictionary may keep it busy. */
+  function ask(m: object) {
+    if (!ready || !open) return Promise.resolve(undefined);
+    const mine = ++turn;
+    send({ ...m, turn: mine });
+    return new Promise<number | undefined>((done) => {
+      waiting.set(mine, done);
+      setTimeout(() => waiting.delete(mine) && done(undefined), 300);
+    });
+  }
+  /** Remembers the line at this height of the article. Gives its top. */
+  export const hold = (y: number) => ask({ type: 'hold', y });
+  /** Finds out how high the article is now, on the screen or not, and where its line is. */
+  export const measure = () => ask({ type: 'measure' });
+
   /** Whether the reader has just touched this very article: a script could send what it has read to a site. */
   const touched = () => document.activeElement === frame && navigator.userActivation?.isActive !== false;
 
@@ -179,7 +204,10 @@
     if (m.type === 'size') {
       if (!(m.height > 0)) return;
       height = m.height;
-      onsize();
+      const line = typeof m.line === 'number' ? m.line : undefined;
+      onsize(line);
+      waiting.get(m.turn)?.(line);
+      waiting.delete(m.turn);
     } else if (m.type === 'ready') {
       ready = true;
       if (m.sound) onmessage({ type: 'voice', id, name: m.sound });
@@ -277,13 +305,13 @@
     transition: background-color 0.26s ease;
   }
   /* Beside the list of words. */
-  :global(.split) section {
+  :global(.beside) section {
     margin: 0 8px 10px 4px;
   }
-  :global(.split) .fold i {
+  :global(.beside) .fold i {
     display: none;
   }
-  :global(.split) .menu {
+  :global(.beside) .menu {
     width: 38px;
   }
   .head {
