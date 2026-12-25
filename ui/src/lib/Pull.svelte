@@ -72,7 +72,7 @@
 <style>
   .pull {
     position: sticky;
-    top: 0;
+    top: var(--above);
     z-index: 3;
     height: 0;
     pointer-events: none;

@@ -49,6 +49,9 @@
   --group-outer: 20px;
   --group-inner: 6px;
   --group-gap: 2px;
+  /* How much the bars of the system cover, see edges.svelte.ts. */
+  --edge-top: 0px;
+  --edge-bottom: 0px;
   --app-font: system-ui, -apple-system, Roboto, 'Noto Sans', sans-serif;
   color-scheme: light;
 }
@@ -91,6 +94,12 @@
   --shadow: none;
   --bar-shadow: 0 4px 16px rgba(0, 0, 0, 0.42);
   color-scheme: dark;
+}
+@supports (top: env(safe-area-inset-top)) {
+  :root {
+    --edge-top: env(safe-area-inset-top);
+    --edge-bottom: env(safe-area-inset-bottom);
+  }
 }
 * {
   box-sizing: border-box;

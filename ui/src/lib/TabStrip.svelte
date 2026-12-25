@@ -50,7 +50,6 @@
   .strip::-webkit-scrollbar {
     display: none;
   }
-  /* APKUpdater ChipShape (12px): outlined inactive tabs, secondaryContainer active tab */
   .tab {
     flex: none;
     display: flex;
@@ -58,8 +57,9 @@
     max-width: 200px;
     height: 36px;
     border-radius: 12px;
-    border: 1px solid var(--m3-outline-variant);
-    background: transparent;
+    border: 1px solid transparent;
+    /* The article is seen behind the strip, but not through its tabs. */
+    background: var(--m3-surface-high);
     color: var(--m3-on-surface-variant);
     transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
   }
@@ -68,12 +68,6 @@
     background: var(--m3-secondary-container);
     color: var(--m3-on-secondary-container);
     font-weight: 600;
-  }
-  /* The article is seen behind the strip, but not through its tabs. */
-  :global(.over) .tab:not(.on),
-  :global(.over) .new {
-    background: var(--m3-surface-high);
-    border-color: transparent;
   }
   .open {
     flex: 1;
@@ -109,8 +103,9 @@
     width: 36px;
     height: 36px;
     border-radius: 12px;
-    border: 1px solid var(--m3-outline-variant);
-    background: transparent;
+    border: 1px solid transparent;
+    /* The article is seen behind the strip, but not through its tabs. */
+    background: var(--m3-surface-high);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -122,6 +117,6 @@
     height: 18px;
   }
   .new:active {
-    background: var(--m3-surface-high);
+    background: var(--m3-surface-highest);
   }
 </style>

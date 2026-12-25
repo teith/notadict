@@ -63,7 +63,8 @@
 <style>
   .tools {
     position: sticky;
-    top: 0;
+    top: calc(var(--above) + 8px);
+    z-index: 1;
     display: flex;
     gap: 8px;
     padding: 2px 12px 10px;

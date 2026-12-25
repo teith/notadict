@@ -159,7 +159,7 @@
   }
 </script>
 
-<main class={{ active }} bind:this={main} {onscroll} onpointerdown={free} onwheel={free} aria-hidden={!active}>
+<main class={{ active }} style:--above={`${above}px`} style:--below={`${below}px`} bind:this={main} {onscroll} onpointerdown={free} onwheel={free} aria-hidden={!active}>
   {#if found}
     <NoteCard word={found.word} onedit={onnote} />
     {#if found.dicts.length}

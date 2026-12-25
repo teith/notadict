@@ -42,6 +42,10 @@ internal fun settings(context: Context) = context.getSharedPreferences("host", C
 /** The page in each window. */
 private val pages = WeakHashMap<Activity, WebView>()
 
+/** How much of the page the bars of the system cover, in pixels; `buttons` when those at the bottom can be pressed. */
+internal class Edges(val top: Int, val bottom: Int, val buttons: Boolean)
+internal val edges = WeakHashMap<Activity, Edges>()
+
 /** Whether the volume keys turn pages. */
 internal var volumeKeys = false
 
@@ -100,14 +104,23 @@ fun prepare(activity: Activity, webView: WebView) {
     webView.setBackgroundColor(paper)
     activity.window.decorView.setBackgroundColor(paper)
 
-    // The window is drawn under the system bars. Older WebViews do not tell
-    // the page about them, so the space is taken here.
+    // The page is drawn under the system bars and leaves room for them itself. Older
+    // WebViews do not tell it about them, so it is told from here.
     val content = activity.findViewById<View>(android.R.id.content)
     ViewCompat.setOnApplyWindowInsetsListener(content) { v, insets ->
-        val b = insets.getInsets(
-            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
-        )
-        v.setPadding(b.left, b.top, b.right, b.bottom)
+        val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+        if (side(activity) == null) {
+            // What the page leaves for the bar at the bottom stays behind the keyboard.
+            v.setPadding(b.left, 0, b.right, maxOf(0, keyboard - b.bottom))
+            // The thin line for gestures lets touches through, buttons do not.
+            val buttons = b.bottom > 0 && insets.getInsets(WindowInsetsCompat.Type.tappableElement()).bottom > 0
+            edges[activity] = Edges(b.top, b.bottom, buttons)
+        } else {
+            v.setPadding(b.left, b.top, b.right, maxOf(b.bottom, keyboard))
+            edges[activity] = Edges(0, 0, false)
+        }
+        edges[activity]?.let { pages[activity]?.evaluateJavascript("window.setEdges && setEdges(${it.top}, ${it.bottom}, ${it.buttons})", null) }
         WindowInsetsCompat.CONSUMED
     }
     // The system may have left room for the keyboard already, so only the whole window hears of it.

@@ -82,7 +82,8 @@ const defaults = {
   volumeKeys: false,
   /** Keep count of words looked up. */
   stats: true,
-  hideBars: false,
+  /** Bars of an article go away while it is scrolled down, as Material 3 advises. On electronic ink that would only flash. */
+  hideBars: !eink,
   popupFull: false,
   /** Bars the reader has arranged; the others are as they come. */
   bars: {} as Partial<Record<Place, Bar>>,
@@ -127,7 +128,7 @@ const defaults = {
 export type Prefs = typeof defaults;
 
 /** Grows when a default changes for those who already have the app. */
-const VERSION = 6;
+const VERSION = 7;
 const kept = load<Partial<Prefs> & { version?: number }>('prefs', {});
 if ((kept.version ?? 0) < 4) delete kept.tabs;
 if ((kept.version ?? 0) < 5) delete kept.holdTab;
@@ -139,6 +140,8 @@ if ((kept.version ?? 0) < 6) {
     delete own.arrows;
   }
 }
+
+if ((kept.version ?? 0) < 7 && !kept.hideBars) delete kept.hideBars;
 
 export const prefs: Prefs & { version: number } = $state({ ...defaults, theme: load('theme', ''), ...kept, version: VERSION });
 /** The palette of the system. The last one is kept, so that a start does not blink. */

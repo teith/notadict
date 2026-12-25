@@ -42,6 +42,7 @@
   import TabCards from './lib/TabCards.svelte';
   import { step, turn, type Tab } from './lib/tabs';
   import TabStrip from './lib/TabStrip.svelte';
+  import { edges, setEdges } from './lib/edges.svelte.ts';
   import { tall } from './lib/tall';
   import { sideways, type Swipe } from './lib/swipe';
   import Texts from './lib/Texts.svelte';
@@ -373,7 +374,7 @@
   function leaf(by: number) {
     if (screen.at === 'word') return page?.view?.flip(by);
     const box = main ?? list;
-    box?.scrollBy({ top: by * (box.clientHeight - 48), behavior: prefs.reader ? 'auto' : 'smooth' });
+    box?.scrollBy({ top: by * Math.max(48, box.clientHeight - above - below - 48), behavior: prefs.reader ? 'auto' : 'smooth' });
   }
 
   // ---- search
@@ -839,6 +840,7 @@
   // ---- start
 
   void backend.start().catch(() => ({}) as Start).then(async (start) => {
+    if (start.edges) setEdges(start.edges);
     if (start.popup) {
       popup = true;
       side = start.side;
@@ -900,13 +902,17 @@
 
   // ---- bars
 
-  /** Articles go on behind the bars. */
-  let over = $derived(screen.at === 'word' && !bare);
   /**
    * How much of the page the bars cover. It stays so when they go away for a time, as for the
    * keyboard: the end of an article must not get under a bar that comes back.
    */
   let above = $state(66), below = $state(78);
+  /** The same for articles. Those that wait behind other screens keep theirs, or they would lose their place. */
+  let around = $state({ above: 66, below: 78 });
+  function cover(at: 'above' | 'below', height: number) {
+    if (at === 'above') above = height; else below = height;
+    if (screen.at === 'word') around[at] = height;
+  }
 
   /** The popup has one word and no sections. */
   const apart: ButtonId[] = ['words', 'newTab', 'tabs', 'note', 'favorites', 'progress', 'dicts', 'settings'];
@@ -1049,12 +1055,12 @@
   {/if}
 {/snippet}
 
-<div class={['app', { wide, over, away: over && prefs.hideBars && !bars && !overlay, split: leafing && !wide }]} style:--words={leafing && !wide ? `${panelWidth}px` : null}
+<div class={['app', { wide, away: screen.at === 'word' && !bare && prefs.hideBars && !bars && !overlay, split: leafing && !wide }]} style:--words={leafing && !wide ? `${panelWidth}px` : null}
   style:--above={`${above}px`} style:--below={`${below}px`}>
   {#if side}<Grip bind:side />{/if}
   <div class="top">
-  {#if over}<div class="fade"></div>{/if}
-  <div class="bars" {@attach over && tall((h) => (above = h))}>
+  <div class="fade"></div>
+  <div class="bars" {@attach tall((h) => cover('above', h), screen.at, strip, edges.top)}>
   {#if head || overlay === 'find'}<header>
     {#if overlay === 'find'}
       <form onsubmit={(e) => { e.preventDefault(); seek(1); }} role="search">
@@ -1129,13 +1135,13 @@
     {#if showList && !leafing}<nav class="list" bind:this={list}>{@render words()}</nav>{/if}
     <div class={['stage', { gone: showList && !wide, gliding }]} style:transform={shift ? `translateX(${shift}px)` : null}>
       {#each pages as p (p.key)}
-        <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} {above} {below} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
+        <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} above={around.above} below={around.below} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
           onmessage={(m) => onmessage(p, m)} onmove={(by) => { bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onopen={open}
           onall={() => { muted.ids = []; choose(''); }} onnote={() => note(found?.word ?? p.word)}
           onmenu={(id) => { menuOf = id; raise('article'); }} similar={wide ? undefined : words} />
       {/each}
       {#if full || bare}
-        <main class={{ headless: !head }} bind:this={main}>
+        <main bind:this={main}>
           {#if screen.at === 'settings' || screen.at === 'setting'}
             <Settings part={screen.at === 'setting' ? screen.part : undefined} {wide} onpart={(part) => go({ at: 'setting', part })}
               history={recent.length} onsave={saveHistory} onclear={clearHistory} onsay={say} onbars={() => go({ at: 'bars' })} onhelp={() => raise('help')} ondicts={() => { managed = ''; go({ at: 'dicts' }); }} ontexts={inTexts} />
@@ -1183,12 +1189,13 @@
     <button class="notice" onclick={() => section('dicts')}>{t('indexing')} {dicts.find((d) => d.id === working)?.name}</button>
   {/if}
 
+  {#if edges.buttons}<div class="fade buttons"></div>{/if}
   {#if !typing && overlay !== 'find'}
+    {#if prefs.reader && (screen.at === 'word' || !popup)}<div class="fade paper"></div>{/if}
     {#if screen.at === 'word'}
-      {#if over}<div class="fade"></div>{/if}
-      <footer {@attach fitted} {@attach over && tall((h) => (below = h))} class={['tools', { bold: !prefs.captions }]}>{#each fitting('bottom') as id (id)}{@render button(id)}{/each}</footer>
+      <footer {@attach fitted} {@attach tall((h) => cover('below', h), edges.bottom)} class={['tools', { bold: !prefs.captions }]}>{#each fitting('bottom') as id (id)}{@render button(id)}{/each}</footer>
     {:else if !popup}
-      <footer {@attach fitted} class={['sections', { bold: !prefs.captions }]}>{#each bar('main') as id (id)}{@render button(id)}{/each}</footer>
+      <footer {@attach fitted} {@attach tall((h) => cover('below', h), edges.bottom)} class={['sections', { bold: !prefs.captions }]}>{#each bar('main') as id (id)}{@render button(id)}{/each}</footer>
     {/if}
   {/if}
 
@@ -1265,8 +1272,6 @@
     display: flex;
     flex-direction: column;
     position: relative;
-    padding-top: 0;
-    padding-top: env(safe-area-inset-top);
   }
   header {
     padding: 8px 12px 6px;
@@ -1277,7 +1282,7 @@
     height: 52px;
     border-radius: 26px;
     background: var(--m3-surface-high);
-    box-shadow: var(--shadow);
+    box-shadow: var(--bar-shadow);
     color: var(--dim);
     transition: background-color 0.22s ease, box-shadow 0.18s ease;
   }
@@ -1290,7 +1295,7 @@
     height: 38px;
     border-radius: 19px;
     border: 1px solid var(--m3-outline-variant);
-    background: transparent;
+    background: var(--bg);
     overflow: hidden;
   }
   .kinds button {
@@ -1417,9 +1422,6 @@
     color: var(--accent);
     font-weight: 600;
   }
-  .headless {
-    padding-top: 8px;
-  }
   .star.on :global(path) {
     fill: currentColor;
   }
@@ -1452,7 +1454,7 @@
   .stage.gliding {
     transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
-  .over .leaves {
+  .leaves {
     padding-top: var(--above);
   }
   .wide .leaves {
@@ -1471,6 +1473,8 @@
   }
   main,
   .list {
+    padding: calc(var(--above) + 8px) 0 calc(var(--below) + 6px);
+    scroll-padding: calc(var(--above) + 8px) 0 calc(var(--below) + 6px);
     overflow-y: auto;
     overscroll-behavior: contain;
     background: var(--bg);
@@ -1569,14 +1573,17 @@
   footer {
     display: flex;
     align-items: center;
-    margin: 4px 12px 10px;
-    margin: 4px 12px calc(10px + env(safe-area-inset-bottom));
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 3;
+    margin: 4px 12px calc(10px + var(--edge-bottom));
     padding: 4px 6px;
     min-height: 64px;
     border-radius: 28px;
     background: var(--m3-surface-high);
     box-shadow: var(--bar-shadow);
-    transition: background-color 0.26s ease;
   }
   footer.bold {
     min-height: 56px;
@@ -1750,8 +1757,7 @@
   .notice {
     position: absolute;
     left: 50%;
-    bottom: 88px;
-    bottom: calc(88px + env(safe-area-inset-bottom));
+    bottom: calc(88px + var(--edge-bottom));
     transform: translateX(-50%);
     max-width: calc(100% - 32px);
     margin: 0;
@@ -1814,7 +1820,8 @@
     width: fit-content;
     min-width: 440px;
     max-width: calc(100% - 24px);
-    align-self: center;
+    margin-left: auto;
+    margin-right: auto;
     justify-content: center;
   }
   .wide footer button {
@@ -1825,93 +1832,74 @@
     width: 100%;
   }
 
-  /* The article goes on behind the bars and melts into the background towards the edges of the
-     screen. It has as much room at both ends as the bars take, see `tall`. */
+  /* Pages go on behind the bars, those of the system too, and melt into the background under the
+     clock. They have as much room at both ends as the bars take, see `tall`. */
   .top {
     position: relative;
     flex: none;
+    height: 0;
     z-index: 3;
   }
-  .over .top {
-    height: 0;
-  }
-  .over .bars {
+  .bars {
     position: absolute;
     top: 0;
     right: 0;
     left: 0;
     z-index: 3;
+    padding-top: var(--edge-top);
     /* What is between the bars can be touched. */
     pointer-events: none;
   }
-  .over .bars > :global(*) > :global(*) {
+  .bars > :global(*) > :global(*) {
     pointer-events: auto;
   }
-  .over form {
-    box-shadow: var(--bar-shadow);
-  }
-  .over form.busy {
-    box-shadow: 0 0 0 2px var(--m3-primary);
-  }
-  .over footer {
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 3;
-  }
-  .wide.over footer {
-    margin-left: auto;
-    margin-right: auto;
-  }
-  .over .list {
-    padding: var(--above) 0 var(--below);
-  }
-  .over .bars,
-  .over footer,
+  .bars,
+  footer,
   .fade {
     transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
-  /* Two of them one over the other, so that neither end is seen as a line. */
+  /* Two gradients one over the other, so that neither end is seen as a line. */
   .fade {
     position: absolute;
+    top: 0;
     right: 0;
-    bottom: 0;
     left: 0;
     z-index: 2;
-    height: calc(var(--below) + 16px);
+    height: calc(var(--above) + 12px);
     pointer-events: none;
+    background: linear-gradient(var(--bg) calc(100% - 36px), transparent), linear-gradient(var(--bg) calc(100% - 36px), transparent);
+  }
+  /* Only under buttons of the system: the line for gestures needs nothing behind it. */
+  .fade.buttons {
+    top: auto;
+    bottom: 0;
+    height: calc(var(--edge-bottom) + 12px);
     background: linear-gradient(transparent, var(--bg)), linear-gradient(transparent, var(--bg) 60%);
   }
-  .top .fade {
-    top: 0;
-    bottom: auto;
-    /* Nothing is seen between the search and the tabs. */
-    height: calc(var(--above) + 12px);
-    background: linear-gradient(var(--bg) calc(100% - 56px), transparent), linear-gradient(var(--bg) calc(100% - 56px), transparent);
-  }
   /* Greys of electronic ink are pale and leave traces. */
-  :global(.reader) .fade,
-  :global(.reader) .top .fade {
+  :global(.reader) .fade {
+    height: var(--above);
     background: var(--bg);
   }
-  :global(.reader) .fade {
-    height: var(--below);
+  :global(.reader) .fade.buttons {
+    height: var(--edge-bottom);
   }
-  :global(.reader) .top .fade {
-    height: var(--above);
+  .fade.paper {
+    top: auto;
+    bottom: 0;
+    height: var(--below);
   }
   .away .bars {
     transform: translateY(-100%);
   }
   .away footer {
-    transform: translateY(calc(100% + 28px));
+    transform: translateY(calc(100% + 28px + var(--edge-bottom)));
   }
-  /* A little stays at the very edges. */
-  .away .fade {
-    transform: translateY(calc(100% - 20px));
-  }
+  /* What stays is for the clock. */
   .away .top .fade {
-    transform: translateY(calc(20px - 100%));
+    transform: translateY(calc(var(--edge-top) + 20px - 100%));
+  }
+  .away .paper {
+    transform: translateY(100%);
   }
 </style>
