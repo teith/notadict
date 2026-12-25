@@ -18,12 +18,13 @@ export interface Tab extends Step {
 /** Words a tab remembers. */
 const LONG = 40;
 
+/** The word of a tab is opened once more, maybe in another way: by a link of a dictionary, or from the search, where nothing of the link is left. */
+export function reopen(tab: Tab, from?: string) {
+  if (tab.from !== from) Object.assign(tab, { from, scroll: 0, gist: undefined, dict: undefined });
+}
 /** Puts another word into a tab. Leafing through a list is one step back, however long it was. */
 export function turn(tab: Tab, word: string, from?: string, leafed = false) {
-  if (tab.word === word) {
-    if (from) tab.from = from;
-    return;
-  }
+  if (tab.word === word) return reopen(tab, from);
   if (!leafed || !tab.leafed) tab.back = [...(tab.back ?? []), hereIn(tab)].slice(-LONG);
   tab.next = [];
   set(tab, { word, scroll: 0, from });

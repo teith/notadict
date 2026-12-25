@@ -40,7 +40,7 @@
   import { play } from './lib/sound';
   import { countDict, countWord } from './lib/stats.svelte';
   import TabCards from './lib/TabCards.svelte';
-  import { step, turn, type Tab } from './lib/tabs';
+  import { reopen, step, turn, type Tab } from './lib/tabs';
   import TabStrip from './lib/TabStrip.svelte';
   import { edges, setEdges } from './lib/edges.svelte.ts';
   import { tall } from './lib/tall';
@@ -144,7 +144,7 @@
     const same = tabs.find((x) => x.word === word);
     if (same && same.id === tab) return;
     const id = same?.id ?? anotherTab();
-    if (same && from) same.from = from;
+    if (same) reopen(same, from);
     if (!same) tabs.splice(tabs.findIndex((x) => x.id === tab) + 1 || tabs.length, 0, { id, word, scroll: 0, from });
     if (!behind) return openTab(id);
     const made = tabs.find((x) => x.id === id)!;
@@ -534,8 +534,8 @@
     if (m.type === 'lookup') {
       const word = m.word.trim();
       if (m.place !== undefined) anew(word, m.apart);
-      // A word that was only tapped is looked up everywhere as usual.
-      open(word, m.apart, m.place !== undefined ? m.from : undefined);
+      // A word that was only tapped is looked up everywhere as usual; the one being read stays as it is.
+      open(word, m.apart, m.place !== undefined ? m.from : word === now?.word ? now.from : undefined);
       const to = m.place && (page?.word === word ? page : pages.find((q) => q.word === word));
       if (to) to.place = { name: m.place!, times: to.place.times + 1 };
     }

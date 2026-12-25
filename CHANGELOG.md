@@ -8,6 +8,7 @@
 - Recordings in Wiktionary and other wikis in Slob files play: a tap loads the recording from the internet, plays it and keeps it, so that the next time it plays without the internet. Nothing is loaded without a tap.
 - Pull the Dictionaries screen down, or tap the arrow beside its title, to find dictionaries that were added, changed or removed in your folders. Only new and changed ones are indexed. A button under the list prepares the search in the text of articles for all dictionaries at once, or does it anew.
 - "Pronounce at once" in the settings plays the recording of a word that is opened. Before, it did nothing.
+- "Only the same dictionary" for links no longer stays with a word: opened from the search later, it has all dictionaries again.
 - Phrases are found by the forms of their words, through the same Hunspell dictionaries as single words: `took out → take out`. This also works inside a longer selected text.
 
 ## 0.7.3
