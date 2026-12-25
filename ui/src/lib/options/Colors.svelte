@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from '../i18n';
   import Picker from '../Picker.svelte';
-  import { activeScheme, prefs, systemDynamic } from '../settings.svelte.ts';
+  import { activeScheme, painted, prefs, systemDynamic } from '../settings.svelte.ts';
   import ThemeSwitch from './ThemeSwitch.svelte';
   import { ACCENT_PRESETS, isLightHex, PALETTE_STYLES, parseHexColor, resolveAccentHex } from '../theme';
 
@@ -21,7 +21,7 @@
 
   let currentPreset = $derived(ACCENT_PRESETS.find((p) => p.id.toLowerCase() === prefs.accentColor.toLowerCase()));
   /** Set in "Your own colours", where it wins over the presets. */
-  let byHand = $derived(prefs.light.accent ?? prefs.dark.accent);
+  let byHand = $derived(prefs[painted.theme].accent);
   let accentLabel = $derived(byHand ? t('ownColors') : currentPreset ? t(currentPreset.labelKey) : prefs.accentColor.toUpperCase());
   let swatchHex = $derived(byHand ?? resolveAccentHex(prefs.accentColor));
   let previewHex = $derived(parseHexColor(hexInput));
@@ -36,6 +36,12 @@
   /** What was chosen by hand gives way to a newer choice of the same colour. */
   function drop(...keys: ('bg' | 'card' | 'accent')[]) {
     for (const theme of ['light', 'dark'] as const) for (const key of keys) delete prefs[theme][key];
+  }
+
+  function pickOwn(key: 'bg' | 'card' | 'accent', color: string) {
+    prefs[ownTheme][key] = color;
+    // Two sources of one colour: the switch must not say that the wallpaper is in use.
+    if (key === 'accent') prefs.useDynamicColor = false;
   }
 
   function selectPreset(id: string) {
@@ -156,7 +162,7 @@
     <div class="option">
       <span>{t(name)}</span>
       {#if prefs[ownTheme][key]}<button type="button" class="act" onclick={() => delete prefs[ownTheme][key]}>{t('reset')}</button>{/if}
-      <input class="color" type="color" aria-label={t(name)} value={ownNow[key]} oninput={(e) => (prefs[ownTheme][key] = e.currentTarget.value)} />
+      <input class="color" type="color" aria-label={t(name)} value={ownNow[key]} oninput={(e) => pickOwn(key, e.currentTarget.value)} />
     </div>
   {/each}
 {/if}

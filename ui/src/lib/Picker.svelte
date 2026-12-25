@@ -27,7 +27,10 @@
     if (!open) return;
     const close = () => (open = false);
     opened.push(close);
-    return () => void opened.splice(opened.indexOf(close), 1);
+    return () => {
+      const i = opened.indexOf(close);
+      if (i >= 0) opened.splice(i, 1);
+    };
   });
 
   function pick(v: ChoiceValue) {

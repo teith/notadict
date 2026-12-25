@@ -100,6 +100,9 @@ export interface SystemFontInfo {
   /** One file with one weight: the browser makes the bold itself. */
   single?: boolean;
   cyrFallback?: boolean;
+  /** The same two about the font that draws Cyrillic instead. */
+  cyrVariable?: boolean;
+  cyrSingle?: boolean;
 }
 
 export interface ThemeConfig {
@@ -401,12 +404,12 @@ export function buildSystemFontCss(info: SystemFontInfo | undefined, baseUrl: st
   if (!info?.available || !baseUrl) return '';
   const face = (family: string, key: string, weight: string | number) =>
     `@font-face{font-family:'${family}';src:url('${baseUrl}sysfont/${key}?${info.id ?? ''}');font-weight:${weight};font-style:normal;font-display:swap;}`;
-  const faces = info.variable
-    ? [face('SystemAppFont', '400', '100 900')]
-    : (info.single ? [400] : [400, 500, 600, 700]).map((w) => face('SystemAppFont', String(w), w));
-  if (info.cyrFallback) faces.push(face('SystemAppFontCyr', 'cyr400', 400), face('SystemAppFontCyr', 'cyr700', 700));
+  const faces = (family: string, prefix: string, weights: number[], variable?: boolean, single?: boolean) =>
+    variable ? [face(family, `${prefix}400`, '100 900')] : (single ? [400] : weights).map((w) => face(family, `${prefix}${w}`, w));
+  const all = faces('SystemAppFont', '', [400, 500, 600, 700], info.variable, info.single);
+  if (info.cyrFallback) all.push(...faces('SystemAppFontCyr', 'cyr', [400, 700], info.cyrVariable, info.cyrSingle));
   const stack = `'SystemAppFont',${info.cyrFallback ? "'SystemAppFontCyr'," : ''}system-ui,-apple-system,Roboto,'Noto Sans',sans-serif`;
-  return `${faces.join('')}:root{${variable}:${stack};}`;
+  return `${all.join('')}:root{${variable}:${stack};}`;
 }
 
 export function applySystemFont(info: SystemFontInfo | undefined, baseUrl: string | undefined): void {

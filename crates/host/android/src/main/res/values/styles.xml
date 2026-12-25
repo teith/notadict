@@ -3,4 +3,5 @@
     <!-- The window that Android 12 and newer show before the app, see HostPlugin.theme. -->
     <style name="dict_start_light" parent="android:Theme.DeviceDefault.Light.NoActionBar" />
     <style name="dict_start_dark" parent="android:Theme.DeviceDefault.NoActionBar" />
+    <style name="dict_start_black" parent="dict_start_dark" />
 </resources>

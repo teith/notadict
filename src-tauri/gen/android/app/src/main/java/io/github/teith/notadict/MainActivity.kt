@@ -15,7 +15,8 @@ import dict.host.turnPage
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     // The bars of the system too: light ones over a dark page would still blink.
-    val bars = if (cover(this)) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.BLACK)
+    // Before Android 8 their buttons are always white and need a shade, the usual one of enableEdgeToEdge.
+    val bars = if (cover(this)) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.argb(0x80, 0x1b, 0x1b, 0x1b))
     enableEdgeToEdge(bars, bars)
     super.onCreate(savedInstanceState)
   }

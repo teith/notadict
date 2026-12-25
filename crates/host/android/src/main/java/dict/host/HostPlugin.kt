@@ -113,7 +113,13 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
                 window.statusBarColor = bg
             }
             // What the system shows before the app is there.
-            if (Build.VERSION.SDK_INT >= 31) runCatching { activity.splashScreen.setSplashScreenTheme(if (args.dark) R.style.dict_start_dark else R.style.dict_start_light) }
+            if (Build.VERSION.SDK_INT >= 31 && activity !is Popup) runCatching {
+                activity.splashScreen.setSplashScreenTheme(when {
+                    bg == Color.BLACK -> R.style.dict_start_black
+                    args.dark -> R.style.dict_start_dark
+                    else -> R.style.dict_start_light
+                })
+            }
             if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
             WindowCompat.getInsetsController(window, window.decorView).apply {
                 isAppearanceLightStatusBars = !args.dark
@@ -261,17 +267,23 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
         }.getOrNull()
     }
 
+    /** Whether it is one file. Copies in the cache have names of their own, so they are told by the length. */
+    private fun one(a: SystemFont?, b: SystemFont?) =
+        a != null && b != null && (a.file.path == b.file.path || a.file.parentFile == context.cacheDir && b.file.parentFile == context.cacheDir && a.file.length() == b.file.length())
+
     private fun systemFontInfo(): JSObject {
         val out = JSObject()
         val f400 = resolveSystemFont("400") ?: return out.put("available", false)
         val f700 = resolveSystemFont("700")
         val fCyr400 = resolveSystemFont("cyr400")
-        val one = f700 != null && f400.file.path == f700.file.path
+        val fCyr700 = resolveSystemFont("cyr700")
         out.put("available", true)
-        out.put("id", listOfNotNull(f400, f700, fCyr400).joinToString("") { "${it.file.path}${it.file.length()}${it.file.lastModified()}" }.hashCode().toUInt().toString(16))
-        out.put("variable", one && f700!!.axes)
-        out.put("single", one && !f700!!.axes)
-        out.put("cyrFallback", fCyr400 != null && fCyr400.file.path != f400.file.path)
+        out.put("id", listOfNotNull(f400, f700, fCyr400, fCyr700).joinToString("") { "${it.file.path}${it.file.length()}${it.file.lastModified()}" }.hashCode().toUInt().toString(16))
+        out.put("variable", one(f400, f700) && f700!!.axes)
+        out.put("single", one(f400, f700) && !f700!!.axes)
+        out.put("cyrFallback", fCyr400 != null && !one(f400, fCyr400))
+        out.put("cyrVariable", one(fCyr400, fCyr700) && fCyr700!!.axes)
+        out.put("cyrSingle", one(fCyr400, fCyr700) && !fCyr700!!.axes)
         return out
     }
 

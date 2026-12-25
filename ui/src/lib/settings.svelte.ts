@@ -144,8 +144,8 @@ export function setSystemDynamic(colors: SystemDynamicColors) {
 /** The font of the system, Android 12 and newer. */
 export const systemFont = $state<SystemFontInfo & { baseUrl?: string }>({ available: false });
 export function setSystemFont(info: SystemFontInfo, baseUrl?: string) {
-  const { available, id, variable, single, cyrFallback } = info;
-  Object.assign(systemFont, { available, id, variable, single, cyrFallback, baseUrl });
+  const { available, id, variable, single, cyrFallback, cyrVariable, cyrSingle } = info;
+  Object.assign(systemFont, { available, id, variable, single, cyrFallback, cyrVariable, cyrSingle, baseUrl });
   applySystemFont(info, baseUrl);
 }
 /** Cards folded for good. */
@@ -175,11 +175,15 @@ export function activeScheme(dark: boolean) {
   );
 }
 
+/** The theme on the screen now. */
+export const painted = $state<{ theme: 'light' | 'dark' }>({ theme: 'light' });
+
 /** Applies the colours to the app; articles get the rest through `look`. */
 export function paint(dark: boolean) {
   const bg = applySchemeToRoot(document.documentElement, activeScheme(dark), dark, prefs.reader, dark ? prefs.dark : prefs.light);
   // For the next start, see index.html.
   const theme = dark ? 'dark' : 'light';
+  painted.theme = theme;
   const paper = load<Record<string, string>>('paper', {});
   if (paper[theme] !== bg) store('paper', { ...paper, [theme]: bg });
   return bg;
