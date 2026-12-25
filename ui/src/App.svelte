@@ -234,6 +234,8 @@
   async function arrive(fresh: boolean, leafed = false) {
     if (!now) return;
     const p = pageOf(now);
+    // At once, not with the answer: a word that is opened comes here twice, and the second time counts.
+    p.fresh = fresh;
     query = p.word;
     const r = await fill(p);
     if (!r || p !== page) return;
@@ -245,7 +247,7 @@
           countWord(p.word);
         }
         if (prefs.autoplay) void pronounce(p);
-      } else p.fresh = false;
+      }
       if (sought) {
         const { id, text } = sought;
         void tick().then(() => {

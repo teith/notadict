@@ -45,7 +45,7 @@ export class WordPage {
   hits = $state<Record<string, number>>({});
   /** The first recording of each dictionary. */
   voices: Record<string, string> = {};
-  /** Has not been read aloud yet. */
+  /** Opened, not returned to, and not read aloud yet. */
   fresh = true;
   /** The part of the article a link leads to, and how many times it was followed. */
   place = $state({ name: '', times: 0 });
