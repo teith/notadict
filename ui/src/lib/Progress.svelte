@@ -101,21 +101,20 @@
     margin: 10px 24px 14px;
   }
   h2 {
-    margin: 20px 24px 8px;
-    font-size: 14px;
+    margin: 20px 24px 6px;
+    font-size: 13px;
     font-weight: 600;
-    color: var(--dim);
+    color: var(--m3-primary);
   }
   .review {
     display: flex;
     align-items: center;
     width: calc(100% - 24px);
-    min-height: 56px;
+    min-height: 60px;
     margin: 0 12px 16px;
-    padding: 8px 8px 8px 18px;
-    border-radius: 16px;
-    background: var(--card);
-    box-shadow: var(--shadow);
+    padding: 8px 10px 8px 18px;
+    border-radius: 20px;
+    background: var(--m3-surface-high);
     text-align: left;
   }
   .review span {
@@ -169,9 +168,8 @@
   }
   section {
     margin: 0 12px;
-    border-radius: 16px;
-    background: var(--card);
-    box-shadow: var(--shadow);
+    border-radius: 20px;
+    background: var(--m3-surface-high);
     overflow: hidden;
   }
   .calendar {
@@ -332,14 +330,17 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
+    gap: 8px;
     padding: 18px 16px 10px;
   }
   .tools button {
-    min-height: 40px;
-    margin: 4px;
-    padding: 0 16px;
-    border-radius: 20px;
-    background: var(--soft);
+    min-height: 36px;
+    padding: 0 14px;
+    border-radius: 12px;
+    border: 1px solid var(--m3-outline-variant);
+    background: transparent;
+    color: var(--m3-primary);
     font-size: 14px;
+    font-weight: 500;
   }
 </style>

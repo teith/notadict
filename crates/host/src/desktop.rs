@@ -139,4 +139,8 @@ impl<R: Runtime> Host<R> {
     pub fn theme(&self, _: &WebviewWindow<R>, _dark: bool, _color: &str) -> Result<(), String> {
         Ok(())
     }
+
+    pub fn system_font(&self, _key: &str) -> Result<Option<(String, String)>, String> {
+        Ok(None)
+    }
 }

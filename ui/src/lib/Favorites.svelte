@@ -81,7 +81,7 @@
 </div>
 {#if mine}
   {#if newest().length}
-    <ul>
+    <ul class="grouped">
       {#each newest() as n (n.word)}
         <li>
           <button class="word note" onclick={(e) => onopen(n.word, e)}>{n.word}<small>{[n.mine, n.text].filter(Boolean).join('. ')}</small></button>
@@ -91,7 +91,7 @@
     </ul>
   {:else}<p class="empty">{t('notesEmpty')}</p>{/if}
 {:else if folder.words.length}
-  <ul>
+  <ul class="grouped">
     {#each folder.words as w (w)}
       <li>
         <button class="word" onclick={(e) => onopen(w, e)}>{w}</button>
@@ -132,56 +132,73 @@
   .folders {
     display: flex;
     flex-wrap: wrap;
-    padding: 0 7px 8px;
+    gap: 8px;
+    padding: 0 12px 12px;
   }
   .folders button {
     flex: none;
-    margin: 3px;
     height: 36px;
-    padding: 0 14px;
-    border-radius: 19px;
-    background: var(--soft);
-    font-size: 15px;
+    padding: 0 13px;
+    border-radius: 12px;
+    border: 1px solid var(--m3-outline-variant);
+    background: transparent;
+    color: var(--m3-on-surface-variant);
+    font-size: 14px;
+    font-weight: 500;
+    transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
   }
   .folders .on {
-    background: var(--accent);
-    color: var(--on-accent);
+    border-color: transparent;
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
+    font-weight: 600;
   }
   .folders small {
-    opacity: 0.7;
+    opacity: 0.72;
   }
   ul {
+    display: flex;
+    flex-direction: column;
+    gap: var(--group-gap);
     list-style: none;
-    margin: 0 10px;
+    margin: 0 12px;
     padding: 0;
-    border-radius: 16px;
-    background: var(--card);
-    box-shadow: var(--shadow);
-    overflow: hidden;
   }
   li {
     display: flex;
     align-items: center;
+    border-radius: var(--group-inner);
+    background: var(--m3-surface-high);
+    transition: background-color 0.18s ease;
   }
-  li + li {
-    border-top: 1px solid var(--line);
+  li:first-child {
+    border-top-left-radius: var(--group-outer);
+    border-top-right-radius: var(--group-outer);
+  }
+  li:last-child {
+    border-bottom-left-radius: var(--group-outer);
+    border-bottom-right-radius: var(--group-outer);
+  }
+  li:only-child {
+    border-radius: var(--group-outer);
   }
   .word {
+    border-radius: inherit;
     flex: 1;
     min-width: 0;
-    min-height: 46px;
-    padding: 5px 8px 5px 18px;
+    min-height: 52px;
+    padding: 6px 8px 6px 18px;
     text-align: left;
-    font-size: 17px;
+    font-size: 16px;
     overflow-wrap: anywhere;
   }
   .note small {
     display: block;
     color: var(--dim);
-    font-size: 14px;
+    font-size: 13px;
   }
   .word:active {
-    background: var(--soft);
+    background: var(--m3-surface-highest);
   }
   li .icon,
   .move {
@@ -215,13 +232,16 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    padding: 20px 16px 28px;
+    padding: 18px 14px 28px;
   }
   .tools button {
-    min-height: 40px;
-    padding: 0 16px;
-    border-radius: 20px;
-    background: var(--soft);
+    min-height: 36px;
+    padding: 0 14px;
+    border-radius: 12px;
+    border: 1px solid var(--m3-outline-variant);
+    background: transparent;
+    color: var(--m3-primary);
     font-size: 14px;
+    font-weight: 500;
   }
 </style>

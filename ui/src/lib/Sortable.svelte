@@ -25,7 +25,7 @@
   let still = $state(false);
   let landing = $state(false);
 
-  let tops: number[] = [], high = 0, startY = 0, startScroll = 0, lastY = 0;
+  let tops: number[] = [], high = 0, gap = 0, startY = 0, startScroll = 0, lastY = 0;
   let moved = $state(false);
   let box: HTMLElement | undefined;
   let frame = 0;
@@ -41,6 +41,7 @@
     const rows = [...list.children] as HTMLElement[];
     tops = rows.map((r) => r.offsetTop + r.offsetHeight / 2);
     high = rows[i].offsetHeight;
+    gap = rows.length > 1 ? rows[1].offsetTop - rows[0].offsetTop - rows[0].offsetHeight : 0;
     box = scroller();
     startY = lastY = e.clientY;
     startScroll = box?.scrollTop ?? 0;
@@ -113,8 +114,8 @@
   const slide = (i: number) => {
     if (from < 0 || !moved) return null;
     if (i === from) return `translateY(${shift}px)`;
-    if (i > from && i <= to) return `translateY(${-high}px)`;
-    if (i < from && i >= to) return `translateY(${high}px)`;
+    if (i > from && i <= to) return `translateY(${-high - gap}px)`;
+    if (i < from && i >= to) return `translateY(${high + gap}px)`;
     return null;
   };
 
@@ -144,7 +145,7 @@
   }
 </script>
 
-<ul bind:this={list} class={{ still, carrying: from >= 0 && moved }}>
+<ul bind:this={list} class={{ grouped: true, still, carrying: from >= 0 && moved }}>
   {#each items as item, i (item.id)}
     <li data-row={item.id} class={{ dragged: i === from && moved, landing: i === from && landing, picked: picked === item.id }} style:transform={slide(i)}>
       <button class="grip" aria-label={t('drag')} aria-expanded={picked === item.id} onpointerdown={(e) => down(e, i)} onpointermove={move}
@@ -164,52 +165,50 @@
 <style>
   ul {
     position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--group-gap);
     list-style: none;
-    margin: 0 10px;
+    margin: 0 12px;
     padding: 0;
-    border-radius: 16px;
-    background: var(--card);
-    box-shadow: var(--shadow);
-    overflow: hidden;
   }
   ul.carrying {
-    overflow: visible;
     user-select: none;
   }
   li {
     position: relative;
     display: flex;
     align-items: center;
-    min-height: 46px;
-    background: var(--card);
-    transition: transform 0.16s ease-out, box-shadow 0.16s;
+    min-height: 54px;
+    border-radius: var(--group-inner);
+    background: var(--m3-surface-high);
+    transition: transform 0.16s ease-out, box-shadow 0.16s, background-color 0.18s ease;
   }
   .still li {
     transition: none;
   }
   li:first-child {
-    border-radius: 16px 16px 0 0;
+    border-top-left-radius: var(--group-outer);
+    border-top-right-radius: var(--group-outer);
   }
   li:last-child {
-    border-radius: 0 0 16px 16px;
+    border-bottom-left-radius: var(--group-outer);
+    border-bottom-right-radius: var(--group-outer);
   }
   li:only-child {
-    border-radius: 16px;
-  }
-  li + li {
-    box-shadow: inset 0 1px 0 var(--line);
+    border-radius: var(--group-outer);
   }
   li.dragged {
     z-index: 2;
-    border-radius: 12px;
-    box-shadow: 0 6px 22px #0003, 0 0 0 1.5px var(--accent);
+    border-radius: 16px;
+    box-shadow: 0 6px 22px rgba(0, 0, 0, 0.25), 0 0 0 2px var(--m3-primary);
     transition: box-shadow 0.16s;
   }
   li.landing {
     transition: transform 0.16s ease-out;
   }
   li.picked {
-    background: var(--soft);
+    background: var(--m3-primary-container);
   }
   .grip {
     flex: none;
@@ -218,7 +217,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--off);
+    color: var(--dim);
     touch-action: none;
     cursor: grab;
   }
@@ -227,7 +226,7 @@
     height: 20px;
   }
   .picked .grip {
-    color: var(--accent);
+    color: var(--m3-on-primary-container);
   }
   .steps {
     position: absolute;
@@ -236,13 +235,14 @@
     bottom: 0;
     display: flex;
     padding-left: 24px;
-    background: linear-gradient(90deg, transparent, var(--soft) 24px);
+    border-radius: inherit;
+    background: linear-gradient(90deg, transparent, var(--m3-primary-container) 24px);
   }
   .steps button {
     width: 46px;
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--accent);
+    color: var(--m3-on-primary-container);
   }
 </style>

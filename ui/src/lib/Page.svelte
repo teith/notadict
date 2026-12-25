@@ -253,6 +253,6 @@
     margin-right: auto;
   }
   :global(.floating) main {
-    padding: 76px 0 64px;
+    padding: 76px 0 88px;
   }
 </style>
