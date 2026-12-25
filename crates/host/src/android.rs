@@ -98,6 +98,11 @@ impl<R: Runtime> Host<R> {
         self.run_in::<Value>(w, "openUrl", json!({ "url": url })).map(drop)
     }
 
+    /// A picture from a site, in base64.
+    pub fn picture(&self, url: &str) -> Result<String, String> {
+        Ok(self.run::<Text>("picture", json!({ "url": url }))?.text)
+    }
+
     pub fn paste(&self, w: &WebviewWindow<R>) -> Result<String, String> {
         Ok(self.run_in::<Text>(w, "paste", json!({}))?.text)
     }

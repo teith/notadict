@@ -78,17 +78,20 @@ pub enum Files<'a> {
     Served(&'a str, String),
 }
 
-pub fn page(format: &str, articles: &[String], look: &Look, files: Files) -> String {
+/// Finds the address for the page of a picture that was loaded from the internet.
+pub type Kept<'a> = dyn Fn(&str) -> Option<String> + 'a;
+
+pub fn page(format: &str, articles: &[String], look: &Look, files: Files, kept: &Kept) -> String {
     let origin = if let Files::Served(origin, _) = &files { origin } else { "" };
     let policy = format!(
         "default-src 'none'; style-src 'unsafe-inline' {origin}; script-src 'unsafe-inline' {origin}; \
          img-src data: {origin}; font-src data: {origin}; media-src data:"
     );
-    let mut inliner = Inliner { files, left: EMBED_LIMIT, adapt: look.adapt(), pictures: look.light_pictures(), dark: look.dark, depth: 0 };
+    let mut inliner = Inliner { files, kept, left: EMBED_LIMIT, adapt: look.adapt(), pictures: look.light_pictures(), dark: look.dark, depth: 0 };
     let mut body = String::new();
     for a in articles {
         body.push_str("<article class=\"mdict\">");
-        body.push_str(&inliner.html(a));
+        body.push_str(&without_shadows(&inliner.html(a)));
         body.push_str("</article>");
     }
     let theme = if look.dark { "dark" } else { "light" };
@@ -120,6 +123,18 @@ pub fn page(format: &str, articles: &[String], look: &Look, files: Files) -> Str
         page.push_str(&own_script(js, above));
     }
     page + "</body></html>"
+}
+
+/// Shadows made by the parser are hidden from the guard in frame.js.
+fn without_shadows(html: &str) -> String {
+    const NAME: &str = "shadowrootmode";
+    let (mut out, mut rest) = (String::with_capacity(html.len()), html);
+    while let Some(at) = find_ci(rest, NAME) {
+        out.push_str(&rest[..at]);
+        out.push_str("data-shadow");
+        rest = &rest[at + NAME.len()..];
+    }
+    out + rest
 }
 
 /// A script of the user, with so many lines of the page above it.
@@ -163,6 +178,82 @@ pub fn mime(name: &str) -> &'static str {
     }
 }
 
+/// The address of a picture on a site, always over HTTPS. None for all other links.
+fn remote(url: &str) -> Option<String> {
+    let url = url.trim();
+    let starts = |s: &str| url.get(..s.len()).is_some_and(|u| u.eq_ignore_ascii_case(s));
+    let rest = ["https://", "http://", "//"].iter().find(|s| starts(s)).map(|s| &url[s.len()..])?;
+    let rest = rest.split('#').next().unwrap();
+    let host = rest.split(['/', '?']).next().unwrap();
+    // Neither a name in the local network, nor a port, nor a password.
+    let sane = host.contains('.') && host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-')) && !host.ends_with(|c: char| c.is_ascii_digit());
+    (sane && !rest.contains(char::is_whitespace)).then(|| format!("https://{rest}"))
+}
+
+/// How large a picture will be that is not here yet, so that the text does not jump later.
+fn room(tag: &Tag, url: &str) -> (u32, u32) {
+    let size = |k: &str| {
+        let value = tag.attrs.iter().find(|a| a.0.eq_ignore_ascii_case(k)).and_then(|a| a.1)?;
+        value.trim().trim_end_matches("px").parse::<f32>().ok().map(|n| n as u32).filter(|n| (1..5000).contains(n))
+    };
+    // Wikis write the width into the name of a smaller copy: `250px-Cat.jpg`.
+    let named = || {
+        let (before, _) = url.rsplit('/').next()?.split_once("px-")?;
+        before.rsplit('-').next()?.parse().ok().filter(|n| (1..5000).contains(n))
+    };
+    match (size("width"), size("height")) {
+        (Some(w), Some(h)) => (w, h),
+        (None, Some(h)) => (named().unwrap_or(h * 3 / 2), h),
+        (w, None) => {
+            let w = w.or_else(named).unwrap_or(180);
+            // Small ones are signs, mostly square.
+            (w, if w > 60 { w * 2 / 3 } else { w })
+        }
+    }
+}
+
+/// Pictures of an article that are not in the dictionary but on a site.
+pub fn remote_pictures(html: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut rest = html;
+    while let Some(at) = rest.find('<') {
+        rest = &rest[at..];
+        if rest.starts_with("<!--") {
+            rest = &rest[rest.find("-->").map_or(rest.len(), |n| n + 3)..];
+            continue;
+        }
+        let Some(tag) = parse_tag(rest) else {
+            rest = &rest[1..];
+            continue;
+        };
+        rest = &rest[tag.len..];
+        if matches!(tag.name.as_str(), "script" | "style") {
+            rest = &rest[find_ci(rest, &format!("</{}", tag.name)).unwrap_or(rest.len())..];
+        } else if tag.name == "img" {
+            let src = tag.attrs.iter().find(|a| a.0.eq_ignore_ascii_case("src")).and_then(|a| a.1);
+            let url = src.and_then(|s| remote(&entities(s)));
+            out.extend(url.filter(|u| !out.contains(u)));
+        }
+    }
+    out
+}
+
+/// What kind of picture this is, by its content: addresses on sites may say nothing.
+pub fn picture_mime(data: &[u8]) -> Option<&'static str> {
+    Some(match data {
+        [0x89, b'P', b'N', b'G', ..] => "image/png",
+        [0xff, 0xd8, ..] => "image/jpeg",
+        [b'G', b'I', b'F', b'8', ..] => "image/gif",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
+        _ => {
+            let head = String::from_utf8_lossy(&data[..data.len().min(4096)]);
+            let head = head.trim_start_matches('\u{feff}').trim_start();
+            let xml = head.starts_with("<?xml") || head.starts_with("<!") || head.starts_with("<svg");
+            return (xml && head.contains("<svg")).then_some("image/svg+xml");
+        }
+    })
+}
+
 /// The resource name behind a link, or None for links that lead elsewhere.
 pub fn local_name(url: &str) -> Option<String> {
     let url = url.trim();
@@ -204,6 +295,7 @@ pub fn url_decode(s: &str) -> String {
 
 struct Inliner<'a> {
     files: Files<'a>,
+    kept: &'a Kept<'a>,
     left: usize,
     adapt: Adapt,
     /// Dark drawings get light.
@@ -396,6 +488,20 @@ impl Inliner<'_> {
             let new = match lower.as_str() {
                 "src" | "poster" | "background" => {
                     let value = entities(value);
+                    if let Some(url) = remote(&value).filter(|_| tag.name == "img" && lower == "src") {
+                        let mut safe = String::new();
+                        escape(&mut safe, &(self.kept)(&url).unwrap_or_else(|| {
+                            let (w, h) = room(tag, &url);
+                            format!("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}'/>")
+                        }));
+                        if safe.starts_with("data:image/svg+xml,&lt;svg") {
+                            // Its place is kept, frame.js shows what becomes of it.
+                            safe.push_str("\" data-notadict-far=\"");
+                            escape(&mut safe, &url);
+                        }
+                        out.push_str(&format!(" {key}=\"{safe}\""));
+                        continue;
+                    }
                     let found = match local_name(&value) {
                         Some(name) => self.url(&name).or_else(|| Some(format!("missing:{name}"))),
                         None if self.pictures => adapt::data_picture(&value),
@@ -532,7 +638,7 @@ pub fn served(name: &str, data: Vec<u8>, adapt: Adapt, pictures: bool, dark: boo
     match mime(name) {
         "text/css" => {
             let files = Files::Served("", folder.into());
-            Inliner { files, left: 0, adapt, pictures, dark, depth: 0 }.css(&adapt::decode(&data), &join("", name)).into_bytes()
+            Inliner { files, kept: &|_| None, left: 0, adapt, pictures, dark, depth: 0 }.css(&adapt::decode(&data), &join("", name)).into_bytes()
         }
         "text/javascript" => match std::str::from_utf8(&data).map(script::jumps) {
             Ok(std::borrow::Cow::Owned(js)) => js.into_bytes(),
@@ -575,7 +681,7 @@ mod tests {
         let svg = b"<svg><path/></svg>".to_vec();
         let page = |pictures| {
             let look = Look { dark: true, pictures, ..Look::default() };
-            page("mdx", &["<svg><path/></svg><img src=\"data:image/svg+xml,%3Csvg%3E%3C/svg%3E\"><img src=\"a.svg\"><font color=\"black\">".into()], &look, Files::Embedded(&|_| Some(svg.clone())))
+            page("mdx", &["<svg><path/></svg><img src=\"data:image/svg+xml,%3Csvg%3E%3C/svg%3E\"><img src=\"a.svg\"><font color=\"black\">".into()], &look, Files::Embedded(&|_| Some(svg.clone())), &|_| None)
         };
         let (light, same) = (page(true), page(false));
         // Text is adapted either way.
@@ -595,12 +701,12 @@ mod tests {
             "j.js" => Some(b"let a='</script>'".to_vec()),
             _ => None,
         };
-        Inliner { files: Files::Embedded(&files), left: EMBED_LIMIT, adapt: Adapt::No, pictures: false, dark: false, depth: 0 }.html(html)
+        Inliner { files: Files::Embedded(&files), kept: &|u| u.ends_with("/k.png").then(|| "/kept".into()), left: EMBED_LIMIT, adapt: Adapt::No, pictures: false, dark: false, depth: 0 }.html(html)
     }
 
     #[test]
     fn serves_resources() {
-        let html = |adapt| Inliner { files: Files::Served("http://x", "/r/1/d/".into()), left: 0, adapt, pictures: adapt == Adapt::Dark, dark: false, depth: 0 }
+        let html = |adapt| Inliner { files: Files::Served("http://x", "/r/1/d/".into()), kept: &|_| None, left: 0, adapt, pictures: adapt == Adapt::Dark, dark: false, depth: 0 }
             .html("<link href='a b.css'><script src=j.js>x</script><img src='/i/é.png'><font color=black style='background:url(q.png)'>");
         let same = "<link rel=\"stylesheet\" href=\"/r/1/d/a%20b.css\"><script src=\"/r/1/d/j.js\"></script><img src=\"/r/1/d/i/%C3%A9.png\">";
         assert_eq!(html(Adapt::No), format!("{same}<font color=\"black\" style=\"background:url(/r/1/d/q.png)\">"));
@@ -644,11 +750,17 @@ mod tests {
     #[test]
     fn classes_of_the_dictionary_are_its_own() {
         let nothing = |_: &str| None;
-        let page = |format| page(format, &[], &Look::default(), Files::Embedded(&nothing));
+        let page = |format| page(format, &[], &Look::default(), Files::Embedded(&nothing), &|_| None);
         assert!(page("DSL").contains(".opt{display:none}") && page("DSL").contains(" data-markup"));
         assert!(!page("MDX").contains(".opt{display:none}") && !page("MDX").contains(" data-markup"));
         let look = Look { dark: true, css: "@media (prefers-color-scheme:dark){a{b:c}}".into(), ..Look::default() };
-        assert!(super::page("MDX", &[], &look, Files::Embedded(&nothing)).contains("@media (min-width:0){a{b:c}}"));
+        assert!(super::page("MDX", &[], &look, Files::Embedded(&nothing), &|_| None).contains("@media (min-width:0){a{b:c}}"));
+    }
+
+    #[test]
+    fn no_shadows_from_text() {
+        assert_eq!(without_shadows("я<template ShadowRootMode=open>x"), "я<template data-shadow=open>x");
+        assert_eq!(without_shadows("a.shadowRoot"), "a.shadowRoot");
     }
 
     #[test]
@@ -656,7 +768,7 @@ mod tests {
         let nothing = |_: &str| None;
         let page = |js: &[&str]| {
             let look = Look { js: js.iter().map(|s| s.to_string()).collect(), ..Look::default() };
-            super::page("MDX", &["x".into()], &look, Files::Embedded(&nothing))
+            super::page("MDX", &["x".into()], &look, Files::Embedded(&nothing), &|_| None)
         };
         assert_eq!(page(&[]), page(&[" "]));
         assert!(!page(&[]).contains("sourceURL"));
@@ -683,6 +795,22 @@ mod tests {
         ] {
             assert_eq!(inline(s), s);
         }
+    }
+
+    #[test]
+    fn pictures_on_sites() {
+        let html = "<img src=\"//u.org/a.png?x=1&amp;y=2\"><IMG src='http://u.org/b.svg#z'><img src=c.png><img src=//u.org/a.png?x=1&y=2>\
+                    <!-- <img src=//u.org/d.png> --><script>'<img src=//u.org/e.png>'</script><img src=https://192.168.0.1/f.png>\
+                    <img src=https://router/g.png><img src=https://me@u.org/h.png><video src=//u.org/i.mp4>";
+        assert_eq!(remote_pictures(html), ["https://u.org/a.png?x=1&y=2", "https://u.org/b.svg"]);
+        // Those that were loaded are shown, the others have a place of the right size.
+        assert_eq!(inline("<img src=\"//u.org/k.png\">"), "<img src=\"/kept\">");
+        let place = |w, h, url: &str| format!("src=\"data:image/svg+xml,&lt;svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}'/&gt;\" data-notadict-far=\"https://u.org/{url}\"");
+        assert_eq!(inline("<img src=//u.org/a.png?x&amp;y width=30 height=20>"), format!("<img {} width=\"30\" height=\"20\">", place(30, 20, "a.png?x&amp;y")));
+        assert_eq!(inline("<img src=//u.org/250px-a.png>"), format!("<img {}>", place(250, 166, "250px-a.png")));
+        assert_eq!(inline("<video src=\"//u.org/k.png\">"), "<video src=\"//u.org/k.png\">");
+        assert_eq!(picture_mime(b"<?xml version='1.0'?>\n<svg/>"), Some("image/svg+xml"));
+        assert_eq!(picture_mime(b"<!doctype html><p>no such page"), None);
     }
 
     #[test]

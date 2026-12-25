@@ -6,10 +6,60 @@
   const known = (pattern, flags, instead) => { try { return new RegExp(pattern, flags); } catch (e) { return instead; } };
 
   // The policy of the page does not cover calls between browsers, which reach the network too.
-  // A script that tries hard still finds them in a frame of its own.
   for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) if (name in window) {
     Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
   }
+  // A frame inside this one would have them anew, so there are none: each is taken away before
+  // the browser gets to loading it. Scripts of dictionaries may have changed everything they can
+  // reach by then, so nothing here is looked up later: only what was taken at the start is used.
+  (() => {
+    const apply = Reflect.apply;
+    const Observer = window.MutationObserver;
+    const observe = Observer.prototype.observe;
+    const remove = Element.prototype.remove;
+    const everything = Object.freeze(Object.assign(Object.create(null), { childList: true, subtree: true }));
+    const guard = (root, search) => {
+      const sweep = () => {
+        for (let f; (f = apply(search, root, ['iframe,frame,object,embed,portal,fencedframe'])[0]);) apply(remove, f, []);
+      };
+      apply(observe, new Observer(sweep), [root, everything]);
+    };
+    guard(document, Document.prototype.querySelectorAll);
+
+    // What is inside a shadow is not seen from outside.
+    const fix = (where, name, value) => Object.defineProperty(where, name, { value, writable: false, configurable: false });
+    const attach = Element.prototype.attachShadow;
+    const inside = window.ShadowRoot && (ShadowRoot.prototype.querySelectorAll || DocumentFragment.prototype.querySelectorAll);
+    if (attach) fix(Element.prototype, 'attachShadow', function (how) {
+      const own = Object.create(null);
+      own.mode = how.mode;
+      own.delegatesFocus = !!how.delegatesFocus;
+      if (how.slotAssignment) own.slotAssignment = how.slotAssignment;
+      const root = apply(attach, this, [own]);
+      guard(root, inside);
+      return root;
+    });
+    // Other ways to make one: of old browsers, and from text in new ones.
+    if (Element.prototype.createShadowRoot) fix(Element.prototype, 'createShadowRoot', undefined);
+    for (const where of [Element.prototype, window.ShadowRoot && ShadowRoot.prototype, Document, Document.prototype]) {
+      if (where) for (const name of Object.getOwnPropertyNames(where)) if (/html.*unsafe/i.test(name)) fix(where, name, undefined);
+    }
+    const lower = String.prototype.toLowerCase, find = String.prototype.indexOf, cut = String.prototype.slice;
+    let end = '';
+    for (const name of ['write', 'writeln']) {
+      const write = Document.prototype[name];
+      fix(Document.prototype, name, function () {
+        let text = '';
+        for (let i = 0; i < arguments.length; i++) text += `${arguments[i]}`;
+        const all = apply(lower, end + text, []);
+        if (apply(find, all, ['<template']) >= 0) return;
+        // The word may come in pieces, the last one from the page itself.
+        for (let n = 1; n < 9; n++) if (apply(cut, all, [-n]) === apply(cut, '<template', [0, n])) return;
+        end = apply(cut, all, [-9]);
+        apply(write, this, [text]);
+      });
+    }
+  })();
 
   // A phone has no console to look for mistakes in one's own script.
   addEventListener('error', (e) => {
@@ -55,6 +105,13 @@
     going = null;
   }
   function follow(e) {
+    // The place of a picture that was not loaded yet, often inside a link to its page.
+    if (e.target.matches && e.target.matches('img[data-notadict-far]')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.type === 'click' && !held) post({ type: 'pictures' });
+      return;
+    }
     const a = e.target.closest && e.target.closest('a[href], area[href]');
     if (!a || (e.type === 'auxclick' && e.button !== 1)) return;
     const href = a.getAttribute('href').trim();
@@ -306,7 +363,18 @@
       going = m;
       arrive();
     } else if (m.type === 'there') post({ type: 'here' });
-    else if (m.type === 'scale') {
+    else if (m.type === 'picture') {
+      // On its way, not loaded, or here at last: then it has an address.
+      for (const img of document.querySelectorAll('img[data-notadict-far]')) if (img.getAttribute('data-notadict-far') === m.url) {
+        if (m.still) root.setAttribute('data-notadict-still', '');
+        if (m.address) {
+          img.removeAttribute('data-notadict-far');
+          img.removeAttribute('data-notadict-state');
+          img.src = m.address;
+        } else if (m.state) img.setAttribute('data-notadict-state', m.state);
+        else img.removeAttribute('data-notadict-state');
+      }
+    } else if (m.type === 'scale') {
       document.body.style.zoom = `${m.value}%`;
       pinching = m.pinch !== false;
     } else if (m.type === 'find') {

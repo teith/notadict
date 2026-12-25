@@ -19,6 +19,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock, RwLock},
 };
 
+mod pictures;
 mod texts;
 
 /// The files the user gave us. Paths use `/` and are relative.
@@ -121,6 +122,8 @@ pub struct Engine {
     job: Mutex<Option<texts::Job>>,
     /// Files that `serve` gave last.
     served: Mutex<Vec<(String, Arc<Vec<u8>>)>>,
+    /// Pictures that the reader has loaded from sites, the oldest first.
+    pictures: Mutex<Vec<pictures::Kept>>,
 }
 
 /// Words inside a phrase that can lead to it.
@@ -167,8 +170,9 @@ impl Engine {
             .and_then(|s| io::read_all(&*s).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        let pictures = Mutex::new(pictures::list(&*store));
         let files = Files { vfs: vfs.clone(), real: HashMap::new() };
-        Engine { vfs, store, files: RwLock::new(Arc::new(files)), slots: RwLock::default(), settings: Mutex::new(settings), morphs: RwLock::default(), indexing: Mutex::default(), job: Mutex::default(), served: Mutex::default() }
+        Engine { vfs, store, files: RwLock::new(Arc::new(files)), slots: RwLock::default(), settings: Mutex::new(settings), morphs: RwLock::default(), indexing: Mutex::default(), job: Mutex::default(), served: Mutex::default(), pictures }
     }
 
     /// One entry point for every host. Errors come back as text for the user.
@@ -192,7 +196,7 @@ impl Engine {
                     ["words", "inner", "files"].iter().for_each(|k| self.store.remove(&Self::cache_name(&slot.info, k)));
                     self.drop_texts(&slot.info);
                 }
-                Ok(Value::Null)
+                self.drop_pictures(s("id"))
             }
             "files" => self.belongings(s("id")),
             "languages" => self.languages(s("id"), args),
@@ -212,6 +216,12 @@ impl Engine {
             "article" => self.article(s("id"), s("word"), serde_json::from_value(args["look"].clone()).unwrap_or_default()),
             "media" => self.media(s("id"), s("name")),
             "icon" => self.icon(s("id")),
+            "pictures" => self.pictures(s("id"), s("word")),
+            "picture_address" => {
+                let look = serde_json::from_value(args["look"].clone()).unwrap_or_default();
+                Ok(json!(self.kept_address(s("url"), args["served"] == true, &look)))
+            }
+            "keep_picture" => self.keep_picture(s("id"), s("url"), s("data")),
             _ => bad(format!("unknown method {method}")),
         };
         r.map_err(|e| e.to_string())
@@ -601,11 +611,7 @@ impl Engine {
 
     /// Articles of one dictionary without their markup. Several words are on lines of their own.
     fn text(&self, id: &str, word: &str) -> Result<Value> {
-        let (_, live) = self.live(id)?;
-        let (mut articles, mut seen) = (Vec::new(), HashSet::new());
-        for word in word.lines() {
-            live.collect(word, false, &mut seen, &mut articles, 0)?;
-        }
+        let articles = self.live(id)?.1.articles(word)?;
         Ok(json!(text::plain(&articles.join("<br>"))))
     }
 
@@ -664,24 +670,27 @@ impl Engine {
     /// With an origin, the page takes its files from there through `serve`.
     fn page(&self, id: &str, word: &str, look: render::Look, origin: Option<&str>) -> Result<String> {
         let (info, live) = self.live(id)?;
-        let mut articles = Vec::new();
-        let mut seen = HashSet::new();
-        for word in word.lines() {
-            live.collect(word, false, &mut seen, &mut articles, 0)?;
-        }
+        let articles = live.articles(word)?;
         let files = self.files.read().unwrap().clone();
         let resolve = |name: &str| live.resource(&files, name);
         let from = match origin {
             Some(origin) => render::Files::Served(origin, format!("/file/{id}/{}/", letter(&look))),
             None => render::Files::Embedded(&resolve),
         };
-        Ok(render::page(&info.meta.format, &articles, &look, from))
+        let kept = |url: &str| self.kept_address(url, origin.is_some(), &look);
+        Ok(render::page(&info.meta.format, &articles, &look, from, &kept))
     }
 
     /// Answers a web view that loads articles from an address of the app:
-    /// `/page/<dictionary>/<word>?<look as JSON>` and `/file/<dictionary>/<colours>/<name>`.
+    /// `/page/<dictionary>/<word>?<look as JSON>`, `/file/<dictionary>/<colours>/<name>` and
+    /// `/picture/<colours>/<its hash>` for those from sites.
     /// Then big pictures do not hold back the text, and a style sheet is read once.
     pub fn serve(&self, origin: &str, path: &str) -> Option<(&'static str, Arc<Vec<u8>>)> {
+        if let Some((letter, name)) = path.strip_prefix("/picture/").and_then(|p| p.split_once('/')) {
+            let (adapt, light, _) = adapt_of(letter);
+            let (mime, data) = self.kept_picture(name, adapt, light)?;
+            return Some((mime, Arc::new(data)));
+        }
         let mut parts = path.trim_start_matches('/').splitn(3, '/');
         let (kind, id, rest) = (parts.next()?, parts.next()?, parts.next()?);
         if kind == "page" {
@@ -890,6 +899,15 @@ impl Live {
             }
         }
         Ok(())
+    }
+
+    /// Articles for words on lines of their own.
+    fn articles(&self, words: &str) -> Result<Vec<String>> {
+        let (mut articles, mut seen) = (Vec::new(), HashSet::new());
+        for word in words.lines() {
+            self.collect(word, false, &mut seen, &mut articles, 0)?;
+        }
+        Ok(articles)
     }
 
     fn resource(&self, files: &Files, name: &str) -> Option<Vec<u8>> {

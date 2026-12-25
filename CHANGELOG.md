@@ -2,6 +2,8 @@
 
 ## Next
 
+- Dictionaries made from wikis, such as Slob files of Wikipedia and Wiktionary, have only links to their pictures. "Load pictures from the internet" in the menu of an article gets them for that article, and so does a tap on the place of a picture; the card shows how far it is. They stay there without the internet. A setting, off by default, loads pictures of Wikimedia at once.
+- For this the Android app now asks for access to the internet. It goes online for nothing else, and network loads are turned off for its pages, articles with their scripts included. Frames that a script adds to an article are removed, and a script opens a site in the browser only right after a touch in its own article.
 - A new look, by [DmitryN71](https://github.com/DmitryN71): a floating bar at the bottom, rounded lists, choices that open from below.
 - Colours of the app: eight accents or one of your own, five styles of the palette, a black background for AMOLED, high contrast, and on Android 12 and newer the colours of the wallpaper. Colours chosen by hand before stay.
 - A calmer start: the search, open tabs and recent words. "Words" and "In articles" come when you start a search, a random word is a button beside "Recent", and "How it works" is offered until there are words in the history; later it is in the settings.

@@ -70,6 +70,14 @@ async fn open_url(window: WebviewWindow, url: String) -> Answer<()> {
     }
     on_host(window, move |h, w| h.open_url(w, &url)).await
 }
+/// A picture that an article links to, in base64.
+#[tauri::command]
+async fn picture(window: WebviewWindow, url: String) -> Answer<String> {
+    if !url.starts_with("https://") {
+        return Err("only https".into());
+    }
+    on_host(window, move |h, _| h.picture(&url)).await
+}
 #[tauri::command]
 async fn paste(window: WebviewWindow) -> Answer<String> {
     on_host(window, |h, w| h.paste(w)).await
@@ -119,6 +127,10 @@ async fn close(window: WebviewWindow) -> Answer<()> {
     on_host(window, |h, w| h.close(w)).await
 }
 
+/// For what is not an article. A script could open a drawing as a page, where the
+/// policy of articles does not apply, and reach the network from there.
+const FILE_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
+
 /// Where articles and their files are served, see `convertFileSrc` in the interface.
 const ORIGIN: &str = if cfg!(any(target_os = "android", windows)) { "http://dict.localhost" } else { "dict://localhost" };
 
@@ -130,7 +142,7 @@ fn answer(engine: &Engine, path: &str) -> http::Response<Vec<u8>> {
         Some(("text/html", data)) => base.header("Content-Type", " text/html;charset=utf-8").body(data.to_vec()),
         Some((mime, data)) => {
             let charset = if mime.starts_with("text/") { ";charset=utf-8" } else { "" };
-            base.header("Content-Type", format!("{mime}{charset}")).header("Cache-Control", "max-age=3600").body(data.to_vec())
+            base.header("Content-Type", format!("{mime}{charset}")).header("Cache-Control", "max-age=3600").header("Content-Security-Policy", FILE_POLICY).body(data.to_vec())
         }
         None => base.status(404).body(Vec::new()),
     };
@@ -180,7 +192,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            call, add_folder, folders, forget_folder, delete_files, speak, open_url, paste, copy, share, language_names, save, take_query, theme, popup_full,
+            call, add_folder, folders, forget_folder, delete_files, speak, open_url, picture, paste, copy, share, language_names, save, take_query, theme, popup_full,
             dock, volume_keys, open_main, close
         ])
         .build(tauri::generate_context!())

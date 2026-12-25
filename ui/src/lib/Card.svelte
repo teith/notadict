@@ -6,11 +6,14 @@
   import { t } from './i18n';
   import Icon from './Icon.svelte';
   import type { Look } from './settings.svelte.ts';
+  import { autoPictures, onPictures, trusted, type Progress } from './pictures';
+  import { prefs } from './settings.svelte.ts';
   import { play } from './sound';
 
   export type FrameMessage =
     | { type: 'lookup'; word: string; place?: string; apart?: boolean }
     | { type: 'open'; url: string }
+    | { type: 'pictures'; id: string; word: string; urls: string[] }
     | { type: 'select'; text: string }
     | { type: 'scroll'; top: number; center?: boolean }
     | { type: 'scale'; value: number }
@@ -18,7 +21,7 @@
     | { type: 'found'; id: string; count: number }
     | { type: 'voice'; id: string; name: string };
 
-  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, eager, finding, mark, open = $bindable(), onmessage, onsize, onmenu }: {
+  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, eager, finding, mark, active, open = $bindable(), onmessage, onsize, onmenu }: {
     id: string;
     name: string;
     /** Several are on lines of their own. */
@@ -37,6 +40,8 @@
     finding: string;
     /** The match to go to, or -1. */
     mark: number;
+    /** The page is on the screen. */
+    active: boolean;
     open: boolean;
     onmessage: (m: FrameMessage) => void;
     onsize: () => void;
@@ -113,6 +118,33 @@
     const to = ready && place();
     if (to) send({ type: 'place', ...to });
   });
+
+  // Pictures from the internet appear one by one, without loading the article again.
+  let loading = $state<Progress>();
+  $effect(() => {
+    if (!ready) return;
+    const { look } = JSON.parse(asked);
+    const served = !!src;
+    return onPictures(id, word, {
+      picture: (url, state) => {
+        if (state !== 'here') return send({ type: 'picture', url, state, still: prefs.reader });
+        void backend.call('picture_address', { url, look, served }).then((address) => address && send({ type: 'picture', url, address }), () => {});
+      },
+      progress: (p) => (loading = p),
+    });
+  });
+  /** The place of a picture was touched. */
+  async function wanted() {
+    const urls = await backend.call('pictures', { id, word }).catch(() => []);
+    if (!urls.length) return;
+    // Which sites are not the usual ones the menu tells.
+    if (urls.every(trusted)) onmessage({ type: 'pictures', id, word, urls });
+    else onmenu();
+  }
+  $effect(() => {
+    if (!prefs.wikiPictures || !ready || !active || !open) return;
+    return autoPictures(id, word);
+  });
   let hue = $derived(parseInt(id.slice(0, 6), 16) % 360);
 
   // A script may take the frame to an address that is not an article, and the browser
@@ -132,6 +164,9 @@
     }, 1000);
   }
   $effect(() => () => clearTimeout(asking));
+
+  /** Whether the reader has just touched this very article: a script could send what it has read to a site. */
+  const touched = () => document.activeElement === frame && navigator.userActivation?.isActive !== false;
 
   function receive(e: MessageEvent) {
     if (!frame || e.source !== frame.contentWindow) return;
@@ -156,9 +191,11 @@
     else if (m.type === 'here') clearTimeout(asking);
     else if (m.type === 'mistake') error = t('jsMistake', String(m.text).slice(0, 300));
     else if (m.type === 'sound') void sound(m.name);
+    else if (m.type === 'pictures') {
+      if (touched()) void wanted();
+    }
     else if (m.type === 'open') {
-      // Only when the reader has just touched something: a script could send what it has read to a site.
-      if (typeof m.url === 'string' && navigator.userActivation?.isActive !== false) onmessage(m);
+      if (typeof m.url === 'string' && touched()) onmessage(m);
     }
     else if (m.type === 'lookup' ? typeof m.word === 'string' : m.type === 'select' ? typeof m.text === 'string' : m.type === 'touch') onmessage(m);
   }
@@ -185,6 +222,12 @@
     </button>
     <button class="menu" aria-label={t('articleMenu', name)} aria-haspopup="dialog" onclick={onmenu}><Icon name="more" /></button>
   </div>
+  {#if loading && open}
+    <div class="loading" role="status">
+      <span>{loading.waiting ? t('picturesWaiting') : t('picturesLoading', `${loading.done}/${loading.all}`)}</span>
+      <progress max={loading.all} value={loading.done} aria-label={t('picturesLoading', `${loading.done}/${loading.all}`)}></progress>
+    </div>
+  {/if}
   {#if error}<p class="error">{error}</p>{/if}
   {#if loaded}
     <div class={['body', { open }]} style:height={open ? `${height || 96}px` : '0'}>
@@ -267,6 +310,33 @@
   iframe.ready {
     opacity: 1;
     transition: opacity 0.12s;
+  }
+  .loading {
+    padding: 0 16px 8px;
+    color: var(--dim);
+    font-size: 13px;
+  }
+  progress {
+    display: block;
+    width: 100%;
+    height: 4px;
+    margin-top: 4px;
+    border: 0;
+    border-radius: 2px;
+    overflow: hidden;
+    background: var(--soft);
+    -webkit-appearance: none;
+    appearance: none;
+  }
+  progress::-webkit-progress-bar {
+    background: var(--soft);
+  }
+  progress::-webkit-progress-value {
+    background: var(--accent);
+    transition: width 0.2s;
+  }
+  progress::-moz-progress-bar {
+    background: var(--accent);
   }
   .error {
     margin: 0;
