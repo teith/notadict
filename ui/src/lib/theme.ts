@@ -125,6 +125,9 @@ export function parseHexColor(raw: string): string | null {
   return `#${cleaned.toUpperCase()}`;
 }
 
+/** Android does not understand #fff. */
+const sixDigits = (hex: string) => hex.replace(/^#(.)(.)(.)$/, '#$1$1$2$2$3$3');
+
 export function resolveAccentHex(accent: string): string {
   // A backup may hold anything.
   const accentKey = String(accent);
@@ -335,7 +338,7 @@ export function applySchemeToRoot(
     set(['--card', '--m3-surface-container', '--m3-surface-high'], own.card);
     set(['--accent', '--m3-primary'], own.accent);
     set(['--on-accent', '--m3-on-primary'], own.accent && ink(own.accent));
-    return getComputedStyle(root).getPropertyValue('--bg').trim() || (dark ? '#141615' : '#ffffff');
+    return sixDigits(getComputedStyle(root).getPropertyValue('--bg').trim()) || (dark ? '#0a0f0e' : '#ffffff');
   }
 
   const map: Record<(typeof CSS_VARS)[number], string> = {

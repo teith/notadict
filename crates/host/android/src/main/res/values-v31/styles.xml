@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="dict_start_light" parent="android:Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowSplashScreenBackground">#F6FAF8</item>
+    </style>
+    <style name="dict_start_dark" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowSplashScreenBackground">#0A0F0E</item>
+    </style>
+</resources>

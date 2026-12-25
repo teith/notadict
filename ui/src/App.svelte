@@ -1388,7 +1388,7 @@
     transform: translateY(-100%);
   }
   .floating.away footer {
-    transform: translateY(calc(100% + 20px));
+    transform: translateY(calc(100% + 28px));
   }
   /* Floating pill bottom navigation bar in APKUpdater Material 3 Expressive style */
   footer {

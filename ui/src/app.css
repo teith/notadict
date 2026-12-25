@@ -296,6 +296,10 @@ select {
   --m3-inverse-surface: #000;
   --m3-inverse-on-surface: #fff;
 }
+/* Pale rows cannot be told from white paper. */
+.reader .grouped > * {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
 .reader * {
   transition: none !important;
   animation: none !important;

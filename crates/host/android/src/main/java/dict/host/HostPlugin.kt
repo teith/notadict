@@ -112,6 +112,8 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
                 @Suppress("DEPRECATION")
                 window.statusBarColor = bg
             }
+            // What the system shows before the app is there.
+            if (Build.VERSION.SDK_INT >= 31) runCatching { activity.splashScreen.setSplashScreenTheme(if (args.dark) R.style.dict_start_dark else R.style.dict_start_light) }
             if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
             WindowCompat.getInsetsController(window, window.decorView).apply {
                 isAppearanceLightStatusBars = !args.dark
