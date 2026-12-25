@@ -4,6 +4,8 @@
         <!-- For the system's own dialogs. -->
         <!-- What is seen before the page is drawn. -->
         <item name="android:windowBackground">@color/paper</item>
+        <!-- The system would draw it before the app can tell its own colour: white before a dark app. -->
+        <item name="android:windowDisablePreview">true</item>
         <item name="colorPrimary">#12655F</item>
         <item name="colorAccent">#12655F</item>
         <item name="colorSecondary">#12655F</item>

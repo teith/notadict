@@ -20,8 +20,10 @@
   let hexError = $state(false);
 
   let currentPreset = $derived(ACCENT_PRESETS.find((p) => p.id.toLowerCase() === prefs.accentColor.toLowerCase()));
-  let accentLabel = $derived(currentPreset ? t(currentPreset.labelKey) : prefs.accentColor.toUpperCase());
-  let swatchHex = $derived(resolveAccentHex(prefs.accentColor));
+  /** Set in "Your own colours", where it wins over the presets. */
+  let byHand = $derived(prefs.light.accent ?? prefs.dark.accent);
+  let accentLabel = $derived(byHand ? t('ownColors') : currentPreset ? t(currentPreset.labelKey) : prefs.accentColor.toUpperCase());
+  let swatchHex = $derived(byHand ?? resolveAccentHex(prefs.accentColor));
   let previewHex = $derived(parseHexColor(hexInput));
   let showManualPalette = $derived(!systemDynamic.supported || !prefs.useDynamicColor);
 
@@ -93,7 +95,7 @@
     <div class="option accent-panel">
       <div class="grid">
         {#each ACCENT_PRESETS as p (p.id)}
-          {const selected = $derived(p.id.toLowerCase() === prefs.accentColor.toLowerCase())}
+          {const selected = $derived(!byHand && p.id === currentPreset?.id)}
           <button type="button" class={['chip', { selected }]} onclick={() => selectPreset(p.id)}>
             <span class="dot" style:background={p.hex}>
               {#if selected}

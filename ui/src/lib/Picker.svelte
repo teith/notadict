@@ -1,6 +1,7 @@
 <script lang="ts">
   // APKUpdater-style DropDownSetting: clean accent value + chevron on the row,
   // opening a Material 3 Expressive bottom sheet with radio-style choices.
+  import { opened } from './opened';
   import Sheet from './Sheet.svelte';
 
   type ChoiceValue = string | number;
@@ -21,6 +22,13 @@
 
   let open = $state(false);
   let current = $derived(choices.find(([v]) => v === value)?.[1] ?? String(value));
+
+  $effect(() => {
+    if (!open) return;
+    const close = () => (open = false);
+    opened.push(close);
+    return () => void opened.splice(opened.indexOf(close), 1);
+  });
 
   function pick(v: ChoiceValue) {
     onchange(v);

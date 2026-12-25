@@ -125,7 +125,9 @@ export function parseHexColor(raw: string): string | null {
   return `#${cleaned.toUpperCase()}`;
 }
 
-export function resolveAccentHex(accentKey: string): string {
+export function resolveAccentHex(accent: string): string {
+  // A backup may hold anything.
+  const accentKey = String(accent);
   const preset = ACCENT_PRESETS.find((p) => p.id.toLowerCase() === accentKey.toLowerCase());
   if (preset) return preset.hex;
   return parseHexColor(accentKey) ?? BRAND;
@@ -140,6 +142,8 @@ export function isLightHex(hex: string): boolean {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45;
 }
 
+/** Schemes already counted: articles, the app and the settings ask for the same ones. */
+const made = new Map<string, M3ColorScheme>();
 const mdc = new MaterialDynamicColors();
 
 function dynamicSchemeFromSeed(
@@ -148,6 +152,9 @@ function dynamicSchemeFromSeed(
   paletteStyle: number,
   highContrast: boolean,
 ): M3ColorScheme {
+  const key = [seedHex, isDark, paletteStyle, highContrast].join();
+  const known = made.get(key);
+  if (known) return known;
   const hct = Hct.fromInt(argbFromHex(seedHex));
   const contrast = highContrast ? 1.0 : 0.0;
   let scheme: DynamicScheme;
@@ -170,7 +177,7 @@ function dynamicSchemeFromSeed(
   }
 
   const pick = (token: { getArgb: (s: DynamicScheme) => number }) => hexFromArgb(token.getArgb(scheme));
-  return {
+  const colors = {
     primary: pick(mdc.primary()),
     onPrimary: pick(mdc.onPrimary()),
     primaryContainer: pick(mdc.primaryContainer()),
@@ -206,6 +213,10 @@ function dynamicSchemeFromSeed(
     errorContainer: pick(mdc.errorContainer()),
     onErrorContainer: pick(mdc.onErrorContainer()),
   };
+  // A finger on the palette asks for a new colour many times a second.
+  if (made.size > 20) made.clear();
+  made.set(key, colors);
+  return colors;
 }
 
 function withAmoledBlack(scheme: M3ColorScheme): M3ColorScheme {

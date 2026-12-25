@@ -4,6 +4,7 @@
 
 - A new look, by [DmitryN71](https://github.com/DmitryN71): a floating bar at the bottom, rounded lists, choices that open from below.
 - Colours of the app: eight accents or one of your own, five styles of the palette, a black background for AMOLED, high contrast, and on Android 12 and newer the colours of the wallpaper. Colours chosen by hand before stay.
+- No white screen before a dark app at the start.
 - On Android 12 and newer the app and articles use the font of the system. Dictionaries with a font of their own keep it.
 
 ## 0.7.2

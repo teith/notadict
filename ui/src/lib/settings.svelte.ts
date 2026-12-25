@@ -177,7 +177,12 @@ export function activeScheme(dark: boolean) {
 
 /** Applies the colours to the app; articles get the rest through `look`. */
 export function paint(dark: boolean) {
-  return applySchemeToRoot(document.documentElement, activeScheme(dark), dark, prefs.reader, dark ? prefs.dark : prefs.light);
+  const bg = applySchemeToRoot(document.documentElement, activeScheme(dark), dark, prefs.reader, dark ? prefs.dark : prefs.light);
+  // For the next start, see index.html.
+  const theme = dark ? 'dark' : 'light';
+  const paper = load<Record<string, string>>('paper', {});
+  if (paper[theme] !== bg) store('paper', { ...paper, [theme]: bg });
+  return bg;
 }
 
 export function look(dark: boolean) {

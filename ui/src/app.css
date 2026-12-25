@@ -110,7 +110,6 @@ body {
   text-rendering: optimizeLegibility;
   overflow: hidden;
   overscroll-behavior: none;
-  transition: background-color 0.26s ease, color 0.26s ease;
   /* Only what is typed and articles, which are documents of their own. */
   -webkit-user-select: none;
   user-select: none;

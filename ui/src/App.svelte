@@ -34,6 +34,7 @@
   import Settings from './lib/Settings.svelte';
   import SideArrows from './lib/SideArrows.svelte';
   import Sheet from './lib/Sheet.svelte';
+  import { opened } from './lib/opened';
   import { load, look, paint, prefs, setSystemDynamic, setSystemFont, store } from './lib/settings.svelte.ts';
   import { play } from './lib/sound';
   import { countDict, countWord } from './lib/stats.svelte';
@@ -94,6 +95,8 @@
     setSystemFont(font, backend.fontBase);
   });
   let dark = $derived(prefs.theme ? prefs.theme === 'dark' : systemDark);
+  // Before anything is drawn, or it would fade in from other colours.
+  untrack(() => paint(dark));
   $effect(() => backend.theme(dark, paint(dark)));
   let looks = $derived(look(dark));
   const flip = () => (prefs.theme = dark ? 'light' : 'dark');
@@ -300,6 +303,11 @@
   let deeper = $derived(!!overlay || under.length > 0);
   /** Closes what is on top. False when there is nothing left but to leave the app. */
   function back() {
+    const close = opened[opened.length - 1];
+    if (close) {
+      close();
+      return true;
+    }
     if (overlay) {
       overlay = '';
       return true;
@@ -832,7 +840,7 @@
   function onkeydown(e: KeyboardEvent) {
     const free = !(e.target as Element).closest?.('input, textarea, select');
     if (e.key === '/' && free) type();
-    else if (e.key === 'Escape' && (overlay || screen.at === 'search')) back();
+    else if (e.key === 'Escape' && (opened.length || overlay || screen.at === 'search')) back();
     else if (e.key === 'f' && (e.ctrlKey || e.metaKey) && reading && !overlay) raise('find');
     else if (e.altKey && e.key === 'ArrowLeft' && now?.back?.length) walk(-1);
     else if (e.altKey && e.key === 'ArrowRight' && now?.next?.length) walk(1);

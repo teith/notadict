@@ -183,6 +183,7 @@
     border-radius: var(--group-outer);
   }
   .word {
+    border-radius: inherit;
     flex: 1;
     min-width: 0;
     min-height: 52px;

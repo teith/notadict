@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
+import dict.host.cover
 import dict.host.prepare
 import dict.host.takeBack
 import dict.host.turnPage
@@ -12,6 +13,7 @@ import dict.host.turnPage
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
+    cover(this)
     super.onCreate(savedInstanceState)
   }
 
