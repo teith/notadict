@@ -81,7 +81,7 @@
 </div>
 {#if mine}
   {#if newest().length}
-    <ul>
+    <ul class="grouped">
       {#each newest() as n (n.word)}
         <li>
           <button class="word note" onclick={(e) => onopen(n.word, e)}>{n.word}<small>{[n.mine, n.text].filter(Boolean).join('. ')}</small></button>
@@ -91,7 +91,7 @@
     </ul>
   {:else}<p class="empty">{t('notesEmpty')}</p>{/if}
 {:else if folder.words.length}
-  <ul>
+  <ul class="grouped">
     {#each folder.words as w (w)}
       <li>
         <button class="word" onclick={(e) => onopen(w, e)}>{w}</button>

@@ -22,7 +22,7 @@
 
 {#each cards as card (card[0].name)}
   {#if isBlock(card[0])}<h3>{t(card[0].name)}</h3>{/if}
-  <section>
+  <section class="grouped">
     {#each card as o (o.name)}
       {#if o.kind === 'view'}
         <o.view {host} />

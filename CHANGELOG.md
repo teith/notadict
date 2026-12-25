@@ -1,5 +1,11 @@
 # Changelog
 
+## Next
+
+- A new look, by [DmitryN71](https://github.com/DmitryN71): a floating bar at the bottom, rounded lists, choices that open from below.
+- Colours of the app: eight accents or one of your own, five styles of the palette, a black background for AMOLED, high contrast, and on Android 12 and newer the colours of the wallpaper. Colours chosen by hand before stay.
+- On Android 12 and newer the app and articles use the font of the system. Dictionaries with a font of their own keep it.
+
 ## 0.7.2
 
 - Your own JavaScript for articles, next to your own CSS: one script for all dictionaries (Settings → Articles) and one for each dictionary ("Look of articles"). It is off until you turn it on, and loading a backup turns it off again. What a script can and cannot do is in `docs/STYLES.md`.

@@ -28,13 +28,16 @@ export interface AccentPreset {
 export const ACCENT_PRESETS: readonly AccentPreset[] = [
   { id: 'indigo', labelKey: 'accentIndigo', hex: '#4F5BD5' },
   { id: 'blue', labelKey: 'accentBlue', hex: '#1A73E8' },
-  { id: 'teal', labelKey: 'accentTeal', hex: '#00897B' },
+  { id: 'teal', labelKey: 'accentTeal', hex: '#12655F' },
   { id: 'green', labelKey: 'accentGreen', hex: '#2E7D32' },
   { id: 'amber', labelKey: 'accentAmber', hex: '#EF6C00' },
   { id: 'rose', labelKey: 'accentRose', hex: '#D81B60' },
   { id: 'purple', labelKey: 'accentPurple', hex: '#7C4DFF' },
   { id: 'slate', labelKey: 'accentSlate', hex: '#546E7A' },
 ];
+
+/** The colour of the icon. */
+const BRAND = '#12655F';
 
 export const PALETTE_STYLES = [
   { id: 0, labelKey: 'paletteTonalSpot' },
@@ -90,7 +93,12 @@ export interface SystemDynamicColors {
 
 export interface SystemFontInfo {
   available: boolean;
+  /** Changes when another font is chosen in the system. */
+  id?: string;
+  /** One file draws all weights. */
   variable?: boolean;
+  /** One file with one weight: the browser makes the bold itself. */
+  single?: boolean;
   cyrFallback?: boolean;
 }
 
@@ -101,6 +109,14 @@ export interface ThemeConfig {
   paletteStyle: number;
   amoledBlack: boolean;
   highContrast: boolean;
+  /** Colours the reader has chosen by hand; they win over any scheme. */
+  own?: OwnColors;
+}
+
+export interface OwnColors {
+  bg?: string;
+  card?: string;
+  accent?: string;
 }
 
 export function parseHexColor(raw: string): string | null {
@@ -112,7 +128,7 @@ export function parseHexColor(raw: string): string | null {
 export function resolveAccentHex(accentKey: string): string {
   const preset = ACCENT_PRESETS.find((p) => p.id.toLowerCase() === accentKey.toLowerCase());
   if (preset) return preset.hex;
-  return parseHexColor(accentKey) ?? ACCENT_PRESETS[0].hex;
+  return parseHexColor(accentKey) ?? BRAND;
 }
 
 export function isLightHex(hex: string): boolean {
@@ -208,7 +224,8 @@ function withAmoledBlack(scheme: M3ColorScheme): M3ColorScheme {
 
 export function buildColorScheme(config: ThemeConfig, system?: SystemDynamicColors): M3ColorScheme {
   let base: M3ColorScheme;
-  if (config.useDynamicColor && system?.supported && system.seed) {
+  const accent = config.own?.accent;
+  if (!accent && config.useDynamicColor && system?.supported && system.seed) {
     const seed = parseHexColor(system.seed) ?? resolveAccentHex(config.accentColor);
     const nativeOverlay = !config.highContrast ? (config.dark ? system.dark : system.light) : undefined;
     base = dynamicSchemeFromSeed(seed, config.dark, 0, config.highContrast);
@@ -217,13 +234,28 @@ export function buildColorScheme(config: ThemeConfig, system?: SystemDynamicColo
     }
   } else {
     base = dynamicSchemeFromSeed(
-      resolveAccentHex(config.accentColor),
+      resolveAccentHex(accent ?? config.accentColor),
       config.dark,
       config.paletteStyle,
       config.highContrast,
     );
   }
-  return config.dark && config.amoledBlack ? withAmoledBlack(base) : base;
+  return withOwn(config.dark && config.amoledBlack ? withAmoledBlack(base) : base, config.own);
+}
+
+function withOwn(scheme: M3ColorScheme, own: OwnColors = {}): M3ColorScheme {
+  return {
+    ...scheme,
+    ...(own.bg && { background: own.bg, surface: own.bg }),
+    ...(own.card && { surfaceContainer: own.card, surfaceContainerHigh: own.card }),
+    ...(own.accent && { primary: own.accent, onPrimary: ink(own.accent) }),
+  };
+}
+
+/** Black or white, whichever is readable on the colour. */
+export function ink(color: string) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? '#111' : '#fff';
 }
 
 const CSS_VARS = [
@@ -279,12 +311,19 @@ export function applySchemeToRoot(
   scheme: M3ColorScheme,
   dark: boolean,
   reader: boolean,
+  own: OwnColors = {},
 ): string {
   root.dataset.theme = dark ? 'dark' : 'light';
   root.classList.toggle('reader', reader);
 
   if (reader) {
     for (const v of CSS_VARS) root.style.removeProperty(v);
+    // Black on white is in app.css; what was chosen by hand stays here too.
+    const set = (names: string[], v?: string) => v && names.forEach((name) => root.style.setProperty(name, v));
+    set(['--bg', '--m3-bg'], own.bg);
+    set(['--card', '--m3-surface-container', '--m3-surface-high'], own.card);
+    set(['--accent', '--m3-primary'], own.accent);
+    set(['--on-accent', '--m3-on-primary'], own.accent && ink(own.accent));
     return getComputedStyle(root).getPropertyValue('--bg').trim() || (dark ? '#141615' : '#ffffff');
   }
 
@@ -343,34 +382,23 @@ export function applySchemeToRoot(
   return scheme.background;
 }
 
-export function buildSystemFontCss(info: SystemFontInfo | undefined, baseUrl: string | undefined): string {
+/** The font of the system as `variable` on the root. */
+export function buildSystemFontCss(info: SystemFontInfo | undefined, baseUrl: string | undefined, variable: string): string {
   if (!info?.available || !baseUrl) return '';
-  const faces: string[] = [];
-  if (info.variable) {
-    faces.push(
-      `@font-face{font-family:'SystemAppFont';src:url('${baseUrl}sysfont/400');font-weight:100 900;font-style:normal;font-display:swap;}`,
-    );
-  } else {
-    for (const w of [400, 500, 600, 700]) {
-      faces.push(
-        `@font-face{font-family:'SystemAppFont';src:url('${baseUrl}sysfont/${w}');font-weight:${w};font-style:normal;font-display:swap;}`,
-      );
-    }
-  }
-  if (info.cyrFallback) {
-    faces.push(
-      `@font-face{font-family:'SystemAppFontCyr';src:url('${baseUrl}sysfont/cyr400');font-weight:400;font-style:normal;font-display:swap;}`,
-      `@font-face{font-family:'SystemAppFontCyr';src:url('${baseUrl}sysfont/cyr700');font-weight:700;font-style:normal;font-display:swap;}`,
-    );
-  }
+  const face = (family: string, key: string, weight: string | number) =>
+    `@font-face{font-family:'${family}';src:url('${baseUrl}sysfont/${key}?${info.id ?? ''}');font-weight:${weight};font-style:normal;font-display:swap;}`;
+  const faces = info.variable
+    ? [face('SystemAppFont', '400', '100 900')]
+    : (info.single ? [400] : [400, 500, 600, 700]).map((w) => face('SystemAppFont', String(w), w));
+  if (info.cyrFallback) faces.push(face('SystemAppFontCyr', 'cyr400', 400), face('SystemAppFontCyr', 'cyr700', 700));
   const stack = `'SystemAppFont',${info.cyrFallback ? "'SystemAppFontCyr'," : ''}system-ui,-apple-system,Roboto,'Noto Sans',sans-serif`;
-  return `${faces.join('')}:root{--app-font:${stack};}`;
+  return `${faces.join('')}:root{${variable}:${stack};}`;
 }
 
 export function applySystemFont(info: SystemFontInfo | undefined, baseUrl: string | undefined): void {
   const id = 'notadict-sys-font';
   let el = document.getElementById(id) as HTMLStyleElement | null;
-  const css = buildSystemFontCss(info, baseUrl);
+  const css = buildSystemFontCss(info, baseUrl, '--app-font');
   if (!css) {
     el?.remove();
     return;
@@ -383,15 +411,15 @@ export function applySystemFont(info: SystemFontInfo | undefined, baseUrl: strin
   if (el.textContent !== css) el.textContent = css;
 }
 
-export function articleThemeCss(
-  scheme: M3ColorScheme,
-  dark: boolean,
-  reader: boolean,
-  fontCss = '',
-): string {
-  const fontRule = fontCss ? `${fontCss}body{font-family:var(--app-font);}` : '';
+/**
+ * What articles take from the theme: variables only. Styles of dictionaries and
+ * of the reader win over them, and the page stays transparent on its card.
+ */
+export function articleThemeCss(scheme: M3ColorScheme, dark: boolean, reader: boolean, own: OwnColors = {}): string {
   if (reader) {
-    return `${fontRule}:root{--notadict-fg:${dark ? '#fff' : '#000'}!important;--notadict-dim:${dark ? '#ccc' : '#333'}!important}*{transition:none!important;animation:none!important}`;
+    return `:root{--notadict-fg:${dark ? '#fff' : '#000'}!important;--notadict-dim:${dark ? '#ccc' : '#333'}!important${own.accent ? `;--notadict-link:${own.accent}!important` : ''}}*{transition:none!important;animation:none!important}`;
   }
-  return `${fontRule}:root{color-scheme:${dark ? 'dark' : 'light'}!important;--notadict-fg:${scheme.onSurface}!important;--notadict-dim:${scheme.onSurfaceVariant}!important;--notadict-link:${scheme.primary}!important;--notadict-accent:${scheme.tertiary}!important;--notadict-line:${scheme.outlineVariant}!important;--notadict-bg:${scheme.surfaceContainer}!important}html,body{background:${scheme.surfaceContainer}!important;color-scheme:${dark ? 'dark' : 'light'}!important}.notadict-tip{background:${scheme.inverseSurface}!important;color:${scheme.inverseOnSurface}!important}`;
+  // As in frame.css, so that these come out equal to its own and win by order alone.
+  const root = dark ? ':root[data-theme=dark]' : ':root';
+  return `${root}{--notadict-fg:${scheme.onSurface};--notadict-dim:${scheme.onSurfaceVariant};--notadict-link:${scheme.primary};--notadict-line:${scheme.outlineVariant}}`;
 }

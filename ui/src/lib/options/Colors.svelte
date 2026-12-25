@@ -1,8 +1,17 @@
 <script lang="ts">
   import { t } from '../i18n';
   import Picker from '../Picker.svelte';
-  import { prefs, systemDynamic } from '../settings.svelte.ts';
+  import { activeScheme, prefs, systemDynamic } from '../settings.svelte.ts';
+  import ThemeSwitch from './ThemeSwitch.svelte';
   import { ACCENT_PRESETS, isLightHex, PALETTE_STYLES, parseHexColor, resolveAccentHex } from '../theme';
+
+  /** Colours by hand, over the scheme. */
+  let ownOpen = $state(false);
+  let ownTheme = $state<'light' | 'dark'>(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+  let ownNow = $derived.by(() => {
+    const s = activeScheme(ownTheme === 'dark');
+    return { bg: s.background, card: s.surfaceContainer, accent: s.primary };
+  });
 
   let pickerOpen = $state(false);
   let hexInput = $state(
@@ -22,7 +31,13 @@
     ['light', 'themeLight'],
   ];
 
+  /** What was chosen by hand gives way to a newer choice of the same colour. */
+  function drop(...keys: ('bg' | 'card' | 'accent')[]) {
+    for (const theme of ['light', 'dark'] as const) for (const key of keys) delete prefs[theme][key];
+  }
+
   function selectPreset(id: string) {
+    drop('accent');
     prefs.accentColor = id;
     hexInput = '';
     hexError = false;
@@ -34,6 +49,7 @@
       hexError = true;
       return;
     }
+    drop('accent');
     prefs.accentColor = parsed;
     hexInput = parsed;
     hexError = false;
@@ -63,7 +79,7 @@
 {#if systemDynamic.supported}
   <label class="option">
     <span>{t('useDynamicColor')}<small>{t('useDynamicColorAbout')}</small></span>
-    <input type="checkbox" role="switch" bind:checked={prefs.useDynamicColor} />
+    <input type="checkbox" role="switch" bind:checked={() => prefs.useDynamicColor, (on) => { if (on) drop('accent'); prefs.useDynamicColor = on; }} />
   </label>
 {/if}
 
@@ -120,7 +136,7 @@
 
 <label class="option">
   <span>{t('amoledBlack')}<small>{t('amoledBlackAbout')}</small></span>
-  <input type="checkbox" role="switch" bind:checked={prefs.amoledBlack} />
+  <input type="checkbox" role="switch" bind:checked={() => prefs.amoledBlack, (on) => { if (on) { delete prefs.dark.bg; delete prefs.dark.card; } prefs.amoledBlack = on; }} />
 </label>
 
 <label class="option">
@@ -128,7 +144,43 @@
   <input type="checkbox" role="switch" bind:checked={prefs.highContrast} />
 </label>
 
+<button type="button" class="option accent-trigger" aria-expanded={ownOpen} onclick={() => (ownOpen = !ownOpen)}>
+  <span>{t('ownColors')}<small>{t('ownColorsAbout')}</small></span>
+  <svg class={['chev', { up: ownOpen }]} viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z" /></svg>
+</button>
+{#if ownOpen}
+  <ThemeSwitch bind:theme={ownTheme} />
+  {#each [['bg', 'colorBg'], ['card', 'colorCard'], ['accent', 'colorAccent']] as const as [key, name] (key)}
+    <div class="option">
+      <span>{t(name)}</span>
+      {#if prefs[ownTheme][key]}<button type="button" class="act" onclick={() => delete prefs[ownTheme][key]}>{t('reset')}</button>{/if}
+      <input class="color" type="color" aria-label={t(name)} value={ownNow[key]} oninput={(e) => (prefs[ownTheme][key] = e.currentTarget.value)} />
+    </div>
+  {/each}
+{/if}
+
 <style>
+  .color {
+    width: 52px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .chev {
+    width: 20px;
+    height: 20px;
+    flex: none;
+    fill: var(--dim);
+  }
+  .up {
+    transform: rotate(180deg);
+  }
+  /* They stand one under another, so the room between is above, not beside. */
+  :global(.nogap) .theme-row > * + *,
+  :global(.nogap) .accent-panel > * + * {
+    margin: 10px 0 0 !important;
+  }
   .theme-row {
     flex-direction: column;
     align-items: stretch !important;
@@ -212,7 +264,6 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 5px;
     padding: 6px 2px;
     border-radius: 12px;
     transition: background-color 0.15s;
@@ -239,7 +290,7 @@
     height: 20px;
   }
   .chip small {
-    margin: 0 !important;
+    margin: 5px 0 0 !important;
     font-size: 11px !important;
     color: var(--dim);
     max-width: 100%;
@@ -282,7 +333,7 @@
     flex: none;
   }
   .hex-err {
-    margin: -4px 0 0;
+    margin: 0;
     font-size: 12px;
     color: var(--bad);
   }

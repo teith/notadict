@@ -107,9 +107,10 @@ const defaults = {
   js: '',
   light: {} as Palette,
   dark: {} as Palette,
-  /** Material 3 Expressive theme settings (APKUpdater style). */
-  useDynamicColor: true,
-  accentColor: 'indigo',
+  /** Colours from the wallpaper, Android 12 and newer. */
+  useDynamicColor: false,
+  /** One of the presets in theme.ts or #RRGGBB. */
+  accentColor: 'teal',
   paletteStyle: 0,
   amoledBlack: false,
   highContrast: false,
@@ -131,21 +132,20 @@ if ((kept.version ?? 0) < 6) {
 }
 
 export const prefs: Prefs & { version: number } = $state({ ...defaults, theme: load('theme', ''), ...kept, version: VERSION });
-/** Live Material You dynamic palette provided by Android 12+ host. */
-export const systemDynamic = $state<SystemDynamicColors>({ supported: false });
+/** The palette of the system. The last one is kept, so that a start does not blink. */
+export const systemDynamic = $state<SystemDynamicColors>(load('systemColors', { supported: false }));
 export function setSystemDynamic(colors: SystemDynamicColors) {
-  systemDynamic.supported = !!colors.supported;
-  systemDynamic.seed = colors.seed;
-  systemDynamic.light = colors.light;
-  systemDynamic.dark = colors.dark;
+  // It comes with every return to the app, mostly the same.
+  if (JSON.stringify(colors) === JSON.stringify(load('systemColors', null))) return;
+  store('systemColors', colors);
+  const { supported, seed, light, dark } = colors;
+  Object.assign(systemDynamic, { supported, seed, light, dark });
 }
-/** Live Android 12+ system typeface state. */
+/** The font of the system, Android 12 and newer. */
 export const systemFont = $state<SystemFontInfo & { baseUrl?: string }>({ available: false });
 export function setSystemFont(info: SystemFontInfo, baseUrl?: string) {
-  systemFont.available = !!info.available;
-  systemFont.variable = info.variable;
-  systemFont.cyrFallback = info.cyrFallback;
-  systemFont.baseUrl = baseUrl;
+  const { available, id, variable, single, cyrFallback } = info;
+  Object.assign(systemFont, { available, id, variable, single, cyrFallback, baseUrl });
   applySystemFont(info, baseUrl);
 }
 /** Cards folded for good. */
@@ -159,12 +159,6 @@ window.addEventListener('storage', (e) => {
   if (e.key === 'prefs' && e.newValue !== JSON.stringify(prefs)) Object.assign(prefs, load('prefs', {}));
 });
 
-/** Black or white, whichever is readable on the colour. */
-export function ink(color: string) {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
-  return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? '#111' : '#fff';
-}
-
 /** Computes the active Material 3 Expressive color scheme. */
 export function activeScheme(dark: boolean) {
   return buildColorScheme(
@@ -175,6 +169,7 @@ export function activeScheme(dark: boolean) {
       paletteStyle: prefs.paletteStyle,
       amoledBlack: prefs.amoledBlack,
       highContrast: prefs.highContrast,
+      own: dark ? prefs.dark : prefs.light,
     },
     systemDynamic,
   );
@@ -182,12 +177,12 @@ export function activeScheme(dark: boolean) {
 
 /** Applies the colours to the app; articles get the rest through `look`. */
 export function paint(dark: boolean) {
-  return applySchemeToRoot(document.documentElement, activeScheme(dark), dark, prefs.reader);
+  return applySchemeToRoot(document.documentElement, activeScheme(dark), dark, prefs.reader, dark ? prefs.dark : prefs.light);
 }
 
 export function look(dark: boolean) {
-  const scheme = activeScheme(dark);
-  const fontCss = buildSystemFontCss(systemFont, systemFont.baseUrl);
+  const theme = articleThemeCss(activeScheme(dark), dark, prefs.reader, dark ? prefs.dark : prefs.light);
+  const font = buildSystemFontCss(systemFont, systemFont.baseUrl, '--notadict-font');
   return {
     dark,
     condensed: prefs.condensed,
@@ -196,7 +191,7 @@ export function look(dark: boolean) {
     colors: prefs.colors,
     tap: prefs.tapWord,
     hold: prefs.holdTab,
-    css: articleThemeCss(scheme, dark, prefs.reader, fontCss) + (dark ? prefs.cssDark : prefs.cssLight),
+    css: font + theme + (dark ? prefs.cssDark : prefs.cssLight),
     js: prefs.scripts && prefs.js.trim() ? [prefs.js] : [],
   };
 }

@@ -28,7 +28,7 @@
         {#if asked.query}<button class="icon" aria-label={t('clear')} onclick={() => (asked.query = '')}><Icon name="close" /></button>{/if}
       </div>
       {#if wide || !seeking}
-        <div class="parts">
+        <div class="parts grouped">
           {#each parts as p (p.id)}
             <button class={{ on: wide && !seeking && p.id === open?.id }} onclick={() => choose(p.id)}>
               <i><Icon name={p.icon} /></i><span><b>{t(p.name)}</b><small>{t(p.about)}</small></span>{#if !wide}<Icon name="forward" />{/if}

@@ -218,11 +218,14 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
         return text?.toString()?.trim()?.take(20_000)?.ifEmpty { null }
     }
 
+    /** `axes`: a variable font, whose one file draws many weights. */
+    private class SystemFont(val file: File, val mime: String, val axes: Boolean)
+
     /**
      * Resolves the exact TTF/OTF file rendered by Android's native Typeface.DEFAULT
      * (including OEM / user-selected system fonts on MagicOS, OneUI, HyperOS, etc.).
      */
-    private fun resolveSystemFont(key: String): Pair<File, String>? {
+    private fun resolveSystemFont(key: String): SystemFont? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
         val isCyr = key.startsWith("cyr")
         val weight = key.removePrefix("cyr").toIntOrNull()?.coerceIn(100, 900) ?: 400
@@ -238,9 +241,10 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
             if (font.ttcIndex > 0) return@runCatching null
             val direct = font.file
             if (direct != null && direct.name.endsWith(".ttc", ignoreCase = true)) return@runCatching null
+            val axes = font.axes?.isNotEmpty() == true
             val mime = if (direct?.name?.endsWith(".otf", ignoreCase = true) == true) "font/otf" else "font/ttf"
             if (direct != null && direct.isFile && direct.canRead() && direct.length() in 1_024L..(30L * 1024 * 1024)) {
-                return@runCatching direct to mime
+                return@runCatching SystemFont(direct, mime, axes)
             }
             val buf = font.buffer.duplicate().apply { rewind() }
             val size = buf.remaining()
@@ -251,7 +255,7 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
                 buf.get(bytes)
                 cached.writeBytes(bytes)
             }
-            cached to mime
+            SystemFont(cached, mime, axes)
         }.getOrNull()
     }
 
@@ -260,11 +264,12 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
         val f400 = resolveSystemFont("400") ?: return out.put("available", false)
         val f700 = resolveSystemFont("700")
         val fCyr400 = resolveSystemFont("cyr400")
-        val variable = f700 != null && f400.first.absolutePath == f700.first.absolutePath
-        val cyrFallback = fCyr400 != null && fCyr400.first.absolutePath != f400.first.absolutePath
+        val one = f700 != null && f400.file.path == f700.file.path
         out.put("available", true)
-        out.put("variable", variable)
-        out.put("cyrFallback", cyrFallback)
+        out.put("id", listOfNotNull(f400, f700, fCyr400).joinToString("") { "${it.file.path}${it.file.length()}${it.file.lastModified()}" }.hashCode().toUInt().toString(16))
+        out.put("variable", one && f700!!.axes)
+        out.put("single", one && !f700!!.axes)
+        out.put("cyrFallback", fCyr400 != null && fCyr400.file.path != f400.file.path)
         return out
     }
 
@@ -278,8 +283,8 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
             invoke.resolve(
                 JSObject()
                     .put("found", true)
-                    .put("path", resolved.first.absolutePath)
-                    .put("mime", resolved.second)
+                    .put("path", resolved.file.absolutePath)
+                    .put("mime", resolved.mime)
             )
         }
     }

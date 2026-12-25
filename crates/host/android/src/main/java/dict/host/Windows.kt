@@ -78,7 +78,7 @@ fun prepare(activity: Activity, webView: WebView) {
 
     // Until the page is drawn there would be a white flash.
     val night = paperKey(activity) == "paperNight"
-    val paper = settings(activity).getInt(paperKey(activity), Color.parseColor(if (night) "#131318" else "#fbf8ff"))
+    val paper = settings(activity).getInt(paperKey(activity), Color.parseColor(if (night) "#0a0f0e" else "#f6faf8"))
     webView.setBackgroundColor(paper)
     activity.window.decorView.setBackgroundColor(paper)
 

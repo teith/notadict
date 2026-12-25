@@ -25,7 +25,7 @@
   let still = $state(false);
   let landing = $state(false);
 
-  let tops: number[] = [], high = 0, startY = 0, startScroll = 0, lastY = 0;
+  let tops: number[] = [], high = 0, gap = 0, startY = 0, startScroll = 0, lastY = 0;
   let moved = $state(false);
   let box: HTMLElement | undefined;
   let frame = 0;
@@ -41,6 +41,7 @@
     const rows = [...list.children] as HTMLElement[];
     tops = rows.map((r) => r.offsetTop + r.offsetHeight / 2);
     high = rows[i].offsetHeight;
+    gap = rows.length > 1 ? rows[1].offsetTop - rows[0].offsetTop - rows[0].offsetHeight : 0;
     box = scroller();
     startY = lastY = e.clientY;
     startScroll = box?.scrollTop ?? 0;
@@ -113,8 +114,8 @@
   const slide = (i: number) => {
     if (from < 0 || !moved) return null;
     if (i === from) return `translateY(${shift}px)`;
-    if (i > from && i <= to) return `translateY(${-high}px)`;
-    if (i < from && i >= to) return `translateY(${high}px)`;
+    if (i > from && i <= to) return `translateY(${-high - gap}px)`;
+    if (i < from && i >= to) return `translateY(${high + gap}px)`;
     return null;
   };
 
@@ -144,7 +145,7 @@
   }
 </script>
 
-<ul bind:this={list} class={{ still, carrying: from >= 0 && moved }}>
+<ul bind:this={list} class={{ grouped: true, still, carrying: from >= 0 && moved }}>
   {#each items as item, i (item.id)}
     <li data-row={item.id} class={{ dragged: i === from && moved, landing: i === from && landing, picked: picked === item.id }} style:transform={slide(i)}>
       <button class="grip" aria-label={t('drag')} aria-expanded={picked === item.id} onpointerdown={(e) => down(e, i)} onpointermove={move}

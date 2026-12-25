@@ -163,7 +163,7 @@
   {/if}
   {#if group && others.length}
     <h2 class="rest">{t(members.length ? 'groupOthers' : 'groupChoose')}</h2>
-    <ul>{#each others as d (d.id)}<li>{@render line(d, false)}</li>{/each}</ul>
+    <ul class="grouped">{#each others as d (d.id)}<li>{@render line(d, false)}</li>{/each}</ul>
   {/if}
   {#if !shown.length && !others.length}<p class="busy">{t('nothing')}</p>{/if}
 {/if}
