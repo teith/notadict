@@ -124,7 +124,8 @@
     const again = !unread.length;
     const them = again ? readable : unread;
     const size = String(Math.max(1, Math.round(them.reduce((n, d) => n + d.size, 0) / 2e6)));
-    if (confirm(`${again ? t('textsAgain') : count('textsMissing', them.length)}\n\n${t('textsWhy', size)}`)) onbuild(them.map((d) => d.id), again);
+    // Doing it anew takes no more space than before.
+    if (confirm(again ? t('textsAgain') : `${count('textsMissing', them.length)}\n\n${t('textsWhy', size)}`)) onbuild(them.map((d) => d.id), again);
   }
 
   const picked = (e: Event) => {
