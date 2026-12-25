@@ -175,8 +175,8 @@
     else if (m.type === 'mistake') error = t('jsMistake', String(m.text).slice(0, 300));
     else if (m.type === 'sound') void sound(m.name);
     else if (m.type === 'open') {
-      // Only when the reader has just touched something: a script could send what it has read to a site.
-      if (typeof m.url === 'string' && navigator.userActivation?.isActive !== false) onmessage(m);
+      // Only when the reader has just touched this very article: a script could send what it has read to a site.
+      if (typeof m.url === 'string' && document.activeElement === frame && navigator.userActivation?.isActive !== false) onmessage(m);
     }
     else if (m.type === 'lookup' ? typeof m.word === 'string' : m.type === 'select' ? typeof m.text === 'string' : m.type === 'touch') onmessage(m);
   }

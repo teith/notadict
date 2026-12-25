@@ -86,7 +86,7 @@ pub fn page(format: &str, articles: &[String], look: &Look, files: Files, kept: 
     let mut body = String::new();
     for a in articles {
         body.push_str("<article class=\"mdict\">");
-        body.push_str(&inliner.html(a));
+        body.push_str(&without_shadows(&inliner.html(a)));
         body.push_str("</article>");
     }
     let theme = if look.dark { "dark" } else { "light" };
@@ -118,6 +118,18 @@ pub fn page(format: &str, articles: &[String], look: &Look, files: Files, kept: 
         page.push_str(&own_script(js, above));
     }
     page + "</body></html>"
+}
+
+/// Shadows made by the parser are hidden from the guard in frame.js.
+fn without_shadows(html: &str) -> String {
+    const NAME: &str = "shadowrootmode";
+    let (mut out, mut rest) = (String::with_capacity(html.len()), html);
+    while let Some(at) = find_ci(rest, NAME) {
+        out.push_str(&rest[..at]);
+        out.push_str("data-shadow");
+        rest = &rest[at + NAME.len()..];
+    }
+    out + rest
 }
 
 /// A script of the user, with so many lines of the page above it.
@@ -677,6 +689,12 @@ mod tests {
         assert!(!page("MDX").contains(".opt{display:none}") && !page("MDX").contains(" data-markup"));
         let look = Look { dark: true, css: "@media (prefers-color-scheme:dark){a{b:c}}".into(), ..Look::default() };
         assert!(super::page("MDX", &[], &look, Files::Embedded(&nothing), &|_| None).contains("@media (min-width:0){a{b:c}}"));
+    }
+
+    #[test]
+    fn no_shadows_from_text() {
+        assert_eq!(without_shadows("я<template ShadowRootMode=open>x"), "я<template data-shadow=open>x");
+        assert_eq!(without_shadows("a.shadowRoot"), "a.shadowRoot");
     }
 
     #[test]

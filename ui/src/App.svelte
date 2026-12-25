@@ -561,7 +561,7 @@
     lower();
     if (illustrating) return say(t('picturesBusy'));
     illustrating = true;
-    const failed = await loadPictures(id, urls, (done) => say(t('picturesLoading', `${done + 1}/${urls.length}`)));
+    const failed = await loadPictures(id, urls, (done) => say(t('picturesLoading', `${done + 1}/${urls.length}`), undefined, 60_000));
     illustrating = false;
     if (failed < urls.length && !prefs.pictures && !prefs.picturesOffered && !popup) {
       // Once and never again.

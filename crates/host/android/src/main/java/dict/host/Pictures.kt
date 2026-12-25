@@ -23,7 +23,9 @@ fun download(context: Context, address: String): ByteArray {
         val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
         connection.setRequestProperty("User-Agent", "notadict/$version (offline dictionary for Android)")
         connection.setRequestProperty("Accept", "image/*")
-        if (connection.responseCode != 200) throw Exception("${connection.responseCode}")
+        val code = connection.responseCode
+        // With how many seconds to wait, when the site says that.
+        if (code != 200) throw Exception("$code ${connection.getHeaderField("Retry-After") ?: ""}".trim())
         val end = System.currentTimeMillis() + PATIENCE
         val out = ByteArrayOutputStream()
         val piece = ByteArray(1 shl 16)

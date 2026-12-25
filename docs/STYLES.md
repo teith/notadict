@@ -6,7 +6,7 @@ Articles in MDX, MDD and Slob are web pages with styles, pictures and scripts of
 
 - A `.css` file next to the dictionary wins over the one with the same name inside the MDD, as in GoldenDict.
 - Addresses such as `/img/x.png` or `../x.png` and `@import` are looked up inside the dictionary. Styles from the internet are not loaded.
-- Pictures from the internet, which wikis in Slob files have, are loaded when you choose it in the menu of an article, or at once if you turn that on in Settings → Articles. The second way is for the sites of Wikimedia only and for 40 pictures of an article at most. The app loads them, not the article, and keeps up to 200 MB of them, so that none is loaded twice. They go away with their dictionary.
+- Pictures from the internet, which wikis in Slob files have, are loaded when you choose it in the menu of an article, or at once if you turn that on in Settings → Articles. The second way is for the sites of Wikimedia only and for 40 pictures of an article at most. The app loads them, not the article, and keeps up to 200 MB of them, so that none is loaded twice. They go away when the dictionary is deleted in the app.
 - `media="print"` and alternate style sheets are not applied on the screen.
 - `prefers-color-scheme` follows the theme of the app, not that of the system.
 
@@ -62,8 +62,8 @@ A script has the same rights as the scripts of the dictionary, no more. It can r
 - see articles of other dictionaries;
 - load anything from the internet by usual means, or take its frame to a site;
 - show system dialogs or keep data;
-- open a site in the browser on its own, unless you have touched the app a moment before.
+- open a site in the browser on its own, unless you have touched that article a moment before.
 
-The Android app has access to the internet since it can load pictures. Its pages do not: network loads are turned off for the whole WebView, and pictures come through code of their own, over HTTPS, without redirects. One gap is known: this and the policy of pages do not cover WebRTC. The app removes it from articles, but on an old WebView, and in the browser version, a script written for that can find it again in a frame of its own and send out the text of the article and the words you look up in that dictionary.
+The Android app has access to the internet since it can load pictures. Its pages do not: network loads are turned off for the whole WebView, and pictures come through code of their own, over HTTPS, without redirects. This and the policy of pages do not cover WebRTC, so the app removes it from articles, and frames inside articles too, because they would have it anew.
 
 It can still look up words and get in the way: a script that never ends freezes the app. Then start the app again and turn scripts off before opening an article. Paste only code you trust.

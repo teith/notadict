@@ -18,7 +18,11 @@ function addresses(url: string) {
 
 const pause = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
-const busy = (e: unknown) => String((e as Error)?.message ?? e) === '429';
+/** How long a site asks to wait, in seconds; undefined when it did not refuse for being asked too often. */
+const wait = (e: unknown) => {
+  const m = /^429(?: (\d+))?$/.exec(String((e as Error)?.message ?? e));
+  return m ? Math.min(+(m[1] || 0), 300) : undefined;
+};
 
 async function load(url: string) {
   let last: unknown;
@@ -27,7 +31,7 @@ async function load(url: string) {
       return await backend.picture(address);
     } catch (e) {
       last = e;
-      if (busy(e)) break;
+      if (wait(e) !== undefined) break;
     }
   }
   throw last;
@@ -41,33 +45,40 @@ export function onPicture(id: string, tell: (url: string) => void) {
   return () => void listeners.delete(one);
 }
 
+/** Before this moment sites do not want to hear from us. */
+let quiet = 0;
 /** Says how many were not loaded. One by one: Wikimedia soon refuses those who hurry. */
-async function loadAll(id: string, urls: string[], go: (done: number) => boolean | void) {
+async function loadAll(id: string, urls: string[], patience: number, go: (done: number) => boolean | void) {
   let failed = 0;
   let refusals = 0;
   for (let i = 0; i < urls.length; i++) {
     if (go(i) === false) return failed + urls.length - i;
+    while (quiet > Date.now()) {
+      await pause(Math.min(1000, quiet - Date.now()));
+      if (go(i) === false) return failed + urls.length - i;
+    }
     try {
       await backend.call('keep_picture', { id, url: urls[i], data: await load(urls[i]) });
       refusals = 0;
       for (const l of listeners) if (l.id === id) l.tell(urls[i]);
     } catch (e) {
-      if (busy(e)) {
-        // It does not want to talk now; the rest can be asked for later.
-        if (++refusals > 3) return failed + urls.length - i;
-        await pause(5000 * refusals);
+      const seconds = wait(e);
+      if (seconds !== undefined) {
+        quiet = Date.now() + 1000 * Math.max(seconds, 5 * 2 ** refusals);
+        // The rest can be asked for later.
+        if (++refusals > patience) return failed + urls.length - i;
         i--;
         continue;
       }
       failed++;
     }
-    await pause(150);
+    await pause(250);
   }
   return failed;
 }
 
 /** Pictures of an article, because the reader asked for them. */
-export const loadPictures = (id: string, urls: string[], progress: (done: number) => void) => loadAll(id, urls, progress);
+export const loadPictures = (id: string, urls: string[], progress: (done: number) => void) => loadAll(id, urls, 3, progress);
 
 /** Without a tap only well-known sites are asked: a dictionary could name one of its own to learn what is read. */
 const trusted = (url: string) => /^https:\/\/upload\.wikimedia\.org\//.test(url);
@@ -83,10 +94,14 @@ export function autoPictures(id: string, word: string) {
   queue = queue.then(async () => {
     if (!on) return;
     const urls = (await backend.call('pictures', { id, word })).filter((u) => trusted(u) && !tried.has(u)).slice(0, ENOUGH);
-    await loadAll(id, urls, (i) => {
-      if (on) tried.add(urls[i]);
+    // Nobody waits for these, so there is time: up to several minutes while the article is open.
+    let last = -1;
+    const failed = await loadAll(id, urls, 6, (i) => {
+      if (on) tried.add(urls[(last = i)]);
       return on;
     });
+    // Refused or left: next time it is asked for again.
+    if (failed && last >= 0 && (!on || quiet > Date.now())) tried.delete(urls[last]);
   }).catch(() => {});
   return () => void (on = false);
 }
