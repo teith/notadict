@@ -286,6 +286,7 @@
   }
   function show(next: Screen, scroll: number) {
     screen = next;
+    still();
     if (next.at !== 'search') input?.blur();
     if (next.at !== 'search' && next.at !== 'word') query = '';
     if (next.at === 'texts') query = next.query;
@@ -523,9 +524,10 @@
     }
   }
   function onmessage(p: WordPage, m: FrameMessage) {
+    // A finger may still be on an article that has just made way for another one.
+    if (m.type === 'swipe') return swipe(m, m.id);
     if (p !== page) return;
-    if (m.type === 'swipe') swipe(m, m.id);
-    else if (m.type === 'lookup') {
+    if (m.type === 'lookup') {
       const word = m.word.trim();
       if (m.place !== undefined) anew(word, m.apart);
       // A word that was only tapped is looked up everywhere as usual.
@@ -571,35 +573,44 @@
     panelDict = (id && shown.some((d) => d.id === id) ? id : page?.current) || leaves[0]?.id || '';
     return !!panelDict;
   }
+  /** A word that the dictionary of the list does not have: one that has it takes its place. */
+  $effect(() => {
+    const has = leafing ? found?.dicts ?? [] : [];
+    untrack(() => has.length && !has.some((d) => d.id === panelDict) && unfold());
+  });
+  let glide = 0;
+  /** Neither a finger nor the article itself is moving anything. */
+  function still() {
+    clearTimeout(glide);
+    gliding = false;
+    pulled = undefined;
+  }
   /** Opens or closes the list, from where a finger has left it. */
   function settle(open: boolean) {
     const from = pulled ?? (leafing ? panelWidth : 0);
     if (open !== panel) page?.view?.keep();
     panel = open;
-    gliding = false;
-    if (wide || prefs.reader) return void (pulled = undefined);
+    still();
+    if (wide || prefs.reader) return;
     pulled = from;
     // Drawn once where it is, then on its way.
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (panel !== open || pulled !== from) return;
       gliding = true;
       pulled = open ? panelWidth : 0;
-      setTimeout(() => {
-        if (gliding) [gliding, pulled] = [false, undefined];
-      }, 260);
+      glide = window.setTimeout(still, 260);
     }));
   }
+  /** Screens of electronic ink cannot keep up with a finger. */
+  let pulls = $derived(screen.at === 'word' && !popup && !prefs.reader);
   function swipe(s: Swipe, id?: string) {
-    // Screens of electronic ink cannot keep up with a finger.
-    if (screen.at !== 'word' || popup || prefs.reader || overlay || gliding) return;
-    const x = s.x * (language.rtl ? -1 : 1);
+    const turned = language.rtl ? -1 : 1;
+    const x = s.x * turned, speed = s.speed * turned;
     if (pulled === undefined) {
-      if (s.end || (leafing ? x > 0 : x < 0) || (!reading && !leafing)) return;
+      if (s.end || !pulls || overlay || (leafing ? x > 0 : x < 0 || !reading)) return;
       if (!leafing && !unfold(id)) return;
-    }
-    pulled = Math.max(0, Math.min(panelWidth, (leafing ? panelWidth : 0) + x));
-    if (!s.end) return;
-    const speed = s.speed * (language.rtl ? -1 : 1);
+    } else if (gliding) return;
+    if (!s.end) return void (pulled = Math.max(0, Math.min(panelWidth, (leafing ? panelWidth : 0) + x)));
     const enough = leafing ? x < -panelWidth / 3 || (x < 0 && speed < -0.35) : x > panelWidth / 3 || (x > 0 && speed > 0.35);
     settle(leafing !== enough);
   }
@@ -1092,8 +1103,8 @@
     <TabStrip {tabs} tab={screen.at === 'word' ? tab : 0} {wide} onopen={(x) => openTab(x.id)} onclose={closeTab} onnew={newTab} />
   {/if}
 
-  <div class="panes" {@attach sideways(swipe)}>
-    {#if leafing || pulled !== undefined}
+  <div class="panes" {@attach pulls && sideways(swipe)}>
+    {#if leafing || (pulled !== undefined && !wide)}
       <div class={['leaves', { still: pulled === undefined }]} style:width={wide ? null : `${panelWidth}px`}>
         <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} {dark} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict); }} onfail={fail} />
       </div>

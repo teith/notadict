@@ -438,6 +438,8 @@
   };
   let side = null;
   addEventListener('touchstart', (e) => {
+    // A second finger means something else: the list goes back to where it was.
+    if (side && side.on) post({ type: 'swipe', x: 0, speed: 0, end: true });
     const t = e.touches[0];
     const own = e.target.closest && e.target.closest('input,select,textarea,audio,video');
     side = e.touches.length > 1 || own || !getSelection().isCollapsed ? null : { x: t.screenX, y: t.screenY, at: e.timeStamp, by: 0 };
@@ -448,7 +450,7 @@
     const x = t.screenX - side.x, y = t.screenY - side.y;
     if (!side.on) {
       if (Math.abs(x) < 8 && Math.abs(y) < 8) return;
-      if (e.touches.length > 1 || e.defaultPrevented || held || Math.abs(x) < Math.abs(y) * 1.4 || scrolls(e.target, x)) return void (side = null);
+      if (e.touches.length > 1 || e.defaultPrevented || held || !getSelection().isCollapsed || Math.abs(x) < Math.abs(y) * 1.4 || scrolls(e.target, x)) return void (side = null);
       side.on = true;
     }
     // Nothing scrolls up or down meanwhile.

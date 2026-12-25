@@ -12,6 +12,8 @@ export interface Swipe {
 export const sideways = (tell: (s: Swipe, id?: string) => void) => (el: HTMLElement) => {
   let from: { x: number; y: number; at: number; by: number; on: boolean; id?: string } | undefined;
   const start = (e: TouchEvent) => {
+    // A second finger means something else: what has begun goes back.
+    if (from?.on) tell({ x: 0, speed: 0, end: true }, from.id);
     const t = e.touches[0];
     const on = e.target as HTMLElement;
     from = e.touches.length > 1 || on.closest('input, [data-still]') ? undefined

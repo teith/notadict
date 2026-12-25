@@ -705,22 +705,24 @@ impl Engine {
     }
 
     /// Words of one dictionary around a word, or from a number on. Every word comes with
-    /// its number among all `count` entries, `at` is the number of the word itself or of
-    /// what stands in its place.
+    /// its number among all `count` entries, `at` is the number of the word itself, in
+    /// whatever case it is written there, or of what stands in its place when it is not `found`.
     fn neighbours(&self, id: &str, word: Option<&str>, from: u32, limit: usize) -> Result<Value> {
         let (_, live) = self.live(id)?;
         let mut from = from;
-        let mut at = None;
+        let (mut at, mut found) = (None, false);
         if let Some(word) = word {
             let key = fold(word);
             let first = live.words.position(&key)?;
-            // The same letters in another case are other words: "Polish" and "polish".
+            // Of words with the same letters the one in the same case: "Polish" and "polish".
             let mut same = None;
             live.words.walk(first, |n, e| {
-                if e.fold == key && e.word == word {
+                let fits = e.fold == key;
+                found |= fits;
+                if fits && e.word == word {
                     same = Some(n);
                 }
-                e.fold == key && same.is_none()
+                fits && same.is_none()
             })?;
             let n = same.unwrap_or(first.min(live.words.count.saturating_sub(1)));
             from = n.saturating_sub(limit as u32 / 2);
@@ -739,7 +741,7 @@ impl Engine {
             words.push((n, e.word));
             true
         })?;
-        Ok(json!({ "words": words, "from": from, "next": next, "at": at, "count": live.words.count }))
+        Ok(json!({ "words": words, "next": next, "at": at, "found": found, "count": live.words.count }))
     }
 
     fn live(&self, id: &str) -> Result<(Info, Arc<Live>)> {

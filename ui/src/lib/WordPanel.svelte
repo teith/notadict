@@ -35,26 +35,32 @@
   let hint = $state('');
   let choosing = $state(false);
   let chosen = $derived(dicts.find((d) => d.id === dict));
-  /** The word was touched here: the list stays where it is. */
-  let touched = '';
+  /** The dictionary and the word that the list was brought to, or that was touched in it. */
+  let stands = '';
+  const target = (word: string) => `${dict}\n${word}`;
   let asked = 0;
-  /** The dictionary these words are of. */
-  let shown = '';
   let busy = false;
+  // What is still on its way has nowhere to go once the list is closed.
+  $effect(() => () => void asked++);
 
   /** Another place of the dictionary, with `middle` or the word itself in the middle of the screen. */
   async function show(where: { word: string } | { middle: number }) {
     const mine = ++asked;
+    // Nothing is added to the old place meanwhile.
+    busy = true;
     const args = 'word' in where ? where : { from: Math.max(0, where.middle - PIECE / 2) };
     const r = await backend.call('neighbours', { id: dict, ...args, limit: PIECE }).catch(onfail);
-    if (!r || mine !== asked) return;
+    if (mine !== asked) return;
     busy = false;
+    if (!r) return;
     [words, next, count] = [r.words, r.next, r.count];
-    if ('word' in where) at = r.words.some((w) => w[0] === r.at && w[1] === where.word) ? r.at! : -1;
+    if ('word' in where) at = r.found ? r.at! : -1;
     const middle = 'word' in where ? r.at! : where.middle;
     await tick();
+    if (mine !== asked) return;
     const i = words.findIndex((w) => w[0] >= middle);
     bring(i < 0 ? words.length - 1 : i);
+    place();
     // The ends of the dictionary, or a screen taller than one piece.
     void more();
   }
@@ -103,25 +109,29 @@
     }
     return a;
   }
-  function onscroll() {
-    if (held || choosing || !words.length) return;
+  /** Tells the handle where the list is. */
+  function place() {
+    if (held || !words.length) return;
     const from = words[rowAt(list.scrollTop)][0], to = words[rowAt(list.scrollTop + list.clientHeight)][0];
     // Without the height of the screen the end would never be reached.
     part = count > to - from + 1 ? Math.min(1, from / (count - 1 - (to - from))) : 0;
+  }
+  function onscroll() {
+    place();
     void more();
   }
 
   $effect(() => {
-    void [dict, word];
+    const to = target(word);
     untrack(() => {
-      if (choosing) return;
-      if (word === touched && shown === dict) return;
-      touched = '';
-      const i = words.findIndex((w) => w[1] === word);
-      if (i < 0 || shown !== dict) {
-        shown = dict;
-        return void show({ word });
-      }
+      if (to === stands) return;
+      const here = stands.startsWith(target(''));
+      stands = to;
+      const i = here ? words.findIndex((w) => w[1] === word) : -1;
+      if (i < 0) return void show({ word });
+      // What was asked for before leads elsewhere.
+      asked++;
+      busy = false;
       at = words[i][0];
       bring(i);
     });
@@ -129,21 +139,17 @@
 
   function open(w: [number, string]) {
     if (w[0] === at) return;
-    [at, touched] = w;
+    at = w[0];
+    // The list stays where it is.
+    stands = target(w[1]);
     onopen(w[1]);
   }
   async function choose(id: string) {
+    dict = id;
+    stands = target(word);
+    // The words of the old dictionary do not come up in between.
+    await show({ word });
     choosing = false;
-    touched = '';
-    await tick();
-    shown = dict = id;
-    void show({ word });
-  }
-  async function toggle() {
-    choosing = !choosing;
-    if (choosing) return;
-    await tick();
-    void show({ word });
   }
 
   // ---- the handle: the whole dictionary under a finger
@@ -185,28 +191,27 @@
 </script>
 
 <nav aria-label={chosen?.name}>
-  <button class="name" aria-expanded={choosing} onclick={toggle}>
+  <button class="name" aria-expanded={choosing} onclick={() => (choosing = !choosing)}>
     {#if chosen}{#key dict}<DictIcon id={dict} name={chosen.name} {dark} size={22} />{/key}{/if}
     <b dir="auto">{chosen?.name ?? ''}</b><i class={{ choosing }}><Icon name="down" /></i>
   </button>
+  <div class={['list', { covered: choosing }]} bind:this={list} {onscroll}>
+    {#each words as w (w[0])}<button class={{ on: w[0] === at }} aria-current={w[0] === at || undefined} dir="auto" onclick={() => open(w)}
+        oncontextmenu={(e) => onapart(w[1], e)}>{w[1]}</button>{/each}
+  </div>
+  <div class="track" bind:this={track}>
+    {#if count > 60 && !choosing}
+      <div class={['handle', { held }]} data-still role="presentation" style:transform={`translateY(${part * (track ? room() : 0)}px)`}
+        onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
+        {#if held && hint}<output>{hint}</output>{/if}
+      </div>
+    {/if}
+  </div>
   {#if choosing}
-    <div class="list">
+    <div class="list dicts">
       {#each dicts as d (d.id)}
         <button class={['dict', { on: d.id === dict }]} onclick={() => choose(d.id)}><DictIcon id={d.id} name={d.name} {dark} size={22} /><span dir="auto">{d.name}</span></button>
       {/each}
-    </div>
-  {:else}
-    <div class="list words" bind:this={list} {onscroll}>
-      {#each words as w (w[0])}<button class={{ on: w[0] === at }} aria-current={w[0] === at || undefined} dir="auto" onclick={() => open(w)}
-          oncontextmenu={(e) => onapart(w[1], e)}>{w[1]}</button>{/each}
-    </div>
-    <div class="track" bind:this={track}>
-      {#if count > 60}
-        <div class={['handle', { held }]} data-still role="presentation" style:transform={`translateY(${part * (track ? room() : 0)}px)`}
-          onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
-          {#if held && hint}<output>{hint}</output>{/if}
-        </div>
-      {/if}
     </div>
   {/if}
 </nav>
@@ -268,6 +273,16 @@
   }
   .list::-webkit-scrollbar {
     display: none;
+  }
+  .covered {
+    visibility: hidden;
+  }
+  .dicts {
+    position: absolute;
+    top: 50px;
+    right: 0;
+    bottom: 0;
+    left: 0;
   }
   .list button {
     display: flex;
