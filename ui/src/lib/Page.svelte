@@ -95,7 +95,7 @@
     if (shaping) return;
     shaping = veiled = true;
     try {
-      if (fade && !prefs.reader) await new Promise((r) => setTimeout(r, 100));
+      if (fade && !prefs.reader) await fadeOut();
       // It may have changed its mind meanwhile.
       while (main && room !== aside) {
         await hold();
@@ -128,6 +128,12 @@
       await tick();
       await frames[id]?.measure();
     }
+  }
+  /** A busy phone begins to fade later, so the page itself is asked, not the clock. */
+  async function fadeOut() {
+    const end = Date.now() + 500;
+    do await new Promise((r) => (requestAnimationFrame(r), setTimeout(r, 100)));
+    while (main && +getComputedStyle(main).opacity > 0.03 && Date.now() < end);
   }
   async function hold() {
     // Nothing was scrolled since the last time: the same line, or the way back would end elsewhere.
