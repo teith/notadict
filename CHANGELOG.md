@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Recordings in Wiktionary and other wikis in Slob files play: a tap loads the recording from the internet, plays it and keeps it, so that the next time it plays without the internet. Nothing is loaded without a tap.
+- Phrases are found by the forms of their words, through the same Hunspell dictionaries as single words: `took out → take out`. This also works inside a longer selected text.
 
 ## 0.7.3
 

@@ -269,6 +269,31 @@ fn a_card_has_the_word_and_then_its_base_forms() {
 }
 
 #[test]
+fn phrases_are_found_by_the_base_forms_of_their_words() {
+    let files = vec![
+        ("a.dsl", "#NAME \"A\"\n\ntake out\n\tвынимать\nlook out\n\tосторожно\nlet the cat out of the bag\n\tпроболтаться\ncat\n\tкошка\n"),
+        ("en_US.aff", "SET UTF-8\nSFX S Y 1\nSFX S 0 s .\nSFX G Y 1\nSFX G 0 ting t\n"),
+        ("en_US.dic", "5\ntake/S\ntook st:take\ncat/S\nlet/G\nbag/S\n"),
+    ];
+    let e = Engine::new(Arc::new(Texts(files)), Arc::new(Mem::default()));
+    let call = |m: &str, a: Value| e.call(m, &a).unwrap();
+    for d in call("refresh", json!({})).as_array().unwrap() {
+        call("index", json!({ "id": d["id"] }));
+    }
+    for (form, base) in [("Took out", "take out"), ("takes  out,", "take out"), ("letting the cats out of the bags", "let the cat out of the bag")] {
+        let r = call("lookup", json!({ "word": form }));
+        assert_eq!((&r["word"], &r["dicts"][0]["words"]), (&json!(base), &json!([base])), "{form}");
+        assert_eq!(r["bases"], json!([{ "word": base, "form": "en_US" }]));
+    }
+    // The list of words offers it before words that only look alike.
+    assert_eq!(call("suggest", json!({ "query": "Took out" }))["words"][0]["word"], "take out");
+    // And inside a longer text.
+    let r = call("lookup", json!({ "word": "She took out two cats" }));
+    let parts: Vec<_> = r["parts"].as_array().unwrap().iter().map(|p| (p["text"].as_str().unwrap(), p["word"].as_str())).collect();
+    assert_eq!(parts, [("She", None), ("took out", Some("take out")), ("two", None), ("cats", Some("cat"))]);
+}
+
+#[test]
 fn icons_sounds_and_stray_indexes() {
     let spx = std::fs::read(root().join("sound/tone.spx")).unwrap();
     struct Raw(HashMap<&'static str, Vec<u8>>);
