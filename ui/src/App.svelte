@@ -555,14 +555,17 @@
     const done = list.length > 1 ? t('copiedArticles', String(list.length)) : t('copiedArticle', list[0].name);
     await backend.copy(text).then(() => say(done), fail);
   }
+  let illustrating = false;
   /** Pictures of an article from the internet, because the reader asked for them. */
   async function illustrate(id: string, urls: string[]) {
     const where = page;
     lower();
-    say(t('picturesLoading'));
-    const failed = await loadPictures(id, urls);
+    if (illustrating) return say(t('picturesBusy'));
+    illustrating = true;
+    const failed = await loadPictures(id, urls, (done) => say(t('picturesLoading', `${done + 1}/${urls.length}`)));
+    illustrating = false;
     if (where && failed < urls.length) where.pictures[id] = (where.pictures[id] ?? 0) + 1;
-    if (failed) say(failed < urls.length ? t('picturesSome', String(failed)) : t('picturesNone'));
+    say(!failed ? t('picturesDone') : failed < urls.length ? t('picturesSome', String(failed)) : t('picturesNone'));
   }
   /** From the menu of the page: with several articles the reader says which. */
   const choice = (share: boolean) => (articles.length > 1 ? raise(share ? 'share' : 'copy') : void send(articles, share));
