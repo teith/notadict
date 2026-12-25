@@ -85,10 +85,12 @@
   function onscroll() {
     if (!active) return;
     const at = main.scrollTop;
+    // The page finds its place by itself: that is no reading, and the bars stay.
+    const alone = !!page.want || (!!held && Date.now() < held.until);
     if (Math.abs(at - page.want) < 2) page.want = 0;
     if (!page.want) page.scroll = at;
     if (Math.abs(at - lastTop) > 12) {
-      onmove(at < 80 ? -1 : at - lastTop);
+      if (!alone) onmove(at < 80 ? -1 : at - lastTop);
       lastTop = at;
     }
     look();
