@@ -5,7 +5,7 @@ html,body{margin:0;padding:0;background:transparent}
 html,body{width:auto!important;min-width:0!important;height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;float:none!important}
 html{position:static!important}
 body{position:relative!important}
-body{color:var(--notadict-fg);font:16px/1.5 system-ui,-apple-system,Roboto,"Noto Sans",sans-serif;word-break:break-word;overflow-wrap:anywhere;-webkit-text-size-adjust:100%}
+body{color:var(--notadict-fg);font:16px/1.5 var(--notadict-font,system-ui,-apple-system,Roboto,"Noto Sans",sans-serif);word-break:break-word;overflow-wrap:anywhere;-webkit-text-size-adjust:100%}
 article{display:flow-root;padding:2px 16px 12px}
 article+article{border-top:1px solid var(--notadict-line);padding-top:10px}
 a{color:var(--notadict-link);text-decoration:none}

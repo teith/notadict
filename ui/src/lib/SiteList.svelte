@@ -44,8 +44,7 @@
     display: flex;
     align-items: center;
     min-height: 56px;
-    padding: 8px 4px 8px 20px;
-    border-bottom: 1px solid var(--line);
+    padding: 8px 4px 8px 18px;
   }
   .row span {
     flex: 1;
@@ -63,18 +62,21 @@
   .known {
     display: flex;
     flex-wrap: wrap;
-    padding: 12px 16px 0;
+    gap: 6px;
+    padding: 12px 16px;
   }
   .known button {
-    min-height: 38px;
-    margin: 0 6px 6px 0;
-    padding: 0 14px;
-    border-radius: 19px;
-    background: var(--soft);
+    min-height: 36px;
+    padding: 0 13px;
+    border-radius: 12px;
+    border: 1px solid var(--m3-outline-variant);
+    background: transparent;
+    color: var(--m3-primary);
     font-size: 14px;
+    font-weight: 500;
   }
   form {
-    padding: 10px 16px 16px;
+    padding: 12px 16px 16px;
   }
   input {
     display: block;
@@ -84,7 +86,7 @@
     padding: 0 14px;
     border: 0;
     border-radius: 14px;
-    background: var(--soft);
+    background: var(--m3-surface-container);
     color: var(--fg);
     font: inherit;
   }

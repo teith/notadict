@@ -5,9 +5,19 @@
     <!-- Articles cannot reach the network by their own policy. This one keeps them from leaving for a site. -->
     <meta http-equiv="Content-Security-Policy" content="frame-src http://dict.localhost dict:" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-    <meta name="theme-color" content="#f5f3ef" />
+    <meta name="theme-color" content="#f6faf8" />
     <link rel="icon" href="./icon.svg" />
     <title>%NAME%</title>
+    <script>
+      // The colour of the page from its first frame: styles come before the app does, and are light until told otherwise.
+      try {
+        var theme = (JSON.parse(localStorage.getItem('prefs')) || {}).theme
+          || (matchMedia('(prefers-color-scheme: dark)').matches || localStorage.getItem('night') === 'true' ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-theme', theme);
+        var paper = (JSON.parse(localStorage.getItem('paper')) || {})[theme];
+        if (paper) document.documentElement.style.setProperty('--bg', paper);
+      } catch (e) {}
+    </script>
     <script>
       // Android 7 came with WebView 51. Fills in what it lacks; newer ones skip this.
       if (!window.queueMicrotask || ![].flat || !window.PointerEvent || !window.customElements) document.write('<script src="./old.js"><\/script>');
