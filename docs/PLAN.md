@@ -10,6 +10,7 @@ The aim is a beautiful and convenient offline dictionary with open source that r
 | Interface | Svelte, web | Articles of dictionaries are HTML anyway; one interface for all platforms |
 | Shell | Tauri 2 | Android, iOS, Windows, macOS, Linux; the browser does not need it. Tauri 3 is still an alpha and is not used yet |
 | Articles | An isolated frame for each dictionary | Styles and scripts of dictionaries do not collide and have no network |
+| Internet | Only for pictures of an article, when the reader asks | Dictionaries made from wikis have only links to pictures. The app loads them itself, so articles stay without the network |
 | Speed | Articles, styles and pictures are served by address, open words stay in memory | Large dictionaries used to carry all their CSS and hidden pictures in every article |
 | Files on Android | A folder chosen in the system dialog | No permission for the whole storage, nothing is copied |
 | Files in the browser | A copy in the storage of the browser | Survives a restart, needs no server |
@@ -25,7 +26,7 @@ The aim is a beautiful and convenient offline dictionary with open source that r
 2. More formats: LD2, ZIM, MDict 3.0, EPWING.
 3. F-Droid and app stores.
 
-Left out on purpose: watching the clipboard (Android does not allow it in the background), starting other programs, DICT servers and web sites inside articles (the app has no access to the network).
+Left out on purpose: watching the clipboard (Android does not allow it in the background), starting other programs, DICT servers and web sites inside articles (the app goes online only for pictures).
 
 ## Known limits
 

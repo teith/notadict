@@ -18,7 +18,7 @@
     | { type: 'found'; id: string; count: number }
     | { type: 'voice'; id: string; name: string };
 
-  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, eager, finding, mark, open = $bindable(), onmessage, onsize, onmenu }: {
+  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, eager, finding, mark, renewed, open = $bindable(), onmessage, onsize, onmenu }: {
     id: string;
     name: string;
     /** Several are on lines of their own. */
@@ -37,6 +37,8 @@
     finding: string;
     /** The match to go to, or -1. */
     mark: number;
+    /** Grows when the article has something new, such as pictures. */
+    renewed: number;
     open: boolean;
     onmessage: (m: FrameMessage) => void;
     onsize: () => void;
@@ -80,6 +82,7 @@
   $effect(() => {
     if (!near || !loaded) return;
     const { id, word, look } = JSON.parse(asked);
+    void renewed;
     let stale = false;
     ready = false;
     error = '';
@@ -189,7 +192,7 @@
   {#if loaded}
     <div class={['body', { open }]} style:height={open ? `${height || 96}px` : '0'}>
       {#if html || src}
-        {#key `${again} ${html || src}`}
+        {#key `${again} ${renewed} ${html || src}`}
           <iframe bind:this={frame} class={{ ready }} title={name} sandbox="allow-scripts" srcdoc={html || undefined} src={src || undefined} {onload}
             style:height={`${height || 96}px`}></iframe>
         {/key}

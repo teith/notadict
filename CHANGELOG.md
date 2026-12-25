@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Dictionaries made from wikis, such as Slob files of Wikipedia and Wiktionary, have only links to their pictures. "Load pictures from the internet" in the menu of an article gets them for that article, and they stay there without the internet.
+- For this the Android app now asks for access to the internet. It goes online for nothing else, and articles with their scripts still have no network; the known gaps are in `docs/STYLES.md`.
+
 ## 0.7.2
 
 - Your own JavaScript for articles, next to your own CSS: one script for all dictionaries (Settings → Articles) and one for each dictionary ("Look of articles"). It is off until you turn it on, and loading a backup turns it off again. What a script can and cannot do is in `docs/STYLES.md`.

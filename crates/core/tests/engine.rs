@@ -304,3 +304,60 @@ fn icons_sounds_and_stray_indexes() {
     assert_eq!(call("icon", json!({ "id": ids["b.dsl"] })), Value::Null);
     assert_eq!(call("media", json!({ "id": ids["a.dsl"], "name": "cat.spx" }))["mime"], "audio/wav");
 }
+
+/// A Slob file without compression, with one article.
+fn slob(word: &str, html: &str) -> Vec<u8> {
+    let long = |s: &str| [&(s.len() as u32).to_be_bytes()[..], s.as_bytes()].concat();
+    let short = |s: &str| [&(s.len() as u16).to_be_bytes()[..], s.as_bytes()].concat();
+    let tiny = |s: &str| [&[s.len() as u8][..], s.as_bytes()].concat();
+    let list = |item: Vec<u8>| [&1u32.to_be_bytes()[..], &0u64.to_be_bytes(), &item].concat();
+    let keys = list([short(word), vec![0; 6], tiny("")].concat());
+    let item = [&0u32.to_be_bytes()[..], &long(html)].concat();
+    let bins = list([&1u32.to_be_bytes()[..], &[0], &(item.len() as u32).to_be_bytes(), &item].concat());
+    let head = [b"!-1SLOB\x1f".to_vec(), vec![0; 16], tiny("utf-8"), tiny(""), vec![0, 1], short("text/html"), 1u32.to_be_bytes().to_vec()].concat();
+    let bins_at = head.len() + 16 + keys.len();
+    [head, (bins_at as u64).to_be_bytes().to_vec(), ((bins_at + bins.len()) as u64).to_be_bytes().to_vec(), keys, bins].concat()
+}
+
+#[test]
+fn pictures_from_sites_are_kept() {
+    struct One(Vec<u8>);
+    impl Vfs for One {
+        fn list(&self, _: bool) -> Vec<(String, u64)> {
+            vec![("wiki.slob".into(), self.0.len() as u64)]
+        }
+        fn open(&self, _: &str) -> Result<Source> {
+            Ok(Arc::new(self.0.clone()))
+        }
+    }
+    let file = slob("cat", "<img src=\"//u.org/a.png\"><img src=\"http://u.org/b\">");
+    let store = Arc::new(Mem::default());
+    let start = || {
+        let e = Engine::new(Arc::new(One(file.clone())), store.clone());
+        let d = e.call("refresh", &json!({})).unwrap()[0]["id"].clone();
+        e.call("index", &json!({ "id": d })).unwrap();
+        (e, d)
+    };
+    let (e, id) = start();
+    let missing = |e: &Engine| e.call("pictures", &json!({ "id": id, "word": "cat" })).unwrap();
+    assert_eq!(missing(&e), json!(["https://u.org/a.png", "https://u.org/b"]));
+    let keep = |url: &str, data: &str| e.call("keep_picture", &json!({ "id": id, "url": url, "data": data }));
+    keep("https://u.org/a.png", "iVBORw0KGgo=").unwrap();
+    // "<html>": a page about an error instead of a picture.
+    assert!(keep("https://u.org/b", "PGh0bWw+").is_err());
+
+    // They are there after a restart, without the network.
+    let (e, _) = start();
+    assert_eq!(missing(&e), json!(["https://u.org/b"]));
+    let id = id.as_str().unwrap();
+    assert!(html(&e, id, "cat").contains("<img src=\"data:image/png;base64,iVBORw0KGgo=\"><img src=\"http://u.org/b\">"));
+    let page = String::from_utf8(e.serve("http://x", &format!("/page/{id}/cat")).unwrap().1.to_vec()).unwrap();
+    let address = page.split("<img src=\"").nth(1).unwrap().split('"').next().unwrap();
+    assert!(address.starts_with("/picture/"), "{address}");
+    assert_eq!(e.serve("http://x", address).unwrap().0, "image/png");
+    assert!(e.serve("http://x", "/picture/n/../settings").is_none());
+
+    e.call("forget", &json!({ "id": id })).unwrap();
+    assert!(e.serve("http://x", address).is_none());
+    assert!(!store.0.lock().unwrap().keys().any(|k| k.ends_with(".picture")));
+}

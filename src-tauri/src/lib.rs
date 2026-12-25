@@ -119,6 +119,10 @@ async fn close(window: WebviewWindow) -> Answer<()> {
     on_host(window, |h, w| h.close(w)).await
 }
 
+/// For what is not an article. A script could open a drawing as a page, where the
+/// policy of articles does not apply, and reach the network from there.
+const FILE_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
+
 /// Where articles and their files are served, see `convertFileSrc` in the interface.
 const ORIGIN: &str = if cfg!(any(target_os = "android", windows)) { "http://dict.localhost" } else { "dict://localhost" };
 
@@ -130,7 +134,7 @@ fn answer(engine: &Engine, path: &str) -> http::Response<Vec<u8>> {
         Some(("text/html", data)) => base.header("Content-Type", " text/html;charset=utf-8").body(data.to_vec()),
         Some((mime, data)) => {
             let charset = if mime.starts_with("text/") { ";charset=utf-8" } else { "" };
-            base.header("Content-Type", format!("{mime}{charset}")).header("Cache-Control", "max-age=3600").body(data.to_vec())
+            base.header("Content-Type", format!("{mime}{charset}")).header("Cache-Control", "max-age=3600").header("Content-Security-Policy", FILE_POLICY).body(data.to_vec())
         }
         None => base.status(404).body(Vec::new()),
     };

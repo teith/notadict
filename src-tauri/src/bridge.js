@@ -2,6 +2,11 @@
 // own script, which WebView before 60 cannot read. The system runs it in every
 // frame, but articles come from strangers and must not learn the key.
 (function () {
+  // Calls between browsers are the one way to the network that a page cannot forbid.
+  // Articles have to lose it here: a script can hide from their own code in a new frame.
+  if (self !== top) ['RTCPeerConnection', 'webkitRTCPeerConnection'].forEach(function (name) {
+    if (name in window) Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
+  });
   if (self !== top) return;
   const key = __INVOKE_KEY__;
   Object.defineProperty(window.__TAURI_INTERNALS__, 'postMessage', {

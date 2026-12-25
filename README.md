@@ -2,7 +2,7 @@
 
 An open-source offline dictionary for Android and the browser. iOS, Windows, macOS and Linux can follow from the same code.
 
-It reads dictionary files as they are, without conversion, and sends nothing anywhere: the Android app does not even ask for access to the internet.
+It reads dictionary files as they are, without conversion, and works without the internet. The app goes online for one thing only, and only when you ask: to load the pictures of an article from a wiki.
 
 | | | |
 |---|---|---|
@@ -39,7 +39,7 @@ Then choose the folder with your dictionaries in the app.
 
 ## Your data
 
-Everything stays on the device. Statistics can be turned off and erased. Dictionaries are read from the folder you choose, and are changed only when you delete them in the app.
+Everything stays on the device. When you tap "Load pictures from the internet" in the menu of an article, the sites that hold these pictures see what any site you open sees: your address on the network, the version of the browser, and which pictures were asked for. Statistics can be turned off and erased. Dictionaries are read from the folder you choose, and are changed only when you delete them in the app.
 
 ## Formats
 
@@ -52,7 +52,7 @@ Everything stays on the device. Statistics can be turned off and erased. Diction
 | Babylon | `.bgl` | encodings, word forms, pictures inside the file |
 | dictd | `.index`, `.dict(.dz)` | links; lines broken for a terminal are joined |
 | XDXF | `.xdxf`, `.xdxf.dz` | both the visual and the logical markup; abbreviations, optional parts of words, sound |
-| Slob (Aard 2) | `.slob` | lzma2, bz2 and zlib; styles, scripts and pictures inside the file |
+| Slob (Aard 2) | `.slob` | lzma2, bz2 and zlib; styles, scripts and pictures inside the file; pictures on the sites of wikis, on request |
 | GLS | `.gls`, `.gls.dz` | sources of Babylon dictionaries |
 | Folders of recordings | ten or more `.mp3`, `.ogg`, `.wav`… | the word is taken from the file name, as Forvo, Wiktionary and Lingua Libre write it; other dictionaries use them too |
 | Archives of recordings | `.zip`, `.zips` | the same |

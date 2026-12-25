@@ -82,6 +82,10 @@ interface Methods {
   forget: [{ id: string }, null];
   article: [{ id: string; word: string; look: Look }, { html: string }];
   media: [{ id: string; name: string }, { mime: string; data: string }];
+  /** Addresses of pictures that an article only links to and that were not loaded yet. */
+  pictures: [{ id: string; word: string }, string[]];
+  /** Keeps such a picture; `data` is in base64. */
+  keep_picture: [{ id: string; url: string; data: string }, null];
   icon: [{ id: string }, { mime: string; data: string } | null];
 }
 

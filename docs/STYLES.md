@@ -6,6 +6,7 @@ Articles in MDX, MDD and Slob are web pages with styles, pictures and scripts of
 
 - A `.css` file next to the dictionary wins over the one with the same name inside the MDD, as in GoldenDict.
 - Addresses such as `/img/x.png` or `../x.png` and `@import` are looked up inside the dictionary. Styles from the internet are not loaded.
+- Pictures from the internet, which wikis in Slob files have, are loaded only when you choose it in the menu of an article. The app loads them, not the article, and keeps them, up to 200 MB, so that they are there without the internet later. They go away with their dictionary.
 - `media="print"` and alternate style sheets are not applied on the screen.
 - `prefers-color-scheme` follows the theme of the app, not that of the system.
 
@@ -63,6 +64,6 @@ A script has the same rights as the scripts of the dictionary, no more. It can r
 - show system dialogs or keep data;
 - open a site in the browser on its own, unless you have touched the app a moment before.
 
-One gap is known: browsers have no way to forbid WebRTC to a page. The app removes it, but a script written to get around that could send out the text of the article and the words you look up in that dictionary.
+Browsers have no complete way to cut a page off. WebRTC cannot be forbidden, so the app removes it, but on an old WebView a script can find it again in a frame of its own; and a link that only prepares a connection may let a few letters out in the name of a site. A script written for that could send out the text of the article and the words you look up in that dictionary. Up to 0.7.2 the Android app had no access to the internet at all; now it has, for pictures.
 
 It can still look up words and get in the way: a script that never ends freezes the app. Then start the app again and turn scripts off before opening an article. Paste only code you trust.
