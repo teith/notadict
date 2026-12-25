@@ -26,8 +26,6 @@ import android.view.animation.DecelerateInterpolator
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
-import androidx.activity.SystemBarStyle
-import androidx.activity.enableEdgeToEdge
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -77,13 +75,11 @@ private fun paper(activity: Activity): Int {
     return settings(activity).getInt(key, Color.parseColor(if (key == "paperNight") "#0a0f0e" else "#f6faf8"))
 }
 
-/** Before there is a page: the theme of the app may differ from that of the system, and resources know only the latter. */
-fun cover(activity: ComponentActivity) {
+/** Before there is a page: the theme of the app may differ from that of the system, and resources know only the latter. True when it is dark. */
+fun cover(activity: Activity): Boolean {
     val paper = paper(activity)
     activity.window.setBackgroundDrawable(ColorDrawable(paper))
-    // The bars of the system too: with light ones over a dark page the top would still blink.
-    val bars = if (ColorUtils.calculateLuminance(paper) < 0.4) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.BLACK)
-    activity.enableEdgeToEdge(bars, bars)
+    return ColorUtils.calculateLuminance(paper) < 0.4
 }
 
 /** What every window with the interface needs. */

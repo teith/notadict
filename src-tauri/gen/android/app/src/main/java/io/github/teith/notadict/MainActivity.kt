@@ -1,9 +1,12 @@
 package io.github.teith.notadict
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.view.KeyEvent
 import android.webkit.WebView
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import dict.host.cover
 import dict.host.prepare
 import dict.host.takeBack
@@ -11,7 +14,9 @@ import dict.host.turnPage
 
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
-    cover(this)
+    // The bars of the system too: light ones over a dark page would still blink.
+    val bars = if (cover(this)) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.BLACK)
+    enableEdgeToEdge(bars, bars)
     super.onCreate(savedInstanceState)
   }
 
