@@ -1510,6 +1510,13 @@
   .stage.moving::before {
     opacity: 1;
   }
+  /* Where the system shows no movement the list is there at once, and only text fades. */
+  @media (prefers-reduced-motion) {
+    .stage,
+    .leaves {
+      transition: none !important;
+    }
+  }
   .floating .leaves {
     padding: 68px 0 88px;
   }

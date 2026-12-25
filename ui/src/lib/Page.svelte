@@ -95,6 +95,7 @@
       // It may have changed its mind meanwhile.
       while (main && room !== aside) {
         await hold();
+        if (!main) return;
         const rest = shown.filter((d) => from(card(d.id)!) > main.clientHeight);
         room = aside;
         await tick();
@@ -124,7 +125,8 @@
     const frame = c.querySelector('iframe');
     const top = frame ? from(frame) : 0;
     const line = top < 0 ? await frames[id]?.hold(8 - top) : undefined;
-    held = { id, top: line === undefined ? from(c) : top + line, line, at: 0, until: 0 };
+    // The page may be gone by now.
+    if (main) held = { id, top: line === undefined ? from(c) : top + line, line, at: 0, until: 0 };
   }
   /** Goes where the page should be, once heights are known. */
   function settle() {
