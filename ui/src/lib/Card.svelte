@@ -67,7 +67,8 @@
   let loaded = $state(false);
   let error = $state('');
   let height = $state(0);
-  let ready = $state(false);
+  /** How many times the article came. A frame that is moved on the page loads it once more and has to be told everything anew. */
+  let ready = $state(0);
   /** Loads the article once more. */
   let again = $state(0);
   /** How many times in a row it was left as soon as it came. */
@@ -94,7 +95,7 @@
     if (!near || !loaded) return;
     const { id, word, look } = JSON.parse(asked);
     let stale = false;
-    ready = false;
+    ready = 0;
     error = '';
     gone = 0;
     failed = false;
@@ -171,7 +172,7 @@
     if (failed) return;
     asking = window.setTimeout(() => {
       gone = soon ? gone + 1 : 1;
-      ready = false;
+      ready = 0;
       if (gone < 3) again++;
       else error = t('jsLeaves');
     }, 1000);
@@ -211,7 +212,7 @@
       waiting.get(m.turn)?.(line);
       waiting.delete(m.turn);
     } else if (m.type === 'ready') {
-      ready = true;
+      ready++;
       if (m.sound) onmessage({ type: 'voice', id, name: m.sound });
     }
     else if (m.type === 'scroll') onmessage({ type: 'scroll', top: frame.getBoundingClientRect().top + m.y, center: m.center });
