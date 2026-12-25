@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## Next
 
 - Dark theme: signs, formulas and diagrams in dark ink on a transparent background (PNG and GIF) get light, so they can be seen. Settings → Articles → "Lighten dark drawings" turns it off, also for one dictionary.
+- XDXF of revision 34 is shown by its structure: meanings have numbers, spaces and line ends of the file no longer make gaps. Synonyms (=), antonyms (≠), other related words (→) and topics (#) have signs. Recordings and pictures named in `lctn` are found.
 
 ## 0.7.2
 
