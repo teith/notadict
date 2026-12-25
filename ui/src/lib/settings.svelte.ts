@@ -64,6 +64,10 @@ const defaults = {
   collapseAfter: 0,
   stopAfter: 0,
   autoplay: false,
+  /** Pictures that articles only link to come from the internet by themselves. */
+  wikiPictures: false,
+  /** The reader was told once that there is such a setting. */
+  picturesOffered: false,
   tapWord: true,
   /** Arrows at the sides of the screen: none, between dictionaries, or by a screen. */
   arrows: (eink ? 'pages' : '') as '' | 'dicts' | 'pages',

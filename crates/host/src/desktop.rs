@@ -90,6 +90,11 @@ impl<R: Runtime> Host<R> {
         std::process::Command::new(program).args(args).arg(url).spawn().map(drop).map_err(|e| e.to_string())
     }
 
+    /// Only on Android: elsewhere the interface can load pictures by itself.
+    pub fn picture(&self, _: &str) -> Result<String, String> {
+        Err("not on this system".into())
+    }
+
     pub fn paste(&self, _: &WebviewWindow<R>) -> Result<String, String> {
         arboard::Clipboard::new().and_then(|mut c| c.get_text()).map_err(|e| e.to_string())
     }

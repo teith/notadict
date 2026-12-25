@@ -22,8 +22,8 @@ export function unpack(text: string) {
   if (file?.app !== 'dict' || typeof file.data !== 'object' || !file.data) return false;
   for (const k of KEYS) {
     const v = file.data[k];
-    // The file may come from someone else: its scripts wait until the reader allows them.
-    if (k === 'prefs' && v && typeof v === 'object') Object.assign(v, { scripts: false });
+    // The file may come from someone else: its scripts and the internet wait until the reader allows them.
+    if (k === 'prefs' && v && typeof v === 'object') Object.assign(v, { scripts: false, wikiPictures: false });
     if (v && typeof v === 'object') localStorage.setItem(k, JSON.stringify(v));
   }
   return true;

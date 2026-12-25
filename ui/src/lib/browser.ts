@@ -1,4 +1,4 @@
-import type { Backend } from './backend';
+import { fetchPicture, type Backend } from './backend';
 
 export function browser(): Backend {
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
@@ -36,6 +36,7 @@ export function browser(): Backend {
       speechSynthesis.speak(u);
     },
     open: (url) => void window.open(url, '_blank', 'noopener'),
+    picture: fetchPicture,
     paste: () => navigator.clipboard.readText(),
     copy: (text) => navigator.clipboard.writeText(text),
     share: async (title, text) => {

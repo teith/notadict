@@ -23,6 +23,7 @@
   import Icon from './lib/Icon.svelte';
   import { learnNames } from './lib/lang';
   import NoteEdit from './lib/NoteEdit.svelte';
+  import { loadPictures } from './lib/pictures';
   import { noted, noteOf } from './lib/notes.svelte';
   import { asked, parts, type PartId } from './lib/options/options.svelte.ts';
   import Page from './lib/Page.svelte';
@@ -513,6 +514,7 @@
       const to = m.place && (page?.word === word ? page : pages.find((q) => q.word === word));
       if (to) to.place = { name: m.place!, times: to.place.times + 1 };
     }
+    else if (m.type === 'pictures') void illustrate(m.id, m.word, m.urls);
     else if (m.type === 'open') backend.open(m.url);
     else if (m.type === 'select') selection = m.text;
     else if (m.type === 'scale') prefs.scale = m.value;
@@ -567,6 +569,18 @@
     if (share && (await backend.share(list[0].word, text).catch(() => false))) return;
     const done = list.length > 1 ? t('copiedArticles', String(list.length)) : t('copiedArticle', list[0].name);
     await backend.copy(text).then(() => say(done), fail);
+  }
+  /** Pictures of an article from the internet, because the reader asked for them. */
+  async function illustrate(id: string, word: string, urls: string[]) {
+    lower();
+    const failed = await loadPictures(id, word, urls);
+    if (failed === undefined) return;
+    if (failed < urls.length && !prefs.wikiPictures && !prefs.picturesOffered && !popup) {
+      // Once and never again.
+      prefs.picturesOffered = true;
+      return say(t('picturesOffer'), { label: t('settings'), run: () => go({ at: 'setting', part: 'article' }) }, 12_000);
+    }
+    if (failed) say(failed < urls.length ? t('picturesSome', String(failed)) : t('picturesNone'));
   }
   /** From the menu of the page: with several articles the reader says which. */
   const choice = (share: boolean) => (articles.length > 1 ? raise(share ? 'share' : 'copy') : void send(articles, share));
@@ -644,10 +658,10 @@
   // ---- dictionaries
 
   let quiet: ReturnType<typeof setTimeout>;
-  function say(text: string, action?: Action) {
+  function say(text: string, action?: Action, time = action ? 4500 : 2800) {
     notice = { text, action };
     clearTimeout(quiet);
-    quiet = setTimeout(() => (notice = undefined), action ? 4500 : 2800);
+    quiet = setTimeout(() => (notice = undefined), time);
   }
   function fail(e: unknown): undefined {
     say(String(e) === 'busy' ? t('busy') : t('error', String(e)));
@@ -1061,6 +1075,7 @@
       <ArticleMenu {article} voice={!!page?.voices[article.id]} several={shown.length > 1}
         oncopy={() => send([article!], false)} onshare={() => send([article!], true)}
         onplay={() => { const id = article!.id; lower(); void play(id, page!.voices[id]).catch(() => say(t('noSound'))); }}
+        onpictures={(urls) => illustrate(article!.id, article!.words.join('\n'), urls)}
         ononly={() => mute(article!.id, true)} onmute={() => mute(article!.id)}
         onabout={() => { about = article!.id; raise('dict'); }} />
     </Sheet>

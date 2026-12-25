@@ -4,17 +4,18 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Point
 import android.graphics.drawable.ColorDrawable
-import android.view.Gravity
-import android.view.KeyEvent
-import android.view.MotionEvent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -87,6 +88,10 @@ fun prepare(activity: Activity, webView: WebView) {
     // Sounds start after a tap in an article frame, which the page itself
     // does not count as its own user gesture.
     webView.settings.mediaPlaybackRequiresUserGesture = false
+    // The app may use the internet, its pages may not: pictures are loaded in Pictures.kt.
+    // Whatever a script of a dictionary finds to get around the policy of its page, it stays here.
+    val debug = activity.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+    webView.settings.blockNetworkLoads = !debug
     // Android darkens the whole page after a key on a real keyboard.
     if (Build.VERSION.SDK_INT >= 26) webView.defaultFocusHighlightEnabled = false
 

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- No INTERNET permission: dictionaries never leave the device. Debug builds add it for the dev server. -->
+    <!-- Only for pictures of articles from wikis, when the reader asks for them: see ui/src/lib/pictures.ts. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
