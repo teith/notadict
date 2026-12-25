@@ -78,7 +78,7 @@ function report(key: string, p: Progress | undefined) {
 /** Before this moment sites do not want to hear from us. */
 let quiet = 0;
 /** At the same time: Wikimedia soon refuses those who hurry. */
-const TOGETHER = 2;
+const TOGETHER = 3;
 
 /** Loads pictures of an article and says how many were not loaded; undefined when that goes on already. */
 async function loadAll(id: string, word: string, urls: string[], patience: number) {
@@ -95,7 +95,8 @@ async function loadAll(id: string, word: string, urls: string[], patience: numbe
   const one = async () => {
     for (let url = left.shift(); url; url = left.shift()) {
       while (quiet > Date.now() && !enough()) {
-        if (!p.waiting) report(key, Object.assign(p, { waiting: true }));
+        // A second or two is not worth telling.
+        if (!p.waiting && quiet - Date.now() > 2500) report(key, Object.assign(p, { waiting: true }));
         await pause(Math.min(500, quiet - Date.now()));
       }
       if (enough()) return void left.unshift(url);
@@ -109,7 +110,7 @@ async function loadAll(id: string, word: string, urls: string[], patience: numbe
         const seconds = wait(e);
         if (seconds !== undefined) {
           // Both at once are refused for the same reason.
-          if (quiet <= Date.now()) quiet = Date.now() + 1000 * Math.max(seconds, 5 * 2 ** refusals++);
+          if (quiet <= Date.now()) quiet = Date.now() + 1000 * (seconds ? seconds + refusals++ : 5 * 2 ** refusals++);
           mark(key, url, 'wait');
           left.unshift(url);
           continue;
