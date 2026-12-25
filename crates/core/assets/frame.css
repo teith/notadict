@@ -7,6 +7,8 @@ html{position:static!important}
 body{position:relative!important}
 body{color:var(--notadict-fg);font:16px/1.5 var(--notadict-font,system-ui,-apple-system,Roboto,"Noto Sans",sans-serif);word-break:break-word;overflow-wrap:anywhere;-webkit-text-size-adjust:100%}
 article{display:flow-root;padding:2px 16px 12px}
+/* Beside the list of words. */
+@media(max-width:270px){article{padding-left:12px;padding-right:12px}}
 article+article{border-top:1px solid var(--notadict-line);padding-top:10px}
 a{color:var(--notadict-link);text-decoration:none}
 img{max-width:100%;height:auto}

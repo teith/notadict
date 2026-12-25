@@ -51,17 +51,33 @@
   }
 
   $effect(() => {
-    page.view = { jump, turn, flip, free };
+    page.view = { jump, turn, flip, free, keep };
     return () => (page.view = undefined);
   });
   $effect(() => {
     if (found && page.want) void tick().then(() => (main.scrollTop = page.want));
   });
 
+  /** Which part of which article is at the top, while articles get their new heights. */
+  let held: { id: string; part: number; until: number } | undefined;
+  function keep() {
+    if (main.scrollTop < 8 || page.want || pinned) return;
+    for (const c of main.querySelectorAll<HTMLElement>('[data-dict]')) {
+      const { top, bottom, height } = c.getBoundingClientRect();
+      if (bottom <= main.getBoundingClientRect().top) continue;
+      held = { id: c.dataset.dict!, part: (main.getBoundingClientRect().top - top) / height, until: Date.now() + 1200 };
+      return;
+    }
+  }
+
   // Frames report their heights one by one; keep trying until the place exists.
   function onsize() {
     if (page.want) void tick().then(() => (main.scrollTop = page.want));
     else if (pinned) void tick().then(() => pinned && bring(pinned, 'auto'));
+    else if (held && Date.now() < held.until) void tick().then(() => {
+      const c = held && card(held.id);
+      if (c) main.scrollTop += from(c) + held!.part * c.getBoundingClientRect().height;
+    });
   }
   function onscroll() {
     if (!active) return;
@@ -95,6 +111,7 @@
   function free() {
     page.want = 0;
     pinned = '';
+    held = undefined;
   }
   function jump(id: string) {
     const i = shown.findIndex((d) => d.id === id);

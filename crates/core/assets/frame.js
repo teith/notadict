@@ -421,6 +421,43 @@
     pinch = null;
   });
 
+  // ---- A finger that goes sideways opens and closes the list of words. Wide tables scroll first.
+  const scrolls = (el, by) => {
+    for (; el && el.nodeType === 1 && el !== document.body; el = el.parentNode) {
+      const more = el.scrollWidth - el.clientWidth;
+      if (more < 2 || !/auto|scroll/.test(getComputedStyle(el).overflowX)) continue;
+      const at = getComputedStyle(el).direction === 'rtl' ? el.scrollLeft + more : el.scrollLeft;
+      if (by > 0 ? at > 1 : at < more - 1) return true;
+    }
+    return false;
+  };
+  let side = null;
+  addEventListener('touchstart', (e) => {
+    const t = e.touches[0];
+    const own = e.target.closest && e.target.closest('input,select,textarea,audio,video');
+    side = e.touches.length > 1 || own || !getSelection().isCollapsed ? null : { x: t.screenX, y: t.screenY, at: e.timeStamp, by: 0 };
+  }, { passive: true });
+  addEventListener('touchmove', (e) => {
+    if (!side) return;
+    const t = e.touches[0];
+    const x = t.screenX - side.x, y = t.screenY - side.y;
+    if (!side.on) {
+      if (Math.abs(x) < 8 && Math.abs(y) < 8) return;
+      if (e.touches.length > 1 || e.defaultPrevented || held || Math.abs(x) < Math.abs(y) * 1.4 || scrolls(e.target, x)) return void (side = null);
+      side.on = true;
+    }
+    // Nothing scrolls up or down meanwhile.
+    if (e.cancelable) e.preventDefault();
+    side.by = x;
+    post({ type: 'swipe', x, speed: 0 });
+  }, { passive: false });
+  for (const end of ['touchend', 'touchcancel']) {
+    addEventListener(end, (e) => {
+      if (side && side.on) post({ type: 'swipe', x: end === 'touchend' ? side.by : 0, speed: side.by / Math.max(1, e.timeStamp - side.at), end: true });
+      side = null;
+    });
+  }
+
   let last = -1;
   const size = () => {
     const h = Math.ceil(root.getBoundingClientRect().height);

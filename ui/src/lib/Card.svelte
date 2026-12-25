@@ -9,6 +9,7 @@
   import { autoPictures, onPictures, trusted, type Progress } from './pictures';
   import { prefs } from './settings.svelte.ts';
   import { play, playFar } from './sound';
+  import type { Swipe } from './swipe';
 
   export type FrameMessage =
     | { type: 'lookup'; word: string; place?: string; apart?: boolean; /** The dictionary it comes from. */ from: string }
@@ -18,6 +19,8 @@
     | { type: 'scroll'; top: number; center?: boolean }
     | { type: 'scale'; value: number }
     | { type: 'touch' }
+    /** A finger goes sideways, so far from where it came down. */
+    | ({ type: 'swipe'; id: string } & Swipe)
     | { type: 'found'; id: string; count: number }
     | { type: 'voice'; id: string; name: string };
 
@@ -200,6 +203,9 @@
     else if (m.type === 'open') {
       if (typeof m.url === 'string' && touched()) onmessage(m);
     }
+    else if (m.type === 'swipe') {
+      if (typeof m.x === 'number') onmessage({ type: 'swipe', id, x: m.x, speed: +m.speed || 0, end: !!m.end });
+    }
     else if (m.type === 'lookup') {
       if (typeof m.word === 'string') onmessage({ ...m, from: id });
     }
@@ -269,6 +275,16 @@
     overflow: hidden;
     box-shadow: var(--shadow);
     transition: background-color 0.26s ease;
+  }
+  /* Beside the list of words. */
+  :global(.split) section {
+    margin: 0 8px 10px 4px;
+  }
+  :global(.split) .fold i {
+    display: none;
+  }
+  :global(.split) .menu {
+    width: 38px;
   }
   .head {
     display: flex;

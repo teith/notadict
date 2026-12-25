@@ -42,7 +42,9 @@
   import TabCards from './lib/TabCards.svelte';
   import { step, turn, type Tab } from './lib/tabs';
   import TabStrip from './lib/TabStrip.svelte';
+  import { sideways, type Swipe } from './lib/swipe';
   import Texts from './lib/Texts.svelte';
+  import WordPanel from './lib/WordPanel.svelte';
 
   type Section = 'home' | 'favorites' | 'progress' | 'dicts' | 'settings';
   type Screen =
@@ -79,6 +81,9 @@
   /** A small window over another app. */
   let popup = $state(false);
   let side = $state<Start['side']>();
+  /** The list of words beside the article is open. Other screens cover it, and it is there again after them. */
+  let panel = $state(false);
+  let leafing = $derived(panel && screen.at === 'word' && !popup);
 
   const system = matchMedia('(prefers-color-scheme: dark)');
   let systemDark = $state(system.matches);
@@ -106,6 +111,8 @@
   let input = $state<HTMLInputElement>();
   let main = $state<HTMLElement>();
   let list = $state<HTMLElement>();
+
+  let here = $derived(within(dicts));
 
   // ---- tabs
 
@@ -222,8 +229,8 @@
     p.current = p.shown[0]?.id ?? '';
     return r;
   }
-  /** Puts the word of the current tab on the screen. */
-  async function arrive(fresh: boolean) {
+  /** Puts the word of the current tab on the screen. One that was leafed to does not go into the history. */
+  async function arrive(fresh: boolean, leafed = false) {
     if (!now) return;
     const p = pageOf(now);
     query = p.word;
@@ -231,9 +238,11 @@
     if (!r || p !== page) return;
     if (r.dicts.length) {
       if (fresh) {
-        recent = [p.word, ...recent.filter((w) => w !== p.word)].slice(0, prefs.historySize);
-        store('recent', recent);
-        countWord(p.word);
+        if (!leafed) {
+          recent = [p.word, ...recent.filter((w) => w !== p.word)].slice(0, prefs.historySize);
+          store('recent', recent);
+          countWord(p.word);
+        }
         if (prefs.autoplay) void pronounce(p);
       } else p.fresh = false;
       if (sought) {
@@ -303,7 +312,7 @@
     go({ at });
     if (at !== 'home') under = [{ screen: { at: 'home' }, scroll: 0 }];
   }
-  let deeper = $derived(!!overlay || under.length > 0);
+  let deeper = $derived(!!overlay || leafing || under.length > 0);
   /** Closes what is on top. False when there is nothing left but to leave the app. */
   function back() {
     const close = opened[opened.length - 1];
@@ -317,6 +326,10 @@
     }
     if (screen.at === 'settings' && asked.query) {
       asked.query = '';
+      return true;
+    }
+    if (leafing) {
+      settle(false);
       return true;
     }
     const to = under[under.length - 1];
@@ -511,7 +524,8 @@
   }
   function onmessage(p: WordPage, m: FrameMessage) {
     if (p !== page) return;
-    if (m.type === 'lookup') {
+    if (m.type === 'swipe') swipe(m, m.id);
+    else if (m.type === 'lookup') {
       const word = m.word.trim();
       if (m.place !== undefined) anew(word, m.apart);
       // A word that was only tapped is looked up everywhere as usual.
@@ -530,6 +544,77 @@
     if (!p.fresh || !id) return;
     p.fresh = false;
     return play(id, p.voices[id]).catch(() => {});
+  }
+
+  // ---- words of the dictionary beside the article
+
+  let panelDict = $state('');
+  /** How much of it a finger has pulled out, in pixels. */
+  let pulled = $state<number>();
+  /** The article moves to its new place by itself. */
+  let gliding = $state(false);
+  /** Those of the article first, then the others where words are looked up. */
+  let leaves = $derived.by(() => {
+    const first = found?.dicts.map((d) => d.id) ?? [];
+    const { dicts: ids } = here;
+    const all = dicts.filter((d) => d.state === 'ready' && d.words && (d.id === panelDict || first.includes(d.id) || (ids ? ids.includes(d.id) : d.enabled)));
+    const place = (d: Dict) => (first.indexOf(d.id) + 1 || first.length + 1);
+    return all.sort((a, b) => place(a) - place(b));
+  });
+  /** The word as the dictionary of the list writes it. */
+  let leafWord = $derived.by(() => {
+    const own = found?.dicts.find((d) => d.id === panelDict)?.words;
+    return !own || own.includes(page!.word) ? now?.word ?? '' : own[0];
+  });
+
+  function unfold(id?: string) {
+    panelDict = (id && shown.some((d) => d.id === id) ? id : page?.current) || leaves[0]?.id || '';
+    return !!panelDict;
+  }
+  /** Opens or closes the list, from where a finger has left it. */
+  function settle(open: boolean) {
+    const from = pulled ?? (leafing ? panelWidth : 0);
+    if (open !== panel) page?.view?.keep();
+    panel = open;
+    gliding = false;
+    if (wide || prefs.reader) return void (pulled = undefined);
+    pulled = from;
+    // Drawn once where it is, then on its way.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (panel !== open || pulled !== from) return;
+      gliding = true;
+      pulled = open ? panelWidth : 0;
+      setTimeout(() => {
+        if (gliding) [gliding, pulled] = [false, undefined];
+      }, 260);
+    }));
+  }
+  function swipe(s: Swipe, id?: string) {
+    // Screens of electronic ink cannot keep up with a finger.
+    if (screen.at !== 'word' || popup || prefs.reader || overlay || gliding) return;
+    const x = s.x * (language.rtl ? -1 : 1);
+    if (pulled === undefined) {
+      if (s.end || (leafing ? x > 0 : x < 0) || (!reading && !leafing)) return;
+      if (!leafing && !unfold(id)) return;
+    }
+    pulled = Math.max(0, Math.min(panelWidth, (leafing ? panelWidth : 0) + x));
+    if (!s.end) return;
+    const speed = s.speed * (language.rtl ? -1 : 1);
+    const enough = leafing ? x < -panelWidth / 3 || (x < 0 && speed < -0.35) : x > panelWidth / 3 || (x > 0 && speed > 0.35);
+    settle(leafing !== enough);
+  }
+  /** A word from the list, in place of the one being read. */
+  function leafTo(word: string) {
+    if (!now) return;
+    overlay = '';
+    selection = '';
+    bars = true;
+    const id = panelDict;
+    turn(now, word, id, true);
+    void arrive(true, true).then(tick).then(() => {
+      // With the usual order of dictionaries this one may be far below.
+      if (!prefs.linkDict && page?.word === word) page.view?.jump(id);
+    });
   }
 
   // ---- find on page
@@ -778,7 +863,9 @@
     typing = innerHeight < tallest * 0.8;
   }
   let wide = $derived(broad && !popup);
-  let here = $derived(within(dicts));
+  let panelWidth = $derived(Math.round(Math.min(280, Math.max(148, width * 0.44))));
+  /** Where the article stands compared with its place. */
+  let shift = $derived(pulled === undefined || wide ? 0 : (pulled - (leafing ? panelWidth : 0)) * (language.rtl ? -1 : 1));
   /** Without groups there is nothing to choose from. */
   let choosable = $derived(!!prefs.groups.length || !!muted.ids.length);
   /** From the first word on: otherwise nothing shows that there are tabs, nor how to add one. */
@@ -800,11 +887,11 @@
   // ---- bars
 
   /** The popup has one word and no sections. */
-  const apart: ButtonId[] = ['newTab', 'tabs', 'note', 'favorites', 'progress', 'dicts', 'settings'];
+  const apart: ButtonId[] = ['words', 'newTab', 'tabs', 'note', 'favorites', 'progress', 'dicts', 'settings'];
   const fitting = (at: Place) => bar(at).filter((id) => (!popup || !apart.includes(id)) && (id !== 'groups' || at !== 'top' || choosable));
   let placed = $derived([...fitting('top'), ...fitting('bottom')]);
   /** Buttons that the reader has taken off the bars, and those that never were there. */
-  let spareHere = $derived((['search', 'toc', 'speak', 'prev', 'next', 'star', 'find', 'note', 'copy', 'copyArticle', 'share', 'groups', 'newTab', 'tabs'] as ButtonId[])
+  let spareHere = $derived((['search', 'words', 'toc', 'speak', 'prev', 'next', 'star', 'find', 'note', 'copy', 'copyArticle', 'share', 'groups', 'newTab', 'tabs'] as ButtonId[])
     .filter((id) => !(id === 'groups' && !choosable) && !placed.includes(id) && !(popup && apart.includes(id)) && !(id === 'tabs' && tabs.length < 2) && !act(id).off));
 
   /** The same for all other screens: nothing there is about a word. Arrows are only of use on a bar. */
@@ -829,6 +916,7 @@
     switch (id) {
       case 'search': return { run: type };
       case 'toc': return { run: () => (coming ? undefined : raise('toc')), off: off && !muted.ids.length };
+      case 'words': return { run: () => (leafing ? settle(false) : reading && unfold() && settle(true)), off: off && !leafing, on: leafing };
       case 'speak': return { run: then(speak), off };
       case 'prev': case 'next': {
         const to = (id === 'prev' ? now?.back : now?.next)?.slice(-1)[0]?.word;
@@ -939,7 +1027,7 @@
   {/if}
 {/snippet}
 
-<div class={['app', { wide, floating: prefs.hideBars && screen.at === 'word', away: !bars && !overlay }]}>
+<div class={['app', { wide, floating: prefs.hideBars && screen.at === 'word', away: !bars && !overlay, split: leafing && !wide }]} style:--words={leafing && !wide ? `${panelWidth}px` : null}>
   {#if side}<Grip bind:side />{/if}
   {#if head || overlay === 'find'}<header>
     {#if overlay === 'find'}
@@ -1004,9 +1092,14 @@
     <TabStrip {tabs} tab={screen.at === 'word' ? tab : 0} {wide} onopen={(x) => openTab(x.id)} onclose={closeTab} onnew={newTab} />
   {/if}
 
-  <div class="panes">
-    {#if showList}<nav class="list" bind:this={list}>{@render words()}</nav>{/if}
-    <div class={['stage', { gone: showList && !wide }]}>
+  <div class="panes" {@attach sideways(swipe)}>
+    {#if leafing || pulled !== undefined}
+      <div class="leaves" style:width={wide ? null : `${panelWidth}px`}>
+        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} {dark} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict); }} onfail={fail} />
+      </div>
+    {/if}
+    {#if showList && !leafing}<nav class="list" bind:this={list}>{@render words()}</nav>{/if}
+    <div class={['stage', { gone: showList && !wide, gliding }]} style:transform={shift ? `translateX(${shift}px)` : null}>
       {#each pages as p (p.key)}
         <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
           onmessage={(m) => onmessage(p, m)} onmove={(by) => { bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onopen={open}
@@ -1311,6 +1404,28 @@
     position: relative;
     flex: 1;
     min-width: 0;
+  }
+  /* The article lies over the words and moves away from them. */
+  .leaves {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    background: var(--bg);
+  }
+  .split .stage {
+    margin-left: var(--words);
+  }
+  .stage.gliding {
+    transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .floating .leaves {
+    padding: 68px 0 88px;
+  }
+  .wide .leaves {
+    position: relative;
+    flex: 0 0 300px;
+    border-right: 1px solid var(--line);
   }
   /* The list covers it: pages keep their size for the time they come back. */
   .stage.gone {

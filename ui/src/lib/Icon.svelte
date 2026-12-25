@@ -16,6 +16,7 @@
     grid: 'M5 5h5v5H5ZM14 5h5v5h-5ZM5 14h5v5H5ZM14 14h5v5h-5Z',
     list: 'M5 7h14M7.500 12h9M10 17h4',
     contents: 'M9 6.500h11M9 12h11M9 17.500h11M4.500 6.500v.01M4.500 12v.01M4.500 17.500v.01',
+    words: 'M4 5h16v14H4ZM12 5v14M7 9h2M7 12h2M7 15h2',
     find: 'M5 5h14M5 10h5M5 15h4M14.500 10a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM17.500 17l2.500 2.500',
     nextDict: 'M12 4v10M6.500 9l5.500 5.500L17.500 9M6 19h12',
     prevDict: 'M12 20V10M6.500 15 12 9.500l5.500 5.500M6 5h12',
@@ -51,7 +52,7 @@
     trash: 'M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13',
   };
   /** Arrows of a direction, which turn over where people read from right to left. */
-  const sided = ['back', 'forward', 'undo', 'redo', 'list'];
+  const sided = ['back', 'forward', 'undo', 'redo', 'list', 'words'];
   export type IconName = keyof typeof paths;
 </script>
 
