@@ -74,6 +74,12 @@ const defaults = {
   /** The reader was told once that there is such a setting. */
   picturesOffered: false,
   tapWord: true,
+  /** Where a swipe that opens the words of a dictionary may begin: anywhere in an article, near the edge, on the bar at the bottom, or nowhere. */
+  swipe: 'page' as 'page' | 'edge' | 'bar' | '',
+  /** How far a finger has to go for it: 0, 1 or 2. */
+  swipeFar: 1,
+  /** The reader was told once that this can be set. */
+  swipeTold: false,
   /** Arrows at the sides of the screen: none, between dictionaries, or by a screen. */
   arrows: (eink ? 'pages' : '') as '' | 'dicts' | 'pages',
   /** For electronic ink: no animation, no swipes, plain black on white. */

@@ -1,48 +1,83 @@
 // A finger that goes sideways over the app itself. Articles are documents of their own
 // and tell about theirs in the same words, see frame.js.
+//
+// A list that comes out by itself is worse than none, so a finger has to mean it:
+// 1. It goes the right way from the first moment on. Otherwise the page scrolls as always.
+// 2. Nothing is seen until it has gone `start`, and straight enough. The list moves from
+//    there on, not from where the finger came down, so that it does not begin with a jump.
+// 3. If it turns up or down after all, the list goes back and the page scrolls.
+// Whether the list stays is decided in App.svelte when the finger is lifted.
 export interface Swipe {
-  /** How far from where the finger came down. */
+  /** How far, counted from where the list began to move. */
   x: number;
-  /** In pixels per millisecond, at the end. */
+  /** In pixels per millisecond, over the last moment before the end. */
   speed: number;
   end?: boolean;
 }
+export interface Rules {
+  /** Where the finger must go: 1 to the right, -1 to the left. */
+  dir: 1 | -1;
+  /** How far, before anything moves. */
+  start: number;
+  /** How many times farther sideways than up or down. */
+  lean: number;
+  /** It must come down this close to the side it goes away from; 0 for anywhere. */
+  zone: number;
+}
 
 /** For `{@attach}`. `id` is the dictionary of the card under the finger, if there is one. */
-export const sideways = (tell: (s: Swipe, id?: string) => void) => (el: HTMLElement) => {
-  let from: { x: number; y: number; at: number; by: number; on: boolean; id?: string } | undefined;
+export const sideways = (tell: (s: Swipe, id?: string) => void, now: () => Rules | undefined) => (el: HTMLElement) => {
+  interface Finger { x: number; y: number; held: boolean; told: boolean; on: boolean; trail: [number, number][]; id?: string; rules: Rules }
+  let finger: Finger | undefined;
+  const back = () => {
+    if (finger?.told) tell({ x: 0, speed: 0, end: true }, finger.id);
+    finger = undefined;
+  };
   const start = (e: TouchEvent) => {
     // A second finger means something else: what has begun goes back.
-    if (from?.on) tell({ x: 0, speed: 0, end: true }, from.id);
+    back();
+    const rules = now();
     const t = e.touches[0];
     const on = e.target as HTMLElement;
-    from = e.touches.length > 1 || on.closest('input, [data-still]') ? undefined
-      : { x: t.clientX, y: t.clientY, at: e.timeStamp, by: 0, on: false, id: on.closest<HTMLElement>('[data-dict]')?.dataset.dict };
+    if (!rules || e.touches.length > 1 || on.closest('input, [data-still]')) return;
+    if (rules.zone && (rules.dir > 0 ? t.clientX : innerWidth - t.clientX) > rules.zone) return;
+    finger = { x: t.clientX, y: t.clientY, held: false, told: false, on: false, trail: [], id: on.closest<HTMLElement>('[data-dict]')?.dataset.dict, rules };
   };
   const move = (e: TouchEvent) => {
-    if (!from) return;
-    const x = e.touches[0].clientX - from.x, y = e.touches[0].clientY - from.y;
-    if (!from.on) {
-      if (Math.abs(x) < 8 && Math.abs(y) < 8) return;
-      if (e.touches.length > 1 || Math.abs(x) < Math.abs(y) * 1.4) return void (from = undefined);
-      from.on = true;
+    if (!finger) return;
+    if (e.touches.length > 1) return back();
+    const { rules, trail, id } = finger;
+    const x = (e.touches[0].clientX - finger.x) * rules.dir, y = Math.abs(e.touches[0].clientY - finger.y);
+    if (!finger.held) {
+      if (Math.abs(x) < 6 && y < 6) return;
+      if (e.defaultPrevented || x < y * 1.2) return void (finger = undefined);
+      finger.held = true;
     }
+    if (finger.on ? x < 90 && y > x : y > 8 && y * rules.lean > x) return back();
     if (e.cancelable) e.preventDefault();
-    from.by = x;
-    tell({ x, speed: 0 }, from.id);
+    trail.push([e.timeStamp, x]);
+    while (trail.length > 2 && e.timeStamp - trail[0][0] > 100) trail.shift();
+    finger.on ||= x >= rules.start;
+    // Half-way there the list gets ready.
+    if (finger.on || (!finger.told && x >= rules.start / 2)) tell({ x: finger.on ? (x - rules.start) * rules.dir : 0, speed: 0 }, id);
+    finger.told ||= x >= rules.start / 2;
   };
   const end = (e: TouchEvent) => {
-    if (from?.on) tell({ x: e.type === 'touchend' ? from.by : 0, speed: from.by / Math.max(1, e.timeStamp - from.at), end: true }, from.id);
-    from = undefined;
+    if (!finger?.on) return back();
+    const { rules, trail, id } = finger;
+    const from = trail[0], to = trail[trail.length - 1];
+    const speed = (to[1] - from[1]) / Math.max(1, e.timeStamp - from[0]);
+    finger = undefined;
+    tell({ x: (to[1] - rules.start) * rules.dir, speed: speed * rules.dir, end: true }, id);
   };
   el.addEventListener('touchstart', start, { passive: true });
   el.addEventListener('touchmove', move, { passive: false });
   el.addEventListener('touchend', end);
-  el.addEventListener('touchcancel', end);
+  el.addEventListener('touchcancel', back);
   return () => {
     el.removeEventListener('touchstart', start);
     el.removeEventListener('touchmove', move);
     el.removeEventListener('touchend', end);
-    el.removeEventListener('touchcancel', end);
+    el.removeEventListener('touchcancel', back);
   };
 };

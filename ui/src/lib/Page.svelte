@@ -9,8 +9,9 @@
   import type { WordPage } from './page.svelte.ts';
   import { closed, lookOf, prefs, store, type Look } from './settings.svelte.ts';
   import Sites from './Sites.svelte';
+  import type { Rules } from './swipe';
 
-  let { page, active, dark, looks, above, below, finding, mark, onmessage, onmove, onopen, onall, onnote, onmenu, similar }: {
+  let { page, active, dark, looks, above, below, aside, dim, led, swipes, finding, mark, onmessage, onmove, onopen, onall, onnote, onmenu, similar }: {
     page: WordPage;
     active: boolean;
     dark: boolean;
@@ -18,6 +19,12 @@
     /** How much of the page the bars cover at both ends. */
     above: number;
     below: number;
+    /** What the list of words takes from the width. */
+    aside: number;
+    /** How much paler it is, from 0 to 1, and whether a finger decides that. */
+    dim: number;
+    led: boolean;
+    swipes?: Rules;
     finding: string;
     mark?: { id: string; index: number };
     onmessage: (m: FrameMessage) => void;
@@ -54,33 +61,93 @@
   }
 
   $effect(() => {
-    page.view = { jump, turn, flip, free, keep };
+    page.view = { jump, turn, flip, free };
     return () => (page.view = undefined);
   });
   $effect(() => {
     if (found && page.want) void tick().then(() => (main.scrollTop = page.want));
   });
 
-  /** Which part of which article is at the top, while articles get their new heights. */
-  let held: { id: string; part: number; until: number } | undefined;
-  function keep() {
-    if (main.scrollTop < 8 || page.want || pinned) return;
-    for (const c of main.querySelectorAll<HTMLElement>('[data-dict]')) {
-      const { height } = c.getBoundingClientRect();
-      if (from(c) + height <= 0) continue;
-      held = { id: c.dataset.dict!, part: -from(c) / height, until: Date.now() + 1200 };
-      return;
+  // ---- Another width, when the list of words comes or goes. Text cannot be laid out anew in
+  // small steps, and heights of frames come with messages, so for a moment everything is in a
+  // wrong place. Nobody sees that: the page fades out, changes, and fades in with the line that
+  // was being read where it was.
+
+  const frames: Record<string, ReturnType<typeof Card> | undefined> = {};
+  /** The width that articles are laid out for. Pages in memory wait until they are shown. */
+  let room = $state(untrack(() => aside));
+  let veiled = $state(false);
+  /** The line, how high it was on the screen and where in its frame it is now; without it the whole card. */
+  let held: { id: string; top: number; line?: number; at: number; until: number } | undefined;
+  let shaping = false;
+  /** The page was on the screen already. */
+  let before = false;
+  $effect(() => {
+    const [on, other] = [active, aside !== room];
+    untrack(() => {
+      if (on && other) void reshape(before);
+      before = on;
+    });
+  });
+  async function reshape(fade: boolean) {
+    if (shaping) return;
+    shaping = veiled = true;
+    let later: string[] = [];
+    try {
+      if (fade && !prefs.reader) await new Promise((r) => setTimeout(r, 100));
+      // It may have changed its mind meanwhile.
+      while (main && room !== aside) {
+        await hold();
+        const rest = shown.filter((d) => from(card(d.id)!) > main.clientHeight);
+        room = aside;
+        await tick();
+        await Promise.all(shown.map((d) => !rest.includes(d) && frames[d.id]?.measure()));
+        await tick();
+        if (main) settle();
+        later = rest.map((d) => d.id);
+      }
+    } finally {
+      shaping = veiled = false;
     }
+    // Those farther down cannot push anything away. One by one, so that nothing stutters.
+    for (const id of later) {
+      await new Promise((r) => setTimeout(r, 60));
+      if (shaping) return;
+      await frames[id]?.measure();
+    }
+  }
+  async function hold() {
+    // Nothing was scrolled since the last time: the same line, or the way back would end elsewhere.
+    if (held && Math.abs(main.scrollTop - held.at) < 2) return;
+    held = undefined;
+    if (main.scrollTop < 8 || page.want || pinned) return;
+    const c = [...main.querySelectorAll<HTMLElement>('[data-dict]')].find((c) => from(c) + c.offsetHeight > 0);
+    if (!c) return;
+    const id = c.dataset.dict!;
+    const frame = c.querySelector('iframe');
+    const top = frame ? from(frame) : 0;
+    const line = top < 0 ? await frames[id]?.hold(8 - top) : undefined;
+    held = { id, top: line === undefined ? from(c) : top + line, line, at: 0, until: 0 };
+  }
+  /** Goes where the page should be, once heights are known. */
+  function settle() {
+    const c = held && card(held.id);
+    if (page.want) main.scrollTop = page.want;
+    else if (pinned) bring(pinned, 'auto');
+    else if (held && c) {
+      const frame = held.line === undefined ? undefined : c.querySelector('iframe');
+      main.scrollTop += (frame ? from(frame) + held.line! : from(c)) - held.top;
+      held.at = main.scrollTop;
+      held.until = Date.now() + 1200;
+    }
+    // Bars do not come and go because of this.
+    lastTop = main.scrollTop;
   }
 
   // Frames report their heights one by one; keep trying until the place exists.
-  function onsize() {
-    if (page.want) void tick().then(() => (main.scrollTop = page.want));
-    else if (pinned) void tick().then(() => pinned && bring(pinned, 'auto'));
-    else if (held && Date.now() < held.until) void tick().then(() => {
-      const c = held && card(held.id);
-      if (c) main.scrollTop += from(c) + held!.part * c.getBoundingClientRect().height;
-    });
+  function onsize(id: string, line?: number) {
+    if (held?.id === id && held.line !== undefined && line !== undefined) held.line = line;
+    if (!shaping && (page.want || pinned || (held && Date.now() < held.until))) void tick().then(() => main && settle());
   }
   function onscroll() {
     if (!active) return;
@@ -118,7 +185,7 @@
   function free() {
     page.want = 0;
     pinned = '';
-    held = undefined;
+    if (held) held.until = 0;
   }
   function jump(id: string) {
     const i = shown.findIndex((d) => d.id === id);
@@ -161,7 +228,7 @@
   }
 </script>
 
-<main class={{ active }} style:--above={`${above}px`} style:--below={`${below}px`} bind:this={main} {onscroll} onpointerdown={free} onwheel={free} aria-hidden={!active}>
+<main class={{ active, led, veiled, beside: room > 0 }} style:--above={`${above}px`} style:--below={`${below}px`} style:--aside={room ? `${room}px` : null} style:opacity={veiled || (!active && aside !== room) ? 0 : dim ? 1 - dim : null} bind:this={main} {onscroll} onpointerdown={free} onwheel={free} aria-hidden={!active}>
   {#if found}
     <NoteCard word={found.word} onedit={onnote} />
     {#if found.dicts.length}
@@ -169,8 +236,8 @@
         {#each found.bases as b (b.word)}<p class="hint"><span><bdi>{page.word}</bdi> {arrow()}</span><button onclick={(e) => onopen(b.word, e)}>{b.word}</button><small>{t('formBy', b.form)}</small></p>{/each}
       {/if}
       {#each shown as d, i (d.id)}
-        <Card id={d.id} name={d.name} word={d.words.join('\n')} place={() => placeIn(d.id)} look={lookOf(d.id, looks)} scale={prefs.scale} zoom={prefs.views[d.id]?.scale} colored={prefs.colored} {dark} eager={i < 3 || !!finding}
-          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} {active} onmessage={receive} {onsize} onmenu={() => onmenu(d.id)} />
+        <Card bind:this={() => frames[d.id], (card) => (frames[d.id] = card)} id={d.id} name={d.name} word={d.words.join('\n')} place={() => placeIn(d.id)} look={lookOf(d.id, looks)} scale={prefs.scale} zoom={prefs.views[d.id]?.scale} colored={prefs.colored} {dark} eager={i < 3 || !!finding}
+          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} {active} {swipes} onmessage={receive} onsize={(line) => onsize(d.id, line)} onmenu={() => onmenu(d.id)} />
       {/each}
       {#if shown.length < found.dicts.length}
         <button class="plain rest" onclick={() => (page.everything = true)}>{t('showMore', String(found.dicts.length - shown.length))}</button>
@@ -214,6 +281,19 @@
   main.active {
     visibility: visible;
     pointer-events: auto;
+  }
+  main {
+    transition: opacity 0.2s;
+  }
+  main.led {
+    transition: none;
+  }
+  main.veiled {
+    transition: opacity 0.08s;
+  }
+  main.beside {
+    left: 0;
+    right: var(--aside);
   }
   .hint {
     display: flex;

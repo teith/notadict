@@ -9,8 +9,6 @@ export interface View {
   /** One screen down or up. */
   flip(by: number): void;
   free(): void;
-  /** The page gets narrower or wider: what is being read stays in its place. */
-  keep(): void;
 }
 
 let last = 0;
