@@ -79,6 +79,7 @@ export const options: Option[] = [
   { part: 'article', name: 'setCollapse', find: 'findCollapse', kind: 'choose', key: 'collapseAfter', choices: few },
   { part: 'article', name: 'setStop', kind: 'choose', key: 'stopAfter', choices: few },
   { part: 'article', name: 'setAutoplay', about: 'setAutoplayAbout', find: 'findAutoplay', kind: 'toggle', key: 'autoplay' },
+  { part: 'article', name: 'setPictures', about: 'setPicturesAbout', find: 'findPictures', kind: 'toggle', key: 'pictures' },
   { part: 'article', name: 'setColors', find: 'findTheme', kind: 'choose', key: 'colors', choices: () => [[0, t('colorsOwn')], [1, t('colorsDark')], [2, t('colorsAll')]] },
   { part: 'article', name: 'setColored', about: 'setColoredAbout', kind: 'toggle', key: 'colored' },
   { part: 'article', name: 'setStress', about: 'setStressAbout', kind: 'toggle', key: 'stress' },

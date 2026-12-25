@@ -24,8 +24,6 @@ export class WordPage {
   everything = $state(false);
   /** Matches of the search on the page. */
   hits = $state<Record<string, number>>({});
-  /** How many times pictures were loaded into the articles of each dictionary. */
-  pictures = $state<Record<string, number>>({});
   /** The first recording of each dictionary. */
   voices: Record<string, string> = {};
   /** Has not been read aloud yet. */

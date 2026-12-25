@@ -6,6 +6,8 @@
   import { t } from './i18n';
   import Icon from './Icon.svelte';
   import type { Look } from './settings.svelte.ts';
+  import { autoPictures, onPicture } from './pictures';
+  import { prefs } from './settings.svelte.ts';
   import { play } from './sound';
 
   export type FrameMessage =
@@ -18,7 +20,7 @@
     | { type: 'found'; id: string; count: number }
     | { type: 'voice'; id: string; name: string };
 
-  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, eager, finding, mark, renewed, open = $bindable(), onmessage, onsize, onmenu }: {
+  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, eager, finding, mark, active, open = $bindable(), onmessage, onsize, onmenu }: {
     id: string;
     name: string;
     /** Several are on lines of their own. */
@@ -37,8 +39,8 @@
     finding: string;
     /** The match to go to, or -1. */
     mark: number;
-    /** Grows when the article has something new, such as pictures. */
-    renewed: number;
+    /** The page is on the screen. */
+    active: boolean;
     open: boolean;
     onmessage: (m: FrameMessage) => void;
     onsize: () => void;
@@ -82,7 +84,6 @@
   $effect(() => {
     if (!near || !loaded) return;
     const { id, word, look } = JSON.parse(asked);
-    void renewed;
     let stale = false;
     ready = false;
     error = '';
@@ -115,6 +116,20 @@
   $effect(() => {
     const to = ready && place();
     if (to) send({ type: 'place', ...to });
+  });
+
+  // Pictures from the internet appear one by one, without loading the article again.
+  $effect(() => {
+    if (!ready) return;
+    const { look } = JSON.parse(asked);
+    const served = !!src;
+    return onPicture(id, (url) => {
+      void backend.call('picture_address', { url, look, served }).then((address) => address && send({ type: 'picture', url, address }), () => {});
+    });
+  });
+  $effect(() => {
+    if (!prefs.pictures || !ready || !active || !open) return;
+    return autoPictures(id, word);
   });
   let hue = $derived(parseInt(id.slice(0, 6), 16) % 360);
 
@@ -192,7 +207,7 @@
   {#if loaded}
     <div class={['body', { open }]} style:height={open ? `${height || 96}px` : '0'}>
       {#if html || src}
-        {#key `${again} ${renewed} ${html || src}`}
+        {#key `${again} ${html || src}`}
           <iframe bind:this={frame} class={{ ready }} title={name} sandbox="allow-scripts" srcdoc={html || undefined} src={src || undefined} {onload}
             style:height={`${height || 96}px`}></iframe>
         {/key}

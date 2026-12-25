@@ -13,6 +13,7 @@ import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.speech.tts.TextToSpeech
+import android.util.Base64
 import android.webkit.MimeTypeMap
 import androidx.activity.result.ActivityResult
 import androidx.core.view.WindowCompat
@@ -304,6 +305,18 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
             invoke.resolve()
         } catch (e: Exception) {
             invoke.reject(e.message ?: e.toString())
+        }
+    }
+
+    @Command
+    fun picture(invoke: Invoke) {
+        val url = invoke.parseArgs(UrlArgs::class.java).url
+        thread {
+            try {
+                invoke.resolve(JSObject().put("text", Base64.encodeToString(download(context, url), Base64.NO_WRAP)))
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: e.toString())
+            }
         }
     }
 

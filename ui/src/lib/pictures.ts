@@ -1,5 +1,6 @@
-// Pictures that a dictionary only links to, such as those of wikis. This is the only thing
-// the app loads from the internet, and only after a tap in the menu of an article.
+// Pictures that a dictionary only links to, such as those of wikis. This is the only thing the
+// app loads from the internet: after a tap in the menu of an article, or by itself when the
+// reader has allowed that in the settings. The core keeps them, so each one is loaded once.
 import { backend } from './backend';
 
 /** Wikimedia makes smaller copies in these widths only and refuses all others, which older dictionaries ask for. */
@@ -17,50 +18,41 @@ function addresses(url: string) {
 
 const pause = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
-const inTime = <T>(work: Promise<T>) =>
-  new Promise<T>((ok, fail) => {
-    const wait = setTimeout(() => fail('too long'), 30_000);
-    work.then(ok, fail).finally(() => clearTimeout(wait));
-  });
-
-const base64 = (data: Blob) =>
-  new Promise<string>((ok, fail) => {
-    const r = new FileReader();
-    r.onload = () => ok(String(r.result).split(',')[1] ?? '');
-    r.onerror = () => fail(r.error);
-    r.readAsDataURL(data);
-  });
-
-const BUSY = 429;
+const busy = (e: unknown) => String((e as Error)?.message ?? e) === '429';
 
 async function load(url: string) {
   let last: unknown;
   for (const address of addresses(url)) {
     try {
-      // Sites learn nothing about the reader but what every site sees.
-      const answer = await fetch(address, { credentials: 'omit', referrerPolicy: 'no-referrer' });
-      if (!answer.ok) throw answer.status;
-      return await base64(await answer.blob());
+      return await backend.picture(address);
     } catch (e) {
       last = e;
-      if (e === BUSY) break;
+      if (busy(e)) break;
     }
   }
   throw last;
 }
 
-/** Loads pictures of an article into the app for good. Says how many were not loaded. */
-export async function loadPictures(id: string, urls: string[], progress: (done: number) => void) {
+const listeners = new Set<{ id: string; tell: (url: string) => void }>();
+/** Tells when a picture of this dictionary is here. */
+export function onPicture(id: string, tell: (url: string) => void) {
+  const one = { id, tell };
+  listeners.add(one);
+  return () => void listeners.delete(one);
+}
+
+/** Says how many were not loaded. One by one: Wikimedia soon refuses those who hurry. */
+async function loadAll(id: string, urls: string[], go: (done: number) => boolean | void) {
   let failed = 0;
   let refusals = 0;
-  // One by one: Wikimedia soon refuses those who hurry.
   for (let i = 0; i < urls.length; i++) {
-    progress(i);
+    if (go(i) === false) return failed + urls.length - i;
     try {
-      await backend.call('keep_picture', { id, url: urls[i], data: await inTime(load(urls[i])) });
+      await backend.call('keep_picture', { id, url: urls[i], data: await load(urls[i]) });
       refusals = 0;
+      for (const l of listeners) if (l.id === id) l.tell(urls[i]);
     } catch (e) {
-      if (e === BUSY) {
+      if (busy(e)) {
         // It does not want to talk now; the rest can be asked for later.
         if (++refusals > 3) return failed + urls.length - i;
         await pause(5000 * refusals);
@@ -73,3 +65,31 @@ export async function loadPictures(id: string, urls: string[], progress: (done: 
   }
   return failed;
 }
+
+/** Pictures of an article, because the reader asked for them. */
+export const loadPictures = (id: string, urls: string[], progress: (done: number) => void) => loadAll(id, urls, progress);
+
+/** Without a tap only well-known sites are asked: a dictionary could name one of its own to learn what is read. */
+const trusted = (url: string) => /^https:\/\/upload\.wikimedia\.org\//.test(url);
+/** The rest waits for the button: some articles have hundreds. */
+const ENOUGH = 40;
+/** Not asked for again until the app starts anew. */
+const tried = new Set<string>();
+let queue: Promise<unknown> = Promise.resolve();
+
+/** Pictures of the article on the screen, by themselves. Stops when what it returns is called. */
+export function autoPictures(id: string, word: string) {
+  let on = true;
+  queue = queue.then(async () => {
+    if (!on) return;
+    const urls = (await backend.call('pictures', { id, word })).filter((u) => trusted(u) && !tried.has(u)).slice(0, ENOUGH);
+    await loadAll(id, urls, (i) => {
+      if (on) tried.add(urls[i]);
+      return on;
+    });
+  }).catch(() => {});
+  return () => void (on = false);
+}
+
+/** The sites that pictures come from. */
+export const sitesOf = (urls: string[]) => [...new Set(urls.map((u) => u.split('/')[2]))];

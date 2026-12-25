@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- Dictionaries made from wikis, such as Slob files of Wikipedia and Wiktionary, have only links to their pictures. "Load pictures from the internet" in the menu of an article gets them for that article, and they stay there without the internet.
-- For this the Android app now asks for access to the internet. It goes online for nothing else, and articles with their scripts still have no network; the known gaps are in `docs/STYLES.md`.
+- Dictionaries made from wikis, such as Slob files of Wikipedia and Wiktionary, have only links to their pictures. "Load pictures from the internet" in the menu of an article gets them for that article, and they stay there without the internet. A setting, off by default, loads pictures of Wikimedia at once.
+- For this the Android app now asks for access to the internet. It goes online for nothing else, and network loads are turned off for its pages, articles with their scripts included; the known gaps are in `docs/STYLES.md`.
 
 ## 0.7.2
 

@@ -2,7 +2,7 @@
 
 An open-source offline dictionary for Android and the browser. iOS, Windows, macOS and Linux can follow from the same code.
 
-It reads dictionary files as they are, without conversion, and works without the internet. The app goes online for one thing only, and only when you ask: to load the pictures of an article from a wiki.
+It reads dictionary files as they are, without conversion, and works without the internet. The app goes online for one thing only, and only when you allow it: to load the pictures of articles from wikis.
 
 | | | |
 |---|---|---|
@@ -39,7 +39,7 @@ Then choose the folder with your dictionaries in the app.
 
 ## Your data
 
-Everything stays on the device. When you tap "Load pictures from the internet" in the menu of an article, the sites that hold these pictures see what any site you open sees: your address on the network, the version of the browser, and which pictures were asked for. Statistics can be turned off and erased. Dictionaries are read from the folder you choose, and are changed only when you delete them in the app.
+Everything stays on the device. When you load pictures from the internet, with the button in the menu of an article or by the setting, the sites that hold these pictures see what any site you open sees: your address on the network, the name of the app, and which pictures were asked for. Statistics can be turned off and erased. Dictionaries are read from the folder you choose, and are changed only when you delete them in the app.
 
 ## Formats
 

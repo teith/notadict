@@ -217,6 +217,10 @@ impl Engine {
             "media" => self.media(s("id"), s("name")),
             "icon" => self.icon(s("id")),
             "pictures" => self.pictures(s("id"), s("word")),
+            "picture_address" => {
+                let look = serde_json::from_value(args["look"].clone()).unwrap_or_default();
+                Ok(json!(self.kept_address(s("url"), args["served"] == true, &look)))
+            }
             "keep_picture" => self.keep_picture(s("id"), s("url"), s("data")),
             _ => bad(format!("unknown method {method}")),
         };

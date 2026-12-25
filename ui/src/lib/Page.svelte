@@ -146,7 +146,7 @@
       {/if}
       {#each shown as d, i (d.id)}
         <Card id={d.id} name={d.name} word={d.words.join('\n')} place={() => placeIn(d.id)} look={lookOf(d.id, looks)} scale={prefs.scale} zoom={prefs.views[d.id]?.scale} colored={prefs.colored} {dark} eager={i < 3 || !!finding}
-          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} renewed={page.pictures[d.id] ?? 0} onmessage={receive} {onsize} onmenu={() => onmenu(d.id)} />
+          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} {active} onmessage={receive} {onsize} onmenu={() => onmenu(d.id)} />
       {/each}
       {#if shown.length < found.dicts.length}
         <button class="plain rest" onclick={() => (page.everything = true)}>{t('showMore', String(found.dicts.length - shown.length))}</button>

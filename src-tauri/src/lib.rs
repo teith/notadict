@@ -70,6 +70,14 @@ async fn open_url(window: WebviewWindow, url: String) -> Answer<()> {
     }
     on_host(window, move |h, w| h.open_url(w, &url)).await
 }
+/// A picture that an article links to, in base64.
+#[tauri::command]
+async fn picture(window: WebviewWindow, url: String) -> Answer<String> {
+    if !url.starts_with("https://") {
+        return Err("only https".into());
+    }
+    on_host(window, move |h, _| h.picture(&url)).await
+}
 #[tauri::command]
 async fn paste(window: WebviewWindow) -> Answer<String> {
     on_host(window, |h, w| h.paste(w)).await
@@ -164,7 +172,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            call, add_folder, folders, forget_folder, delete_files, speak, open_url, paste, copy, share, language_names, save, take_query, theme, popup_full,
+            call, add_folder, folders, forget_folder, delete_files, speak, open_url, picture, paste, copy, share, language_names, save, take_query, theme, popup_full,
             dock, volume_keys, open_main, close
         ])
         .build(tauri::generate_context!())

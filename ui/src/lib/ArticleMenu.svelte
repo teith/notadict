@@ -4,6 +4,7 @@
   import { readable, type Article } from './article';
   import { t } from './i18n';
   import Icon from './Icon.svelte';
+  import { sitesOf } from './pictures';
 
   let { article, voice, several, oncopy, onshare, onplay, onpictures, ononly, onmute, onabout }: {
     article: Article;
@@ -32,7 +33,7 @@
   <button onclick={onshare}><Icon name="share" />{t('articleShare', article.words.join(', '))}</button>
 {/if}
 {#if voice}<button onclick={onplay}><Icon name="speak" />{t('articlePlay')}</button>{/if}
-{#if pictures.length}<button onclick={() => onpictures(pictures)}><Icon name="picture" />{t('articlePictures', String(pictures.length))}</button>{/if}
+{#if pictures.length}<button onclick={() => onpictures(pictures)}><Icon name="picture" /><span>{t('articlePictures', String(pictures.length))}<small dir="ltr">{sitesOf(pictures).slice(0, 3).join(', ')}{sitesOf(pictures).length > 3 ? '…' : ''}</small></span></button>{/if}
 {#if several}
   <button onclick={ononly}><Icon name="only" />{t('articleOnly')}</button>
   <button onclick={onmute}><Icon name="hide" />{t('articleMute')}</button>
@@ -48,6 +49,11 @@
     padding: 8px 24px;
     text-align: left;
     overflow-wrap: anywhere;
+  }
+  small {
+    display: block;
+    color: var(--dim);
+    font-size: 13px;
   }
   button:active {
     background: var(--soft);

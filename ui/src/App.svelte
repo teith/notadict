@@ -558,13 +558,16 @@
   let illustrating = false;
   /** Pictures of an article from the internet, because the reader asked for them. */
   async function illustrate(id: string, urls: string[]) {
-    const where = page;
     lower();
     if (illustrating) return say(t('picturesBusy'));
     illustrating = true;
     const failed = await loadPictures(id, urls, (done) => say(t('picturesLoading', `${done + 1}/${urls.length}`)));
     illustrating = false;
-    if (where && failed < urls.length) where.pictures[id] = (where.pictures[id] ?? 0) + 1;
+    if (failed < urls.length && !prefs.pictures && !prefs.picturesOffered && !popup) {
+      // Once and never again.
+      prefs.picturesOffered = true;
+      return say(t('picturesOffer'), { label: t('settings'), run: () => go({ at: 'setting', part: 'article' }) }, 12_000);
+    }
     say(!failed ? t('picturesDone') : failed < urls.length ? t('picturesSome', String(failed)) : t('picturesNone'));
   }
   /** From the menu of the page: with several articles the reader says which. */
@@ -643,10 +646,10 @@
   // ---- dictionaries
 
   let quiet: ReturnType<typeof setTimeout>;
-  function say(text: string, action?: Action) {
+  function say(text: string, action?: Action, time = action ? 4500 : 2800) {
     notice = { text, action };
     clearTimeout(quiet);
-    quiet = setTimeout(() => (notice = undefined), action ? 4500 : 2800);
+    quiet = setTimeout(() => (notice = undefined), time);
   }
   function fail(e: unknown): undefined {
     say(String(e) === 'busy' ? t('busy') : t('error', String(e)));

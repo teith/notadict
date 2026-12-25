@@ -306,7 +306,14 @@
       going = m;
       arrive();
     } else if (m.type === 'there') post({ type: 'here' });
-    else if (m.type === 'scale') {
+    else if (m.type === 'picture') {
+      // One from the internet is here now; it was hidden for want of it.
+      const plain = (url) => { try { const u = new URL(url, 'https://x'); return u.host + u.pathname + u.search; } catch (e) { return ''; } };
+      for (const img of document.images) if (plain(img.getAttribute('src')) === plain(m.url)) {
+        img.style.display = '';
+        img.src = m.address;
+      }
+    } else if (m.type === 'scale') {
       document.body.style.zoom = `${m.value}%`;
       pinching = m.pinch !== false;
     } else if (m.type === 'find') {

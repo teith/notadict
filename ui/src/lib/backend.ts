@@ -86,6 +86,8 @@ interface Methods {
   pictures: [{ id: string; word: string }, string[]];
   /** Keeps such a picture; `data` is in base64. */
   keep_picture: [{ id: string; url: string; data: string }, null];
+  /** Where the article finds it afterwards: by address when the host serves articles, or as data. */
+  picture_address: [{ url: string; look: Omit<Look, 'scale'>; served: boolean }, string | null];
   icon: [{ id: string }, { mime: string; data: string } | null];
 }
 
@@ -112,6 +114,8 @@ export interface Backend {
   forgetFolder(id: string): Promise<void>;
   speak(text: string, lang: string): Promise<void>;
   open(url: string): void;
+  /** A picture from a site, in base64. Fails with the number of the answer when the site refuses. */
+  picture(url: string): Promise<string>;
   /** Text from the clipboard. */
   paste(): Promise<string>;
   copy(text: string): Promise<void>;
@@ -142,6 +146,25 @@ export interface Backend {
 
 export const native = '__TAURI_INTERNALS__' in window;
 
+/** Where the page itself has access to the internet. On Android it does not, see Pictures.kt. */
+export async function fetchPicture(url: string): Promise<string> {
+  const stop = new AbortController();
+  const wait = setTimeout(() => stop.abort(), 30_000);
+  try {
+    const answer = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: stop.signal });
+    if (!answer.ok) throw String(answer.status);
+    const data = await answer.blob();
+    return await new Promise((ok, fail) => {
+      const r = new FileReader();
+      r.onload = () => ok(String(r.result).split(',')[1] ?? '');
+      r.onerror = () => fail(r.error);
+      r.readAsDataURL(data);
+    });
+  } finally {
+    clearTimeout(wait);
+  }
+}
+
 let tellNight: (night: boolean) => void = () => {};
 
 const app: Backend = {
@@ -154,6 +177,7 @@ const app: Backend = {
   forgetFolder: (id) => invoke('forget_folder', { id }),
   speak: (text, lang) => invoke('speak', { text, lang }),
   open: (url) => void invoke('open_url', { url }),
+  picture: (url) => (/Android/.test(navigator.userAgent) ? invoke('picture', { url }) : fetchPicture(url)),
   paste: () => invoke('paste'),
   copy: (text) => invoke('copy', { text }),
   share: (title, text) => invoke('share', { title, text }),
