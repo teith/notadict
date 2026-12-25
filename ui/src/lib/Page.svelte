@@ -74,6 +74,8 @@
   /** The width that articles are laid out for. Pages in memory wait until they are shown. */
   let room = $state(untrack(() => aside));
   let veiled = $state(false);
+  /** Articles out of sight that still have the width from before, in pixels. */
+  let late = $state<Record<string, number>>({});
   /** The line, how high it was on the screen and where in its frame it is now; without it the whole card. */
   let held: { id: string; top: number; line?: number; at: number; until: number } | undefined;
   let shaping = false;
@@ -89,28 +91,38 @@
   async function reshape(fade: boolean) {
     if (shaping) return;
     shaping = veiled = true;
-    let later: string[] = [];
     try {
       if (fade && !prefs.reader) await new Promise((r) => setTimeout(r, 100));
       // It may have changed its mind meanwhile.
       while (main && room !== aside) {
         await hold();
         if (!main) return;
-        const rest = shown.filter((d) => from(card(d.id)!) > main.clientHeight);
+        // Only what is on the screen changes now, or many dictionaries would take their time.
+        late = Object.fromEntries(shown.filter((d) => !onScreen(d.id)).map((d) => [d.id, card(d.id)!.clientWidth]));
+        let next = shown.map((d) => d.id).filter((id) => !(id in late));
         room = aside;
-        await tick();
-        await Promise.all(shown.map((d) => !rest.includes(d) && frames[d.id]?.measure()));
-        await tick();
-        if (main) settle();
-        later = rest.map((d) => d.id);
+        while (next.length) {
+          await tick();
+          await Promise.all(next.map((id) => frames[id]?.measure()));
+          await tick();
+          if (!main) return;
+          settle();
+          // When these get shorter, others come up from below.
+          next = Object.keys(late).filter(onScreen);
+          for (const id of next) delete late[id];
+        }
       }
     } finally {
       shaping = veiled = false;
     }
-    // Those farther down cannot push anything away. One by one, so that nothing stutters.
-    for (const id of later) {
-      await new Promise((r) => setTimeout(r, 60));
-      if (shaping) return;
+    // The others one by one, the nearest first: nobody scrolls there any faster.
+    const here = shown.findIndex((d) => !(d.id in late));
+    const others = shown.map((d, i) => ({ id: d.id, far: Math.abs(i - here) })).filter((o) => o.id in late);
+    for (const { id } of others.sort((a, b) => a.far - b.far)) {
+      await new Promise((r) => setTimeout(r, 40));
+      if (shaping || !main) return;
+      delete late[id];
+      await tick();
       await frames[id]?.measure();
     }
   }
@@ -146,7 +158,20 @@
   // Frames report their heights one by one; keep trying until the place exists.
   function onsize(id: string, line?: number) {
     if (held?.id === id && held.line !== undefined && line !== undefined) held.line = line;
-    if (!shaping && (page.want || pinned || (held && Date.now() < held.until))) void tick().then(() => main && settle());
+    if (shaping) return;
+    if (page.want || pinned || (held && Date.now() < held.until)) return void tick().then(() => main && settle());
+    // An article above the screen does not push away what is being read.
+    const c = card(id);
+    const read = [...main.children].find((x) => from(x) + x.clientHeight > 0);
+    if (!c || !read || from(c) >= from(read)) return;
+    const was = from(read);
+    void tick().then(() => {
+      const by = main ? from(read) - was : 0;
+      if (!by) return;
+      main.scrollTop += by;
+      lastTop += by;
+      if (held) held.at += by;
+    });
   }
   function onscroll() {
     if (!active) return;
@@ -176,6 +201,10 @@
   function bring(id: string, behavior: ScrollBehavior) {
     const c = card(id);
     if (c) main.scrollBy({ top: from(c) - 8, behavior });
+  }
+  function onScreen(id: string) {
+    const c = card(id)?.getBoundingClientRect(), box = main.getBoundingClientRect();
+    return !!c && c.top < box.bottom && c.bottom > box.top;
   }
   function free() {
     page.want = 0;
@@ -232,7 +261,7 @@
       {/if}
       {#each shown as d, i (d.id)}
         <Card bind:this={() => frames[d.id], (card) => (frames[d.id] = card)} id={d.id} name={d.name} word={d.words.join('\n')} place={() => placeIn(d.id)} look={lookOf(d.id, looks)} scale={prefs.scale} zoom={prefs.views[d.id]?.scale} colored={prefs.colored} {dark} eager={i < 3 || !!finding}
-          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} {active} {swipes} onmessage={receive} onsize={(line) => onsize(d.id, line)} onmenu={() => onmenu(d.id)} />
+          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} {active} {swipes} onmessage={receive} width={late[d.id]} onsize={(line) => onsize(d.id, line)} onmenu={() => onmenu(d.id)} />
       {/each}
       {#if shown.length < found.dicts.length}
         <button class="plain rest" onclick={() => (page.everything = true)}>{t('showMore', String(found.dicts.length - shown.length))}</button>
@@ -266,6 +295,7 @@
     left: 0;
     padding-top: 4px;
     overflow-y: auto;
+    overflow-x: hidden;
     overscroll-behavior: contain;
     visibility: hidden;
     pointer-events: none;

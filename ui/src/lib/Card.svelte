@@ -24,7 +24,7 @@
     | { type: 'found'; id: string; count: number }
     | { type: 'voice'; id: string; name: string };
 
-  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, eager, finding, mark, active, swipes, open = $bindable(), onmessage, onsize, onmenu }: {
+  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, eager, finding, mark, active, swipes, width, open = $bindable(), onmessage, onsize, onmenu }: {
     id: string;
     name: string;
     /** Several are on lines of their own. */
@@ -47,6 +47,8 @@
     active: boolean;
     /** Which swipes over the article mean something to the app. */
     swipes?: Rules;
+    /** In pixels, while it must not take that of the page. */
+    width?: number;
     open: boolean;
     onmessage: (m: FrameMessage) => void;
     /** `line` is where the line that is held has come to. */
@@ -266,7 +268,7 @@
 
 <svelte:window onmessage={receive} />
 
-<section bind:this={card} data-dict={id}>
+<section bind:this={card} data-dict={id} style:width={width ? `${width}px` : null}>
   <div class="head" style:background={colored ? `hsl(${hue}, ${dark ? '32%, 22%' : '62%, 88%'})` : null}
     style:color={colored ? `hsl(${hue}, ${dark ? '50%, 80%' : '60%, 25%'})` : null}>
     <button class="fold" onclick={() => (open = !open)} aria-expanded={open}>
