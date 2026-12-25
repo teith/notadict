@@ -15,7 +15,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex, OnceLock, RwLock},
 };
 
@@ -150,6 +150,40 @@ impl Sink for Builders {
         self.has_resources = true;
         self.resources.add_as(path, path, loc)
     }
+}
+
+/// A base form, folded, and the name of the Hunspell dictionary that knows it.
+type Stem = (String, String);
+
+/// The words of a text without the punctuation around them.
+fn pieces(text: &str) -> Vec<&str> {
+    text.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).filter(|w| !w.is_empty()).collect()
+}
+
+/// Phrases with some words in their base form ("took out" is "take out"): first those
+/// where one word is changed, then two, and so on. Words come folded, with their stems.
+fn phrase_stems(words: &[(String, Vec<Stem>)], limit: usize) -> Vec<Stem> {
+    let mut out: Vec<Stem> = Vec::new();
+    // The phrase so far, the first word that may still change, the dictionary of the first change.
+    let mut queue = VecDeque::from([(words.iter().map(|w| w.0.as_str()).collect::<Vec<_>>(), 0, "")]);
+    while let Some((phrase, from, by)) = queue.pop_front() {
+        for (i, (_, stems)) in words.iter().enumerate().skip(from) {
+            for (stem, name) in stems {
+                if out.len() >= limit {
+                    return out;
+                }
+                let mut next = phrase.clone();
+                next[i] = stem;
+                let by = if by.is_empty() { name } else { by };
+                let text = next.join(" ");
+                if !out.iter().any(|o| o.0 == text) {
+                    out.push((text, by.to_string()));
+                }
+                queue.push_back((next, i + 1, by));
+            }
+        }
+    }
+    out
 }
 
 /// FNV-1a. Ids must stay the same between runs and platforms.
@@ -458,11 +492,23 @@ impl Engine {
         json!(morphs.0.iter().map(row).collect::<Vec<_>>())
     }
 
-    /// Words this one is a form of, folded, each with the Hunspell dictionary that says so.
-    fn stems(&self, word: &str) -> Vec<(String, String)> {
+    /// Words or phrases this one is a form of, folded, each with the Hunspell dictionary that says so.
+    fn stems(&self, text: &str) -> Vec<Stem> {
+        let words = pieces(text);
+        if words.len() < 2 {
+            return self.word_stems(text);
+        }
+        if words.len() > 8 {
+            return vec![];
+        }
+        let words: Vec<_> = words.iter().map(|w| (fold(w), self.word_stems(w))).collect();
+        phrase_stems(&words, 32)
+    }
+
+    fn word_stems(&self, word: &str) -> Vec<Stem> {
         let morphs = self.morphs.read().unwrap().clone();
         let files = self.files.read().unwrap().clone();
-        let mut out: Vec<(String, String)> = Vec::new();
+        let mut out: Vec<Stem> = Vec::new();
         for (path, cell) in &morphs.0 {
             let Some(m) = cell.get_or_init(|| Morph::open(&*files, path).ok()) else { continue };
             for s in m.stems(word).iter().map(|s| fold(s)) {
@@ -576,17 +622,20 @@ impl Engine {
 
     /// A phrase that is in no dictionary, cut into the longest pieces that are.
     fn parts(&self, phrase: &str, dicts: &Dicts) -> Result<Vec<Value>> {
-        let words: Vec<&str> = phrase.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).filter(|w| !w.is_empty()).collect();
+        let words = pieces(phrase);
         if !(2..=40).contains(&words.len()) {
             return Ok(vec![]);
         }
-        let known = |text: &str| -> Result<Option<String>> {
-            let mut forms = vec![fold(text)];
-            forms.extend(self.stems(text).into_iter().map(|s| s.0));
+        let stems: Vec<_> = words.iter().map(|w| (fold(w), self.word_stems(w))).collect();
+        let known = |at: usize, n: usize| -> Result<Option<String>> {
+            let text = words[at..at + n].join(" ");
+            let mut forms = vec![fold(&text)];
+            // Fewer than for a whole query: this runs for every piece of a long text.
+            forms.extend(phrase_stems(&stems[at..at + n], if n == 1 { usize::MAX } else { 6 }).into_iter().map(|s| s.0));
             for f in &forms {
                 for (_, live) in dicts {
                     if let Some(e) = live.words.exact(f)?.into_iter().next() {
-                        return Ok(Some(if *f == forms[0] { text.to_string() } else { e.word }));
+                        return Ok(Some(if *f == forms[0] { text } else { e.word }));
                     }
                 }
             }
@@ -597,7 +646,7 @@ impl Engine {
         while at < words.len() {
             let mut n = (words.len() - at).min(6);
             let word = loop {
-                let word = known(&words[at..at + n].join(" "))?;
+                let word = known(at, n)?;
                 if word.is_some() || n == 1 {
                     break word;
                 }
