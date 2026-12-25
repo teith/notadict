@@ -212,8 +212,7 @@
     const tell = (state: string) => send({ type: 'sound', url, state, still: prefs.reader });
     coming.add(url);
     try {
-      await playFar(id, word, url, () => tell('load'));
-      tell('');
+      await playFar(id, word, url, tell);
     } catch (e) {
       tell('fail');
       throw e;
