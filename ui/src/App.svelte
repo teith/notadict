@@ -1512,6 +1512,13 @@
   .stage.moving {
     will-change: transform;
   }
+  /* Where the system shows no movement the list is there at once, and only text fades. */
+  @media (prefers-reduced-motion) {
+    .stage,
+    .leaves {
+      transition: none !important;
+    }
+  }
   /* Its edge, seen only on the way. */
   .stage::before {
     content: '';
