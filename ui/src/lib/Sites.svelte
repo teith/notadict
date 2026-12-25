@@ -26,13 +26,14 @@
     color: var(--dim);
   }
   button {
-    min-height: 38px;
+    min-height: 36px;
     margin: 4px 0 4px 8px;
-    padding: 0 14px;
-    border-radius: 19px;
-    background: var(--soft);
-    color: var(--accent);
+    padding: 0 13px;
+    border-radius: 12px;
+    border: 1px solid var(--m3-outline-variant);
+    background: transparent;
+    color: var(--m3-primary);
     font-size: 14px;
-    font-weight: 600;
+    font-weight: 500;
   }
 </style>

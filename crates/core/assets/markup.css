@@ -1,9 +1,11 @@
 [data-format] .heads h3{font-size:1.3em;line-height:1.3;margin:6px 0;font-weight:650}
 .pre{white-space:pre-wrap}
+.pre blockquote{margin:0 0 0 .6em;margin-left:var(--notadict-step,.6em)}
 .m1{margin-left:0}.m2{margin-left:1em}.m3{margin-left:2em}.m4{margin-left:3em}.m5{margin-left:4em}.m6{margin-left:5em}.m7{margin-left:6em}.m8{margin-left:7em}.m9{margin-left:8em}
 .ex{color:var(--notadict-dim)}
 .xd{counter-reset:d1}.d1{counter-reset:d2}.d2{counter-reset:d3}.d3{counter-reset:d4}
 .def{margin:2px 0}.def .def{margin-left:1em}.xd .ex{margin-left:1em}
+.categ::before{content:"# "}.categ a+a{margin-left:.6em}
 .def:not(:only-of-type)::before{color:var(--notadict-dim)}
 .d1:not(:only-of-type)::before{counter-increment:d1;content:counter(d1) ". "}
 .d2:not(:only-of-type)::before{counter-increment:d2;content:counter(d2) ". "}

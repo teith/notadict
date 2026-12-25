@@ -39,9 +39,10 @@
     flex: none;
     position: relative;
     display: flex;
-    align-items: flex-end;
-    height: 42px;
-    padding: 0 0 0 10px;
+    align-items: center;
+    gap: 8px;
+    height: 44px;
+    padding: 4px 12px 4px;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
@@ -49,57 +50,72 @@
   .strip::-webkit-scrollbar {
     display: none;
   }
+  /* APKUpdater ChipShape (12px): outlined inactive tabs, secondaryContainer active tab */
   .tab {
     flex: none;
     display: flex;
     align-items: center;
     max-width: 200px;
     height: 36px;
-    margin-right: 3px;
-    border-radius: 14px 14px 0 0;
-    background: var(--soft);
-    color: var(--dim);
+    border-radius: 12px;
+    border: 1px solid var(--m3-outline-variant);
+    background: transparent;
+    color: var(--m3-on-surface-variant);
+    transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
   }
   .on {
-    height: 40px;
-    background: var(--card);
-    color: var(--fg);
+    border-color: transparent;
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
     font-weight: 600;
   }
   .open {
     flex: 1;
     min-width: 0;
     height: 100%;
-    padding: 0 14px;
+    padding: 0 12px;
     text-align: left;
-    font-size: 15px;
+    font-size: 14px;
+    font-weight: inherit;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .x {
-    width: 34px;
+    width: 30px;
     height: 100%;
-    margin-left: -10px;
+    margin-left: -6px;
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--dim);
+    color: inherit;
+    opacity: 0.72;
   }
   .x :global(svg) {
-    width: 16px;
-    height: 16px;
+    width: 15px;
+    height: 15px;
   }
   .wide .tab {
-    min-width: 120px;
+    min-width: 112px;
   }
   .new {
     flex: none;
-    width: 44px;
-    height: 42px;
+    width: 36px;
+    height: 36px;
+    border-radius: 12px;
+    border: 1px solid var(--m3-outline-variant);
+    background: transparent;
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--dim);
+    color: var(--m3-primary);
+    transition: background-color 0.16s ease;
+  }
+  .new :global(svg) {
+    width: 18px;
+    height: 18px;
+  }
+  .new:active {
+    background: var(--m3-surface-high);
   }
 </style>

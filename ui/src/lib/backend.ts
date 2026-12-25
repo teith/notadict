@@ -3,6 +3,7 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 // Left out of app builds, see vite.config.ts.
 import { browser } from '#browser';
 import type { Look } from './settings.svelte.ts';
+import type { SystemDynamicColors, SystemFontInfo } from './theme';
 
 export interface Dict {
   id: string;
@@ -91,6 +92,8 @@ export interface Start {
   /** Where the popup stands; missing when it takes the whole screen. */
   side?: 'top' | 'bottom';
   night?: boolean;
+  dynamicColors?: SystemDynamicColors;
+  systemFont?: SystemFontInfo;
 }
 
 export interface Backend {
@@ -125,6 +128,12 @@ export interface Backend {
   onQuery(f: (text: string) => void): void;
   /** Whether the system is dark, for browsers that do not know. Called each time the window comes back. */
   onNight(f: (night: boolean) => void): void;
+  /** Live Android 12+ Material You dynamic color palette when available. */
+  onSystemColors(f: (colors: SystemDynamicColors) => void): void;
+  /** Live Android 12+ system default typeface metadata when available. */
+  onSystemFont(f: (font: SystemFontInfo) => void): void;
+  /** Base URL for local protocol assets (e.g. http://dict.localhost/). */
+  fontBase?: string;
   /** Words from other apps open on the whole screen. */
   popupFull(full: boolean): void;
   /** Moves the popup to the top or to the bottom of the screen. */
@@ -139,6 +148,8 @@ export interface Backend {
 export const native = '__TAURI_INTERNALS__' in window;
 
 let tellNight: (night: boolean) => void = () => {};
+let tellSystemColors: (colors: SystemDynamicColors) => void = () => {};
+let tellSystemFont: (font: SystemFontInfo) => void = () => {};
 
 const app: Backend = {
   copies: false,
@@ -162,10 +173,15 @@ const app: Backend = {
     addEventListener('focus', take);
     document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && take());
   },
+  fontBase: native ? convertFileSrc('', 'dict') : undefined,
   onNight: (f) => (tellNight = f),
+  onSystemColors: (f) => (tellSystemColors = f),
+  onSystemFont: (f) => (tellSystemFont = f),
   start: async () => {
     const s = await invoke<Start>('take_query');
     if (s.night !== undefined) tellNight(s.night);
+    if (s.dynamicColors) tellSystemColors(s.dynamicColors);
+    if (s.systemFont) tellSystemFont(s.systemFont);
     return s;
   },
   popupFull: (full) => void invoke('popup_full', { full }),

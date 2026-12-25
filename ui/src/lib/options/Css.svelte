@@ -24,7 +24,7 @@
     padding: 10px 12px;
     border: 0;
     border-radius: 12px;
-    background: var(--soft);
+    background: var(--m3-surface-container);
     color: var(--fg);
     resize: vertical;
   }

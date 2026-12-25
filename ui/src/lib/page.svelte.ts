@@ -28,6 +28,10 @@ export class WordPage {
   voices: Record<string, string> = {};
   /** Has not been read aloud yet. */
   fresh = true;
+  /** The part of the article a link leads to, and how many times it was followed. */
+  place = $state({ name: '', times: 0 });
+  /** How many times it was followed when each dictionary last went there. */
+  went: Record<string, number> = {};
   /** Where to go when enough of the page is there. */
   want: number;
   scroll: number;

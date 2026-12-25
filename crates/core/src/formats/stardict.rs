@@ -140,7 +140,7 @@ impl Dictionary for StarDict {
             let text = text.trim_end_matches('\0');
             match kind {
                 'h' => html.push_str(text),
-                'x' => xdxf::to_html(&mut html, text, &self.abbr, false),
+                'x' => xdxf::to_html(&mut html, xdxf::without_heading(text, word), &self.abbr, false),
                 'g' => html.push_str(&format!("<div class=\"pre\">{text}</div>")),
                 't' => {
                     html.push_str("<div class=\"t\">[");

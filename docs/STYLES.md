@@ -41,6 +41,8 @@ The app sets these variables on the root of every article:
 | `--notadict-accent` | notes and labels |
 | `--notadict-line` | lines between articles |
 
+`--notadict-font` is the font of the system, on Android 12 and newer. A dictionary with a font of its own keeps it.
+
 Attributes of the root element tell more: `data-theme` (`light` or `dark`) and `data-format` (`mdx`, `dsl` and so on).
 
 ## Your own JavaScript
@@ -52,6 +54,8 @@ Scripts run at the end of the page, the common one first, before `DOMContentLoad
 ```js
 document.querySelectorAll('details').forEach((d) => (d.open = true));
 ```
+
+Links inside a dictionary can be followed as in GoldenDict: `location.href = 'entry://word'`. `entry://word#name` leads to the element with that `id` or `name`, and so does a link to an entry such as `x-ab-12` when the article has an element named `x-ab-12` or `ab-12`. If a script takes the article to any other address, the app brings the article back.
 
 A script has the same rights as the scripts of the dictionary, no more. It can read and change its own article. It cannot:
 

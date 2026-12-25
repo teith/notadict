@@ -259,7 +259,21 @@ fn attributes(xml: &str) -> HashMap<String, String> {
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some((before, tail)) = rest.split_once('&') {
+        out.push_str(before);
+        (out, rest) = match crate::text::entity(tail) {
+            Some((c, after)) => (out + c.encode_utf8(&mut [0; 4]), after),
+            None => (out + "&", tail),
+        };
+    }
+    out + rest
+}
+
+#[test]
+fn entities_in_the_header() {
+    assert_eq!(unescape("Learner&#x27;s &lt;b&gt; &amp;lt; R&D"), "Learner's <b> &lt; R&D");
 }
 
 pub struct Mdx {
@@ -294,8 +308,9 @@ impl Mdx {
             .filter(|c| c.len() >= 2)
             .map(|c| (c[0].trim().to_string(), (c[1].to_string(), c.get(2).unwrap_or(&"").to_string())))
             .collect();
-        let title = mdx.attrs.get("title").map_or("", |t| t.trim());
-        let name = if title.is_empty() || title.starts_with("Title (No HTML") { base_name(path) } else { title };
+        // Some makers of dictionaries escape it twice.
+        let title = mdx.attrs.get("title").map_or(String::new(), |t| unescape(t.trim()));
+        let name = if title.is_empty() || title.starts_with("Title (No HTML") { base_name(path) } else { &title };
         let meta = Meta { name: name.into(), format: "MDX".into(), ..Meta::default() };
         Ok(Mdx { mdx, mdd, styles, meta })
     }

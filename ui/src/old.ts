@@ -20,5 +20,6 @@ const row = document.createElement('div');
 row.style.cssText = 'display:flex;flex-direction:column;row-gap:1px;position:absolute';
 row.append(document.createElement('div'), document.createElement('div'));
 document.body.append(row);
-if (row.scrollHeight !== 1) document.documentElement.classList.add('nogap');
+// On the body, because rules for right-to-left languages look for it inside of [dir=rtl].
+if (row.scrollHeight !== 1) document.body.classList.add('nogap');
 row.remove();

@@ -184,8 +184,7 @@
     margin: 8px 8px 0;
     padding: 0 6px 0 10px;
     border-radius: 24px;
-    background: var(--card);
-    box-shadow: var(--shadow);
+    background: var(--m3-surface-high);
     color: var(--dim);
   }
   .word {
@@ -222,8 +221,10 @@
     display: flex;
     align-items: center;
     min-height: 58px;
+    margin: 0 8px 8px;
     padding: 2px 4px;
-    border-top: 1px solid var(--line);
+    border-radius: 26px;
+    background: var(--m3-surface-high);
   }
   .piece {
     position: relative;

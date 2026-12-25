@@ -67,11 +67,10 @@ const numbers = (...all: number[]) => all.map((n) => [n, String(n)] as const);
 const few = () => [[0, t('all')] as const, ...numbers(1, 2, 3, 5, 7, 10, 15, 20)];
 
 export const options: Option[] = [
-  { part: 'look', name: 'setTheme', find: 'findTheme', kind: 'choose', key: 'theme', choices: () => [['', t('themeSystem')], ['light', t('themeLight')], ['dark', t('themeDark')]] },
+  { part: 'look', name: 'setPalette', find: 'findPalette', kind: 'view', view: Colors, block: true },
   { part: 'look', name: 'setLanguage', find: 'findLanguage', kind: 'choose', key: 'lang', choices: () => [['', t('languageSystem')], ...languages.map((l) => [l.code, l.name] as const)] },
   { part: 'look', name: 'setReader', about: 'setReaderAbout', find: 'findReader', kind: 'toggle', key: 'reader' },
   { part: 'look', name: 'setArrows', about: 'setArrowsAbout', find: 'findArrows', kind: 'choose', key: 'arrows', choices: () => [['', t('off')], ['pages', t('arrowsPages')], ['dicts', t('arrowsDicts')]] },
-  { part: 'look', name: 'setPalette', find: 'findPalette', kind: 'view', view: Colors, block: true },
 
   { part: 'article', name: 'fontSize', find: 'findScale', kind: 'view', view: Scale },
   { part: 'article', name: 'setCondensed', about: 'setCondensedAbout', kind: 'toggle', key: 'condensed' },
