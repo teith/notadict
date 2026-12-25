@@ -1488,8 +1488,10 @@
     left: var(--words);
   }
   /* All of the way is in `transform`, which costs nothing. */
-  .stage.moving {
+  .split .stage.moving {
     left: 0;
+  }
+  .stage.moving {
     will-change: transform;
   }
   /* Its edge, seen only on the way. */
