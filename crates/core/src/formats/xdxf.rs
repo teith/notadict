@@ -113,7 +113,11 @@ impl Xdxf {
         }
         let lang = |name| attribute(root, name).unwrap_or_default();
         let meta = Meta { name, format: "XDXF".into(), from: lang("lang_from"), to: lang("lang_to") };
-        let logical = attribute(root, "format").is_some_and(|f| f == "logical");
+        // Since revision 34 there is only the logical kind, and nothing says so.
+        let logical = match attribute(root, "format") {
+            Some(f) => f == "logical",
+            None => attribute(root, "revision").and_then(|r| r.trim().parse().ok()).is_some_and(|r: u32| r >= 34),
+        };
         Ok(Xdxf { src, meta, abbr, logical, zip: Zip::beside(vfs, path)? })
     }
 }
@@ -171,6 +175,8 @@ pub fn to_html(out: &mut String, text: &str, abbr: &Abbreviations, logical: bool
     let mut rest = text;
     // Meanings inside meanings.
     let mut depth = 0i32;
+    // Inside a list of related words: the sign of the last one.
+    let mut related: Option<&str> = None;
     while let Some(at) = rest.find('<') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
@@ -184,11 +190,35 @@ pub fn to_html(out: &mut String, text: &str, abbr: &Abbreviations, logical: bool
         let name = tag.trim_start_matches('/').split(|c: char| c == '/' || c.is_whitespace()).next().unwrap_or("");
         let close = tag.starts_with('/');
         match (name, close) {
+            ("sr", _) if logical => {
+                related = (!close).then_some("");
+                out.push_str(if close { "</div>" } else { "<div class=\"sr\">" });
+            }
+            ("etm" | "categ", _) if logical => out.push_str(match (close, name) {
+                (true, _) => "</div>",
+                (_, "etm") => "<div class=\"com\">",
+                _ => "<div class=\"com categ\">",
+            }),
             ("kref" | "iref", false) => {
-                let n = rest.find("</").unwrap_or(rest.len());
+                if let Some(last) = related {
+                    // Signs instead of words: they need no translation.
+                    let sign = match attribute(tag, "type").as_deref() {
+                        Some("syn") => "=",
+                        Some("ant") => "≠",
+                        _ => "→",
+                    };
+                    out.truncate(out.trim_end().len());
+                    if sign != last {
+                        out.push_str(&format!(" <span class=\"com\">{sign}</span> "));
+                    } else {
+                        out.push_str(", ");
+                    }
+                    related = Some(sign);
+                }
+                let n = rest.find(&format!("</{name}>")).unwrap_or(rest.len());
                 let target = match attribute(tag, "href") {
                     Some(url) if name == "iref" => text::plain(&url),
-                    _ => format!("entry://{}", url_encode(&text::plain(&rest[..n]))),
+                    _ => format!("entry://{}", url_encode(&clean(&rest[..n]))),
                 };
                 out.push_str("<a href=\"");
                 escape(out, &target);
@@ -211,7 +241,13 @@ pub fn to_html(out: &mut String, text: &str, abbr: &Abbreviations, logical: bool
             ("ex", _) if logical => out.push_str(if close { "</div>" } else { "<div class=\"ex opt\">" }),
             ("ex", false) => out.push_str("<span class=\"ex opt\">"),
             ("co" | "etm" | "categ", false) => out.push_str("<span class=\"com\">"),
-            ("abr" | "abbr" | "tr" | "gr" | "pos" | "ex" | "co" | "etm" | "categ", true) => out.push_str("</span>"),
+            ("abr" | "abbr" | "tr" | "gr" | "pos" | "ex" | "co" | "etm" | "categ", true) => {
+                out.push_str("</span>");
+                // Parts may follow each other without a space between them.
+                if logical && ["<tr", "<gr", "<co", "<abbr", "<deftext"].iter().any(|t| rest.starts_with(t)) {
+                    out.push(' ');
+                }
+            }
             ("ex_orig", false) => out.push_str("<i>"),
             ("ex_orig", true) => out.push_str("</i> "),
             ("def", false) if logical => {
@@ -228,11 +264,14 @@ pub fn to_html(out: &mut String, text: &str, abbr: &Abbreviations, logical: bool
                 out.push_str(&if color.is_empty() { "<font class=\"c\">".into() } else { format!("<font color=\"{color}\">") });
             }
             ("c", true) => out.push_str("</font>"),
-            ("rref", false) if tag.ends_with('/') => {}
             ("rref", false) => {
-                let n = rest.find("</rref>").unwrap_or(rest.len());
-                let file = rest[..n].trim();
-                if is_sound(file) {
+                let n = if tag.ends_with('/') { 0 } else { rest.find("</rref>").unwrap_or(rest.len()) };
+                // Since revision 33 the file is in an attribute.
+                let file = attribute(tag, "lctn").map_or_else(|| rest[..n].trim().to_string(), |f| text::plain(&f));
+                let file = file.as_str();
+                if file.is_empty() || attribute(tag, "size").is_some() {
+                    // Nothing to show, or a piece of a larger file, which cannot be cut out.
+                } else if is_sound(file) {
                     out.push_str(&format!("<a class=\"snd\" href=\"sound://{}\"></a>", url_encode(file)));
                 } else {
                     out.push_str(&format!("<img src=\"{}\" alt=\"\">", url_encode(file)));
@@ -257,6 +296,38 @@ mod tests {
         let mut s = String::new();
         to_html(&mut s, "<k>a</k> <kref>b &amp; c</kref><br/><c c=\"red\">d</c>", &Abbreviations::new(), false);
         assert_eq!(s, "<div class=\"pre\"><b class=\"k\">a</b> <a href=\"entry://b%20%26%20c\">b &amp; c</a><br/><font color=\"red\">d</font></div>");
+    }
+
+    #[test]
+    fn revision_34() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = r#"<?xml version="1.0" encoding="UTF-8" ?>
+<xdxf revision="034"><meta_info><full_title>New</full_title></meta_info><lexicon>
+<ar><k>home</k><def><tr>həum</tr><gr>n.<rref start="1" size="5" lctn="all.opus"/></gr>
+  <def><deftext>A house.</deftext></def>
+  <def><deftext>A land.</deftext><categ><kref idref="a1">Society</kref></categ></def>
+  <sr>
+    <kref type="syn">house</kref>
+    <kref type="syn">my
+      place</kref>
+    <kref type="rel">home-made</kref>
+  </sr><rref lctn="home.mp3"/>
+</def></ar></lexicon></xdxf>"#;
+        std::fs::write(dir.path().join("dict.xdxf"), file).unwrap();
+        let d = Xdxf::open(&DirVfs(dir.path().into()), "dict.xdxf").unwrap();
+        let mut words = Words::default();
+        d.scan(&mut words).unwrap();
+        let Article::Html(html) = d.article("", words.0[0].1).unwrap() else { panic!() };
+        let html = html.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(
+            html,
+            "<div class=\"heads\"><h3>home</h3></div><div class=\"xd\"><section class=\"def d1\"><span class=\"t\">həum</span> \
+             <span class=\"p\">n.</span> <section class=\"def d2\">A house.</section> <section class=\"def d2\">A land.\
+             <div class=\"com categ\"><a href=\"entry://Society\">Society</a></div></section> \
+             <div class=\"sr\"> <span class=\"com\">=</span> <a href=\"entry://house\">house</a>, \
+             <a href=\"entry://my%20place\">my place</a> <span class=\"com\">→</span> \
+             <a href=\"entry://home-made\">home-made</a> </div><a class=\"snd\" href=\"sound://home.mp3\"></a> </section></div>"
+        );
     }
 
     #[test]

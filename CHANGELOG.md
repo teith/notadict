@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- XDXF of revision 34 is shown by its structure: meanings have numbers, spaces and line ends of the file no longer make gaps. Synonyms (=), antonyms (≠), other related words (→) and topics (#) have signs. Recordings and pictures named in `lctn` are found.
+
 ## 0.7.2
 
 - Your own JavaScript for articles, next to your own CSS: one script for all dictionaries (Settings → Articles) and one for each dictionary ("Look of articles"). It is off until you turn it on, and loading a backup turns it off again. What a script can and cannot do is in `docs/STYLES.md`.
