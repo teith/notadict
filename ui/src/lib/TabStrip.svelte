@@ -69,6 +69,12 @@
     color: var(--m3-on-secondary-container);
     font-weight: 600;
   }
+  /* The article is seen behind the strip, but not through its tabs. */
+  :global(.over) .tab:not(.on),
+  :global(.over) .new {
+    background: var(--m3-surface-high);
+    border-color: transparent;
+  }
   .open {
     flex: 1;
     min-width: 0;

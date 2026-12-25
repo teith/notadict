@@ -10,11 +10,14 @@
   import { closed, lookOf, prefs, store, type Look } from './settings.svelte.ts';
   import Sites from './Sites.svelte';
 
-  let { page, active, dark, looks, finding, mark, onmessage, onmove, onopen, onall, onnote, onmenu, similar }: {
+  let { page, active, dark, looks, above, below, finding, mark, onmessage, onmove, onopen, onall, onnote, onmenu, similar }: {
     page: WordPage;
     active: boolean;
     dark: boolean;
     looks: Omit<Look, 'scale'>;
+    /** How much of the page the bars cover at both ends. */
+    above: number;
+    below: number;
     finding: string;
     mark?: { id: string; index: number };
     onmessage: (m: FrameMessage) => void;
@@ -63,9 +66,9 @@
   function keep() {
     if (main.scrollTop < 8 || page.want || pinned) return;
     for (const c of main.querySelectorAll<HTMLElement>('[data-dict]')) {
-      const { top, bottom, height } = c.getBoundingClientRect();
-      if (bottom <= main.getBoundingClientRect().top) continue;
-      held = { id: c.dataset.dict!, part: (main.getBoundingClientRect().top - top) / height, until: Date.now() + 1200 };
+      const { height } = c.getBoundingClientRect();
+      if (from(c) + height <= 0) continue;
+      held = { id: c.dataset.dict!, part: -from(c) / height, until: Date.now() + 1200 };
       return;
     }
   }
@@ -91,10 +94,9 @@
     look();
   }
   function look() {
-    const top = main.getBoundingClientRect().top + 80;
     let id = '';
     for (const c of main.querySelectorAll<HTMLElement>('[data-dict]')) {
-      if (id && c.getBoundingClientRect().top > top) break;
+      if (id && from(c) > 80) break;
       id = c.dataset.dict!;
     }
     const at = main.scrollTop;
@@ -103,7 +105,10 @@
     page.current = id;
   }
   const card = (id: string) => main.querySelector(`[data-dict="${id}"]`);
-  const from = (el: Element) => el.getBoundingClientRect().top - main.getBoundingClientRect().top;
+  /** How far below the bar at the top something is. */
+  const from = (el: Element) => el.getBoundingClientRect().top - main.getBoundingClientRect().top - above;
+  /** The height that is not behind the bars. */
+  const seen = () => main.clientHeight - above - below;
   function bring(id: string, behavior: ScrollBehavior) {
     const c = card(id);
     if (c) main.scrollBy({ top: from(c) - 8, behavior });
@@ -131,7 +136,7 @@
   function flip(by: number) {
     free();
     // A little of what was read stays, so that the eye finds its place.
-    main.scrollBy({ top: by * (main.clientHeight - 48), behavior: how });
+    main.scrollBy({ top: by * Math.max(48, seen() - 48), behavior: how });
   }
   function toggle(id: string, i: number, on: boolean) {
     page.opened[id] = on;
@@ -145,8 +150,8 @@
     if (m.type === 'touch') free();
     else if (m.type === 'found') page.hits[m.id] = m.count;
     else if (m.type === 'scroll') {
-      const box = main.getBoundingClientRect();
-      main.scrollBy({ top: m.top - box.top - (m.center ? box.height / 3 : 8), behavior: m.center ? 'auto' : how });
+      const top = m.top - main.getBoundingClientRect().top - above;
+      main.scrollBy({ top: top - (m.center ? seen() / 3 : 8), behavior: m.center ? 'auto' : how });
     } else {
       if (m.type === 'voice') page.voices[m.id] = m.name;
       onmessage(m);
@@ -195,7 +200,9 @@
     right: 0;
     bottom: 0;
     left: 0;
-    padding-top: 4px;
+    /* Neither end of the page is ever behind a bar. */
+    padding: calc(var(--above) + 8px) 0 calc(var(--below) + 6px);
+    scroll-padding: calc(var(--above) + 8px) 0 calc(var(--below) + 6px);
     overflow-y: auto;
     overscroll-behavior: contain;
     visibility: hidden;
@@ -268,8 +275,5 @@
     max-width: 860px;
     margin-left: auto;
     margin-right: auto;
-  }
-  :global(.floating) main {
-    padding: 76px 0 88px;
   }
 </style>

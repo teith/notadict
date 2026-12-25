@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An article goes on behind the search, the tabs and the bar at the bottom and melts into the background at the edges, instead of being cut by a line. At the beginning and at the end of a page nothing is behind the bars. With "Hide the bars while scrolling" the tabs hide too.
 - The words of a dictionary beside its article. Swipe right over an article, or tap "Words" at the bottom: the list opens at the word being read, a tap opens another one next to it, and a swipe left closes the list. The handle at its edge leads through the whole dictionary and shows the first letters on the way; the name on top changes the dictionary. Words read this way do not go into the history, and "Previous word" leads to the one from which the leafing began.
 - Recordings in Wiktionary and other wikis in Slob files play: a tap loads the recording from the internet, plays it and keeps it, so that the next time it plays without the internet. Nothing is loaded without a tap.
 - Pull the Dictionaries screen down, or tap the arrow beside its title, to find dictionaries that were added, changed or removed in your folders. Only new and changed ones are indexed. A button under the list prepares the search in the text of articles for all dictionaries at once, or does it anew.
