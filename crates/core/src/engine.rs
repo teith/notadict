@@ -871,7 +871,19 @@ impl Live {
             }
             match self.dict.article(&e.word, e.loc)? {
                 Article::Html(h) => out.push(h),
-                Article::Redirect(target) if depth < 8 => self.collect(&target, true, seen, out, depth + 1)?,
+                Article::Redirect(target) if depth < 8 => {
+                    let before = out.len();
+                    self.collect(&target, true, seen, out, depth + 1)?;
+                    // It may lead to a place in an article.
+                    if let Some((word, place)) = target.split_once('#').filter(|t| out.len() == before && !t.0.is_empty()) {
+                        self.collect(word, true, seen, out, depth + 1)?;
+                        if let Some(first) = out.get_mut(before) {
+                            let mut mark = String::from("<i hidden data-notadict-place=\"");
+                            formats::dsl::escape(&mut mark, place);
+                            first.insert_str(0, &(mark + "\"></i>"));
+                        }
+                    }
+                }
                 Article::Redirect(_) => {}
             }
         }

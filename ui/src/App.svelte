@@ -477,9 +477,28 @@
 
   let shown = $derived(found?.dicts.slice(0, prefs.stopAfter && !page?.everything ? prefs.stopAfter : undefined) ?? []);
 
+  /** A link leads to the start of an article, also of one in memory: its scripts may have left
+      it in another state, such as a search of the dictionary over the text. */
+  function anew(word: string, apart?: boolean) {
+    const here = now?.word === word;
+    const others = apart || (prefs.eachTab && !popup && !here);
+    // The article on the screen stays: no tab is opened for it.
+    if (apart && here) return;
+    for (const x of tabs) {
+      if (x.id === tab ? apart : !others || x.word !== word) continue;
+      if (x.word === word) x.scroll = 0;
+      pages = pages.filter((q) => q.tab !== x.id || q.word !== word);
+    }
+  }
   function onmessage(p: WordPage, m: FrameMessage) {
     if (p !== page) return;
-    if (m.type === 'lookup') open(m.word, m.apart);
+    if (m.type === 'lookup') {
+      const word = m.word.trim();
+      if (m.place !== undefined) anew(word, m.apart);
+      open(word, m.apart);
+      const to = m.place && (page?.word === word ? page : pages.find((q) => q.word === word));
+      if (to) to.place = { name: m.place!, times: to.place.times + 1 };
+    }
     else if (m.type === 'open') backend.open(m.url);
     else if (m.type === 'select') selection = m.text;
     else if (m.type === 'scale') prefs.scale = m.value;
