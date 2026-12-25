@@ -9,6 +9,7 @@
 - Pull the Dictionaries screen down, or tap the arrow beside its title, to find dictionaries that were added, changed or removed in your folders. Only new and changed ones are indexed. A button under the list prepares the search in the text of articles for all dictionaries at once, or does it anew.
 - "Pronounce at once" in the settings plays the recording of a word that is opened. Before, it did nothing.
 - "Only the same dictionary" for links no longer stays with a word: opened from the search later, it has all dictionaries again.
+- Android 10 and older: an article opened from the search no longer keeps to the part of the screen above a keyboard that is gone.
 - Phrases are found by the forms of their words, through the same Hunspell dictionaries as single words: `took out → take out`. This also works inside a longer selected text.
 
 ## 0.7.3

@@ -88,6 +88,16 @@ fun cover(activity: Activity): Boolean {
     return ColorUtils.calculateLuminance(paper) < 0.4
 }
 
+/**
+ * How far up the keyboard reaches in a window on the whole screen, which has to be ADJUST_RESIZE for this.
+ * Before Android 11 the library guesses it from the visible part of the window too, and the system
+ * brings that up to date only after it has told the insets: a keyboard that had just gone would stay
+ * counted, and the page would keep the height it had above it.
+ */
+@Suppress("DEPRECATION")
+private fun bottomOf(insets: WindowInsetsCompat, keyboard: Int) =
+    if (Build.VERSION.SDK_INT >= 30) keyboard else insets.systemWindowInsetBottom
+
 /** What every window with the interface needs. */
 fun prepare(activity: Activity, webView: WebView) {
     // Sounds start after a tap in an article frame, which the page itself
@@ -113,7 +123,7 @@ fun prepare(activity: Activity, webView: WebView) {
         val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
         if (side(activity) == null) {
             // What the page leaves for the bar at the bottom stays behind the keyboard.
-            v.setPadding(b.left, 0, b.right, maxOf(0, keyboard - b.bottom))
+            v.setPadding(b.left, 0, b.right, maxOf(0, bottomOf(insets, keyboard) - b.bottom))
             // The thin line for gestures lets touches through, buttons do not.
             val buttons = b.bottom > 0 && insets.getInsets(WindowInsetsCompat.Type.tappableElement()).bottom > 0
             edges[activity] = Edges(b.top, b.bottom, buttons)
@@ -276,6 +286,8 @@ fun shape(activity: Activity) {
     val top = side(activity)
     // On the whole screen the page leaves room for the system bars itself, as in the app.
     WindowCompat.setDecorFitsSystemWindows(window, top != null)
+    @Suppress("DEPRECATION")
+    window.setSoftInputMode(if (top == null) WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE else WindowManager.LayoutParams.SOFT_INPUT_ADJUST_UNSPECIFIED)
     if (top == null) {
         // The page has a shade of its own under the buttons.
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
