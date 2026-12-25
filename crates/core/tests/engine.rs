@@ -355,7 +355,7 @@ fn pictures_from_sites_are_kept() {
             Ok(Arc::new(self.0.clone()))
         }
     }
-    let file = slob("cat", "<img src=\"//u.org/a.png\"><img src=\"http://u.org/b\">");
+    let file = slob("cat", "<img src=\"//u.org/a.png\"><img src=\"http://u.org/b\"><audio><source src=\"//u.org/c.mp3\"></audio>");
     let store = Arc::new(Mem::default());
     let start = || {
         let e = Engine::new(Arc::new(One(file.clone())), store.clone());
@@ -370,6 +370,12 @@ fn pictures_from_sites_are_kept() {
     keep("https://u.org/a.png", "iVBORw0KGgo=").unwrap();
     // "<html>": a page about an error instead of a picture.
     assert!(keep("https://u.org/b", "PGh0bWw+").is_err());
+
+    let sound = |url: &str| e.call("far_sound", &json!({ "id": id, "word": "cat", "url": url }));
+    assert_eq!(sound("https://u.org/c.mp3").unwrap(), Value::Null);
+    keep("https://u.org/c.mp3", "SUQzBAAA").unwrap();
+    assert_eq!(sound("https://u.org/c.mp3").unwrap(), json!({ "mime": "audio/mpeg", "data": "SUQzBAAA" }));
+    assert!(sound("https://u.org/other.mp3").is_err());
 
     // They are there after a restart, without the network.
     let (e, _) = start();

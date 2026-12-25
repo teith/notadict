@@ -8,7 +8,7 @@
   import type { Look } from './settings.svelte.ts';
   import { autoPictures, onPictures, trusted, type Progress } from './pictures';
   import { prefs } from './settings.svelte.ts';
-  import { play } from './sound';
+  import { play, playFar } from './sound';
 
   export type FrameMessage =
     | { type: 'lookup'; word: string; place?: string; apart?: boolean; /** The dictionary it comes from. */ from: string }
@@ -190,7 +190,10 @@
     else if (m.type === 'failed') [error, failed] = [String(m.text), true];
     else if (m.type === 'here') clearTimeout(asking);
     else if (m.type === 'mistake') error = t('jsMistake', String(m.text).slice(0, 300));
-    else if (m.type === 'sound') void sound(m.name);
+    else if (m.type === 'sound') {
+      if (typeof m.url !== 'string') void sound(play(id, m.name));
+      else if (touched() && !coming.has(m.url)) void sound(far(m.url));
+    }
     else if (m.type === 'pictures') {
       if (touched()) void wanted();
     }
@@ -203,9 +206,23 @@
     else if (m.type === 'select' ? typeof m.text === 'string' : m.type === 'touch') onmessage(m);
   }
 
-  async function sound(file: string) {
+  /** Recordings on their way from a site. */
+  const coming = new Set<string>();
+  async function far(url: string) {
+    const tell = (state: string) => send({ type: 'sound', url, state, still: prefs.reader });
+    coming.add(url);
     try {
-      await play(id, file);
+      await playFar(id, word, url, tell);
+    } catch (e) {
+      tell('fail');
+      throw e;
+    } finally {
+      coming.delete(url);
+    }
+  }
+  async function sound(playing: Promise<void>) {
+    try {
+      await playing;
     } catch {
       error = t('noSound');
       setTimeout(() => (error = ''), 3000);

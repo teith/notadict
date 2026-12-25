@@ -2,7 +2,7 @@
 
 An open-source offline dictionary for Android and the browser. iOS, Windows, macOS and Linux can follow from the same code.
 
-It reads dictionary files as they are, without conversion, and works without the internet. The app goes online for one thing only, and only when you allow it: to load the pictures of articles from wikis.
+It reads dictionary files as they are, without conversion, and works without the internet. The app goes online for one thing only, and only when you allow it: to load pictures and recordings of articles from wikis.
 
 | | | |
 |---|---|---|
@@ -39,7 +39,7 @@ Then choose the folder with your dictionaries in the app.
 
 ## Your data
 
-Everything stays on the device. Only pictures of wiki articles come from the internet, when you allow it. Statistics can be turned off and erased. Dictionaries are read from the folder you choose, and are changed only when you delete them in the app.
+Everything stays on the device. Only pictures and recordings of wiki articles come from the internet, when you ask for them or allow it. Statistics can be turned off and erased. Dictionaries are read from the folder you choose, and are changed only when you delete them in the app.
 
 ## Formats
 
@@ -52,7 +52,7 @@ Everything stays on the device. Only pictures of wiki articles come from the int
 | Babylon | `.bgl` | encodings, word forms, pictures inside the file |
 | dictd | `.index`, `.dict(.dz)` | links; lines broken for a terminal are joined |
 | XDXF | `.xdxf`, `.xdxf.dz` | both the visual and the logical markup; abbreviations, optional parts of words, sound |
-| Slob (Aard 2) | `.slob` | lzma2, bz2 and zlib; styles, scripts and pictures inside the file; pictures on the sites of wikis, on request |
+| Slob (Aard 2) | `.slob` | lzma2, bz2 and zlib; styles, scripts and pictures inside the file; pictures and recordings on the sites of wikis, on request |
 | GLS | `.gls`, `.gls.dz` | sources of Babylon dictionaries |
 | Folders of recordings | ten or more `.mp3`, `.ogg`, `.wav`… | the word is taken from the file name, as Forvo, Wiktionary and Lingua Libre write it; other dictionaries use them too |
 | Archives of recordings | `.zip`, `.zips` | the same |

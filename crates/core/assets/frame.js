@@ -112,6 +112,14 @@
       if (e.type === 'click' && !held) post({ type: 'pictures' });
       return;
     }
+    // A recording on a site.
+    const far = e.target.closest && e.target.closest('[data-notadict-sound]');
+    if (far) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.type === 'click' && !held) post({ type: 'sound', url: far.getAttribute('data-notadict-sound') });
+      return;
+    }
     const a = e.target.closest && e.target.closest('a[href], area[href]');
     if (!a || (e.type === 'auxclick' && e.button !== 1)) return;
     const href = a.getAttribute('href').trim();
@@ -374,6 +382,11 @@
         } else if (m.state) img.setAttribute('data-notadict-state', m.state);
         else img.removeAttribute('data-notadict-state');
       }
+    } else if (m.type === 'sound') {
+      if (m.still) root.setAttribute('data-notadict-still', '');
+      for (const el of document.querySelectorAll('[data-notadict-sound]')) if (el.getAttribute('data-notadict-sound') === m.url) {
+        if (m.state) el.setAttribute('data-notadict-state', m.state); else el.removeAttribute('data-notadict-state');
+      }
     } else if (m.type === 'scale') {
       document.body.style.zoom = `${m.value}%`;
       pinching = m.pinch !== false;
@@ -419,6 +432,15 @@
     for (const img of document.images) {
       const hide = () => { img.style.display = 'none'; };
       if (img.complete && !img.naturalWidth) hide(); else img.addEventListener('error', hide);
+    }
+    // A link to a recording has a sign of its own now, so the one the wiki puts before it goes.
+    for (const link of document.querySelectorAll('a[data-notadict-sound]')) {
+      for (let n = link.previousSibling; n && !n.textContent.trim(); n = n.previousSibling) {
+        const img = n.nodeType === 1 && (n.tagName === 'IMG' ? n : n.querySelector('img'));
+        if (!img) continue;
+        if (/lautsprecher|loudspeaker/i.test(img.alt + img.src + img.getAttribute('data-notadict-far'))) img.style.display = 'none';
+        break;
+      }
     }
     // Classes of a dictionary with pages of its own mean something else.
     const ours = 'markup' in root.dataset;

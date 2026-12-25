@@ -87,6 +87,8 @@ interface Methods {
   pictures: [{ id: string; word: string }, string[]];
   /** Keeps such a picture; `data` is in base64. */
   keep_picture: [{ id: string; url: string; data: string }, null];
+  /** A recording that an article has on a site; null when it was not loaded yet. Kept like pictures. */
+  far_sound: [{ id: string; word: string; url: string }, { mime: string; data: string } | null];
   /** Where the article finds it afterwards: by address when the host serves articles, or as data. */
   picture_address: [{ url: string; look: Omit<Look, 'scale'>; served: boolean }, string | null];
   icon: [{ id: string }, { mime: string; data: string } | null];
@@ -117,7 +119,7 @@ export interface Backend {
   forgetFolder(id: string): Promise<void>;
   speak(text: string, lang: string): Promise<void>;
   open(url: string): void;
-  /** A picture from a site, in base64. Fails with the number of the answer when the site refuses. */
+  /** A picture or a recording from a site, in base64. Fails with the number of the answer when the site refuses. */
   picture(url: string): Promise<string>;
   /** Text from the clipboard. */
   paste(): Promise<string>;

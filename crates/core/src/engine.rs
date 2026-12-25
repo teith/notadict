@@ -255,6 +255,7 @@ impl Engine {
                 let look = serde_json::from_value(args["look"].clone()).unwrap_or_default();
                 Ok(json!(self.kept_address(s("url"), args["served"] == true, &look)))
             }
+            "far_sound" => self.far_sound(s("id"), s("word"), s("url")),
             "keep_picture" => self.keep_picture(s("id"), s("url"), s("data")),
             _ => bad(format!("unknown method {method}")),
         };
