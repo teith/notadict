@@ -433,6 +433,15 @@
       const hide = () => { img.style.display = 'none'; };
       if (img.complete && !img.naturalWidth) hide(); else img.addEventListener('error', hide);
     }
+    // A link to a recording has a sign of its own now, so the one the wiki puts before it goes.
+    for (const link of document.querySelectorAll('a[data-notadict-sound]')) {
+      for (let n = link.previousSibling; n && !n.textContent.trim(); n = n.previousSibling) {
+        const img = n.nodeType === 1 && (n.tagName === 'IMG' ? n : n.querySelector('img'));
+        if (!img) continue;
+        if (/lautsprecher|loudspeaker/i.test(img.alt + img.src + img.getAttribute('data-notadict-far'))) img.style.display = 'none';
+        break;
+      }
+    }
     // Classes of a dictionary with pages of its own mean something else.
     const ours = 'markup' in root.dataset;
     if (ours && 'stress' in root.dataset) for (const el of document.querySelectorAll('.acc')) {

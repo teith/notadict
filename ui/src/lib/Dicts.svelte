@@ -8,9 +8,10 @@
   import Icon from './Icon.svelte';
   import { pairName } from './lang';
   import { prefs, type Group } from './settings.svelte.ts';
+  import Pull from './Pull.svelte';
   import Sortable from './Sortable.svelte';
 
-  let { dicts = $bindable(), chosen = $bindable(), dark, working, busy, onadd, oninfo, onfolders, onsay }: {
+  let { dicts = $bindable(), chosen = $bindable(), dark, working, busy, building, onadd, oninfo, onfolders, onrefresh, onbuild, onsay }: {
     dicts: Dict[];
     /** Id of the group on the screen; empty for all dictionaries. */
     chosen: string;
@@ -18,10 +19,16 @@
     /** Id of the dictionary being indexed. */
     working: string;
     busy: string;
+    /** The text of articles is being indexed. */
+    building: boolean;
     onadd: (files?: File[]) => void;
     oninfo: (d: Dict) => void;
     /** A folder is no longer used. */
     onfolders: () => void;
+    /** Looks for new and changed dictionaries. */
+    onrefresh: () => Promise<void>;
+    /** Indexes the text of articles; `again` also where it is indexed. */
+    onbuild: (ids: string[], again: boolean) => void;
     onsay: (text: string) => void;
   } = $props();
 
@@ -101,6 +108,26 @@
     onsay(n ? count('groupsMade', n) : t('groupsSame'));
   }
 
+  let looking = $state(false);
+  // From then on the row being indexed shows the work.
+  let turning = $derived(looking && !working);
+  async function look() {
+    if (looking) return;
+    looking = true;
+    await onrefresh().finally(() => (looking = false));
+  }
+
+  /** Dictionaries on the screen that the search in articles can use. */
+  let readable = $derived(members.filter((d) => d.state === 'ready' && (group || d.enabled)));
+  let unread = $derived(readable.filter((d) => !d.texts));
+  function readTexts() {
+    const again = !unread.length;
+    const them = again ? readable : unread;
+    const size = String(Math.max(1, Math.round(them.reduce((n, d) => n + d.size, 0) / 2e6)));
+    // Doing it anew takes no more space than before.
+    if (confirm(again ? t('textsAgain') : `${count('textsMissing', them.length)}\n\n${t('textsWhy', size)}`)) onbuild(them.map((d) => d.id), again);
+  }
+
   const picked = (e: Event) => {
     const input = e.currentTarget as HTMLInputElement;
     onadd([...(input.files ?? [])]);
@@ -119,6 +146,7 @@
   <input type="checkbox" role="switch" aria-label={d.name} checked={on} onchange={(e) => toggle(d, e.currentTarget.checked)} />
 {/snippet}
 
+<Pull busy={turning} onpull={look} />
 {#if dicts.length === 0}
   <div class="welcome">
     <img src="./icon.svg" alt="" />
@@ -127,7 +155,10 @@
     <p class="dim">{t('formats')}</p>
   </div>
 {:else}
-  <h1>{t('dicts')}</h1>
+  <div class="title">
+    <h1>{t('dicts')}</h1>
+    <button class="icon" aria-label={t('refresh')} title={t('refresh')} disabled={looking || !!working || !!busy} onclick={look}><span class={{ spin: turning }}><Icon name="refresh" /></span></button>
+  </div>
   <div class="groups" role="tablist" aria-label={t('groups')}>
     <button role="tab" aria-selected={!group} onclick={() => choose('')}>{t('groupEvery')}<small>{dicts.length}</small></button>
     {#each prefs.groups as g (g.id)}
@@ -180,6 +211,9 @@
     <button class={dicts.length ? 'plain' : 'primary'} disabled={!!busy} onclick={() => onadd()}>{t(folders.length ? 'addMore' : 'addFolder')}</button>
   {/if}
 </div>
+{#if readable.length}
+  <p class="auto"><button disabled={building || !!working} onclick={readTexts}>{t(unread.length ? 'textsBuildOne' : 'textsAgain')}</button></p>
+{/if}
 {#if dicts.length > 1}
   <p class="auto">{t('groupsAuto')}<button onclick={() => auto('languages')}>{t('groupsLanguages')}</button><button onclick={() => auto('folders')}>{t('groupsFolders')}</button></p>
 {/if}
@@ -195,9 +229,23 @@
 {/if}
 
 <style>
+  .title {
+    display: flex;
+    align-items: center;
+    margin: 4px 12px 6px 24px;
+  }
   h1 {
+    flex: 1;
+    min-width: 0;
     font-size: 26px;
-    margin: 10px 24px 12px;
+    margin: 0;
+  }
+  .title .icon {
+    color: var(--dim);
+  }
+  .title :global(svg) {
+    width: 22px;
+    height: 22px;
   }
   .groups {
     display: flex;
