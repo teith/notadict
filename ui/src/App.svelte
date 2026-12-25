@@ -1136,7 +1136,7 @@
     <div class={['stage', { gone: showList && !wide, gliding }]} style:transform={shift ? `translateX(${shift}px)` : null}>
       {#each pages as p (p.key)}
         <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} above={around.above} below={around.below} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
-          onmessage={(m) => onmessage(p, m)} onmove={(by) => { bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onopen={open}
+          onmessage={(m) => onmessage(p, m)} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onopen={open}
           onall={() => { muted.ids = []; choose(''); }} onnote={() => note(found?.word ?? p.word)}
           onmenu={(id) => { menuOf = id; raise('article'); }} similar={wide ? undefined : words} />
       {/each}

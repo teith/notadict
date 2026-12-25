@@ -90,7 +90,7 @@
     if (Math.abs(at - page.want) < 2) page.want = 0;
     if (!page.want) page.scroll = at;
     if (Math.abs(at - lastTop) > 12) {
-      if (!alone) onmove(at < 80 ? -1 : at - lastTop);
+      onmove(alone ? 0 : at < 80 ? -1 : at - lastTop);
       lastTop = at;
     }
     look();
