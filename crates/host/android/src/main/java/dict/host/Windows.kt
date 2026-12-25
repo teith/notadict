@@ -29,6 +29,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.util.WeakHashMap
 import kotlin.math.abs
@@ -273,7 +274,11 @@ fun shape(activity: Activity) {
     val window = activity.window
     val intent = activity.intent
     val top = side(activity)
+    // On the whole screen the page leaves room for the system bars itself, as in the app.
+    WindowCompat.setDecorFitsSystemWindows(window, top != null)
     if (top == null) {
+        // The page has a shade of its own under the buttons.
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         return
     }
