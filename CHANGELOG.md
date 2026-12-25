@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## Next
 
 - After a link in an article the dictionary of that article comes first. A setting (Settings → Articles) leaves only that dictionary on the page, with a button for the rest, or keeps the usual order.
+- XDXF of revision 34 is shown by its structure: meanings have numbers, spaces and line ends of the file no longer make gaps. Synonyms (=), antonyms (≠), other related words (→) and topics (#) have signs. Recordings and pictures named in `lctn` are found.
 
 ## 0.7.2
 

@@ -4,6 +4,7 @@
 .ex{color:var(--notadict-dim)}
 .xd{counter-reset:d1}.d1{counter-reset:d2}.d2{counter-reset:d3}.d3{counter-reset:d4}
 .def{margin:2px 0}.def .def{margin-left:1em}.xd .ex{margin-left:1em}
+.categ::before{content:"# "}.categ a+a{margin-left:.6em}
 .def:not(:only-of-type)::before{color:var(--notadict-dim)}
 .d1:not(:only-of-type)::before{counter-increment:d1;content:counter(d1) ". "}
 .d2:not(:only-of-type)::before{counter-increment:d2;content:counter(d2) ". "}
