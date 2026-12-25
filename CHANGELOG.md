@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Dark theme: signs, formulas and diagrams in dark ink on a transparent background (PNG and GIF) get light, so they can be seen.
+- Dark theme: signs, formulas and diagrams in dark ink on a transparent background (PNG and GIF) get light, so they can be seen. Settings → Articles → "Lighten dark drawings" turns it off, also for one dictionary.
 
 ## 0.7.2
 

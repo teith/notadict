@@ -672,7 +672,7 @@ impl Engine {
         let files = self.files.read().unwrap().clone();
         let resolve = |name: &str| live.resource(&files, name);
         let from = match origin {
-            Some(origin) => render::Files::Served(origin, format!("/file/{id}/{}/", letter(look.adapt(), look.dark))),
+            Some(origin) => render::Files::Served(origin, format!("/file/{id}/{}/", letter(&look))),
             None => render::Files::Embedded(&resolve),
         };
         Ok(render::page(&info.meta.format, &articles, &look, from))
@@ -706,8 +706,8 @@ impl Engine {
         // Style sheets name files next to themselves or in the root of the dictionary.
         let mut places = std::iter::successors(Some(name.as_str()), |n| Some(n.split_once('/')?.1));
         let found = places.find_map(|n| live.resource(&files, n))?;
-        let (adapt, dark) = adapt_of(letter);
-        let data = Arc::new(render::served(&name, found, adapt, dark, &format!("/file/{id}/{letter}/")));
+        let (adapt, pictures, dark) = adapt_of(letter);
+        let data = Arc::new(render::served(&name, found, adapt, pictures, dark, &format!("/file/{id}/{letter}/")));
         // Styles, scripts and icons come with every article; big pictures do not.
         if data.len() < 1 << 20 {
             let mut kept = self.served.lock().unwrap_or_else(|e| e.into_inner());
@@ -758,19 +758,21 @@ impl Engine {
 }
 
 /// How files should look, in their address.
-fn letter(a: Adapt, dark: bool) -> &'static str {
-    match a {
-        Adapt::No if dark => "o",
+fn letter(look: &render::Look) -> &'static str {
+    match look.adapt() {
+        Adapt::No if look.dark => "o",
         Adapt::No => "n",
-        Adapt::Dark => "d",
+        Adapt::Dark if look.light_pictures() => "d",
+        Adapt::Dark => "t",
         Adapt::Light => "l",
     }
 }
-fn adapt_of(letter: &str) -> (Adapt, bool) {
+fn adapt_of(letter: &str) -> (Adapt, bool, bool) {
     match letter {
-        "d" => (Adapt::Dark, true),
-        "l" => (Adapt::Light, false),
-        _ => (Adapt::No, letter == "o"),
+        "d" => (Adapt::Dark, true, true),
+        "t" => (Adapt::Dark, false, true),
+        "l" => (Adapt::Light, false, false),
+        _ => (Adapt::No, false, letter == "o"),
     }
 }
 

@@ -34,6 +34,8 @@ pub struct Look {
     /// Whose text colours to use: 0 the dictionary's, 1 adapted in the dark
     /// theme, 2 always adapted.
     pub colors: u8,
+    /// Dark drawings get light where text does in the dark theme.
+    pub pictures: bool,
     /// Tapping a word looks it up.
     pub tap: bool,
     /// Holding a word opens it in a new tab.
@@ -46,7 +48,7 @@ pub struct Look {
 }
 impl Default for Look {
     fn default() -> Self {
-        Look { dark: false, scale: 100, condensed: false, extra: true, stress: false, colors: 1, tap: false, hold: false, css: String::new(), js: vec![] }
+        Look { dark: false, scale: 100, condensed: false, extra: true, stress: false, colors: 1, pictures: true, tap: false, hold: false, css: String::new(), js: vec![] }
     }
 }
 
@@ -57,6 +59,9 @@ impl Look {
             2 => Adapt::Light,
             _ => Adapt::No,
         }
+    }
+    pub fn light_pictures(&self) -> bool {
+        self.pictures && self.adapt() == Adapt::Dark
     }
 }
 
@@ -79,7 +84,7 @@ pub fn page(format: &str, articles: &[String], look: &Look, files: Files) -> Str
         "default-src 'none'; style-src 'unsafe-inline' {origin}; script-src 'unsafe-inline' {origin}; \
          img-src data: {origin}; font-src data: {origin}; media-src data:"
     );
-    let mut inliner = Inliner { files, left: EMBED_LIMIT, adapt: look.adapt(), dark: look.dark, depth: 0 };
+    let mut inliner = Inliner { files, left: EMBED_LIMIT, adapt: look.adapt(), pictures: look.light_pictures(), dark: look.dark, depth: 0 };
     let mut body = String::new();
     for a in articles {
         body.push_str("<article class=\"mdict\">");
@@ -201,6 +206,8 @@ struct Inliner<'a> {
     files: Files<'a>,
     left: usize,
     adapt: Adapt,
+    /// Dark drawings get light.
+    pictures: bool,
     dark: bool,
     /// Style sheets that import one another.
     depth: u32,
@@ -287,7 +294,7 @@ impl Inliner<'_> {
             return Some(format!("{folder}{}", url_encode(&join("", name))));
         }
         let mut data = self.load(name)?;
-        if self.adapt == Adapt::Dark {
+        if self.pictures {
             data = dark_picture(name, data);
         }
         Some(format!("data:{};base64,{}", mime(name), base64::engine::general_purpose::STANDARD.encode(data)))
@@ -351,7 +358,7 @@ impl Inliner<'_> {
                         out.push_str("</script>");
                     }
                 }
-                "svg" if self.adapt == Adapt::Dark => {
+                "svg" if self.pictures => {
                     let end = find_ci(rest, "</svg>").unwrap_or(0);
                     out.push_str(&adapt::svg(&format!("{source}{}", &rest[..end]), false));
                     rest = &rest[end..];
@@ -391,7 +398,7 @@ impl Inliner<'_> {
                     let value = entities(value);
                     let found = match local_name(&value) {
                         Some(name) => self.url(&name).or_else(|| Some(format!("missing:{name}"))),
-                        None if adapt == Adapt::Dark => adapt::data_picture(&value),
+                        None if self.pictures => adapt::data_picture(&value),
                         None => None,
                     };
                     let mut safe = String::new();
@@ -482,7 +489,7 @@ impl Inliner<'_> {
                     let near = join(dir, &n);
                     self.url(&near).or_else(|| if near != n { self.url(&n) } else { None })
                 }
-                None if self.adapt == Adapt::Dark => adapt::data_picture(url),
+                None if self.pictures => adapt::data_picture(url),
                 None => None,
             };
             match found {
@@ -521,17 +528,17 @@ fn entities(s: &str) -> String {
 
 /// A file as the page that links to it expects it. `folder` is where the page
 /// takes files of the dictionary from.
-pub fn served(name: &str, data: Vec<u8>, adapt: Adapt, dark: bool, folder: &str) -> Vec<u8> {
+pub fn served(name: &str, data: Vec<u8>, adapt: Adapt, pictures: bool, dark: bool, folder: &str) -> Vec<u8> {
     match mime(name) {
         "text/css" => {
             let files = Files::Served("", folder.into());
-            Inliner { files, left: 0, adapt, dark, depth: 0 }.css(&adapt::decode(&data), &join("", name)).into_bytes()
+            Inliner { files, left: 0, adapt, pictures, dark, depth: 0 }.css(&adapt::decode(&data), &join("", name)).into_bytes()
         }
         "text/javascript" => match std::str::from_utf8(&data).map(script::jumps) {
             Ok(std::borrow::Cow::Owned(js)) => js.into_bytes(),
             _ => data,
         },
-        _ if adapt == Adapt::Dark => dark_picture(name, data),
+        _ if pictures => dark_picture(name, data),
         _ => data,
     }
 }
@@ -563,6 +570,22 @@ fn join(dir: &str, name: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn dark_drawings_may_stay() {
+        let svg = b"<svg><path/></svg>".to_vec();
+        let page = |pictures| {
+            let look = Look { dark: true, pictures, ..Look::default() };
+            page("mdx", &["<svg><path/></svg><img src=\"data:image/svg+xml,%3Csvg%3E%3C/svg%3E\"><img src=\"a.svg\"><font color=\"black\">".into()], &look, Files::Embedded(&|_| Some(svg.clone())))
+        };
+        let (light, same) = (page(true), page(false));
+        // Text is adapted either way.
+        assert!(light.contains("<font color=\"#dedede\">") && same.contains("<font color=\"#dedede\">"));
+        assert!(!light.contains("<svg><path/></svg>") && same.contains("<svg><path/></svg><img src=\"data:image/svg+xml,%3Csvg%3E%3C/svg%3E\">"));
+        assert_eq!(served("a.svg", svg.clone(), Adapt::Dark, false, true, "/"), svg);
+        assert_ne!(served("a.svg", svg.clone(), Adapt::Dark, true, true, "/"), svg);
+        assert!(!Look { dark: true, colors: 0, ..Look::default() }.light_pictures() && !Look::default().light_pictures());
+    }
+
     fn inline(html: &str) -> String {
         let files = |n: &str| match n.trim_start_matches('/') {
             "a.png" | "i/b c.png" => Some(b"PNG".to_vec()),
@@ -572,17 +595,17 @@ mod tests {
             "j.js" => Some(b"let a='</script>'".to_vec()),
             _ => None,
         };
-        Inliner { files: Files::Embedded(&files), left: EMBED_LIMIT, adapt: Adapt::No, dark: false, depth: 0 }.html(html)
+        Inliner { files: Files::Embedded(&files), left: EMBED_LIMIT, adapt: Adapt::No, pictures: false, dark: false, depth: 0 }.html(html)
     }
 
     #[test]
     fn serves_resources() {
-        let html = |adapt| Inliner { files: Files::Served("http://x", "/r/1/d/".into()), left: 0, adapt, dark: false, depth: 0 }
+        let html = |adapt| Inliner { files: Files::Served("http://x", "/r/1/d/".into()), left: 0, adapt, pictures: adapt == Adapt::Dark, dark: false, depth: 0 }
             .html("<link href='a b.css'><script src=j.js>x</script><img src='/i/é.png'><font color=black style='background:url(q.png)'>");
         let same = "<link rel=\"stylesheet\" href=\"/r/1/d/a%20b.css\"><script src=\"/r/1/d/j.js\"></script><img src=\"/r/1/d/i/%C3%A9.png\">";
         assert_eq!(html(Adapt::No), format!("{same}<font color=\"black\" style=\"background:url(/r/1/d/q.png)\">"));
         assert_eq!(html(Adapt::Dark), format!("{same}<font color=\"#dedede\" style=\"background:url(/r/1/d/q.png)\">"));
-        assert_eq!(served("a.css", b"i{color:#000}".to_vec(), Adapt::Dark, true, "/"), b"i{color:#dedede}");
+        assert_eq!(served("a.css", b"i{color:#000}".to_vec(), Adapt::Dark, true, true, "/"), b"i{color:#dedede}");
     }
 
     #[test]
@@ -599,7 +622,7 @@ mod tests {
 
     #[test]
     fn style_sheets_find_their_files() {
-        let sheet = |css: &str| String::from_utf8(served("css/a.css", css.into(), Adapt::No, false, "/f/")).unwrap();
+        let sheet = |css: &str| String::from_utf8(served("css/a.css", css.into(), Adapt::No, false, false, "/f/")).unwrap();
         assert_eq!(sheet("a{b:url(x.png) URL( '/i/y (1).png' )}"), "a{b:url(/f/css/x.png) url(/f/i/y%20%281%29.png)}");
         assert_eq!(sheet("a{b:url(../../z.ttf?#iefix)}"), "a{b:url(/f/z.ttf)}");
         assert_eq!(sheet("@import \"b.css\" screen;a{}"), "@import url(/f/css/b.css) screen;a{}");
@@ -648,8 +671,8 @@ mod tests {
     fn scripts_follow_links_through_the_app() {
         assert_eq!(inline("<b onclick=\"location.href='entry://x'\">"), "<b onclick=\"notadictPlace.href='entry://x'\">");
         assert_eq!(inline("<script>location.assign(a)</script>"), "<script>notadictPlace.assign(a)</script>");
-        assert_eq!(served("a.js", b"top.location = a".to_vec(), Adapt::No, false, "/"), b"notadictPlace.href = a");
-        assert_eq!(served("a.js", b"\xff location.href = a".to_vec(), Adapt::No, false, "/"), b"\xff location.href = a");
+        assert_eq!(served("a.js", b"top.location = a".to_vec(), Adapt::No, false, false, "/"), b"notadictPlace.href = a");
+        assert_eq!(served("a.js", b"\xff location.href = a".to_vec(), Adapt::No, false, false, "/"), b"\xff location.href = a");
     }
 
     #[test]

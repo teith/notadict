@@ -34,6 +34,7 @@ export interface Palette {
 /** How articles of one dictionary differ from the rest. What is missing is as for all. */
 export interface View {
   colors?: number;
+  pictures?: boolean;
   /** In percent of the common size. */
   scale?: number;
   css?: string;
@@ -51,6 +52,8 @@ const defaults = {
   stress: false,
   /** 0 the dictionary's own colours, 1 adapted in the dark theme, 2 always. */
   colors: 1,
+  /** Dark drawings get light where text does in the dark theme. */
+  pictures: true,
   colored: false,
   collapseAfter: 0,
   stopAfter: 0,
@@ -155,6 +158,7 @@ export function look(dark: boolean) {
     extra: prefs.extra,
     stress: prefs.stress,
     colors: prefs.colors,
+    pictures: prefs.pictures,
     tap: prefs.tapWord,
     hold: prefs.holdTab,
     css: (prefs.reader ? `:root{--notadict-fg:${dark ? '#fff' : '#000'}!important;--notadict-dim:${dark ? '#ccc' : '#333'}!important}*{transition:none!important;animation:none!important}` : '') + (accent ? `:root{--notadict-link:${accent}!important}` : '') + (dark ? prefs.cssDark : prefs.cssLight),
@@ -168,6 +172,7 @@ export function lookOf<T extends Omit<Look, 'scale'>>(id: string, all: T): T {
   return {
     ...all,
     colors: v.colors ?? all.colors,
+    pictures: v.pictures ?? all.pictures,
     css: v.css ? `${all.css}\n${v.css}` : all.css,
     js: prefs.scripts && v.js ? [...all.js, v.js] : all.js,
   };

@@ -14,6 +14,7 @@
     const next: View = { ...prefs.views[of], ...part };
     // Only what differs is kept.
     if (next.colors === undefined) delete next.colors;
+    if (next.pictures === undefined) delete next.pictures;
     if (!next.scale || next.scale === 100) delete next.scale;
     if (!next.css?.trim()) delete next.css;
     if (!next.js?.trim()) delete next.js;
@@ -50,6 +51,16 @@
       <option value="2">{t('colorsAll')}</option>
     </select>
   </label>
+  {#if (view.colors ?? prefs.colors) > 0}
+    <label>
+      <span>{t('setPictures')}</span>
+      <select value={String(view.pictures ?? '')} onchange={(e) => set(id, { pictures: e.currentTarget.value === '' ? undefined : e.currentTarget.value === 'true' })}>
+        <option value="">{t('viewAs')}</option>
+        <option value="true">{t('picturesLight')}</option>
+        <option value="false">{t('colorsOwn')}</option>
+      </select>
+    </label>
+  {/if}
   <label>
     <span>{t('viewSize')}</span><output>{view.scale ?? 100}%</output>
     <input type="range" min="50" max="200" step="5" value={view.scale ?? 100} onchange={(e) => set(id, { scale: Number(e.currentTarget.value) })} />
