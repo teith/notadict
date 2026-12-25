@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 0.7.3
 
 - Dictionaries made from wikis, such as Slob files of Wikipedia and Wiktionary, have only links to their pictures. "Load pictures from the internet" in the menu of an article gets them for that article, and so does a tap on the place of a picture; the card shows how far it is. They stay there without the internet. A setting, off by default, loads pictures of Wikimedia at once.
 - For this the Android app now asks for access to the internet. It goes online for nothing else, and network loads are turned off for its pages, articles with their scripts included. Frames that a script adds to an article are removed, and a script opens a site in the browser only right after a touch in its own article.
@@ -10,6 +10,11 @@
 - No white screen before a dark app at the start.
 - On Android 12 and newer the app and articles use the font of the system. Dictionaries with a font of their own keep it.
 - Dark theme: signs, formulas and diagrams in dark ink on a transparent background (PNG and GIF) get light, so they can be seen. Settings → Articles → "Lighten dark drawings" turns it off, also for one dictionary.
+- After a link in an article the dictionary of that article comes first. A setting (Settings → Articles) leaves only that dictionary on the page, with a button for the rest, or keeps the usual order.
+- With your own JavaScript, or with scripts of a dictionary that follow links by themselves (`location.href = 'entry://word'`), "Web page not available" could appear in place of an article. Such addresses go through the app now.
+- Links to a part of an article, as in Oxford, lead to that part and not to the beginning. Words found by the search inside an Oxford article open: before, the article came back from memory with that search still over it.
+- "More" on the main bar: whatever is not on the bar is in its menu, with statistics and repetition. A bar you have arranged keeps its buttons and gets "More" as the last one.
+- Titles of MDict dictionaries no longer show codes like `&#x27;`.
 - XDXF of revision 34 is shown by its structure: meanings have numbers, spaces and line ends of the file no longer make gaps. Synonyms (=), antonyms (≠), other related words (→) and topics (#) have signs. Recordings and pictures named in `lctn` are found.
 - Dictionaries with indents inside indents, such as StarDict files made from DSL, no longer squeeze the text into a column of letters. The headword of StarDict articles in XDXF is not shown twice.
 

@@ -32,7 +32,7 @@
 
   let main: HTMLElement;
   let found = $derived(page.found);
-  let shown = $derived(found?.dicts.slice(0, prefs.stopAfter && !page.everything ? prefs.stopAfter : undefined) ?? []);
+  let shown = $derived(page.shown);
   const isOpen = (id: string, i: number) => page.opened[id] ?? (!closed[id] && (!prefs.collapseAfter || i < prefs.collapseAfter));
   let how: ScrollBehavior = $derived(prefs.reader ? 'auto' : 'smooth');
 

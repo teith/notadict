@@ -11,7 +11,7 @@
   import { play } from './sound';
 
   export type FrameMessage =
-    | { type: 'lookup'; word: string; place?: string; apart?: boolean }
+    | { type: 'lookup'; word: string; place?: string; apart?: boolean; /** The dictionary it comes from. */ from: string }
     | { type: 'open'; url: string }
     | { type: 'pictures'; id: string; word: string; urls: string[] }
     | { type: 'select'; text: string }
@@ -197,7 +197,10 @@
     else if (m.type === 'open') {
       if (typeof m.url === 'string' && touched()) onmessage(m);
     }
-    else if (m.type === 'lookup' ? typeof m.word === 'string' : m.type === 'select' ? typeof m.text === 'string' : m.type === 'touch') onmessage(m);
+    else if (m.type === 'lookup') {
+      if (typeof m.word === 'string') onmessage({ ...m, from: id });
+    }
+    else if (m.type === 'select' ? typeof m.text === 'string' : m.type === 'touch') onmessage(m);
   }
 
   async function sound(file: string) {

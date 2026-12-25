@@ -777,7 +777,7 @@ dependencies = [
 
 [[package]]
 name = "dict-app"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "dict-core",
  "dict-host",
@@ -788,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "dict-core"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "base64 0.22.1",
  "bzip2",
@@ -811,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "dict-host"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "arboard",
  "rfd",
@@ -823,7 +823,7 @@ dependencies = [
 
 [[package]]
 name = "dict-wasm"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "dict-core",
  "serde_json",

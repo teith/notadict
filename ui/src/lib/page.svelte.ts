@@ -1,5 +1,6 @@
 // A word on the screen, or one that waits in memory to come back at once.
 import type { Found } from './backend';
+import { prefs } from './settings.svelte.ts';
 
 export interface View {
   jump(id: string): void;
@@ -15,7 +16,23 @@ export class WordPage {
   readonly key = ++last;
   /** For throwing away the page not seen for the longest time. */
   seen = 0;
-  found = $state.raw<Found>();
+  /** What the core has found, in the usual order. */
+  answer = $state.raw<Found>();
+  /** The same with the dictionary of the link in front. */
+  found = $derived.by(() => {
+    const at = this.link ? (this.answer?.dicts.findIndex((d) => d.id === this.link) ?? -1) : -1;
+    if (!this.answer || at < 1) return this.answer;
+    const { dicts } = this.answer;
+    return { ...this.answer, dicts: [dicts[at], ...dicts.filter((_, i) => i !== at)] };
+  });
+  /** Dictionaries on the page; a button brings the rest. */
+  shown = $derived.by(() => {
+    const dicts = this.found?.dicts ?? [];
+    if (this.everything) return dicts;
+    // Without the word in that dictionary the others are better than nothing.
+    if (prefs.linkDict === 'only' && this.link && dicts[0]?.id === this.link) return dicts.slice(0, 1);
+    return prefs.stopAfter ? dicts.slice(0, prefs.stopAfter) : dicts;
+  });
   /** The dictionary being read. */
   current = $state('');
   /** Cards opened or closed on this page only. */
@@ -32,12 +49,15 @@ export class WordPage {
   place = $state({ name: '', times: 0 });
   /** How many times it was followed when each dictionary last went there. */
   went: Record<string, number> = {};
+  private get link() {
+    return prefs.linkDict && this.from;
+  }
   /** Where to go when enough of the page is there. */
   want: number;
   scroll: number;
   view?: View;
 
-  constructor(readonly tab: number, readonly word: string, scroll = 0) {
+  constructor(readonly tab: number, readonly word: string, scroll = 0, /** Id of the dictionary whose link led here. */ readonly from?: string) {
     this.want = this.scroll = scroll;
   }
 }

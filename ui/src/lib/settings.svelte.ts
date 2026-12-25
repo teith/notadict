@@ -66,6 +66,8 @@ const defaults = {
   colored: false,
   collapseAfter: 0,
   stopAfter: 0,
+  /** After a link in an article: its dictionary comes first, or alone, or as usual. */
+  linkDict: 'first' as 'first' | 'only' | '',
   autoplay: false,
   /** Pictures that articles only link to come from the internet by themselves. */
   wikiPictures: false,

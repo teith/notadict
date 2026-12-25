@@ -77,6 +77,7 @@ export const options: Option[] = [
   { part: 'article', name: 'setExtra', about: 'setExtraAbout', kind: 'toggle', key: 'extra' },
   { part: 'article', name: 'setCollapse', find: 'findCollapse', kind: 'choose', key: 'collapseAfter', choices: few },
   { part: 'article', name: 'setStop', kind: 'choose', key: 'stopAfter', choices: few },
+  { part: 'article', name: 'setLink', about: 'setLinkAbout', kind: 'choose', key: 'linkDict', choices: () => [['first', t('linkFirst')], ['only', t('linkOnly')], ['', t('linkUsual')]] },
   { part: 'article', name: 'setAutoplay', about: 'setAutoplayAbout', find: 'findAutoplay', kind: 'toggle', key: 'autoplay' },
   { part: 'article', name: 'setWikiPictures', about: 'setWikiPicturesAbout', find: 'findWikiPictures', kind: 'toggle', key: 'wikiPictures' },
   { part: 'article', name: 'setColors', find: 'findTheme', kind: 'choose', key: 'colors', choices: () => [[0, t('colorsOwn')], [1, t('colorsDark')], [2, t('colorsAll')]] },
