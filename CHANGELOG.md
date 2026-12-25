@@ -3,6 +3,7 @@
 ## Next
 
 - XDXF of revision 34 is shown by its structure: meanings have numbers, spaces and line ends of the file no longer make gaps. Synonyms (=), antonyms (≠), other related words (→) and topics (#) have signs. Recordings and pictures named in `lctn` are found.
+- Dictionaries with indents inside indents, such as StarDict files made from DSL, no longer squeeze the text into a column of letters. The headword of StarDict articles in XDXF is not shown twice.
 
 ## 0.7.2
 
