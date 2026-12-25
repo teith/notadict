@@ -173,6 +173,7 @@ pub fn mime(name: &str) -> &'static str {
         "wav" => "audio/wav",
         "ogg" | "oga" | "spx" | "opus" => "audio/ogg",
         "m4a" | "aac" => "audio/mp4",
+        "flac" => "audio/flac",
         "mp4" => "video/mp4",
         _ => "application/octet-stream",
     }
@@ -214,6 +215,58 @@ fn room(tag: &Tag, url: &str) -> (u32, u32) {
 
 /// Pictures of an article that are not in the dictionary but on a site.
 pub fn remote_pictures(html: &str) -> Vec<String> {
+    remote_files(html, |tag, _| (tag.name == "img").then(|| remote(&entities(tag.attr("src")?))).flatten())
+}
+
+/// Recordings of an article that are not in the dictionary but on a site.
+pub fn remote_sounds(html: &str) -> Vec<String> {
+    remote_files(html, |tag, rest| match tag.name.as_str() {
+        "a" => sound_link(tag),
+        "audio" => player(tag, rest).map(|p| p.0),
+        _ => None,
+    })
+}
+
+/// A link right to a recording, which the German Wiktionary has instead of a player.
+/// Links to other sites open in the browser, as all links do.
+fn sound_link(tag: &Tag) -> Option<String> {
+    let url = remote(&entities(tag.attr("href")?)).filter(|u| u.starts_with("https://upload.wikimedia.org/"))?;
+    mime(url.split('?').next().unwrap()).starts_with("audio/").then_some(url)
+}
+
+/// The recording of an `<audio>` that has it on sites only, and where the element ends in
+/// what follows its tag. Of several copies it is the MP3, which plays everywhere.
+fn player(tag: &Tag, rest: &str) -> Option<(String, usize)> {
+    let end = find_ci(rest, "</audio")?;
+    let mut urls = Vec::new();
+    let mut add = |src: &str| {
+        let url = remote(&entities(src));
+        let here = url.is_none();
+        urls.extend(url);
+        here
+    };
+    if tag.attr("src").is_some_and(&mut add) {
+        return None;
+    }
+    let mut inner = &rest[..end];
+    while let Some(at) = inner.find('<') {
+        inner = &inner[at..];
+        let Some(source) = parse_tag(inner) else {
+            inner = &inner[1..];
+            continue;
+        };
+        inner = &inner[source.len..];
+        if source.name == "source" && source.attr("src").is_some_and(&mut add) {
+            return None;
+        }
+    }
+    let mp3 = urls.iter().position(|u| mime(u.split('?').next().unwrap()) == "audio/mpeg");
+    let len = end + rest[end..].find('>')? + 1;
+    (!urls.is_empty()).then(|| (urls.swap_remove(mp3.unwrap_or(0)), len))
+}
+
+/// Addresses that `find` sees in tags, each once. It is given the tag and what follows it.
+fn remote_files(html: &str, find: impl Fn(&Tag, &str) -> Option<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut rest = html;
     while let Some(at) = rest.find('<') {
@@ -229,10 +282,9 @@ pub fn remote_pictures(html: &str) -> Vec<String> {
         rest = &rest[tag.len..];
         if matches!(tag.name.as_str(), "script" | "style") {
             rest = &rest[find_ci(rest, &format!("</{}", tag.name)).unwrap_or(rest.len())..];
-        } else if tag.name == "img" {
-            let src = tag.attrs.iter().find(|a| a.0.eq_ignore_ascii_case("src")).and_then(|a| a.1);
-            let url = src.and_then(|s| remote(&entities(s)));
-            out.extend(url.filter(|u| !out.contains(u)));
+        } else {
+            let url = find(&tag, rest).filter(|u| !out.contains(u));
+            out.extend(url);
         }
     }
     out
@@ -251,6 +303,19 @@ pub fn picture_mime(data: &[u8]) -> Option<&'static str> {
             let xml = head.starts_with("<?xml") || head.starts_with("<!") || head.starts_with("<svg");
             return (xml && head.contains("<svg")).then_some("image/svg+xml");
         }
+    })
+}
+
+/// What kind of recording this is, by its content.
+pub fn sound_mime(data: &[u8]) -> Option<&'static str> {
+    Some(match data {
+        [b'O', b'g', b'g', b'S', ..] => "audio/ogg",
+        [b'I', b'D', b'3', ..] => "audio/mpeg",
+        [0xff, b, ..] if b & 0xe0 == 0xe0 => "audio/mpeg",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'A', b'V', b'E', ..] => "audio/wav",
+        [b'f', b'L', b'a', b'C', ..] => "audio/flac",
+        [_, _, _, _, b'f', b't', b'y', b'p', ..] => "audio/mp4",
+        _ => return None,
     })
 }
 
@@ -313,6 +378,12 @@ struct Tag<'a> {
     len: usize,
 }
 
+impl<'a> Tag<'a> {
+    fn attr(&self, name: &str) -> Option<&'a str> {
+        self.attrs.iter().find(|a| a.0.eq_ignore_ascii_case(name)).and_then(|a| a.1)
+    }
+}
+
 fn parse_tag(s: &str) -> Option<Tag<'_>> {
     let b = s.as_bytes();
     let mut i = 1;
@@ -366,6 +437,13 @@ fn parse_tag(s: &str) -> Option<Tag<'_>> {
         attrs.push((key, Some(&s[start..i])));
         i += quote.is_some() as usize;
     }
+}
+
+/// Tells frame.js that a tap here plays a recording from a site.
+fn far_sound(url: &str) -> String {
+    let mut out = String::from(" data-notadict-sound=\"");
+    escape(&mut out, url);
+    out + "\""
 }
 
 fn find_ci(s: &str, needle: &str) -> Option<usize> {
@@ -454,6 +532,21 @@ impl Inliner<'_> {
                     let end = find_ci(rest, "</svg>").unwrap_or(0);
                     out.push_str(&adapt::svg(&format!("{source}{}", &rest[..end]), false));
                     rest = &rest[end..];
+                }
+                // A player cannot reach the site, so there is a button: the app loads and plays it.
+                "audio" => match player(&tag, rest) {
+                    Some((url, len)) => {
+                        rest = &rest[len..];
+                        out.push_str(&format!("<button type=\"button\" aria-label=\"▶\"{}></button>", far_sound(&url)));
+                    }
+                    None => self.tag(&mut out, &tag, source),
+                },
+                "a" => {
+                    let from = out.len();
+                    self.tag(&mut out, &tag, source);
+                    if let Some(url) = sound_link(&tag) {
+                        out.insert_str(from + 2, &far_sound(&url));
+                    }
                 }
                 // The policy blocks these anyway; without them there is less to go wrong.
                 "base" | "meta" | "iframe" | "/iframe" => {}
@@ -811,6 +904,26 @@ mod tests {
         assert_eq!(inline("<video src=\"//u.org/k.png\">"), "<video src=\"//u.org/k.png\">");
         assert_eq!(picture_mime(b"<?xml version='1.0'?>\n<svg/>"), Some("image/svg+xml"));
         assert_eq!(picture_mime(b"<!doctype html><p>no such page"), None);
+    }
+
+    #[test]
+    fn sounds_on_sites() {
+        // Wiktionary: Russian, English and German.
+        let ru = "<audio id=\"p\" controls=\"\"><source src=\"//upload.wikimedia.org/t/%28a%29.wav.ogg\" type=\"audio/ogg; codecs=&quot;vorbis&quot;\" />\
+                  <source src=\"//upload.wikimedia.org/t/%28a%29.wav.mp3\" type=\"audio/mpeg\" /></audio>";
+        let en = "<audio controls><source src=\"http://u.org/b.ogg\" type='audio/ogg; codecs=\"vorbis\"'></source></audio>";
+        let de = "<a href=\"http://upload.wikimedia.org/c/De-c.ogg\" class=\"internal\">c</a>";
+        let rest = "<a href=\"http://u.org/d.ogg\">d</a><a href=\"http://de.wiktionary.org/wiki/Datei:De-c.ogg\">Info</a>\
+                    <audio src=\"e.mp3\"></audio><audio><source src=\"//u.org/f.mp3\">";
+        let urls = ["https://upload.wikimedia.org/t/%28a%29.wav.mp3", "https://u.org/b.ogg", "https://upload.wikimedia.org/c/De-c.ogg"];
+        assert_eq!(remote_sounds(&format!("{ru}{en}{de}{ru}{rest}")), urls);
+        let button = |url| format!("<button type=\"button\" aria-label=\"▶\" data-notadict-sound=\"{url}\"></button>");
+        assert_eq!(inline(&format!("{ru}(x){en}")), format!("{}(x){}", button(urls[0]), button(urls[1])));
+        assert_eq!(inline(de), format!("<a data-notadict-sound=\"{}\" {}", urls[2], &de[3..]));
+        assert!(!inline(rest).contains("data-notadict-sound"));
+        assert_eq!(sound_mime(b"\xff\xfb\x90"), Some("audio/mpeg"));
+        assert_eq!(sound_mime(b"\xff\xd8\xff"), None);
+        assert_eq!(sound_mime(b"<!doctype html>"), None);
     }
 
     #[test]

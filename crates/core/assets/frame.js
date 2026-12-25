@@ -112,6 +112,14 @@
       if (e.type === 'click' && !held) post({ type: 'pictures' });
       return;
     }
+    // A recording on a site.
+    const far = e.target.closest && e.target.closest('[data-notadict-sound]');
+    if (far) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.type === 'click' && !held) post({ type: 'sound', url: far.getAttribute('data-notadict-sound') });
+      return;
+    }
     const a = e.target.closest && e.target.closest('a[href], area[href]');
     if (!a || (e.type === 'auxclick' && e.button !== 1)) return;
     const href = a.getAttribute('href').trim();
@@ -373,6 +381,11 @@
           img.src = m.address;
         } else if (m.state) img.setAttribute('data-notadict-state', m.state);
         else img.removeAttribute('data-notadict-state');
+      }
+    } else if (m.type === 'sound') {
+      if (m.still) root.setAttribute('data-notadict-still', '');
+      for (const el of document.querySelectorAll('[data-notadict-sound]')) if (el.getAttribute('data-notadict-sound') === m.url) {
+        if (m.state) el.setAttribute('data-notadict-state', m.state); else el.removeAttribute('data-notadict-state');
       }
     } else if (m.type === 'scale') {
       document.body.style.zoom = `${m.value}%`;

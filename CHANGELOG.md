@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Recordings in Wiktionary and other wikis in Slob files play: a tap loads the recording from the internet, plays it and keeps it, so that the next time it plays without the internet. Nothing is loaded without a tap.
+
 ## 0.7.3
 
 - Dictionaries made from wikis, such as Slob files of Wikipedia and Wiktionary, have only links to their pictures. "Load pictures from the internet" in the menu of an article gets them for that article, and so does a tap on the place of a picture; the card shows how far it is. They stay there without the internet. A setting, off by default, loads pictures of Wikimedia at once.

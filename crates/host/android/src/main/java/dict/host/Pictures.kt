@@ -15,9 +15,9 @@ private val client by lazy {
 }
 
 /**
- * The only thing the app takes from the internet: one picture over HTTPS. The site
+ * The only thing the app takes from the internet: one picture or recording over HTTPS. The site
  * gets no cookies and learns nothing about the phone, and cannot send us elsewhere.
- * What came is checked by the core, which knows pictures by their content.
+ * What came is checked by the core, which knows them by their content.
  */
 fun download(context: Context, address: String): ByteArray {
     if (!address.startsWith("https://")) throw Exception("not https")
@@ -25,7 +25,7 @@ fun download(context: Context, address: String): ByteArray {
     val request = Request.Builder().url(address)
         // Wikimedia wants a name and a way to reach those who make the app, and limits or blocks the rest.
         .header("User-Agent", "notadict/$version (https://github.com/teith/notadict) okhttp/${OkHttp.VERSION}")
-        .header("Accept", "image/*")
+        .header("Accept", "image/*, audio/*, application/ogg")
         .build()
     client.newCall(request).execute().use { answer ->
         // With how many seconds to wait, when the site says that.

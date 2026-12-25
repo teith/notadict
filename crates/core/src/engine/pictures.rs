@@ -1,4 +1,4 @@
-//! Pictures of articles that are on sites and not in the dictionary, as in Slob files
+//! Pictures and recordings of articles that are on sites and not in the dictionary, as in Slob files
 //! made from wikis. The core has no network: it says which ones an article lacks, the
 //! interface loads them when the reader asks, and the core keeps them.
 
@@ -37,8 +37,8 @@ impl Engine {
     /// `data` is in base64.
     pub(super) fn keep_picture(&self, id: &str, url: &str, data: &str) -> Result<Value> {
         let Ok(data) = base64::engine::general_purpose::STANDARD.decode(data) else { return bad("base64") };
-        if render::picture_mime(&data).is_none() || data.len() > LIMIT / 4 {
-            return bad("not a picture");
+        if render::picture_mime(&data).or(render::sound_mime(&data)).is_none() || data.len() > LIMIT / 4 {
+            return bad("neither a picture nor a sound");
         }
         let name = hash(url);
         let mut kept = self.kept();
@@ -52,6 +52,24 @@ impl Engine {
             all -= old.size;
         }
         self.save_kept(&kept)
+    }
+
+    /// A recording from a site, null when it was not loaded yet. Scripts of an article can ask
+    /// for anything, so it must be one that the article has.
+    pub(super) fn far_sound(&self, id: &str, word: &str, url: &str) -> Result<Value> {
+        if !render::remote_sounds(&self.live(id)?.1.articles(word)?.join("")).iter().any(|u| u == url) {
+            return bad("not in the article");
+        }
+        let name = hash(url);
+        if !self.kept().iter().any(|k| k.name == name) {
+            return Ok(Value::Null);
+        }
+        let Some(data) = self.store.get(&file(&name)).and_then(|s| io::read_all(&*s).ok()) else { return Ok(Value::Null) };
+        let Some(mime) = render::sound_mime(&data) else { return Ok(Value::Null) };
+        Ok(match sound::speex_to_wav(&data) {
+            Some(wav) => packed("audio/wav", &wav),
+            None => packed(mime, &data),
+        })
     }
 
     /// The dictionary is no longer used.

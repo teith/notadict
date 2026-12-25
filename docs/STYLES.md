@@ -7,6 +7,7 @@ Articles in MDX, MDD and Slob are web pages with styles, pictures and scripts of
 - A `.css` file next to the dictionary wins over the one with the same name inside the MDD, as in GoldenDict.
 - Addresses such as `/img/x.png` or `../x.png` and `@import` are looked up inside the dictionary. Styles from the internet are not loaded.
 - Pictures from the internet, which wikis in Slob files have, are loaded when you choose it in the menu of an article, or at once if you turn that on in Settings → Articles. The second way is for the sites of Wikimedia only and for 40 pictures of an article at most. The app loads them, not the article, and keeps up to 200 MB of them, so that none is loaded twice. They go away when the dictionary is deleted in the app.
+- Recordings from the internet, as in Wiktionary, are loaded by a tap only and kept together with the pictures. In place of an `<audio>` that has its files on sites there is a `button[data-notadict-sound]`; a link right to a recording on `upload.wikimedia.org` plays it as well.
 - `media="print"` and alternate style sheets are not applied on the screen.
 - `prefers-color-scheme` follows the theme of the app, not that of the system.
 
@@ -66,6 +67,6 @@ A script has the same rights as the scripts of the dictionary, no more. It can r
 - show system dialogs or keep data;
 - open a site in the browser on its own, unless you have touched that article a moment before.
 
-The Android app has access to the internet since it can load pictures. Its pages do not: network loads are turned off for the whole WebView, and pictures come through code of their own, over HTTPS, without redirects. This and the policy of pages do not cover WebRTC, so the app removes it from articles, and frames inside articles too, because they would have it anew.
+The Android app has access to the internet since it can load pictures and recordings. Its pages do not: network loads are turned off for the whole WebView, and these files come through code of their own, over HTTPS, without redirects. This and the policy of pages do not cover WebRTC, so the app removes it from articles, and frames inside articles too, because they would have it anew.
 
 It can still look up words and get in the way: a script that never ends freezes the app. Then start the app again and turn scripts off before opening an article. Paste only code you trust.

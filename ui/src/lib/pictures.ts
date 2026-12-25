@@ -1,13 +1,16 @@
-// Pictures that a dictionary only links to, such as those of wikis. This is the only thing the
-// app loads from the internet: after a tap in the menu of an article, or by itself when the
+// Pictures that a dictionary only links to, such as those of wikis. These and recordings, see
+// sound.ts, are the only things the app loads from the internet: after a tap in the menu of an article, or by itself when the
 // reader has allowed that in the settings. The core keeps them, so each one is loaded once.
 import { backend } from './backend';
 
 /** Wikimedia makes smaller copies in these widths only and refuses all others, which older dictionaries ask for. */
 const WIDTHS = [20, 40, 60, 120, 250, 330, 500, 960, 1280, 1920, 3840];
 
-/** The addresses to try for a picture, one after another. */
+/** The addresses to try for a picture or a recording, one after another. */
 function addresses(url: string) {
+  // The MP3 that Wikimedia makes of every recording is smaller and plays everywhere.
+  const s = /^(https:\/\/upload\.wikimedia\.org\/wikipedia\/[^/]+)\/(?:transcoded\/)?(\w\/\w\w)\/([^/?]+\.(?:og[ga]|opus|wav|flac))(?:\/[^/]+)?$/i.exec(url);
+  if (s) return [`${s[1]}/transcoded/${s[2]}/${s[3]}/${s[3]}.mp3`, `${s[1]}/${s[2]}/${s[3]}`];
   const m = /^(https:\/\/upload\.wikimedia\.org\/.+)\/thumb(\/.+)\/((?:[^/]*-)?)(\d+)(px-[^/]+)$/.exec(url);
   if (!m) return [url];
   const [, site, file, before, width, after] = m;
@@ -24,7 +27,8 @@ const wait = (e: unknown) => {
   return m ? Math.min(+(m[1] || 0), 300) : undefined;
 };
 
-async function load(url: string) {
+/** The file at an address, in base64. */
+export async function load(url: string) {
   let last: unknown;
   for (const address of addresses(url)) {
     try {
