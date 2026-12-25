@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## Next
 
 - Dictionaries made from wikis, such as Slob files of Wikipedia and Wiktionary, have only links to their pictures. "Load pictures from the internet" in the menu of an article gets them for that article, and so does a tap on the place of a picture; the card shows how far it is. They stay there without the internet. A setting, off by default, loads pictures of Wikimedia at once.
 - For this the Android app now asks for access to the internet. It goes online for nothing else, and network loads are turned off for its pages, articles with their scripts included. Frames that a script adds to an article are removed, and a script opens a site in the browser only right after a touch in its own article.
+- XDXF of revision 34 is shown by its structure: meanings have numbers, spaces and line ends of the file no longer make gaps. Synonyms (=), antonyms (≠), other related words (→) and topics (#) have signs. Recordings and pictures named in `lctn` are found.
 
 ## 0.7.2
 
