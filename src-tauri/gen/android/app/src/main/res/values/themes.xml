@@ -1,14 +1,13 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Base application theme. -->
-    <style name="Theme.dict_app" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- For the system's own dialogs. -->
+    <style name="Theme.dict_app" parent="Theme.AppCompat.DayNight.NoActionBar">
         <!-- What is seen before the page is drawn. -->
         <item name="android:windowBackground">@color/paper</item>
         <!-- The system would draw it before the app can tell its own colour: white before a dark app. -->
         <item name="android:windowDisablePreview">true</item>
+        <!-- For the system's own dialogs, menus and marks of selected text. -->
         <item name="colorPrimary">#12655F</item>
         <item name="colorAccent">#12655F</item>
-        <item name="colorSecondary">#12655F</item>
     </style>
     <style name="Theme.dict_app.Popup">
         <item name="android:windowIsTranslucent">true</item>
@@ -17,5 +16,21 @@
         <item name="android:windowCloseOnTouchOutside">true</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@style/Animation.dict_app.Popup</item>
+    </style>
+    <!-- Whether the popup is in the task of the reader or in one of its own, that depends on the reader. What is behind stays as it is. -->
+    <style name="Animation.dict_app.Popup" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/popup_in</item>
+        <item name="android:activityOpenExitAnimation">@null</item>
+        <item name="android:activityCloseEnterAnimation">@null</item>
+        <item name="android:activityCloseExitAnimation">@anim/popup_out</item>
+        <item name="android:taskOpenEnterAnimation">@anim/popup_in</item>
+        <item name="android:taskOpenExitAnimation">@null</item>
+        <item name="android:taskCloseEnterAnimation">@null</item>
+        <item name="android:taskCloseExitAnimation">@anim/popup_out</item>
+        <item name="android:taskToFrontEnterAnimation">@anim/popup_in</item>
+        <item name="android:taskToFrontExitAnimation">@null</item>
+        <item name="android:taskToBackEnterAnimation">@null</item>
+        <item name="android:taskToBackExitAnimation">@anim/popup_out</item>
     </style>
 </resources>

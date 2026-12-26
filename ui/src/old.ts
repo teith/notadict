@@ -16,10 +16,13 @@ if (!Blob.prototype.text) {
   };
 }
 // Before 84 `gap` works in grids only; app.css has margins for that case.
-const row = document.createElement('div');
-row.style.cssText = 'display:flex;flex-direction:column;row-gap:1px;position:absolute';
-row.append(document.createElement('div'), document.createElement('div'));
-document.body.append(row);
-// On the body, because rules for right-to-left languages look for it inside of [dir=rtl].
-if (row.scrollHeight !== 1) document.body.classList.add('nogap');
-row.remove();
+// References that do not hold what they lead to came together with it, and are not measured.
+if (!('WeakRef' in window)) {
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;flex-direction:column;row-gap:1px;position:absolute';
+  row.append(document.createElement('div'), document.createElement('div'));
+  document.body.append(row);
+  // On the body, because rules for right-to-left languages look for it inside of [dir=rtl].
+  if (row.scrollHeight !== 1) document.body.classList.add('nogap');
+  row.remove();
+}

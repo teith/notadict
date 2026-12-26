@@ -12,7 +12,7 @@ mod slob;
 pub mod sounds;
 mod stardict;
 mod xdxf;
-mod zip;
+pub mod zip;
 
 use crate::{engine::Vfs, Error, Result};
 use serde::{Deserialize, Serialize};
@@ -92,9 +92,14 @@ pub fn is_main_file(path: &str) -> bool {
         && !["_abrv.dsl", "_abrv.lsd", "_abrv.ifo"].iter().any(|e| p.ends_with(e))
 }
 
+/// The path without `.dz`.
+pub fn unpacked(path: &str) -> &str {
+    path.strip_suffix(".dz").or(path.strip_suffix(".DZ")).unwrap_or(path)
+}
+
 /// The path without the extensions of the format.
 pub fn stem(path: &str) -> &str {
-    let p = path.strip_suffix(".dz").or(path.strip_suffix(".DZ")).unwrap_or(path);
+    let p = unpacked(path);
     let name = p.rfind('/').map_or(0, |n| n + 1);
     p[name..].rfind('.').map_or(p, |n| &p[..name + n])
 }

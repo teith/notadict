@@ -1,52 +1,36 @@
 <script lang="ts">
   import { flushSync, tick, untrack } from 'svelte';
-  import { backend, native, type Dict, type Start, type Suggestions, type TextHit } from './lib/backend';
+  import { backend, native, type Dict, type Found, type Start, type Suggestions, type TextHit } from './lib/backend';
   import { readable, textOf, type Article } from './lib/article';
-  import ArticleMenu from './lib/ArticleMenu.svelte';
-  import ArticlePick from './lib/ArticlePick.svelte';
   import type { FrameMessage } from './lib/Card.svelte';
   import { bar, buttons, places, type ButtonId, type Place } from './lib/bars.svelte';
-  import BarsEdit from './lib/BarsEdit.svelte';
   import DictIcon from './lib/DictIcon.svelte';
-  import DictInfo from './lib/DictInfo.svelte';
-  import Dicts from './lib/Dicts.svelte';
   import { drop, favorites, keep, kept } from './lib/favorites.svelte.ts';
-  import Favorites from './lib/Favorites.svelte';
   import { fit } from './lib/fit';
   import Grip from './lib/Grip.svelte';
-  import GroupPick from './lib/GroupPick.svelte';
   import { group, muted, within } from './lib/groups.svelte';
-  import Headwords from './lib/Headwords.svelte';
   import { count, t } from './lib/i18n';
   import { language } from './lib/language.svelte';
-  import Help from './lib/Help.svelte';
   import Icon from './lib/Icon.svelte';
   import { learnNames } from './lib/lang';
-  import NoteEdit from './lib/NoteEdit.svelte';
+  import { later } from './lib/later';
   import { loadPictures } from './lib/pictures';
   import { noted, noteOf } from './lib/notes.svelte';
-  import { asked, parts, type PartId } from './lib/options/options.svelte.ts';
+  import { asked, parts, type PartId } from './lib/options/parts.svelte.ts';
   import Page from './lib/Page.svelte';
-  import { WordPage } from './lib/page.svelte.ts';
-  import Progress from './lib/Progress.svelte';
-  import Reading from './lib/Reading.svelte';
-  import Review from './lib/Review.svelte';
+  import { SEATS, WordPage } from './lib/page.svelte.ts';
+  import Rows from './lib/Rows.svelte';
   import { due } from './lib/learn.svelte';
-  import Settings from './lib/Settings.svelte';
   import SideArrows from './lib/SideArrows.svelte';
-  import Sheet from './lib/Sheet.svelte';
   import { opened } from './lib/opened';
-  import { load, look, paint, prefs, setSystemDynamic, setSystemFont, store } from './lib/settings.svelte.ts';
+  import { cache, load, look, paint, painted, prefs, setSystemDynamic, setSystemFont, store } from './lib/settings.svelte.ts';
   import { play } from './lib/sound';
   import { countDict, countWord } from './lib/stats.svelte';
-  import TabCards from './lib/TabCards.svelte';
   import { reopen, step, turn, type Tab } from './lib/tabs';
   import TabStrip from './lib/TabStrip.svelte';
-  import { edges, setEdges } from './lib/edges.svelte.ts';
+  import { edges, keyboard, setEdges } from './lib/edges.svelte.ts';
   import { tall } from './lib/tall';
   import { sideways, type Rules, type Swipe } from './lib/swipe';
-  import Texts from './lib/Texts.svelte';
-  import WordPanel from './lib/WordPanel.svelte';
 
   type Section = 'home' | 'favorites' | 'progress' | 'dicts' | 'settings';
   type Screen =
@@ -58,6 +42,19 @@
     | { at: 'reading'; text: string };
   type Overlay = '' | 'menu' | 'toc' | 'find' | 'groups' | 'dict' | 'folders' | 'note' | 'help' | 'article' | 'copy' | 'share';
 
+  /**
+   * All that the first frame does without. The browser reads it after that, or when somebody is
+   * quicker; until then nothing is where these belong.
+   */
+  let more = $state.raw<Partial<typeof import('./lib/more')>>({});
+  let { ArticleMenu, ArticlePick, BarsEdit, DictInfo, Dicts, Favorites, GroupPick, Headwords, Help, NoteEdit,
+    Progress, Reading, Review, Settings, Sheet, TabCards, Texts, WordPanel } = $derived(more);
+  const read = () => void import('./lib/more').then((all) => (more = all), () => {});
+
+  /** What has come with the page; for one that waits for its word, see Spare.kt, once more with that. */
+  let first = $state.raw(backend.first);
+  let waits = $derived(!!first?.start.waits);
+
   let screen = $state.raw<Screen>({ at: 'home' });
   /**
    * Screens that "back" leads to, the nearest one last. A word takes one place
@@ -66,7 +63,8 @@
   let under = $state.raw<{ screen: Screen; scroll: number }[]>([]);
   let overlay = $state<Overlay>('');
   let query = $state('');
-  let suggestions = $state.raw<Suggestions>({ words: [], similar: false });
+  /** Missing until they are known. */
+  let suggestions = $state.raw<Suggestions & { query: string }>();
   let dicts = $state<Dict[]>([]);
   let loaded = $state(false);
   /** Id of the dictionary being indexed. */
@@ -105,7 +103,11 @@
   let dark = $derived(prefs.theme ? prefs.theme === 'dark' : systemDark);
   // Before anything is drawn, or it would fade in from other colours.
   untrack(() => paint(dark));
-  $effect(() => backend.theme(dark, paint(dark)));
+  $effect(() => {
+    const [night, color] = [dark, paint(dark)];
+    // The system still has those of the last time.
+    if (!waits) later(() => backend.theme(night, color));
+  });
   let looks = $derived(look(dark));
   const flip = () => (prefs.theme = dark ? 'light' : 'dark');
 
@@ -223,13 +225,24 @@
     untrack(forgetHidden);
   });
 
+  function put(p: WordPage, answer: Found) {
+    p.answer = answer;
+    p.seats = p.shown.slice(0, SEATS).map((d) => d.id);
+    p.current = p.seats[0] ?? '';
+    return answer;
+  }
   async function fill(p: WordPage) {
     if (p.found) return p.found;
-    const r = await backend.call('lookup', { word: p.word, ...within(dicts) }).catch(fail);
-    if (!r) return;
-    p.answer = r;
-    p.current = p.shown[0]?.id ?? '';
-    return r;
+    // It is on the page in its first frame.
+    const there = backend.found?.(p.word, within(dicts));
+    if (there) {
+      p.made = Object.keys(there.pages).length;
+      return put(p, there.answer);
+    }
+    // A word that is opened comes here twice.
+    const r = await (p.asked ??= backend.call('lookup', { word: p.word, ...within(dicts) }).catch(fail));
+    p.asked = undefined;
+    return r && put(p, r);
   }
   /** Puts the word of the current tab on the screen. One that was leafed to does not go into the history. */
   async function arrive(fresh: boolean, leafed = false) {
@@ -258,7 +271,7 @@
         });
       }
     } else {
-      suggestions = { words: [], similar: false };
+      if (suggestions?.query !== p.word) suggestions = undefined;
       void suggest();
     }
     sought = undefined;
@@ -288,8 +301,11 @@
     }
     show(next, 0);
   }
+  /** Where the list of words is going to be. */
+  let depth = $state(0);
   function show(next: Screen, scroll: number) {
     screen = next;
+    depth = scroll;
     still();
     if (next.at !== 'search') input?.blur();
     if (next.at !== 'search' && next.at !== 'word') query = '';
@@ -401,8 +417,11 @@
   let asking = 0;
   async function suggest() {
     const mine = ++asking;
+    const about = query;
     const r = await backend.call('suggest', { query, limit: prefs.matches, deep: prefs.deep, ...within(dicts) }).catch(fail);
-    if (r && mine === asking) suggestions = r;
+    if (mine !== asking) return;
+    if (r) suggestions = { ...r, query: about };
+    else suggestions ??= { words: [], similar: false, query: about };
   }
   /** From words to the text of articles. The same query, and no step of its own on the way back. */
   function inTexts() {
@@ -479,7 +498,7 @@
       return input?.blur();
     }
     // A pattern is not a word: its matches are in the list.
-    if (suggestions.mask) return input?.blur();
+    if (suggestions?.mask) return input?.blur();
     // Exactly what was typed. When there is no such word, its page offers similar ones.
     open(query);
   }
@@ -883,46 +902,17 @@
     }
   }
 
-  // ---- start
-
-  void backend.start().catch(() => ({}) as Start).then(async (start) => {
-    if (start.edges) setEdges(start.edges);
-    if (start.popup) {
-      popup = true;
-      side = start.side;
-      tabs = [];
-      tab = 0;
-    }
-    await learnNames().catch(() => {});
-    // What was known last time is enough to begin with.
-    await refresh(true);
-    if (start.query) {
-      // A word from another app does not take the place of one being read.
-      if (!popup) tab = 0;
-      take(start.query);
-      // In the popup there is nothing to go back to before that word.
-      if (popup) under = [];
-    } else if (popup) input?.focus();
-    backend.onQuery((word) => {
-      if (!popup) tab = 0;
-      take(word);
-    });
-    if (!popup && native) await refresh();
-  });
-  $effect(() => backend.popupFull(prefs.popupFull));
-  $effect(() => backend.volumeKeys(prefs.volumeKeys && (screen.at === 'word' || prefs.reader)));
-
   let width = $state(innerWidth);
   let broad = $state(innerWidth >= 900);
   /** The on-screen keyboard takes a part of the window. */
-  let typing = $state(false);
+  let typing = $derived(keyboard.up);
   let tallest = innerHeight, widest = innerWidth;
   function onresize() {
     width = innerWidth;
     broad = innerWidth >= 900;
     tallest = innerWidth === widest ? Math.max(tallest, innerHeight) : innerHeight;
     widest = innerWidth;
-    typing = innerHeight < tallest * 0.8;
+    if (!keyboard.told) keyboard.up = innerHeight < tallest * 0.8;
   }
   let wide = $derived(broad && !popup);
   let panelWidth = $derived(Math.round(Math.min(280, Math.max(148, width * 0.44))));
@@ -935,10 +925,15 @@
   let choosable = $derived(!!prefs.groups.length || !!muted.ids.length);
   /** From the first word on: otherwise nothing shows that there are tabs, nor how to add one. */
   let strip = $derived((wide || prefs.tabs === 'strip') && !popup && tabs.length > 0);
-  let full = $derived(!['home', 'search', 'word'].includes(screen.at));
+  let at = $derived(screen.at);
+  let full = $derived(!['home', 'search', 'word'].includes(at));
   /** Nothing to search in yet. */
   let bare = $derived(loaded && !dicts.length);
+  /** Words to repeat today. */
+  let waiting = $derived(due().length);
   let showList = $derived((screen.at === 'search' || screen.at === 'home' || (wide && !full)) && !bare);
+  /** Something is asked for that has not been read yet. */
+  let lacking = $derived(!Sheet && (full || bare || leafing || moving || !!overlay));
   /** Sections have their own names on them, and nothing of theirs to look up above. */
   let head = $derived<'' | 'title' | 'search'>(
     popup ? (screen.at === 'reading' ? 'title' : 'search')
@@ -958,9 +953,13 @@
   let above = $state(66), below = $state(78);
   /** The same for articles. Those that wait behind other screens keep theirs, or they would lose their place. */
   let around = $state({ above: 66, below: 78 });
+  // svelte-ignore state_referenced_locally
+  ({ above, below } = load('covered', around));
   function cover(at: 'above' | 'below', height: number) {
     if (at === 'above') above = height; else below = height;
     if (screen.at === 'word') around[at] = height;
+    // The next start will be there, and need not put everything in its place twice.
+    if (screen.at === 'home' && !popup) cache('covered', { above, below });
   }
 
   /** The popup has one word and no sections. */
@@ -986,9 +985,8 @@
     label?: string;
     caption?: string;
   }
-  function act(id: ButtonId): Act {
+  function act(id: ButtonId, off = !reading && !coming): Act {
     const word = found?.word ?? now?.word ?? '';
-    const off = !reading && !coming;
     const then = (run: () => unknown) => () => void (reading && run());
     switch (id) {
       case 'search': return { run: type };
@@ -1025,8 +1023,8 @@
   }
   function fitted(el: HTMLElement) {
     // Whatever changes the room for captions.
-    void [width, bar('main'), bar('bottom'), prefs.captions, language.code];
-    fit(el);
+    void [bar('main'), bar('bottom'), prefs.captions, language.code];
+    fit(el, width);
   }
   let helped = $state(load('helped', false));
   function helpDone() {
@@ -1047,6 +1045,125 @@
     else return;
     e.preventDefault();
   }
+
+  // ---- start
+
+  function begin(start: Start) {
+    if (start.edges) setEdges(start.edges);
+    if (!start.popup) return;
+    popup = true;
+    side = start.side;
+    tabs = [];
+    tab = 0;
+    screen = { at: 'home' };
+  }
+  /** The window was opened for this word, or for typing one. */
+  function bring(word?: string) {
+    if (!word) return void (popup && tick().then(() => input?.focus()));
+    // A word from another app does not take the place of one being read.
+    if (!popup) tab = 0;
+    take(word);
+    // In the popup there is nothing to go back to before that word.
+    if (popup) under = [];
+  }
+  /** The popup needs a dictionary to begin with. */
+  function land() {
+    if (!first) return;
+    begin(first.start);
+    const all = first.dicts ?? dicts;
+    loaded = popup ? all.some((d) => d.state === 'ready') : !!first.dicts;
+    if (!loaded) return;
+    dicts = all;
+    if (waits) stand();
+    else bring(first.start.query);
+  }
+  /** Nearly everything is there before the word is: bars, cards, and frames for articles. */
+  function stand() {
+    tab = 1;
+    tabs = [{ id: tab, word: '', scroll: 0 }];
+    screen = { at: 'word' };
+    const card = (_: unknown, i: number) => ({ id: String(i), name: '', format: '', word: '', words: [''] });
+    const p = pageOf(tabs[0]);
+    p.answer = { word: '', dicts: Array.from({ length: (p.made = SEATS) }, card), bases: [], parts: [] };
+  }
+  async function rest() {
+    if (!loaded) {
+      const start = first?.start ?? (await backend.start().catch(() => ({}) as Start));
+      if (!first) begin(start);
+      // What was known last time is enough to begin with.
+      await refresh(true);
+      bring(start.query);
+    }
+    backend.onQuery((word) => {
+      if (!popup) tab = 0;
+      take(word);
+    });
+    // Somebody may have put new dictionaries into the folders.
+    if (!popup) later(() => void refresh());
+  }
+  /** The window has shown itself. In a browser nothing hides it. */
+  let seen = $state(!backend.shown);
+  function whole() {
+    if (!seen) backend.shown?.();
+    seen = true;
+  }
+  function start() {
+    land();
+    void rest();
+    // Some articles take long.
+    setTimeout(whole, 500);
+  }
+  untrack(() => {
+    if (!waits) return start();
+    land();
+    backend.onFirst!((now) => {
+      const [stood] = pages;
+      pages = [];
+      first = now;
+      start();
+      if (stood && page) page.key = stood.key;
+    });
+  });
+  // At once, or together with the articles that it was opened for, so that nothing appears bit by bit.
+  $effect(() => {
+    if (!waits && !lacking && (!first?.start.query || !['home', 'word'].includes(screen.at))) untrack(whole);
+  });
+  $effect(() => {
+    if (lacking) read();
+  });
+  later(read);
+  later(() => void learnNames().catch(() => {}));
+  later(() => void $effect.root(() => {
+    $effect(() => backend.popupFull(prefs.popupFull));
+    $effect(() => {
+      if (!waits) backend.volumeKeys(prefs.volumeKeys && (screen.at === 'word' || prefs.reader));
+    });
+    if (backend.cover) $effect(foresee);
+  }));
+
+  /** What the next start shows before there is a page, see cover.ts. */
+  function foresee() {
+    const { coverHome, coverWord } = more;
+    if (waits || !coverHome || !coverWord) return;
+    const plain = loaded && !overlay && !notice && !typing && !wide && !muted.ids.length;
+    const home = plain && screen.at === 'home' && !query && !popup;
+    const word = plain && popup && reading && bars && !under.length && !now?.back?.length && !now?.next?.length && !focused && !selection;
+    void [recent, waiting, bare, width, JSON.stringify([prefs, painted, edges, language.code, tabs.map((x) => x.word), favorites.folders.map((f) => f.words)])];
+    let done = false;
+    const draw = () => {
+      done = true;
+      coverHome(recent, popup ? load('tabs', []) : tabs, bare, home && !opened.length ? painted.theme : undefined);
+      coverWord(bare, (id) => !!act(id, true).off, word && !opened.length ? painted.theme : undefined);
+    };
+    const wait = setTimeout(draw, 700);
+    // There may be no later.
+    const leave = () => document.visibilityState === 'hidden' && !done && draw();
+    document.addEventListener('visibilitychange', leave);
+    return () => {
+      clearTimeout(wait);
+      document.removeEventListener('visibilitychange', leave);
+    };
+  }
 </script>
 
 <svelte:window {onpopstate} {ondrop} ondragover={(e) => e.preventDefault()} {onresize} {onkeydown}
@@ -1059,21 +1176,22 @@
 {#snippet words()}
   {#if query.trim()}
     {#each noted(query) as n (n.word)}{@render item(n.word, n.mine || t('noteText'))}{/each}
-    {#if suggestions.similar && suggestions.words.length}<p class="hint">{t('similar')}</p>{/if}
-    {#if !suggestions.words.length}<p class="hint">{t('nothing')}</p>{/if}
-    {#each suggestions.words as s, i (s.word)}
-      {#if s.inner && !suggestions.words[i - 1]?.inner}<p class="hint">{t('inPhrases')}</p>{/if}
-      {@render item(s.word, s.dicts > 1 ? String(s.dicts) : '')}
-    {/each}
-    <button class="word deeper" onclick={inTexts}><Icon name="search" /><span>{t('textsFind', query.trim())}</span></button>
+    {#if suggestions}
+      {#if !suggestions.words.length}<p class="hint">{t('nothing')}</p>{:else if suggestions.similar}<p class="hint">{t('similar')}</p>{/if}
+      {#each suggestions.words as s, i (s.word)}
+        {#if s.inner && !suggestions.words[i - 1]?.inner}<p class="hint">{t('inPhrases')}</p>{/if}
+        {@render item(s.word, s.dicts > 1 ? String(s.dicts) : '')}
+      {/each}
+      <button class="word deeper" onclick={inTexts}><Icon name="search" /><span>{t('textsFind', query.trim())}</span></button>
+    {/if}
   {:else}
     <!-- Nothing here waits for the dictionaries, or it would jump in a moment after the start. -->
-    {#if due().length && !popup && !bare}
-      <div class="ideas"><button onclick={() => go({ at: 'review' })}><Icon name="note" />{t('reviewStart')}<small>{due().length}</small></button></div>
+    {#if waiting && !popup && !bare}
+      <div class="ideas"><button onclick={() => go({ at: 'review' })}><Icon name="note" />{t('reviewStart')}<small>{waiting}</small></button></div>
     {/if}
     {#if recent.length}
       <p class="hint"><span>{t('recent')}</span>{#if !popup}<button class="dice" aria-label={t('random')} title={t('random')} onclick={random}><Icon name="shuffle" /></button>{/if}<button onclick={clearHistory}>{t('clear')}</button></p>
-      {#each recent as w (w)}{@render item(w)}{/each}
+      <Rows words={recent} {depth} row={item} />
     {:else if loaded}
       <p class="start">{t(native ? 'startApp' : 'startWeb')}</p>
       {#if !popup}
@@ -1090,7 +1208,7 @@
 {/snippet}
 {#snippet button(id: ButtonId, captions = prefs.captions)}
   {const a = $derived(act(id))}
-  <button class={{ on: a.on, main: id === 'speak', star: id === 'star', any: id === 'prev' || id === 'next' }} aria-label={a.label ?? t(buttons[id][1])} aria-current={sections.includes(id) && a.on ? 'page' : undefined}
+  <button data-id={id} class={{ on: a.on, main: id === 'speak', star: id === 'star', any: id === 'prev' || id === 'next' }} aria-label={a.label ?? t(buttons[id][1])} aria-current={sections.includes(id) && a.on ? 'page' : undefined}
     aria-pressed={id === 'star' ? !!a.on : undefined} disabled={a.off} onclick={a.run}><i>{@render picture(id)}</i>{#if captions}<span data-cap={id === 'prev' || id === 'next' ? 'any' : ''}>{a.caption ?? t(buttons[id][2])}</span>{/if}</button>
 {/snippet}
 {#snippet groupName()}
@@ -1109,7 +1227,7 @@
   {#if side}<Grip bind:side />{/if}
   <div class="top">
   <div class="fade"></div>
-  <div class="bars" {@attach tall((h) => cover('above', h), screen.at, strip, edges.top)}>
+  <div class="bars" {@attach tall((h) => cover('above', h), at, strip, edges.top)}>
   {#if head || overlay === 'find'}<header>
     {#if overlay === 'find'}
       <form onsubmit={(e) => { e.preventDefault(); seek(1); }} role="search">
@@ -1136,7 +1254,7 @@
             {#if id === 'groups'}{@render groupName()}
             {:else if reading || coming || id !== 'star'}
               {const a = $derived(act(id))}
-              <button type="button" class={['icon', id, { on: a.on }]} aria-label={a.label ?? t(buttons[id][1])} aria-pressed={id === 'star' ? !!a.on : undefined} disabled={a.off} onclick={a.run}>{@render picture(id)}</button>
+              <button type="button" data-id={id} class={['icon', id, { on: a.on }]} aria-label={a.label ?? t(buttons[id][1])} aria-pressed={id === 'star' ? !!a.on : undefined} disabled={a.off} onclick={a.run}>{@render picture(id)}</button>
             {/if}
           {/each}
         {:else if choosable}{@render groupName()}{/if}
@@ -1186,7 +1304,7 @@
     <div class={['stage', { gone: showList && !wide, moving }]} bind:this={stage} style:transform={moving ? across(pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
       {#each pages as p (p.key)}
         <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
-          onmessage={(m) => onmessage(p, m)} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onopen={open}
+          onmessage={(m) => onmessage(p, m)} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onwhole={seen || (found && !found.dicts.length && !suggestions) ? undefined : whole} onopen={open}
           onall={() => { muted.ids = []; choose(''); }} onnote={() => note(found?.word ?? p.word)}
           onmenu={(id) => { menuOf = id; raise('article'); }} similar={wide ? undefined : words} />
       {/each}

@@ -1,11 +1,12 @@
 // What the reader has chosen. Kept in the browser storage of the app itself.
 import type { ButtonId, Place } from './bars.svelte';
+import { later } from './later';
 import {
   applySchemeToRoot,
   applySystemFont,
   articleThemeCss,
-  buildColorScheme,
   buildSystemFontCss,
+  type M3ColorScheme,
   type SystemDynamicColors,
   type SystemFontInfo,
 } from './theme';
@@ -18,6 +19,12 @@ export const load = <T,>(key: string, or: T): T => {
   }
 };
 export const store = (key: string, v: unknown) => localStorage.setItem(key, JSON.stringify(v));
+/** For what only saves time: there may be no room for it. */
+export function cache(key: string, v: unknown) {
+  try {
+    store(key, v);
+  } catch {}
+}
 
 export interface Group {
   id: string;
@@ -165,45 +172,79 @@ export function setSystemDynamic(colors: SystemDynamicColors) {
   Object.assign(systemDynamic, { supported, seed, light, dark });
 }
 /** The font of the system, Android 12 and newer. */
-export const systemFont = $state<SystemFontInfo & { baseUrl?: string }>({ available: false });
+export const systemFont = $state<SystemFontInfo & { baseUrl?: string }>(load('systemFont', { available: false }));
+applySystemFont(systemFont, systemFont.baseUrl);
 export function setSystemFont(info: SystemFontInfo, baseUrl?: string) {
   const { available, id, variable, single, cyrFallback, cyrVariable, cyrSingle } = info;
-  Object.assign(systemFont, { available, id, variable, single, cyrFallback, cyrVariable, cyrSingle, baseUrl });
+  const now = { available, id, variable, single, cyrFallback, cyrVariable, cyrSingle, baseUrl };
+  // Kept like the colours: letters would change their shape a moment after the start.
+  if (JSON.stringify(now) === JSON.stringify(load('systemFont', null))) return;
+  cache('systemFont', now);
+  Object.assign(systemFont, now);
   applySystemFont(info, baseUrl);
 }
 /** Cards folded for good. */
 export const closed = $state<Record<string, boolean>>(load('closed', {}));
 
-$effect.root(() => {
-  $effect(() => store('prefs', prefs));
+later(() => {
+  $effect.root(() => {
+    $effect(() => store('prefs', prefs));
+  });
 });
 // The app and its popup may be open at the same time.
 window.addEventListener('storage', (e) => {
   if (e.key === 'prefs' && e.newValue !== JSON.stringify(prefs)) Object.assign(prefs, load('prefs', {}));
 });
 
-/** Computes the active Material 3 Expressive color scheme. */
+/** The colours of both themes as they came out the last time, and what they came from. */
+const counted = load<Record<string, { of: string; scheme: M3ColorScheme }>>('schemes', {});
+/** Counts them; there once it was needed. */
+let build = $state.raw<typeof import('./scheme').buildColorScheme>();
+
+function schemeOf(dark: boolean) {
+  const config = {
+    dark,
+    useDynamicColor: prefs.useDynamicColor,
+    accentColor: prefs.accentColor,
+    paletteStyle: prefs.paletteStyle,
+    amoledBlack: prefs.amoledBlack,
+    highContrast: prefs.highContrast,
+    own: dark ? prefs.dark : prefs.light,
+  };
+  // Another version may count in another way.
+  return { config, theme: dark ? 'dark' : 'light', of: JSON.stringify([__APP_VERSION__, config, prefs.useDynamicColor && systemDynamic]) };
+}
+/** What the colours of a theme come from. */
+export const tint = (dark: boolean) => schemeOf(dark).of;
+const learnColors = async () => void (build ??= (await import('./scheme')).buildColorScheme);
+/** The app starts when it has colours for both themes. */
+export const colored = [true, false].every((dark) => counted[schemeOf(dark).theme]) ? Promise.resolve() : learnColors().then(() => [true, false].forEach(activeScheme));
+
+/** The active Material 3 Expressive color scheme. */
 export function activeScheme(dark: boolean) {
-  return buildColorScheme(
-    {
-      dark,
-      useDynamicColor: prefs.useDynamicColor,
-      accentColor: prefs.accentColor,
-      paletteStyle: prefs.paletteStyle,
-      amoledBlack: prefs.amoledBlack,
-      highContrast: prefs.highContrast,
-      own: dark ? prefs.dark : prefs.light,
-    },
-    systemDynamic,
-  );
+  const { config, theme, of } = schemeOf(dark);
+  if (counted[theme]?.of !== of) {
+    // The former ones will do for the moment that it takes.
+    if (!build) void learnColors();
+    else {
+      counted[theme] = { of, scheme: build(config, systemDynamic) };
+      cache('schemes', counted);
+    }
+  }
+  return counted[theme].scheme;
 }
 
 /** The theme on the screen now. */
 export const painted = $state<{ theme: 'light' | 'dark' }>({ theme: 'light' });
 
+let applied = '';
+let bg = '';
 /** Applies the colours to the app; articles get the rest through `look`. */
 export function paint(dark: boolean) {
-  const bg = applySchemeToRoot(document.documentElement, activeScheme(dark), dark, prefs.reader, dark ? prefs.dark : prefs.light);
+  const all = [activeScheme(dark), dark, prefs.reader, dark ? prefs.dark : prefs.light] as const;
+  // The same ones would have the whole page styled anew.
+  if (applied === (applied = JSON.stringify(all))) return bg;
+  bg = applySchemeToRoot(document.documentElement, ...all);
   // For the next start, see index.html.
   const theme = dark ? 'dark' : 'light';
   painted.theme = theme;

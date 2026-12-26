@@ -117,7 +117,7 @@ impl Leads {
         while read < STEP && self.spots.at < from + TOGETHER {
             let Some(docs) = self.spots.next(live, &roots.mains)? else { break };
             for e in docs {
-                if let Ok(Article::Html(html)) = live.dict.article(&e.word, e.loc) {
+                if let Ok(Article::Html(html)) = live.dict().and_then(|d| d.article(&e.word, e.loc)) {
                     read += html.len();
                     let facts = rel::read_with_words(short(&html), &e.word, roots.habits.wrapped, LONGEST, &mut |w| roots.filter.maybe(&fold(w)));
                     self.pages.extend(Page::of(&e.word, &facts).map(|p| (e.fold, p)));
@@ -222,7 +222,7 @@ impl Engine {
                     None => {
                         self.remove_related(&info);
                         let mut marks = Vec::new();
-                        let told = live.dict.mains(&mut |word, loc| marks.push(mark(word, loc)))?;
+                        let told = live.dict()?.mains(&mut |word, loc| marks.push(mark(word, loc)))?;
                         marks.sort_unstable();
                         let count = live.words.count as usize;
                         Stage::List { at: 0, words: Words::default(), filter: Filter::new(count), marks: told.then_some(marks), mains: Mains::new(if told { count } else { 0 }), read: None }
@@ -324,7 +324,7 @@ impl Engine {
                     let main = card.iter().find(|d| roots.mains.has(d.1));
                     let Some(e) = live.words.get(main.unwrap_or(&card[0]).1)? else { continue };
                     // One damaged article should not stop the others.
-                    match live.dict.article(&e.word, loc) {
+                    match live.dict()?.article(&e.word, loc) {
                         Ok(Article::Html(html)) => {
                             read += html.len() + 200;
                             let told = open.told();
@@ -471,7 +471,7 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
     let mut spots = Spots::new(live.words.count, 12, 10);
     while let Some(docs) = spots.next(live, mains)? {
         for e in docs {
-            let html = match live.dict.article(&e.word, e.loc) {
+            let html = match live.dict().and_then(|d| d.article(&e.word, e.loc)) {
                 Ok(Article::Html(html)) => html,
                 Ok(Article::Redirect(_)) => {
                     leads += 1;
@@ -1044,7 +1044,7 @@ impl Near<'_> {
             return Ok(None);
         }
         let (mains, others): (Vec<_>, Vec<_>) = self.live.words.some(word, SAME)?.into_iter().partition(|e| self.main(e.0));
-        let leads = |e: &Entry| matches!(self.live.dict.article(&e.word, e.loc), Ok(Article::Redirect(to)) if bare(&fold(&to)) == word);
+        let leads = |e: &Entry| matches!(self.live.dict().and_then(|d| d.article(&e.word, e.loc)), Ok(Article::Redirect(to)) if bare(&fold(&to)) == word);
         let same = mains.is_empty() || others.iter().take(3).any(|e| leads(&e.1)) || self.twins(word)?.iter().any(|t| mains.iter().any(|e| e.1.loc == t.1.loc));
         Ok(same.then(|| word.to_string()))
     }
@@ -1097,7 +1097,7 @@ impl Near<'_> {
         }
         own.iter().take(3).find_map(|(_, e)| {
             *left = left.checked_sub(1)?;
-            match self.live.dict.article(&e.word, e.loc) {
+            match self.live.dict().and_then(|d| d.article(&e.word, e.loc)) {
                 Ok(Article::Html(html)) => written_there(&html, word),
                 _ => None,
             }
@@ -1169,7 +1169,7 @@ impl Near<'_> {
                     continue;
                 }
             }
-            let article = match self.live.dict.article(&e.word, e.loc) {
+            let article = match self.live.dict().and_then(|d| d.article(&e.word, e.loc)) {
                 Ok(article) => article,
                 Err(error) => {
                     failed = Some(error);
@@ -1642,7 +1642,7 @@ impl Near<'_> {
         const BYTES: usize = 800_000;
         let mut all: Vec<Speech> = words.iter().map(|_| Speech::default()).collect();
         let (mut places, mut pieces) = (Vec::new(), HashSet::new());
-        let heavy = self.live.dict.heavy();
+        let heavy = self.live.dict()?.heavy();
         for (i, w) in words.iter().enumerate().take(if heavy { ASKED * 2 } else { ASKED }) {
             let mut entries = self.entries_of(w)?;
             entries.retain(|e| self.main(e.0));
@@ -1689,7 +1689,7 @@ impl Near<'_> {
             let mut only = false;
             if let (Some((_, e)), false, true) = (entries.iter().find(|e| self.main(e.0)), whose.is_empty(), asked < ASKED) {
                 asked += 1;
-                if let Ok(Article::Html(html)) = self.live.dict.article(&e.word, e.loc) {
+                if let Ok(Article::Html(html)) = self.live.dict().and_then(|d| d.article(&e.word, e.loc)) {
                     only = rel::opening(short(&html), key, FIRST).iter().take(FIRST).any(|w| whose.contains(&w.as_str()));
                 }
             }
@@ -1722,7 +1722,7 @@ impl Near<'_> {
             found.push((e.fold, e.word));
             found.len() < 300
         })?;
-        if let Some(inner) = &self.live.inner {
+        if let Some(inner) = self.live.inner() {
             let mut looked = 0;
             inner.prefix(key, |e| {
                 looked += 1;
@@ -1832,7 +1832,7 @@ impl Headwords for Near<'_> {
         /// Entries that are gone through.
         const CROWD: usize = 12_000;
         let mut n = SHORT.min(word.len());
-        while n < word.len() && self.live.words.about(&String::from_utf16_lossy(&word[..n])) > CROWD {
+        while n < word.len() && self.live.words.about(&String::from_utf16_lossy(&word[..n])).is_ok_and(|n| n > CROWD) {
             n += 1;
         }
         let with = &word[..n];

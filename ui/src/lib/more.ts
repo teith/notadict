@@ -1,0 +1,20 @@
+// What nobody sees in the first frame. The browser does not read it before that, see App.svelte.
+export { default as ArticleMenu } from './ArticleMenu.svelte';
+export { default as ArticlePick } from './ArticlePick.svelte';
+export { default as BarsEdit } from './BarsEdit.svelte';
+export { cover as coverHome, coverWord } from './cover';
+export { default as DictInfo } from './DictInfo.svelte';
+export { default as Dicts } from './Dicts.svelte';
+export { default as Favorites } from './Favorites.svelte';
+export { default as GroupPick } from './GroupPick.svelte';
+export { default as Headwords } from './Headwords.svelte';
+export { default as Help } from './Help.svelte';
+export { default as NoteEdit } from './NoteEdit.svelte';
+export { default as Progress } from './Progress.svelte';
+export { default as Reading } from './Reading.svelte';
+export { default as Review } from './Review.svelte';
+export { default as Settings } from './Settings.svelte';
+export { default as Sheet } from './Sheet.svelte';
+export { default as TabCards } from './TabCards.svelte';
+export { default as Texts } from './Texts.svelte';
+export { default as WordPanel } from './WordPanel.svelte';

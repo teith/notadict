@@ -2,9 +2,21 @@
 //!
 //! Only what is needed to go from "кошками" back to "кошка": affix rules are
 //! undone and the result is checked against the word list.
+//!
+//! Hunspell files are texts in any encoding and order, and reading a large one takes
+//! a slow phone half a second. So what was read once is kept as [`Morph::save`] gives it.
 
-use crate::{engine::Vfs, fold::fold, io, Result};
+use crate::{
+    bad,
+    engine::Vfs,
+    fold::fold,
+    index::{put_str, put_var, Parser},
+    io, Result,
+};
 use encoding_rs::Encoding;
+
+/// At the start of our own copies; another number when they change.
+const MAGIC: &str = "MORPH001";
 
 struct Rule {
     flag: u32,
@@ -61,6 +73,16 @@ fn parse_condition(s: &str) -> Vec<(bool, Vec<char>)> {
         });
     }
     out
+}
+
+/// The other way round.
+fn condition_text(condition: &[(bool, Vec<char>)]) -> String {
+    let one = |(not, set): &(bool, Vec<char>)| match (not, &set[..]) {
+        (true, []) => ".".into(),
+        (false, [c]) if !matches!(c, '.' | '[') => c.to_string(),
+        _ => format!("[{}{}]", if *not { "^" } else { "" }, set.iter().collect::<String>()),
+    };
+    condition.iter().map(one).collect()
 }
 
 impl Rule {
@@ -176,6 +198,93 @@ impl Morph {
         Ok(Morph { suffixes, prefixes, text, words, flags, told: both, pairs })
     }
 
+    /// Everything in one piece, ready for [`Morph::load`].
+    pub fn save(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.text.len() + self.words.len() * 4);
+        put_str(&mut out, MAGIC);
+        for rules in [&self.suffixes, &self.prefixes] {
+            put_var(&mut out, rules.len() as u64);
+            for r in rules {
+                put_var(&mut out, (r.flag as u64) << 1 | r.cross as u64);
+                put_str(&mut out, &r.strip);
+                put_str(&mut out, &r.add);
+                put_str(&mut out, &condition_text(&r.condition));
+            }
+        }
+        put_var(&mut out, self.flags.len() as u64);
+        for set in &self.flags {
+            put_var(&mut out, set.len() as u64);
+            set.iter().for_each(|&f| put_var(&mut out, f as u64));
+        }
+        // Words lie one after another, so their lengths are enough.
+        put_str(&mut out, &self.text);
+        put_var(&mut out, self.words.len() as u64);
+        for w in &self.words {
+            put_var(&mut out, w.1 as u64);
+            put_var(&mut out, w.2 as u64);
+        }
+        put_str(&mut out, &self.told);
+        put_var(&mut out, self.pairs.len() as u64);
+        for p in &self.pairs {
+            put_var(&mut out, (p.1 - p.0) as u64);
+            put_var(&mut out, (p.2 - p.1) as u64);
+        }
+        out
+    }
+
+    pub fn load(data: &[u8]) -> Result<Self> {
+        let mut p = Parser(data);
+        if p.str()? != MAGIC {
+            return bad("morphology has another version");
+        }
+        let mut rules = || -> Result<Vec<Rule>> {
+            let n = p.var()?;
+            (0..n)
+                .map(|_| {
+                    let flag = p.var()?;
+                    Ok(Rule { flag: (flag >> 1) as u32, cross: flag & 1 != 0, strip: p.str()?.into(), add: p.str()?.into(), condition: parse_condition(p.str()?) })
+                })
+                .collect()
+        };
+        let (suffixes, prefixes) = (rules()?, rules()?);
+        let n = p.var()?;
+        let flags = (0..n)
+            .map(|_| {
+                let n = p.var()?;
+                (0..n).map(|_| Ok(p.var()? as u32)).collect()
+            })
+            .collect::<Result<Vec<Vec<u32>>>>()?;
+        // Whole and cut where a word may be cut: nothing below looks at that again.
+        let cut = |text: &str, at: u64| text.is_char_boundary(at as usize);
+        let text = p.str()?.to_string();
+        let n = p.var()? as usize;
+        let mut words = Vec::with_capacity(n.min(text.len()));
+        let mut at = 0;
+        for _ in 0..n {
+            let (len, set) = (p.var()?, p.var()?);
+            let end = at + len.min(data.len() as u64);
+            if !cut(&text, end) || set as usize >= flags.len() {
+                return bad("morphology is damaged");
+            }
+            words.push((at as u32, len as u32, set as u32));
+            at = end;
+        }
+        let told = p.str()?.to_string();
+        let n = p.var()? as usize;
+        let mut pairs = Vec::with_capacity(n.min(told.len()));
+        let mut at = 0;
+        for _ in 0..n {
+            let form = at + p.var()?.min(data.len() as u64);
+            let end = form + p.var()?.min(data.len() as u64);
+            if !cut(&told, form) || !cut(&told, end) {
+                return bad("morphology is damaged");
+            }
+            pairs.push((at as u32, form as u32, end as u32));
+            at = end;
+        }
+        Ok(Morph { suffixes, prefixes, text, words, flags, told, pairs })
+    }
+
     /// How many words are in the list.
     pub fn len(&self) -> usize {
         self.words.len()
@@ -258,6 +367,19 @@ mod tests {
     use super::*;
     use crate::engine::testing::DirVfs;
 
+    /// As the app gets it: from our own copy.
+    fn open(dir: &tempfile::TempDir, aff: &str) -> Morph {
+        let first = Morph::open(&DirVfs(dir.path().into()), aff).unwrap();
+        let saved = first.save();
+        let again = Morph::load(&saved).unwrap();
+        assert!(again.save() == saved);
+        assert_eq!(again.len(), first.len());
+        for n in 0..saved.len() {
+            assert!(Morph::load(&saved[..n]).is_err(), "cut at {n}");
+        }
+        again
+    }
+
     #[test]
     fn undoes_affixes() {
         let dir = tempfile::tempdir().unwrap();
@@ -266,7 +388,7 @@ mod tests {
         let koi = |s: &str| encoding_rs::KOI8_R.encode(s).0.into_owned();
         std::fs::write(dir.path().join("ru.aff"), koi(aff)).unwrap();
         std::fs::write(dir.path().join("ru.dic"), koi(dic)).unwrap();
-        let m = Morph::open(&DirVfs(dir.path().into()), "ru.aff").unwrap();
+        let m = open(&dir, "ru.aff");
         for (form, stem) in [("кошками", "кошка"), ("Кошки", "кошка"), ("лампы", "лампа"), ("москвами", "Москва"), ("прекошки", "кошка"), ("лошади", "лошадь")] {
             assert_eq!(m.stems(form), [stem], "{form}");
         }
@@ -280,10 +402,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.aff"), "SET UTF-8\nSFX K Y 1\nSFX K а и [гкх]а\n").unwrap();
         std::fs::write(dir.path().join("a.dic"), "6\nwent\nwent st:go\ngo/K\nшел st:идти\nкошками st:кошки\nкошка/K\n").unwrap();
-        let m = Morph::open(&DirVfs(dir.path().into()), "a.aff").unwrap();
+        let m = open(&dir, "a.aff");
         for (form, bases) in [("Went", &["go"][..]), ("шёл", &["идти"]), ("кошками", &["кошки", "кошка"]), ("go", &[])] {
             assert_eq!(m.stems(form), bases, "{form}");
         }
+    }
+
+    #[test]
+    fn conditions_survive() {
+        for s in ["", "..", "[^гкх]а", "ab[cd].", "[.]x", "[[]", "^a", "x]"] {
+            assert_eq!(condition_text(&parse_condition(s)), s);
+        }
+        assert_eq!(condition_text(&parse_condition("[a]b")), "ab");
     }
 
     #[test]
@@ -291,7 +421,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.aff"), "SET UTF-8\nFLAG num\nAF 1\nAF 101,7\nSFX 101 Y 1\nSFX 101 0 s/5 .\n").unwrap();
         std::fs::write(dir.path().join("a.dic"), "1\ncat/1\npo:noun\n").unwrap();
-        let m = Morph::open(&DirVfs(dir.path().into()), "a.aff").unwrap();
+        let m = open(&dir, "a.aff");
         assert_eq!(m.stems("cats"), ["cat"]);
     }
 }

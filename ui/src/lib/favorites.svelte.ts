@@ -1,6 +1,7 @@
 // Words the reader keeps, in folders. The first folder is always there.
 import { newId } from './groups.svelte';
 import { t } from './i18n';
+import { later } from './later';
 import { load, store } from './settings.svelte.ts';
 
 export interface Folder {
@@ -17,8 +18,10 @@ interface Favorites {
 const read = () => load<Favorites>('favorites', { folders: [{ id: 'main', name: t('favorites'), words: [] }], active: 'main' });
 
 export const favorites: Favorites = $state(read());
-$effect.root(() => {
-  $effect(() => store('favorites', favorites));
+later(() => {
+  $effect.root(() => {
+    $effect(() => store('favorites', favorites));
+  });
 });
 // The popup may add words while the app is open.
 window.addEventListener('storage', (e) => {

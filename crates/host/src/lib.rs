@@ -7,7 +7,7 @@ mod imp;
 #[path = "desktop.rs"]
 mod imp;
 
-pub use imp::Host;
+pub use imp::{Files, Host};
 
 pub trait HostExt<R: Runtime> {
     fn host(&self) -> tauri::State<'_, Host<R>>;

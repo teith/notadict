@@ -73,15 +73,16 @@ dependencies {
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")
-    implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.8.7")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
 }
 
-// Tauri asks for versions that need Android 6 and 8; these are the last for older systems.
 configurations.all {
+    // Tauri asks for it and uses nothing of it, while its theme and pictures were a tenth of the app.
+    exclude(group = "com.google.android.material")
+    // Tauri asks for versions that need Android 6 and 8; these are the last for older systems.
     resolutionStrategy.eachDependency {
         if (requested.group == "androidx.lifecycle") useVersion("2.8.7")
         if (requested.group.startsWith("com.fasterxml.jackson")) useVersion("2.13.5")

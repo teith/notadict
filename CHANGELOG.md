@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The app opens faster, most of all on slow phones. Android draws the first screen itself, before the browser inside the app has started, and a tap on it is not lost. Dictionaries are made ready meanwhile, each opened only when it is needed, and the first search does not wait for them.
+- A word from another app is looked up while its window is still opening. The window shows the word and its buttons at once instead of riding in from the edge of the screen, and all articles together a moment later. The words after it open faster still: a window that was closed leaves its page ready for the next one.
+- When a word is in no dictionary, those like it come together with the page, without "Nothing found" before them, and are found faster.
+- The browser inside the app no longer checks the addresses of pages with the services of Google. They are all the app's own, and on phones with these services every page and every article waited for the answer.
+- The search field no longer reads all words of all dictionaries when it is tapped.
 - The app takes the whole screen. Articles and lists go on behind the clock, the search, the tabs and the bar at the bottom, down to the very edge, and melt into the background under the clock. At the beginning and at the end of a page nothing is behind the bars. The bars stay where they are; with the setting "Hide the bars while scrolling" those of an article go away while it is scrolled down, tabs included, and come back when it is scrolled up.
 - The words of a dictionary beside its article. Swipe right over an article, or tap "Words" at the bottom: the list opens at the word being read, a tap opens another one next to it, and a swipe left closes the list. The handle at its edge leads through the whole dictionary and shows the first letters on the way; the name on top changes the dictionary. Words read this way do not go into the history, and "Previous word" leads to the one from which the leafing began.
 - A swipe to that list has to go far and straight enough; otherwise the page scrolls as always. The article gets its new width out of sight, and the line you were reading stays where it was. Settings → Side panel: whether a swipe begins anywhere in an article, near the left edge, on the bar at the bottom or nowhere, and how far a finger has to go.
@@ -13,6 +18,7 @@
 - "Pronounce at once" in the settings plays the recording of a word that is opened. Before, it did nothing.
 - "Only the same dictionary" for links no longer stays with a word: opened from the search later, it has all dictionaries again.
 - Android 10 and older: an article opened from the search no longer keeps to the part of the screen above a keyboard that is gone.
+- A small window over another app keeps its bar at the bottom after the keyboard was used in it.
 - Phrases are found by the forms of their words, through the same Hunspell dictionaries as single words: `took out → take out`. This also works inside a longer selected text.
 
 ## 0.7.3

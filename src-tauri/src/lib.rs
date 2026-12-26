@@ -1,13 +1,16 @@
 use dict_core::{Engine, Error, Result, Source, Store, Vfs};
-use dict_host::{Host, HostExt};
-use serde_json::Value;
-use std::{path::PathBuf, sync::Arc};
-use tauri::{async_runtime::spawn_blocking, http, Manager, State, WebviewWindow, Wry};
+use dict_host::{Files, Host, HostExt};
+use serde_json::{json, Value};
+use std::{path::PathBuf, sync::{mpsc, Arc}, time::Duration};
+use tauri::{async_runtime::spawn_blocking, http, AppHandle, Manager, State, WebviewWindow, WebviewWindowBuilder, Wry};
 
-struct Files(Host<Wry>);
-impl Vfs for Files {
+#[cfg(target_os = "android")]
+mod android;
+
+struct Folders(Arc<Files>);
+impl Vfs for Folders {
     fn list(&self, quick: bool) -> Vec<(String, u64)> {
-        self.0.list(quick).unwrap_or_default()
+        self.0.list(quick)
     }
     fn open(&self, path: &str) -> Result<Source> {
         Ok(Arc::new(self.0.open(path).map_err(Error::Io)?))
@@ -28,6 +31,12 @@ impl Store for Cache {
     fn remove(&self, name: &str) {
         let _ = std::fs::remove_file(self.0.join(name));
     }
+}
+
+/// `dir` is for indexes and settings.
+fn new_engine(files: Arc<Files>, dir: PathBuf) -> Arc<Engine> {
+    let _ = std::fs::create_dir_all(&dir);
+    Arc::new(Engine::new(Arc::new(Folders(files)), Arc::new(Cache(dir))))
 }
 
 type Answer<T> = std::result::Result<T, String>;
@@ -57,7 +66,7 @@ async fn forget_folder(window: WebviewWindow, id: String) -> Answer<()> {
 /// Deletes dictionaries from the user's folder for good. The interface asks first.
 #[tauri::command]
 async fn delete_files(window: WebviewWindow, paths: Vec<String>) -> Answer<()> {
-    on_host(window, move |h, _| paths.iter().try_for_each(|p| h.delete(p))).await
+    on_host(window, move |h, _| paths.iter().try_for_each(|p| h.files().delete(p))).await
 }
 #[tauri::command]
 async fn speak(window: WebviewWindow, text: String, lang: String) -> Answer<()> {
@@ -101,6 +110,34 @@ async fn save(window: WebviewWindow, name: String, text: String) -> Answer<bool>
 #[tauri::command]
 async fn take_query(window: WebviewWindow) -> Answer<Value> {
     on_host(window, |h, w| h.take_query(w)).await
+}
+/// The page has drawn what it began with.
+#[tauri::command]
+async fn shown(window: WebviewWindow) -> Answer<()> {
+    on_host(window, |h, w| {
+        // On Android it is done from Java, with less weight than what the reader does.
+        #[cfg(not(target_os = "android"))]
+        w.state::<Arc<Engine>>().wake();
+        h.shown(w)
+    })
+    .await
+}
+/// What the next start shows until there is a page, see Sketch.kt. Empty when nothing would be right.
+#[tauri::command]
+async fn cover(window: WebviewWindow, name: String, text: String) -> Answer<()> {
+    if !["day", "night", "word-day", "word-night"].contains(&&*name) {
+        return Err("no such cover".into());
+    }
+    on_host(window, move |_, w| {
+        let cache = Cache(w.path().app_cache_dir().map_err(|e| e.to_string())?);
+        let name = format!("cover-{name}");
+        if text.is_empty() {
+            cache.remove(&name);
+            return Ok(());
+        }
+        cache.put(&name, text.as_bytes()).map_err(|e| e.to_string())
+    })
+    .await
 }
 #[tauri::command]
 async fn theme(window: WebviewWindow, dark: bool, color: String) -> Answer<()> {
@@ -153,7 +190,7 @@ fn answer(engine: &Engine, path: &str) -> http::Response<Vec<u8>> {
 fn answer_sysfont(host: &Host<Wry>, key: &str) -> http::Response<Vec<u8>> {
     let base = http::Response::builder().header("Access-Control-Allow-Origin", "*");
     let known = matches!(key, "400" | "500" | "600" | "700" | "cyr400" | "cyr700");
-    let font = known.then(|| host.system_font(key).ok().flatten()).flatten();
+    let font = known.then(|| host.system_font(key)).flatten();
     let answer = match font.and_then(|(path, mime)| Some((std::fs::read(path).ok()?, mime))) {
         // The address has the id of the font in it and changes together with it.
         Some((data, mime)) => base.header("Content-Type", mime).header("Cache-Control", "max-age=86400").body(data),
@@ -162,8 +199,53 @@ fn answer_sysfont(host: &Host<Wry>, key: &str) -> http::Response<Vec<u8>> {
     answer.unwrap_or_default()
 }
 
+/// What the page would ask for before its first frame, as a script. `start` is what the host tells
+/// about the window.
+fn first(engine: Arc<Engine>, start: Value) -> String {
+    let word = start["query"].as_str().map(str::to_string);
+    let (tx, rx) = mpsc::channel();
+    spawn_blocking(move || tx.send(engine.first(word.as_deref(), ORIGIN)));
+    // After an update it may take long. Then the page draws itself without that and asks.
+    let mut first = rx.recv_timeout(Duration::from_millis(150)).unwrap_or_else(|_| json!({}));
+    first["start"] = start;
+    // Neither a tag nor what older browsers take for the end of a line.
+    first.to_string().replace('<', "\\u003c").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
+}
+
+/// Finds a file for a page. On Android the browser asks for it on a thread that can do nothing
+/// else until it is there. Elsewhere that is the thread of the windows.
+fn find(f: impl FnOnce() + Send + 'static) {
+    #[cfg(target_os = "android")]
+    android::guard(f);
+    #[cfg(not(target_os = "android"))]
+    spawn_blocking(f);
+}
+
+/// Every window is made here.
+fn open(app: &AppHandle, window: &str, builder: WebviewWindowBuilder<'_, Wry, AppHandle>) {
+    let (handle, label) = (app.clone(), window.to_string());
+    let builder = builder.on_web_resource_request(move |_, response| {
+        if !response.headers().get("Content-Type").is_some_and(|t| t.as_bytes().starts_with(b"text/html")) {
+            return;
+        }
+        let page = String::from_utf8_lossy(response.body());
+        let Some(at) = page.find("<script") else { return };
+        let Some(start) = handle.host().start(&label) else { return };
+        let first = first(handle.state::<Arc<Engine>>().inner().clone(), start);
+        *response.body_mut() = [&page[..at], "<script>window.first=", &first, "</script>", &page[at..]].concat().into_bytes().into();
+    });
+    // The user may have closed it meanwhile.
+    if let Err(e) = builder.build() {
+        eprintln!("no window: {e}");
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "android")]
+    android::threads();
+    #[cfg(target_os = "android")]
+    let window = android::drawn(None);
     let builder = tauri::Builder::default();
     #[cfg(target_os = "android")]
     let builder = builder.invoke_system(include_str!("bridge.js"));
@@ -175,24 +257,30 @@ pub fn run() {
             if let Some(key) = clean.strip_prefix("sysfont/") {
                 let key = key.to_string();
                 let host = ctx.app_handle().host().inner().clone();
-                spawn_blocking(move || responder.respond(answer_sysfont(&host, &key)));
+                find(move || responder.respond(answer_sysfont(&host, &key)));
                 return;
             }
             let Some(engine) = ctx.app_handle().try_state::<Arc<Engine>>() else { return };
             let engine = engine.inner().clone();
-            spawn_blocking(move || {
-                responder.respond(answer(&engine, &path));
-            });
+            find(move || responder.respond(answer(&engine, &path)));
         })
-        .setup(|app| {
-            let dir = app.path().app_data_dir()?.join("index");
-            std::fs::create_dir_all(&dir)?;
-            let files = Files(app.host().inner().clone());
-            app.manage(Arc::new(Engine::new(Arc::new(files), Arc::new(Cache(dir)))));
+        .setup(move |app| {
+            #[cfg(target_os = "android")]
+            app.manage(android::ENGINE.wait().clone());
+            #[cfg(not(target_os = "android"))]
+            app.manage(new_engine(app.host().files(), app.path().app_data_dir()?.join("index")));
+            let config = &app.config().app.windows[0];
+            let builder = WebviewWindowBuilder::from_config(app.handle(), config)?;
+            #[cfg(target_os = "android")]
+            let builder = match window {
+                Some(id) => builder.activity_id(id),
+                None => builder,
+            };
+            open(app.handle(), &config.label, builder);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            call, add_folder, folders, forget_folder, delete_files, speak, open_url, picture, paste, copy, share, language_names, save, take_query, theme, popup_full,
+            call, add_folder, folders, forget_folder, delete_files, speak, open_url, picture, paste, copy, share, language_names, save, take_query, shown, cover, theme, popup_full,
             dock, volume_keys, open_main, close
         ])
         .build(tauri::generate_context!())
@@ -201,12 +289,14 @@ pub fn run() {
             #[cfg(target_os = "android")]
             match _event {
                 // The popup, or the app itself after the popup: each has a window of its own.
-                tauri::RunEvent::ActivityRequested { activity_id, .. } => {
-                    let label = format!("activity{activity_id}");
-                    let made = tauri::WebviewWindowBuilder::new(_app, label, tauri::WebviewUrl::default()).activity_id(activity_id).build();
-                    if let Err(e) = made {
-                        eprintln!("no window for the activity: {e}");
-                    }
+                tauri::RunEvent::ActivityRequested { activity_id, .. } if activity_id != android::GUEST => {
+                    let app = _app.clone();
+                    std::thread::spawn(move || {
+                        android::drawn(Some(activity_id));
+                        let label = format!("activity{activity_id}");
+                        let builder = WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::default()).activity_id(activity_id);
+                        open(&app, &label, builder);
+                    });
                 }
                 // Stay in memory, so that the next popup opens at once.
                 tauri::RunEvent::ExitRequested { api, .. } => api.prevent_exit(),

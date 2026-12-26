@@ -1,7 +1,7 @@
 //! XDXF: one XML file, `.xdxf[.dz]`, with an `<ar>` for every article. Files are
 //! in `.xdxf.files.zip`, in a `.xdxf.files` folder or next to the dictionary.
 
-use super::{base_name, dsl::{escape, heads_html, is_sound, url_encode}, resource_key, zip::Zip, Abbreviations, Article, Dictionary, Meta, Sink};
+use super::{base_name, dsl::{escape, heads_html, is_sound, url_encode}, Abbreviations, Article, Dictionary, Meta, Sink};
 use crate::{bad, engine::Vfs, io, text, Result, Source};
 
 pub struct Xdxf {
@@ -10,7 +10,6 @@ pub struct Xdxf {
     abbr: Abbreviations,
     /// The markup describes meaning; line ends in it say nothing.
     logical: bool,
-    zip: Option<Zip>,
 }
 
 /// The next element with one of these names from `from` on: where it starts, where
@@ -118,7 +117,7 @@ impl Xdxf {
             Some(f) => f == "logical",
             None => attribute(root, "revision").and_then(|r| r.trim().parse().ok()).is_some_and(|r: u32| r >= 34),
         };
-        Ok(Xdxf { src, meta, abbr, logical, zip: Zip::beside(vfs, path)? })
+        Ok(Xdxf { src, meta, abbr, logical })
     }
 }
 
@@ -162,10 +161,6 @@ impl Dictionary for Xdxf {
         let mut html = heads_html(&heads);
         to_html(&mut html, body.trim(), &self.abbr, self.logical);
         Ok(Article::Html(html))
-    }
-
-    fn resource(&self, name: &str) -> Result<Option<Vec<u8>>> {
-        self.zip.as_ref().map_or(Ok(None), |z| z.read(&resource_key(name)))
     }
 }
 

@@ -40,7 +40,7 @@ const out = [
   'It comes with ABSOLUTELY NO WARRANTY. Source code: https://github.com/teith/notadict',
   '', line, 'Inside the app', line, '',
   ...parts.map((p) => `${p.name}: ${p.licence}`),
-  'AndroidX, Material Components for Android, Kotlin libraries, OkHttp, Okio: Apache-2.0',
+  'AndroidX, Jackson, Kotlin libraries, OkHttp, Okio: Apache-2.0',
   '', line, 'notadict: GNU General Public License', line, '', read('LICENSE'), '',
   ...[...texts].flatMap(([text, names]) => [line, [...new Set(names)].join(', '), line, '', text, '']),
 ];

@@ -1,7 +1,7 @@
 //! Lingvo DSL sources: `.dsl`, `.dsl.dz`, with files in `.files.zip`, in a
 //! `.files` folder or next to the dictionary.
 
-use super::{base_name, resource_key, zip::Zip, Abbreviations, Article, Dictionary, Meta, Sink};
+use super::{base_name, Abbreviations, Article, Dictionary, Meta, Sink};
 use crate::{bad, engine::Vfs, fold::fold, io, Result, Source};
 use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8, WINDOWS_1250, WINDOWS_1251, WINDOWS_1252};
 use std::borrow::Cow;
@@ -12,7 +12,6 @@ pub struct Dsl {
     /// Where the first card starts.
     body: u64,
     meta: Meta,
-    zip: Option<Zip>,
     abbr: Abbreviations,
 }
 
@@ -75,8 +74,7 @@ impl Dsl {
             }
             body = lines.pos;
         }
-        let zip = Zip::beside(vfs, path)?;
-        Ok(Dsl { src, enc, body, meta, zip, abbr: Abbreviations::new() })
+        Ok(Dsl { src, enc, body, meta, abbr: Abbreviations::new() })
     }
 
     fn decode(&self, raw: &[u8]) -> String {
@@ -212,13 +210,6 @@ impl Dictionary for Dsl {
         }
         let main = heads.first().map_or(word, String::as_str);
         Ok(Article::Html(heads_html(&heads) + &to_html(rest, main, &self.abbr)))
-    }
-
-    fn resource(&self, name: &str) -> Result<Option<Vec<u8>>> {
-        match &self.zip {
-            Some(z) => z.read(&resource_key(name)),
-            None => Ok(None),
-        }
     }
 }
 

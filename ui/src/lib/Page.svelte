@@ -5,13 +5,14 @@
   import Card, { type FrameMessage } from './Card.svelte';
   import { muted } from './groups.svelte';
   import { arrow, t } from './i18n';
+  import { later } from './later';
   import NoteCard from './NoteCard.svelte';
   import type { WordPage } from './page.svelte.ts';
   import { closed, lookOf, prefs, store, type Look } from './settings.svelte.ts';
   import Sites from './Sites.svelte';
   import type { Rules } from './swipe';
 
-  let { page, active, dark, looks, above, below, aside, dim, led, swipes, finding, mark, onmessage, onmove, onopen, onall, onnote, onmenu, similar }: {
+  let { page, active, dark, looks, above, below, aside, dim, led, swipes, finding, mark, onmessage, onmove, onwhole, onopen, onall, onnote, onmenu, similar }: {
     page: WordPage;
     active: boolean;
     dark: boolean;
@@ -30,6 +31,8 @@
     onmessage: (m: FrameMessage) => void;
     /** The page was scrolled, by so much. */
     onmove: (by: number) => void;
+    /** Every article that is on the screen has come. Missing when nobody waits for that, or when it would not be all. */
+    onwhole?: () => void;
     onopen: (word: string, e?: Event) => void;
     /** Search in all dictionaries instead of the chosen ones. */
     onall: () => void;
@@ -44,6 +47,12 @@
   let found = $derived(page.found);
   let shown = $derived(page.shown);
   const isOpen = (id: string, i: number) => page.opened[id] ?? (!closed[id] && (!prefs.collapseAfter || i < prefs.collapseAfter));
+  let open = $derived(shown.filter((d, i) => isOpen(d.id, i)));
+  /** The card of a dictionary may have been there before the word was. */
+  function seat(id: string) {
+    const i = page.seats.indexOf(id);
+    return i < 0 ? id : String(i);
+  }
   let how: ScrollBehavior = $derived(prefs.reader ? 'auto' : 'smooth');
 
   /** Set by a jump: the last cards may be too short to reach the top. */
@@ -73,7 +82,7 @@
   // wrong place. Nobody sees that: the page fades out, changes, and fades in with the line that
   // was being read where it was.
 
-  const frames: Record<string, ReturnType<typeof Card> | undefined> = {};
+  const cards: Record<string, ReturnType<typeof Card> | undefined> = {};
   /** The width that articles are laid out for. Pages in memory wait until they are shown. */
   let room = $state(untrack(() => aside));
   let veiled = $state(false);
@@ -106,7 +115,7 @@
         room = aside;
         while (next.length) {
           await tick();
-          await Promise.all(next.map((id) => frames[id]?.measure()));
+          await Promise.all(next.map((id) => cards[seat(id)]?.measure()));
           await tick();
           if (!main) return;
           settle();
@@ -126,7 +135,7 @@
       if (shaping || !main) return;
       delete late[id];
       await tick();
-      await frames[id]?.measure();
+      await cards[seat(id)]?.measure();
     }
   }
   /** A busy phone begins to fade later, so the page itself is asked, not the clock. */
@@ -145,7 +154,7 @@
     const id = c.dataset.dict!;
     const frame = c.querySelector('iframe');
     const top = frame ? from(frame) : 0;
-    const line = top < 0 ? await frames[id]?.hold(8 - top) : undefined;
+    const line = top < 0 ? await cards[seat(id)]?.hold(8 - top) : undefined;
     // The page may be gone by now.
     if (main) held = { id, top: line === undefined ? from(c) : top + line, line, at: 0, until: 0 };
   }
@@ -182,6 +191,24 @@
       if (held) held.at += by;
     });
   }
+  const come = new Set<string>();
+  /** How many cards may load. While somebody waits for the page, only those that will be seen: the others would hold them up. */
+  let turns = $derived.by(() => (void page, untrack(() => (onwhole ? Math.max(1, page.made) : Infinity))));
+  $effect(() => {
+    if (!onwhole) later(() => (turns = Infinity));
+  });
+  /** The height of an article that has come may leave no room for the others. */
+  async function whole() {
+    await tick();
+    if (!main || !onwhole) return;
+    const missing = open.filter((d) => !come.has(d.id) && onScreen(d.id));
+    if (!missing.length) onwhole();
+    else turns = Math.max(turns, open.indexOf(missing[missing.length - 1]) + 1);
+  }
+  $effect(() => {
+    // There may be nothing to wait for.
+    if (found && onwhole && !open.length) untrack(onwhole);
+  });
   function onscroll() {
     if (!active) return;
     const at = main.scrollTop;
@@ -272,9 +299,9 @@
       {#if found.bases.length}
         {#each found.bases as b (b.word)}<p class="hint"><span><bdi>{page.word}</bdi> {arrow()}</span><button onclick={(e) => onopen(b.word, e)}>{b.word}</button><small>{t('formBy', b.form)}</small></p>{/each}
       {/if}
-      {#each shown as d, i (d.id)}
-        <Card bind:this={() => frames[d.id], (card) => (frames[d.id] = card)} id={d.id} name={d.name} word={d.words.join('\n')} place={() => placeIn(d.id)} look={lookOf(d.id, looks)} scale={prefs.scale} zoom={prefs.views[d.id]?.scale} colored={prefs.colored} {dark} eager={i < 3 || !!finding}
-          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} {active} {swipes} onmessage={receive} width={late[d.id]} onsize={(line) => onsize(d.id, line)} onmenu={() => onmenu(d.id)} />
+      {#each shown as d, i (seat(d.id))}
+        <Card bind:this={() => cards[seat(d.id)], (card) => (cards[seat(d.id)] = card)} id={d.id} name={d.name} word={d.words.join('\n')} place={() => placeIn(d.id)} look={lookOf(d.id, looks)} scale={prefs.scale} zoom={prefs.views[d.id]?.scale} colored={prefs.colored} {dark} wait={open.indexOf(d) >= turns} eager={i < 3 || !!finding}
+          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} {active} unseen={!!onwhole} {swipes} onmessage={receive} width={late[d.id]} onsize={(line) => onsize(d.id, line)} onready={() => { come.add(d.id); whole(); }} onmenu={() => onmenu(d.id)} />
       {/each}
       {#if shown.length < found.dicts.length}
         <button class="plain rest" onclick={() => (page.everything = true)}>{t('showMore', String(found.dicts.length - shown.length))}</button>

@@ -5,7 +5,6 @@ import type { Component } from 'svelte';
 import { native } from '../backend';
 import { t, type Key } from '../i18n';
 import { languages } from '../languages';
-import type { IconName } from '../Icon.svelte';
 import { prefs, type Prefs } from '../settings.svelte.ts';
 import SiteList from '../SiteList.svelte';
 import BarsLink from './BarsLink.svelte';
@@ -18,6 +17,7 @@ import Js from './Js.svelte';
 import HelpLink from './HelpLink.svelte';
 import History from './History.svelte';
 import PanelButton from './PanelButton.svelte';
+import { parts, type PartId } from './parts.svelte.ts';
 import RelatedGroups from './RelatedGroups.svelte';
 import Scale from './Scale.svelte';
 import TextsLink from './TextsLink.svelte';
@@ -36,17 +36,6 @@ export interface Host {
 }
 type Of<T> = { [K in keyof Prefs]: Prefs[K] extends T ? K : never }[keyof Prefs];
 type Choice = string | number;
-
-export const parts = [
-  { id: 'look', icon: 'theme', name: 'setLook', about: 'partLook' },
-  { id: 'article', icon: 'bigger', name: 'setArticle', about: 'partArticle' },
-  { id: 'panel', icon: 'words', name: 'setPanel', about: 'partPanel' },
-  { id: 'touch', icon: 'touch', name: 'setTouch', about: 'partTouch' },
-  { id: 'bars', icon: 'bars', name: 'setBars', about: 'partBars' },
-  { id: 'search', icon: 'search', name: 'setSearch', about: 'partSearch' },
-  { id: 'data', icon: 'clock', name: 'setData', about: 'partData' },
-] as const satisfies readonly { id: string; icon: IconName; name: Key; about: Key }[];
-export type PartId = (typeof parts)[number]['id'];
 
 interface Common {
   part: PartId;
@@ -121,9 +110,6 @@ export const options: Option[] = [
 ];
 export const aboutOf = (o: Option) => (typeof o.about === 'function' ? o.about() : o.about);
 export const shownIn = (part: PartId) => options.filter((o) => o.part === part && (o.when?.() ?? true));
-
-/** What is typed in the search of settings. */
-export const asked = $state({ query: '' });
 
 // Case, accents and the dots of ё do not matter.
 const plain = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\u0131/g, 'i');

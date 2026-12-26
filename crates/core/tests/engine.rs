@@ -1,8 +1,8 @@
 //! Whole path from files to a page, the way the app uses it.
 
-use dict_core::{Engine, Error, Result, Source, Store, Vfs};
+use dict_core::{Engine, Error, ReadAt, Result, Source, Store, Vfs};
 use serde_json::{json, Value};
-use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex}};
+use std::{collections::HashMap, path::PathBuf, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Arc, Mutex}};
 
 struct Fixtures;
 fn root() -> PathBuf {
@@ -22,11 +22,24 @@ impl Vfs for Fixtures {
         Ok(Arc::new(std::fs::File::open(root().join(path)).map_err(Error::Io)?))
     }
 }
+/// A file that counts how many times it was read.
+struct Read(Source, Arc<AtomicUsize>);
+impl ReadAt for Read {
+    fn len(&self) -> u64 {
+        self.0.len()
+    }
+    fn read_at(&self, pos: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        self.1.fetch_add(1, SeqCst);
+        self.0.read_at(pos, buf)
+    }
+}
+/// Our own files, and how many times they were read.
 #[derive(Default)]
-struct Mem(Mutex<HashMap<String, Vec<u8>>>);
+struct Mem(Mutex<HashMap<String, Vec<u8>>>, Arc<AtomicUsize>);
 impl Store for Mem {
     fn get(&self, name: &str) -> Option<Source> {
-        Some(Arc::new(self.0.lock().unwrap().get(name)?.clone()))
+        let data = self.0.lock().unwrap().get(name)?.clone();
+        Some(Arc::new(Read(Arc::new(data), self.1.clone())))
     }
     fn put(&self, name: &str, data: &[u8]) -> Result<()> {
         self.0.lock().unwrap().insert(name.into(), data.into());
@@ -247,6 +260,130 @@ fn languages_phrases_typos_and_forms() {
     assert_eq!((get()["from"].as_str(), get()["own"].clone()), (Some("en"), Value::Null));
 
     assert_eq!(call("files", json!({ "id": one })), json!(["d/enru.dsl", "d/enru.dsl.files/a.png", "d/enru_abrv.dsl"]));
+}
+
+/// Counts how many times files of the user are listed, opened and read.
+#[derive(Clone)]
+struct Watched(Arc<Texts>, Arc<AtomicUsize>);
+impl Vfs for Watched {
+    fn list(&self, quick: bool) -> Vec<(String, u64)> {
+        self.1.fetch_add(1, SeqCst);
+        self.0.list(quick)
+    }
+    fn open(&self, path: &str) -> Result<Source> {
+        self.1.fetch_add(1, SeqCst);
+        Ok(Arc::new(Read(self.0.open(path)?, self.1.clone())))
+    }
+}
+/// Two dictionaries, already indexed, and forms of words.
+fn watched() -> (Watched, Arc<Mem>, Value) {
+    let files = Texts(vec![
+        ("a.dsl", "#NAME \"A (En-Ru)\"\n\ncat\n\t[p]n[/p] кошка\n"),
+        ("a_abrv.dsl", "#NAME \"a\"\n\nn\n\tnoun\n"),
+        ("b.dsl", "#NAME \"B\"\n\ncats\n\tмюзикл\n"),
+        ("en.aff", "SET UTF-8\nSFX S Y 1\nSFX S 0 s .\n"),
+        ("en.dic", "1\ncat/S\n"),
+    ]);
+    let (files, store) = (Watched(Arc::new(files), Default::default()), Arc::new(Mem::default()));
+    let e = Engine::new(Arc::new(files.clone()), store.clone());
+    for d in e.call("refresh", &Value::Null).unwrap().as_array().unwrap() {
+        assert_eq!(e.call("index", &json!({ "id": d["id"] })).unwrap()["state"], "ready");
+    }
+    let dicts = e.call("dicts", &Value::Null).unwrap();
+    (files, store, dicts)
+}
+
+#[test]
+fn a_start_leaves_dictionaries_alone() {
+    let (files, store, dicts) = watched();
+    // The answer and how much of the files it took.
+    let ask = |e: &Engine, m: &str, a: Value| {
+        let before = files.1.load(SeqCst);
+        (e.call(m, &a).unwrap(), files.1.load(SeqCst) - before)
+    };
+    let start = || Engine::new(Arc::new(files.clone()), store.clone());
+    let (cats, text) = (json!({ "word": "cats" }), json!({ "id": dicts[0]["id"], "word": "cat" }));
+    let e = start();
+    e.call("refresh", &Value::Null).unwrap();
+    let found = e.call("lookup", &cats).unwrap();
+    assert_eq!((found["dicts"].as_array().unwrap().len(), &found["bases"][0]["word"]), (2, &json!("cat")));
+
+    // What is known is enough to find a word. Only an article needs the file.
+    let e = start();
+    assert_eq!(ask(&e, "refresh", json!({ "quick": true })), (dicts.clone(), 0));
+    assert_eq!(ask(&e, "warm", json!({})).1, 0);
+    assert_eq!(ask(&e, "lookup", cats.clone()), (found.clone(), 0));
+    let (article, looked) = ask(&e, "text", text);
+    assert!(article.as_str().unwrap().contains("кошка") && looked > 0);
+    // One look at the folder does not open what is there already.
+    assert_eq!(ask(&e, "refresh", json!({})), (dicts.clone(), 1));
+    assert_eq!(ask(&e, "lookup", cats), (found, 0));
+    // The search field is touched before anything is typed.
+    let read = store.1.load(SeqCst);
+    assert_eq!(ask(&e, "suggest", json!({ "query": "" })).0, json!({ "words": [], "similar": false }));
+    assert_eq!(store.1.load(SeqCst), read);
+
+    // An index that is lost is made again.
+    let gone = dicts[1]["id"].as_str().unwrap();
+    store.0.lock().unwrap().retain(|name, _| !name.starts_with(gone));
+    let e = start();
+    let states = |v: Value| v.as_array().unwrap().iter().map(|d| d["state"].clone()).collect::<Vec<_>>();
+    assert_eq!(states(ask(&e, "refresh", json!({ "quick": true })).0), ["ready", "new"]);
+    assert_eq!(states(ask(&e, "refresh", json!({})).0), ["ready", "new"]);
+    ask(&e, "index", json!({ "id": gone }));
+    assert_eq!(ask(&start(), "refresh", json!({ "quick": true })), (dicts, 0));
+}
+
+#[test]
+fn a_word_from_another_app_is_ready_when_asked_for() {
+    let (files, store, dicts) = watched();
+    let id = dicts[0]["id"].as_str().unwrap();
+    let counted = |f: &mut dyn FnMut()| {
+        let before = files.1.load(SeqCst);
+        f();
+        files.1.load(SeqCst) - before
+    };
+    let page = |e: &Engine| e.serve("http://x", &format!("/page/{id}/cat?%7B%22dark%22%3Atrue%7D")).unwrap().1;
+    let lookup = |e: &Engine, word: &str| e.call("lookup", &json!({ "word": word, "dicts": [id] })).unwrap();
+    // The app learns how it is asked.
+    let e = Engine::new(Arc::new(files.clone()), store.clone());
+    e.call("refresh", &Value::Null).unwrap();
+    let (found, article) = (lookup(&e, "cats"), page(&e));
+    assert_eq!(found["dicts"][0]["words"], json!(["cat"]));
+
+    let e = Engine::new(Arc::new(files.clone()), store.clone());
+    e.expect("cats", "http://x");
+    assert_eq!(counted(&mut || assert_eq!((lookup(&e, "cats"), page(&e)), (found.clone(), article.clone()))), 0);
+    // Such an answer is good for one time.
+    assert!(counted(&mut || assert_eq!((lookup(&e, "cats"), page(&e)), (found.clone(), article.clone()))) > 0);
+    assert_eq!(lookup(&e, "dog")["dicts"], json!([]));
+    // It may go into the page itself, with the pictures of the dictionaries.
+    e.expect("cats", "http://x");
+    assert!(!e.missing("cats"));
+    let first = e.first(Some("cats"), "http://x");
+    assert_eq!(first["dicts"], dicts);
+    let (blank, key) = (first["blank"].as_str().unwrap(), format!("{id}\ncat\n{{\"dark\":true}}"));
+    let pages = json!({ key: std::str::from_utf8(&article).unwrap().strip_prefix(blank).unwrap() });
+    assert_eq!(first["found"], json!({ "word": "cats", "dicts": [id], "answer": found, "icons": { id: null }, "pages": pages }));
+    assert_eq!(counted(&mut || assert_eq!(page(&e), article)), 0);
+    // When there is no such word, those like it are ready instead.
+    let like = json!({ "query": "cst", "limit": 9, "deep": 1, "dicts": [id] });
+    let guess = e.call("suggest", &like).unwrap();
+    assert_eq!((&guess["similar"], &guess["words"][0]["word"]), (&json!(true), &json!("cat")));
+    e.expect("cst", "http://x");
+    assert!(e.missing("cst") && !e.missing("cats"));
+    let read = store.1.load(SeqCst);
+    assert_eq!(e.call("suggest", &like).unwrap(), guess);
+    assert_eq!(store.1.load(SeqCst), read);
+    // Without a word, or with a text to be read, there is nothing to find.
+    let read = "a long text ".repeat(9);
+    e.expect(&read, "http://x");
+    let nothing = json!({ "dicts": dicts, "blank": blank });
+    assert_eq!((e.first(None, "http://x"), e.first(Some(&read), "http://x")), (nothing.clone(), nothing));
+    // And not after a change of settings.
+    e.expect("cats", "http://x");
+    e.call("arrange", &json!({ "order": [], "off": [id] })).unwrap();
+    assert_eq!(lookup(&e, "cats")["dicts"], json!([]));
 }
 
 #[test]
