@@ -201,14 +201,16 @@
 </script>
 
 <nav aria-label={chosen?.name}>
-  <button class="name" aria-expanded={choosing} onclick={() => (choosing = !choosing)}>
-    {#if chosen}{#key dict}<DictIcon id={dict} name={chosen.name} {dark} size={22} />{/key}{/if}
-    <b dir="auto">{chosen?.name ?? ''}</b><i class={{ choosing }}><Icon name="down" /></i>
-  </button>
-  <div class="kinds" role="tablist" aria-label={chosen?.name}>
-    {#each ['relAll', 'related'] as const as name (name)}
-      <button role="tab" aria-selected={prefs.panelRelated === (name === 'related')} data-name={t(name)} onclick={() => (prefs.panelRelated = name === 'related')}>{t(name)}</button>
-    {/each}
+  <div class="head">
+    <button class="name" aria-expanded={choosing} onclick={() => (choosing = !choosing)}>
+      {#if chosen}{#key dict}<DictIcon id={dict} name={chosen.name} {dark} size={22} />{/key}{/if}
+      <b dir="auto">{chosen?.name ?? ''}</b><i class={{ choosing }}><Icon name="down" /></i>
+    </button>
+    <div class="kinds" role="tablist" aria-label={chosen?.name}>
+      {#each ['relAll', 'related'] as const as name (name)}
+        <button role="tab" aria-selected={prefs.panelRelated === (name === 'related')} data-name={t(name)} onclick={() => (prefs.panelRelated = name === 'related')}>{t(name)}</button>
+      {/each}
+    </div>
   </div>
   <div class={['list', { covered: choosing || prefs.panelRelated }]} bind:this={list} {onscroll}>
     {#each words as w (w[0])}<button class={{ on: w[0] === at }} aria-current={w[0] === at || undefined} dir="auto" onclick={() => open(w)}
@@ -241,6 +243,11 @@
     flex-direction: column;
     width: 100%;
     height: 100%;
+  }
+  .head {
+    display: flex;
+    flex-direction: column;
+    flex: none;
   }
   .name {
     display: flex;
@@ -378,21 +385,23 @@
     bottom: calc(var(--below) + 8px);
     width: 0;
   }
-  /* A phone that lies on its side has no room for two rows: the icon tells the dictionary. */
-  @media (max-height: 480px) {
+  /* A phone that lies on its side has no room for two rows: the name and the switch share one. */
+  @media (max-height: 480px) and (min-width: 560px) {
     nav {
       --head: 52px;
     }
+    .head {
+      flex-direction: row;
+    }
     .name {
-      position: absolute;
-      width: 60px;
+      flex: 1 1 96px;
+      min-width: 66px;
       margin-top: 3px;
     }
-    .name b {
-      visibility: hidden;
-    }
     .kinds {
-      margin: 8px 12px 8px 74px;
+      flex: 1 1 auto;
+      min-width: 0;
+      margin: 8px 12px 8px 4px;
     }
   }
   /* A finger needs more than what is seen. */
