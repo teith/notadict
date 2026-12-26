@@ -41,6 +41,18 @@ pub fn each<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R
     done.into_iter().map(|x| x.1).collect()
 }
 
+/// The same with a few things that take long, the most urgent one first. Only with helpers who are there already: until
+/// another one is made, the first thing may be done.
+pub fn side_by_side<T: Send>(items: Vec<T>, f: impl Fn(T) + Sync) {
+    let helpers = lock(&CREW.0).1.min(items.len().saturating_sub(1));
+    let rest = Mutex::new(items.into_iter());
+    with_help(helpers, &|| loop {
+        let next = lock(&rest).next();
+        let Some(item) = next else { break };
+        f(item);
+    });
+}
+
 /// How many threads can work at once. Even asking for that takes a while.
 pub fn cores() -> usize {
     static CORES: OnceLock<usize> = OnceLock::new();
@@ -151,7 +163,7 @@ fn help() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{collections::HashSet, thread};
+    use std::{collections::HashSet, sync::Barrier, thread};
 
     /// Enough of them for helpers to come.
     fn slow(n: u64) -> u64 {
@@ -195,6 +207,21 @@ mod tests {
                 });
             }
         });
+    }
+
+    #[test]
+    fn a_few_at_the_same_time() {
+        side_by_side(vec![], |n| _ = slow(n));
+        gather();
+        let all = Barrier::new(cores().min(MOST));
+        let seen = Mutex::new(vec![]);
+        side_by_side((0..cores().min(MOST) as u64).collect(), |n| {
+            all.wait();
+            lock(&seen).push(n);
+        });
+        let mut seen = seen.into_inner().unwrap();
+        seen.sort_unstable();
+        assert_eq!(seen, (0..cores().min(MOST) as u64).collect::<Vec<_>>());
     }
 
     #[test]

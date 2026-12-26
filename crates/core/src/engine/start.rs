@@ -2,6 +2,7 @@
 //! another app waits for dictionaries.
 
 use super::*;
+use crate::crew::side_by_side;
 use crate::index::{put_str, put_var, Parser};
 use std::{
     ops::Range,
@@ -181,8 +182,8 @@ impl Engine {
             return;
         }
         // Whoever asks for one of them sooner makes it without waiting for this. To open a dictionary takes the
-        // system longer than everything else, so it opens them at the same time.
-        each(self.opening(word, found), |([id, word, look], page)| _ = page.get_or_init(|| self.served_page(&id, &word, &look, origin)));
+        // system longer than everything else, so that is done with all of them at the same time.
+        side_by_side(self.opening(word, found), |([id, word, look], page)| _ = page.get_or_init(|| self.served_page(&id, &word, &look, origin)));
         self.whole(word, origin);
     }
 
