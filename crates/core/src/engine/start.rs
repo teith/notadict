@@ -160,7 +160,7 @@ impl Engine {
         }
     }
 
-    /// Gets ready for the next words. For hosts to call when nobody waits for anything, some seconds after the first page.
+    /// Gets ready for the next words. For hosts to call when nobody waits for anything, soon after the first page.
     pub fn tidy(&self) {
         // To open a file Android may have to begin a process of its own, which takes longer than all the rest of a word,
         // and a phone with little memory ends it soon again. What is open stays open.

@@ -267,14 +267,16 @@ private fun startUpWebView(context: Context, whole: Boolean, done: () -> Unit) {
 
 /** The first page is on the screen, and nobody waits for anything. */
 internal fun settle() {
+    warmUp()
+    if (settled.getAndSet(true)) return
+    // Sooner than somebody has typed a word.
+    main.postDelayed({ behind(Native::tidy) }, 1000)
     // By then the browser has done what it had put off.
-    if (!settled.getAndSet(true)) main.postDelayed({
+    main.postDelayed({
         work { writeDown(Direct.context) }
         // Android compiles what a start goes through, sooner or later.
         work { ProfileInstaller.writeProfile(Direct.context) }
-        behind(Native::tidy)
     }, 3000)
-    warmUp()
 }
 
 /** Somebody is going to look for a word. */
