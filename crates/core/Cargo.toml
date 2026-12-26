@@ -12,6 +12,7 @@ flate2 = "1"
 gif = { version = "0.14", default-features = false, features = ["std"] }
 lewton = { version = "0.10", default-features = false }
 lzokay = { version = "2.0.1", default-features = false, features = ["decompress"] }
+memchr = "2"
 miniz_oxide = "0.9"
 ogg = "0.8"
 oxideav-speex = "0.0.13"
