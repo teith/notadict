@@ -2,6 +2,7 @@ package dict.host
 
 import android.app.Activity
 import android.app.Application
+import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.HardwareRenderer
@@ -181,6 +182,9 @@ internal fun settle() {
 internal const val WORD = "word"
 private const val TAKEN = "taken"
 
+/** Where apps put a word. Some open the window by its name, with an action that does not fit the place or with none. */
+private val PLACES = arrayOf(Intent.EXTRA_PROCESS_TEXT, Intent.EXTRA_TEXT, "EXTRA_QUERY", SearchManager.QUERY)
+
 /** The text that another app has sent, until the page has taken it. */
 internal fun textOf(intent: Intent?): String? {
     // After a rotation or from the recents list the old intent comes again.
@@ -191,7 +195,7 @@ internal fun textOf(intent: Intent?): String? {
         Intent.ACTION_MAIN -> intent.getStringExtra(WORD)
         Intent.ACTION_VIEW -> Uri.decode(intent.dataString?.substringAfter(':')?.substringBefore('?'))?.trim('/')
         else -> intent.getStringExtra("EXTRA_QUERY")
-    }
+    } ?: PLACES.firstNotNullOfOrNull(intent::getCharSequenceExtra)
     return text?.toString()?.trim()?.take(20_000)?.ifEmpty { null }
 }
 
