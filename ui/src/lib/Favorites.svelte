@@ -4,6 +4,7 @@
   import { count, t } from './i18n';
   import Icon from './Icon.svelte';
   import { within } from './groups.svelte';
+  import Rows from './Rows.svelte';
   import { prefs } from './settings.svelte.ts';
 
   import { newest, notes, takeTable, toTable } from './notes.svelte';
@@ -82,28 +83,34 @@
 {#if mine}
   {#if newest().length}
     <ul class="grouped">
-      {#each newest() as n (n.word)}
-        <li>
-          <button class="word note" onclick={(e) => onopen(n.word, e)}>{n.word}<small>{[n.mine, n.text].filter(Boolean).join('. ')}</small></button>
-          <button class="icon" aria-label={t('noteEdit')} onclick={() => onnote(n.word)}><Icon name="pencil" /></button>
-        </li>
-      {/each}
+      <Rows items={newest()} id={(n) => n.word}>
+        {#snippet row(n)}
+          <li>
+            <button class="word note" onclick={(e) => onopen(n.word, e)}>{n.word}<small>{[n.mine, n.text].filter(Boolean).join('. ')}</small></button>
+            <button class="icon" aria-label={t('noteEdit')} onclick={() => onnote(n.word)}><Icon name="pencil" /></button>
+          </li>
+        {/snippet}
+      </Rows>
     </ul>
   {:else}<p class="empty">{t('notesEmpty')}</p>{/if}
 {:else if folder.words.length}
   <ul class="grouped">
-    {#each folder.words as w (w)}
-      <li>
-        <button class="word" onclick={(e) => onopen(w, e)}>{w}</button>
-        {#if favorites.folders.length > 1}
-          <span class="move"><Icon name="folder" />
-            <select aria-label={t('folderMove', w)} value={folder.id} onchange={(e) => move(w, e.currentTarget.value)}>
-              {#each favorites.folders as f (f.id)}<option value={f.id}>{f.name}</option>{/each}
-            </select></span>
-        {/if}
-        <button class="icon" aria-label={t('drop', w)} onclick={() => away(w)}><Icon name="close" /></button>
-      </li>
-    {/each}
+    {#key folder.id}
+      <Rows items={folder.words} id={(w) => w}>
+        {#snippet row(w)}
+          <li>
+            <button class="word" onclick={(e) => onopen(w, e)}>{w}</button>
+            {#if favorites.folders.length > 1}
+              <span class="move"><Icon name="folder" />
+                <select aria-label={t('folderMove', w)} value={folder.id} onchange={(e) => move(w, e.currentTarget.value)}>
+                  {#each favorites.folders as f (f.id)}<option value={f.id}>{f.name}</option>{/each}
+                </select></span>
+            {/if}
+            <button class="icon" aria-label={t('drop', w)} onclick={() => away(w)}><Icon name="close" /></button>
+          </li>
+        {/snippet}
+      </Rows>
+    {/key}
   </ul>
 {:else}<p class="empty">{t('favoritesEmpty')}</p>{/if}
 <div class="tools">
