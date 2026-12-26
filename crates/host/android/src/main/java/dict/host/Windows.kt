@@ -98,12 +98,18 @@ internal fun uncover(name: String) {
     val activity = coming.remove(name)?.get() ?: return
     // They may have come before the page could hear of them.
     tellEdges(activity)
+    if (typing[activity] == true) tellKeyboard(activity, true)
     pages[activity]?.let { uncover(activity, it.view) }
 }
 
 private fun tellEdges(activity: Activity) {
     val now = edges[activity] ?: return
     pages[activity]?.view?.evaluateJavascript("window.setEdges && setEdges(${now.top}, ${now.bottom}, ${now.buttons})", null)
+}
+
+/** The page cannot know it from its height: a small window grows when the keyboard comes, see `shape`. */
+private fun tellKeyboard(activity: Activity, up: Boolean) {
+    pages[activity]?.view?.evaluateJavascript("window.setKeyboard && setKeyboard($up)", null)
 }
 
 /**
@@ -154,7 +160,9 @@ private fun place(activity: Activity, content: View, insets: WindowInsetsCompat)
     val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
     if (side(activity) == null) {
         // What the page leaves for the bar at the bottom stays behind the keyboard.
-        content.setPadding(b.left, 0, b.right, maxOf(0, bottomOf(insets, keyboard) - b.bottom))
+        val covered = maxOf(0, bottomOf(insets, keyboard) - b.bottom)
+        content.setPadding(b.left, 0, b.right, covered)
+        tellKeyboard(activity, covered > 0)
         edges[activity] = edgesOf(insets)!!
     } else {
         content.setPadding(b.left, b.top, b.right, maxOf(b.bottom, keyboard))
@@ -201,6 +209,8 @@ internal fun join(activity: Activity, webView: WebView, name: String) {
         val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom > insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
         if (keyboard != (typing[activity] ?: false)) {
             typing[activity] = keyboard
+            // A small window: on the whole screen the listener above tells it.
+            if (side(activity) != null) tellKeyboard(activity, keyboard)
             v.post { shape(activity) }
         }
         ViewCompat.onApplyWindowInsets(v, insets)

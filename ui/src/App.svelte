@@ -45,7 +45,7 @@
   import TabCards from './lib/TabCards.svelte';
   import { reopen, step, turn, type Tab } from './lib/tabs';
   import TabStrip from './lib/TabStrip.svelte';
-  import { edges, setEdges } from './lib/edges.svelte.ts';
+  import { edges, keyboard, setEdges } from './lib/edges.svelte.ts';
   import { tall } from './lib/tall';
   import { sideways, type Rules, type Swipe } from './lib/swipe';
   import Texts from './lib/Texts.svelte';
@@ -902,14 +902,14 @@
   let width = $state(innerWidth);
   let broad = $state(innerWidth >= 900);
   /** The on-screen keyboard takes a part of the window. */
-  let typing = $state(false);
+  let typing = $derived(keyboard.up);
   let tallest = innerHeight, widest = innerWidth;
   function onresize() {
     width = innerWidth;
     broad = innerWidth >= 900;
     tallest = innerWidth === widest ? Math.max(tallest, innerHeight) : innerHeight;
     widest = innerWidth;
-    typing = innerHeight < tallest * 0.8;
+    if (!keyboard.told) keyboard.up = innerHeight < tallest * 0.8;
   }
   let wide = $derived(broad && !popup);
   let panelWidth = $derived(Math.round(Math.min(280, Math.max(148, width * 0.44))));
