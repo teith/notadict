@@ -169,6 +169,9 @@ impl Roots {
         let table = table.chunks_exact(8).map(|c| (u32::from_le_bytes(c[..4].try_into().unwrap()), u32::from_le_bytes(c[4..].try_into().unwrap()))).collect();
         let firsts = read(next(firsts))?;
         let (blocks, cards) = (next(blocks), next(cards));
+        if src.len() != cards.0 + cards.1 {
+            return bad("the file of roots is cut");
+        }
         let is = |bit: u8| head[16] >> bit & 1 != 0;
         let habits = Habits { own: is(0), wrapped: is(1), apart: is(2), prose: is(3), heads: is(4), small: is(5), usual };
         Ok(Roots { rules, habits, entries, words, filter, table, firsts, blocks, cards, src })
