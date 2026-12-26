@@ -11,7 +11,8 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@style/Theme.dict_app"
-        android:usesCleartextTraffic="${usesCleartextTraffic}">
+        android:usesCleartextTraffic="${usesCleartextTraffic}"
+        tools:remove="android:appComponentFactory">
         <!-- The browser would ask Google Play services about the address of every page and article, and
              show nothing before the answer. There is nothing to ask about: all of them come from this app,
              and nobody else should know which words were looked up. Nor does anybody need its statistics. -->
@@ -69,16 +70,6 @@
                 <data android:scheme="goldendict" />
             </intent-filter>
         </activity>
-
-        <provider
-          android:name="androidx.core.content.FileProvider"
-          android:authorities="${applicationId}.fileprovider"
-          android:exported="false"
-          android:grantUriPermissions="true">
-          <meta-data
-            android:name="android.support.FILE_PROVIDER_PATHS"
-            android:resource="@xml/file_paths" />
-        </provider>
 
         <!-- Libraries would start themselves here before the app. What Android should compile it learns later, see Start.kt. -->
         <provider
