@@ -9,6 +9,7 @@ import android.graphics.HardwareRenderer
 import android.net.Uri
 import android.os.Build
 import android.os.Process
+import android.os.SystemClock
 import android.system.Os
 import android.util.Log
 import android.webkit.WebSettings
@@ -56,6 +57,10 @@ internal object Native {
 }
 
 private val started = AtomicBoolean()
+/** When that was. */
+private var since = 0L
+/** A window comes within this time, in milliseconds, or else the process has been started for something else. */
+internal const val SOON = 10_000L
 private val warm = AtomicBoolean()
 private val settled = AtomicBoolean()
 
@@ -102,7 +107,12 @@ private fun hand(more: Int) {
  * its activities: the system does not create the application when it restores a backup.
  */
 fun begin(context: Context, library: String) {
-    if (started.getAndSet(true)) return
+    if (started.getAndSet(true)) {
+        // The first window comes late, and other apps may have needed the memory meanwhile.
+        if (cold && SystemClock.uptimeMillis() - since > SOON) work { readAhead(Direct.context) }
+        return
+    }
+    since = SystemClock.uptimeMillis()
     val app = context.applicationContext ?: context
     Direct.context = app
     // The table of open files grows at the 64th, the 128th, the 256th, and whoever opens that one, the main thread
