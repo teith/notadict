@@ -8,6 +8,7 @@ import android.graphics.HardwareRenderer
 import android.net.Uri
 import android.os.Build
 import android.os.Process
+import android.system.Os
 import android.util.Log
 import android.webkit.WebSettings
 import androidx.profileinstaller.ProfileInstaller
@@ -16,6 +17,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewStartUpConfig
 import androidx.webkit.internal.WebViewGlueCommunicator
 import org.chromium.support_lib_boundary.util.BoundaryInterfaceReflectionUtil
+import java.io.FileDescriptor
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -49,8 +51,8 @@ private val started = AtomicBoolean()
 private val warm = AtomicBoolean()
 private val settled = AtomicBoolean()
 
-/** As many as are busy at a time: with the library, the disk, the browser, the looks of Android 12 and a sketch. */
-private const val HANDS = 5
+/** As many as are busy at a time: with the library, the disk, the browser, the looks of Android 12, a sketch and the table of files. */
+private const val HANDS = 6
 private val hands = AtomicBoolean()
 private val jobs = LinkedBlockingQueue<() -> Unit>()
 /** Those that need Rust, until it is there. */
@@ -95,6 +97,10 @@ fun begin(context: Context, library: String) {
     if (started.getAndSet(true)) return
     val app = context.applicationContext ?: context
     Direct.context = app
+    // The table of open files grows at the 64th, the 128th, the 256th, and whoever opens that one, the main thread
+    // too, stands still for 20 ms: Linux waits until nobody can be looking into the old table. So a thread that
+    // nobody waits for makes it large enough at once. Others go on meanwhile, as long as the old one has room.
+    work { Os.close(Os.dup2(FileDescriptor.`in`, 1023)) }
     work {
         System.loadLibrary(library)
         work(Native::windows)
