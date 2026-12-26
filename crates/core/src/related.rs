@@ -99,6 +99,8 @@ pub struct Meaning {
     pub key: String,
     pub pos: Option<Pos>,
     pub stands: Stands,
+    /// A longer phrase is next to it: "a town in the north, Ukraine".
+    pub weak: bool,
 }
 
 /// What is around a definition of one word.
@@ -112,7 +114,19 @@ pub enum Stands {
     Only,
 }
 
-/// What a dictionary that explains words in their own language knows of a text.
+/// What is known of the dictionary that an article is from.
+pub trait Manner {
+    /// It explains words in their own language: then only definitions that are headwords
+    /// themselves are of use.
+    fn own(&self) -> bool;
+    /// Its translations are in another writing than its headwords.
+    fn apart(&self) -> bool;
+    /// It is an encyclopedia: a word between two commas there is not what the article is about.
+    fn prose(&self) -> bool;
+    /// What a folded text is there.
+    fn known(&self, fold: &str) -> Known;
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Known {
     Headword,
@@ -133,21 +147,25 @@ impl Facts {
         }
     }
 
-    /// What the pieces mean the word is. `known` is there when the dictionary explains words
-    /// in their own language: then only pieces that are headwords themselves are of use.
-    pub fn meanings(&self, word: &str, known: Option<&dyn Fn(&str) -> Known>) -> Vec<Meaning> {
+    /// What the pieces mean the word is.
+    pub fn meanings(&self, word: &str, of: &dyn Manner) -> Vec<Meaning> {
         let mine = writing(word);
-        let own = known.is_some();
-        // "In general", "of course", "or else" join sentences; "to pass away" is a verb.
+        let own = of.own();
+        if own && of.prose() && self.count > 12 {
+            return vec![];
+        }
         let is = |p: &Piece| {
-            known.map_or(Known::Headword, |k| {
-                let key = crate::fold(&p.text);
-                let joins = p.pos != Some(Pos::Verb) && key.split_once(' ').is_some_and(|(first, _)| k(first) == Known::Usual);
-                if joins { Known::Usual } else { k(&key) }
-            })
+            let key = crate::fold(&p.text);
+            // "In general", "of course", "or else" join sentences; "to pass away" is a verb.
+            let joins = own && p.pos != Some(Pos::Verb) && key.split_once(' ').is_some_and(|(first, _)| of.known(first) == Known::Usual);
+            match of.known(&key) {
+                Known::No if !own => Known::Headword,
+                _ if joins => Known::Usual,
+                known => known,
+            }
         };
         // Examples are in the language of the word: "to be happy" is not a translation.
-        let foreign = !own && self.pieces.iter().filter(|p| writing(&p.text) != mine).count() * 2 >= self.pieces.len();
+        let foreign = !own && (of.apart() || self.pieces.iter().filter(|p| writing(&p.text) != mine).count() * 2 >= self.pieces.len());
         let word = crate::fold(word);
         // Quotations are often in a colour of their own, or further from the edge.
         let edge = self.pieces.iter().map(|p| p.indent).min().unwrap_or(0);
@@ -179,7 +197,7 @@ impl Facts {
             if names_it || is(p) != Known::Headword || out.iter().any(|m| m.key == key) {
                 continue;
             }
-            out.push(Meaning { text: p.text.clone(), key, pos: p.pos, stands: stands(p) });
+            out.push(Meaning { text: p.text.clone(), key, pos: p.pos, stands: stands(p), weak: !p.alone });
         }
         out
     }
@@ -313,6 +331,8 @@ struct Reader<'k> {
     pos: Option<Pos>,
     part: u32,
     sentence: u32,
+    /// The line before had only the number of a sense.
+    number: bool,
     /// Words are wanted, not relations.
     gather: bool,
 }
@@ -330,7 +350,7 @@ pub fn opening(html: &str, word: &str) -> Vec<String> {
 }
 
 fn go(html: &str, word: &str, wrapped: bool, known: &mut dyn FnMut(&str) -> bool, gather: bool) -> Facts {
-    let mut r = Reader { known, own: crate::fold(word), facts: Facts::default(), text: String::new(), runs: vec![], links: vec![], atoms: vec![], section: None, carry: None, sense: 0, line: 0, deep: 0, pos: None, part: 0, sentence: 0, gather };
+    let mut r = Reader { known, own: crate::fold(word), facts: Facts::default(), text: String::new(), runs: vec![], links: vec![], atoms: vec![], section: None, carry: None, sense: 0, line: 0, deep: 0, pos: None, part: 0, sentence: 0, number: false, gather };
     let mut stack: Vec<Open> = Vec::new();
     let mut look = Look::default();
     let mut indent = 0u16;
@@ -1299,7 +1319,7 @@ impl Reader<'_> {
     fn pieces(&mut self, text: &str, atoms: &[Atom], taken: &[bool], indent: u16) {
         let had = self.facts.pieces.len();
         let plain = |i: usize| atoms[i].look.role == Role::Text && !taken[i] && atoms[i].look.link == 0 || atoms[i].look.link > 0 && atoms[i].look.role == Role::Text;
-        let (mut i, mut from, mut alone, mut place) = (0, self.facts.pieces.len(), true, Place::Line);
+        let (mut i, mut from, mut alone, mut place) = (0, self.facts.pieces.len(), true, if self.number { Place::Sense } else { Place::Line });
         // Where the sentence begins, and whether it has only short pieces so far.
         let (mut start, mut whole) = (from, true);
         // The sentence before was one word.
@@ -1344,7 +1364,7 @@ impl Reader<'_> {
                 let count = part.split_whitespace().count();
                 let short = (1..=3).contains(&count) && part.chars().count() > 1 && part.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '\'' | '’') || unicode_normalization::char::is_combining_mark(c)) && pos(part).is_none();
                 // A colon after it makes it a mark, not a meaning.
-                let mark = last.after == Sep::Colon || (short_form && count < 3);
+                let mark = last.after == Sep::Colon || (short_form && count < 3) || labels::formula(part).is_some();
                 let look = atoms[i..j].iter().any(|a| a.look.style != 0);
                 self.facts.plain += if look { 0 } else { count as u32 };
                 self.facts.count += if head || cited { 0 } else { count as u32 };
@@ -1385,6 +1405,7 @@ impl Reader<'_> {
                 place = Place::Later;
             }
         }
+        self.number = place == Place::Sense && from == had && !said;
         let one = atoms.iter().filter(|a| a.depth == 0).count() == 1 && self.facts.pieces.len() == had + 1;
         self.facts.tail = one && atoms.last().is_some_and(|a| a.before == Sep::Bracket && a.after == Sep::End);
     }
@@ -1449,13 +1470,27 @@ mod tests {
     #[test]
     fn meanings_of_a_word() {
         let of = |html: &str, word: &str, own: bool| {
-            let known = |w: &str| match w {
-                "glad" | "merry" | "wood" | "metal" => Known::Headword,
-                "as" => Known::Usual,
-                _ => Known::No,
-            };
+            struct Small(bool);
+            impl Manner for Small {
+                fn own(&self) -> bool {
+                    self.0
+                }
+                fn apart(&self) -> bool {
+                    false
+                }
+                fn prose(&self) -> bool {
+                    false
+                }
+                fn known(&self, w: &str) -> Known {
+                    match w {
+                        "glad" | "merry" | "wood" | "metal" => Known::Headword,
+                        "as" => Known::Usual,
+                        _ => Known::No,
+                    }
+                }
+            }
             let facts = read(html, word, false, &mut |_| false);
-            facts.meanings(word, own.then_some(&known)).into_iter().map(|m| m.text).collect::<Vec<_>>().join("|")
+            facts.meanings(word, &Small(own)).into_iter().map(|m| m.text).collect::<Vec<_>>().join("|")
         };
         assert_eq!(of("счастливый; happy man; ради кого-л.; что-л., книжн. удачный", "happy", false), "счастливый|удачный");
         assert_eq!(of("heureux, content; happy birthday", "happy", false), "heureux|content");

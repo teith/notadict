@@ -11,7 +11,7 @@ use crate::related::{
     family::{self, letters, Headwords, Learner, Words},
     roots::{self, Filter, Habits, Roots},
     ties::{self, Space},
-    Facts, Kind, Pos,
+    Facts, Kind, Manner, Pos,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -185,7 +185,9 @@ impl Engine {
                         Ok(Article::Html(html)) => {
                             read += html.len() + 200;
                             let (n, word) = if all > 1 { main_word(live, &docs[card], &html, e)? } else { (n, e.word) };
-                            note(part, roots, n, &word, &html);
+                            if !roots.habits.heads || about(&Begins::of(&html), &fold(&word)) {
+                                note(part, roots, n, &word, &html);
+                            }
                         }
                         Ok(Article::Redirect(to)) => {
                             read += 200;
@@ -227,7 +229,7 @@ impl Engine {
         let open = self.open_related(&info, &live);
         let ready = live.words.count >= MOST;
         let key = fold(word);
-        let mut near = Near { live: &live, open: open.as_deref(), writing: rel::writing(&key), key, words: RefCell::default(), beginnings: RefCell::default(), groups: Groups::default() };
+        let mut near = Near { live: &live, open: open.as_deref(), writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), groups: Groups::default() };
         let shown = near.find(&info, word)?;
         let part = |(by, words): &(String, Vec<String>)| json!({ "by": by, "words": words });
         let groups: Vec<_> = near.groups.list.iter().map(|g| json!({ "kind": g.kind, "parts": g.parts.iter().map(part).collect::<Vec<_>>() })).collect();
@@ -245,6 +247,9 @@ fn habits(info: &Info, live: &Live, filter: &Filter) -> Result<Habits> {
     const SPOTS: u32 = 12;
     // Pieces that are headwords, among all of one word.
     let (mut known, mut pieces, mut read) = (0, 0, 0);
+    // Articles that say something, those that do it in another writing, those that name a
+    // part of speech, those that begin with their word. How long articles are.
+    let (mut said, mut apart, mut named, mut heads, mut counts) = (0, 0, 0, 0, Vec::new());
     let mut words: HashMap<String, u32> = HashMap::new();
     let mut lines = rel::Lines::default();
     for spot in 1..=SPOTS {
@@ -257,6 +262,12 @@ fn habits(info: &Info, live: &Live, filter: &Filter) -> Result<Habits> {
             let Ok(Article::Html(html)) = live.dict.article(&e.word, e.loc) else { continue };
             lines.add(short(&html));
             let facts = rel::read(short(&html), &e.word, false, &mut |w| filter.maybe(&fold(w)));
+            let mine = rel::writing(&e.word);
+            said += !facts.pieces.is_empty() as u32;
+            named += !facts.pos.is_empty() as u32;
+            counts.push(facts.count);
+            heads += (Begins::of(&html).before(&e.fold) == Some(0)) as u32;
+            apart += facts.pieces.iter().any(|p| rel::writing(&p.text) != mine) as u32;
             for p in facts.pieces.iter().filter(|p| !p.text.contains(' ')) {
                 pieces += 1;
                 known += filter.maybe(&fold(&p.text)) as u32;
@@ -280,15 +291,33 @@ fn habits(info: &Info, live: &Live, filter: &Filter) -> Result<Habits> {
         }
         (from, to) => from == to,
     };
-    Ok(Habits { own, wrapped: lines.wrapped(), usual: usual.into_iter().map(|w| w.1).collect() })
+    counts.sort_unstable();
+    let prose = counts.get(counts.len() / 2).is_some_and(|n| *n > 20) && named * 5 < read;
+    Ok(Habits { own, wrapped: lines.wrapped(), apart: !own && said >= 10 && apart * 10 >= said * 6, prose, heads: heads * 10 >= read * 3, usual: usual.into_iter().map(|w| w.1).collect() })
+}
+
+/// The first words of an article.
+struct Begins(String);
+impl Begins {
+    fn of(html: &str) -> Self {
+        Begins(format!(" {} ", rel::opening(short(html), "").join(" ")))
+    }
+    /// How many words are before a folded one.
+    fn before(&self, fold: &str) -> Option<usize> {
+        let at = self.0.find(&format!(" {} ", spaced(fold)))?;
+        Some(self.0[..at].split(' ').count() - 1)
+    }
+}
+/// "Somber, sombre": the article is about both, but not about a phrase further on.
+fn about(begins: &Begins, fold: &str) -> bool {
+    begins.before(fold).is_some_and(|n| n < 8)
 }
 
 /// The headword that an article of several ones begins with: "white", not "Abies concolor".
 fn main_word(live: &Live, card: &[((u64, u64), u32)], html: &str, first: crate::index::Entry) -> Result<(u32, String)> {
-    let begins = rel::opening(short(html), "").join(" ");
+    let begins = Begins::of(html);
     for (_, n) in card.iter().take(40) {
-        let Some(e) = live.words.get(*n)? else { continue };
-        if begins.strip_prefix(&e.fold).is_some_and(|rest| rest.is_empty() || rest.starts_with(' ')) {
+        if let Some(e) = live.words.get(*n)?.filter(|e| begins.before(&e.fold) == Some(0)) {
             return Ok((*n, e.word));
         }
     }
@@ -315,12 +344,12 @@ fn note(part: &mut ties::Builder, roots: &Roots, n: u32, word: &str, html: &str)
         }
     }
     if roots.habits.own {
-        for m in facts.meanings(word, Some(&|w| roots.known(w))) {
+        for m in facts.meanings(word, roots) {
             part.add(Space::Named, &m.key, n, NEAR + class(m.pos) * 3 + m.stands as u8);
         }
     } else {
-        for (i, m) in facts.meanings(word, None).into_iter().enumerate() {
-            part.add(Space::Said, &m.key, n, class(m.pos) << 2 | place(i));
+        for (i, m) in facts.meanings(word, roots).into_iter().enumerate() {
+            part.add(Space::Said, &m.key, n, class(m.pos) << 2 | place(i, m.weak));
         }
     }
 }
@@ -336,16 +365,18 @@ fn class(pos: Option<Pos>) -> u8 {
         Some(_) => 5,
     }
 }
-/// The place of a translation among others in two bits: the first ones say more.
-fn place(i: usize) -> u8 {
+/// The place of a translation among others in two bits: the first ones say more. The last
+/// value is for what is next to a longer phrase.
+fn place(i: usize, weak: bool) -> u8 {
     match i {
+        _ if weak => WEAK,
         0 => 0,
         1..=2 => 1,
-        3..=7 => 2,
-        _ => 3,
+        _ => 2,
     }
 }
-const PLACES: [f32; 4] = [1.0, 0.8, 0.55, 0.4];
+const WEAK: u8 = 3;
+const PLACES: [f32; 4] = [1.0, 0.8, 0.5, 0.4];
 
 /// Groups on the screen, in their order.
 const ORDER: [&str; 14] = ["syn", "ant", "near", "same", "broader", "narrower", "part", "whole", "family", "phrase", "topic", "card", "see", "link"];
@@ -457,8 +488,9 @@ impl Groups {
 struct Near<'a> {
     live: &'a Live,
     open: Option<&'a Open>,
-    /// The word itself, folded, and the writing it is in.
+    /// The word itself, folded and as it is written here, and the writing it is in.
     key: String,
+    shown: String,
     writing: Option<u32>,
     /// Folded texts and how the headword is written, if it is one.
     words: RefCell<HashMap<String, Option<String>>>,
@@ -487,7 +519,9 @@ impl Near<'_> {
     /// same writing: those are translations, abbreviations, marks of grammar.
     fn show(&mut self, kind: &'static str, by: &str, word: String) {
         let key = fold(&word);
-        if unnumbered(&key) != unnumbered(&self.key) && word.chars().count() <= 60 && word.split_whitespace().count() <= 7 && rel::writing(&key) == self.writing {
+        // An affix is close only to affixes.
+        let fits = whole(&word) || !whole(&self.shown);
+        if fits && unnumbered(&key) != unnumbered(&self.key) && word.chars().count() <= 60 && word.split_whitespace().count() <= 7 && rel::writing(&key) == self.writing {
             self.groups.add(kind, by, word, key);
         }
     }
@@ -496,6 +530,7 @@ impl Near<'_> {
     fn find(&mut self, info: &Info, word: &str) -> Result<Option<String>> {
         let key = self.key.clone();
         let Some(shown) = self.word(word) else { return Ok(None) };
+        self.shown = shown.clone();
         let mut own = Vec::new();
         self.live.words.prefix(&key, |e| {
             let same = e.fold == key;
@@ -521,14 +556,16 @@ impl Near<'_> {
         let articles = self.live.articles(word)?;
         let mut all: Vec<Facts> = articles.iter().map(|html| self.read(html, &shown)).collect();
         // Phrases lead to the article of their main word, and what it says is about that one.
+        let heads = self.open.is_some_and(|o| o.roots.habits.heads);
         let mut first = Vec::new();
-        for (html, facts) in articles.iter().zip(&mut all).filter(|_| card.len() > 1) {
-            let begins = format!(" {} ", rel::opening(short(html), "").join(" "));
-            let at = |e: &str| begins.find(&format!(" {} ", spaced(e)));
-            if let Some(e) = card.iter().filter(|e| e.fold != key && at(&e.fold) == Some(0)).max_by_key(|e| e.fold.len()) {
-                first.push(e.word.clone());
-                // "Somber, sombre": both are.
-                if at(&key).is_none_or(|n| begins[..n].split(' ').count() > 8) {
+        for (html, facts) in articles.iter().zip(&mut all).filter(|_| heads || card.len() > 1) {
+            let begins = Begins::of(html);
+            let main = card.iter().map(|e| &e.word).filter(|w| begins.before(&fold(w)) == Some(0)).max_by_key(|w| w.len()).cloned();
+            // Some files have a copy of the article for each of its words.
+            let main = main.or_else(|| self.word(begins.0.split(' ').nth(1)?).filter(|_| heads));
+            if let Some(main) = main.filter(|w| fold(w) != key) {
+                first.push(main);
+                if !about(&begins, &key) {
                     *facts = Facts::default();
                 }
             }
@@ -547,7 +584,7 @@ impl Near<'_> {
                 }
             }
             if let Some(open) = self.open.filter(|_| own_language) {
-                for m in facts.meanings(word, Some(&|k| open.roots.known(k))) {
+                for m in facts.meanings(word, &open.roots) {
                     if let Some(w) = self.word(&m.text).filter(|w| whole(w) && whole(&shown)) {
                         if !a_mark(&self.named(&m.key)?) && self.fits(&w, &classes)? {
                             self.show("near", "", w);
@@ -650,8 +687,9 @@ impl Near<'_> {
 
     /// Words with the same translations.
     fn same(&mut self, all: &[Facts], own: &str) -> Result<()> {
+        let Some(open) = self.open else { return Ok(()) };
         let mut pieces: Vec<rel::Meaning> = Vec::new();
-        for m in all.iter().flat_map(|f| f.meanings(own, None)) {
+        for m in all.iter().flat_map(|f| f.meanings(own, &open.roots)) {
             if !pieces.iter().any(|o| o.key == m.key) {
                 pieces.push(m);
             }
@@ -669,10 +707,11 @@ impl Near<'_> {
             let rare = 1.0 / (1.0 + list.len() as f32).ln().max(0.7);
             for (n, note) in list {
                 let (mine, other) = (class(m.pos), note >> 2);
-                if mine != 0 && other != 0 && mine != other {
+                // "A town in Ukraine" and "a river in Ukraine" are not close.
+                if (mine != 0 && other != 0 && mine != other) || (m.weak && note & 3 == WEAK) {
                     continue;
                 }
-                let says = rare * PLACES[place(i) as usize] * PLACES[(note & 3) as usize];
+                let says = rare * PLACES[place(i, m.weak) as usize] * PLACES[(note & 3) as usize];
                 found.entry(n).or_insert((i, 0.0)).1 += says;
             }
         }
@@ -780,6 +819,23 @@ impl Near<'_> {
     }
 }
 
+/// Translations and definitions of any kind, whatever the dictionary is.
+struct Nothing;
+impl Manner for Nothing {
+    fn own(&self) -> bool {
+        false
+    }
+    fn apart(&self) -> bool {
+        false
+    }
+    fn prose(&self) -> bool {
+        false
+    }
+    fn known(&self, _: &str) -> rel::Known {
+        rel::Known::Headword
+    }
+}
+
 /// What articles of a word can say of its root.
 #[derive(Default)]
 struct Speech {
@@ -793,7 +849,7 @@ impl Speech {
         let words = rel::opening(html, word).into_iter().enumerate().filter(|(_, w)| !usual.contains(w));
         self.words.extend(words.filter_map(|(i, w)| Some((letters(&w)?, i))));
         let longest = |m: rel::Meaning| m.key.split(' ').filter_map(letters).max_by_key(Vec::len);
-        self.said.extend(facts.meanings(word, None).into_iter().take(8).filter_map(longest).map(|w| w[..w.len().min(4)].to_vec()));
+        self.said.extend(facts.meanings(word, &Nothing).into_iter().take(8).filter_map(longest).map(|w| w[..w.len().min(4)].to_vec()));
     }
 
     /// How much it says for the other word that the article of `of` has it, or has

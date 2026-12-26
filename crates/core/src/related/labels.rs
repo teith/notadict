@@ -186,7 +186,9 @@ const OTHERS: &str = "translation|translations|etymology|origin|word origin|word
 const FORMULAS: &[(Kind, &str)] = &[
     (
         Kind::Syn,
-        "same as|the same as|то же что|то же что и|то же самое что|те саме що|те ж що|същото като|dasselbe wie|même sens que|synonyme de|\
+        "same as|the same as|synonym of|alternative form of|alternative spelling of|obsolete form of|obsolete spelling of|archaic form of|archaic spelling of|\
+         dated form of|dated spelling of|rare form of|rare spelling of|nonstandard form of|nonstandard spelling of|superseded spelling of|clipping of|ellipsis of|short for|\
+         abbreviation of|initialism of|acronym of|contraction of|то же что|то же что и|то же самое что|те саме що|те ж що|същото като|dasselbe wie|même sens que|synonyme de|\
          lo mismo que|lo stesso che|o mesmo que|mesmo que|to samo co|totéž co|hetzelfde als|samma som|det samme som",
     ),
     (
@@ -195,7 +197,8 @@ const FORMULAS: &[(Kind, &str)] = &[
          возвр к|взаимн к|прич к|прич от|прич страд прош вр от|прич страд наст вр от|прич действ прош вр от|прич действ наст вр от|\
          прич прош вр страд от|деепр от|сравн к|сравн ст к|превосх к|превосх ст к|мн к|безл к|действие по глаг|действие по гл|действие по глаголу|состояние по глаг|состояние по гл|действие и состояние по глаг|действие и состояние по гл|\
          отвлеч сущ к|зменш до|збільш до|прикм до|присл до|жін до|пестл до|дія за знач|\
-         diminutive of|dim of|feminine of|fem of|plural of|past participle of|\
+         diminutive of|dim of|augmentative of|feminine of|fem of|female equivalent of|plural of|feminine plural of|masculine plural of|inflection of|compound of|\
+         past participle of|present participle of|gerund of|\
          diminutif de|dimin de|féminin de|fém de|action de|part passé de|participe passé de|part prés de|participe présent de|\
          diminutivo de|dim de|aument de|aum de|femenino de|participio de|acción de|acción y efecto de|accion y efecto de|\
          diminutivo di|accrescitivo di|femminile di|participio passato di|\
