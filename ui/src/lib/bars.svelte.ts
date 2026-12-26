@@ -7,7 +7,7 @@ import { prefs } from './settings.svelte.ts';
 export const buttons = {
   search: ['search', 'search', 'searchShort'],
   toc: ['contents', 'dictsHere', 'tocShort'],
-  words: ['words', 'allWords', 'kindWords'],
+  words: ['words', 'setPanel', 'panelShort'],
   speak: ['speak', 'speak', 'speakShort'],
   prev: ['undo', 'wordBack', 'wordBackShort'],
   next: ['redo', 'wordForward', 'wordForwardShort'],
@@ -56,7 +56,7 @@ export const places: Record<Place, {
     offer: ['groups', 'star', 'speak', 'words', 'toc', 'prev', 'next', 'note', 'find', 'copy', 'copyArticle', 'share', 'newTab', 'tabs', 'smaller', 'bigger', 'theme'],
   },
   bottom: {
-    start: ['search', 'words', 'toc', 'speak', 'prev', 'more'],
+    start: ['search', 'toc', 'speak', 'prev', 'more'],
     most: 6,
     locked: ['more'],
     offer: ['search', 'words', 'toc', 'speak', 'prev', 'next', 'star', 'note', 'find', 'copy', 'copyArticle', 'share', 'groups', 'newTab', 'tabs', 'pageDown', 'pageUp', 'nextDict', 'prevDict',
