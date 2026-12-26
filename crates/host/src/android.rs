@@ -200,6 +200,11 @@ impl<R: Runtime> Host<R> {
         self.files.clone()
     }
 
+    /// Has the main thread call `answer` of the class Native as soon as it is free.
+    pub fn answer(&self) -> Result<(), String> {
+        self.files.java.ask("answer", "").map(drop)
+    }
+
     /// What the page of a new window is told about it, see `Start` in backend.ts. Given out once.
     pub fn start(&self, window: &str) -> Option<Value> {
         serde_json::from_str(&self.files.java.ask("start", window).ok()??).ok()

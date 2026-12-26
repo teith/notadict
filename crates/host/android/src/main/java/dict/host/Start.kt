@@ -16,9 +16,6 @@ import androidx.webkit.Profile
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewStartUpConfig
 import androidx.webkit.internal.WebViewGlueCommunicator
-import app.tauri.AppPlugin
-import app.tauri.PathPlugin
-import app.tauri.plugin.PluginManager
 import org.chromium.support_lib_boundary.util.BoundaryInterfaceReflectionUtil
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
@@ -45,6 +42,8 @@ internal object Native {
     @JvmStatic external fun warm()
     /** The first frame of a window is on the screen, so its page may be made. `first` is the window that the process began with. */
     @JvmStatic external fun drawn(window: Int, first: Boolean)
+    /** From now on the main thread does what Rust asks it for. */
+    @JvmStatic external fun answer()
 }
 
 private val started = AtomicBoolean()
@@ -134,11 +133,6 @@ internal fun isMissing(word: String) = synchronized(jobs) { early == null } && N
 internal fun drawn(activity: Activity, window: Int, first: Boolean) {
     Native.drawn(window, first)
     if (!first) return
-    // Rust asks for them next, on the main thread. Hundreds of small classes, and the first frame had better things to do.
-    work {
-        PluginManager.activity
-        for (plugin in arrayOf(PathPlugin::class, AppPlugin::class)) plugin.java.declaredMethods
-    }
     // Starts the browser, which takes long, while Rust prepares the window. That is the way of WebViewCompat too.
     runCatching { WebSettings.getDefaultUserAgent(activity.applicationContext) }
     runCatching { beginPages(activity) }

@@ -11,6 +11,11 @@ use std::{
     ffi::c_void,
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{Condvar, Mutex, OnceLock},
+    thread::JoinHandle,
+};
+use tauri::wry::prelude::{
+    dispatch, find_class,
+    ndk::looper::{ForeignLooper, ThreadLooper},
 };
 
 pub static ENGINE: OnceLock<Arc<Engine>> = OnceLock::new();
@@ -22,7 +27,8 @@ pub const GUEST: jint = jint::MAX;
 unsafe extern "C" {
     /// Begins the thread that makes windows, which goes to `run`.
     fn Java_io_github_teith_notadict_Rust_onFirstActivityCreate(_: JNIEnv, _: JClass);
-    fn Java_io_github_teith_notadict_Rust_onFirstActivityCreateWry();
+    /// The thread that calls it answers from then on whatever wry asks the main thread for.
+    fn Java_io_github_teith_notadict_Rust_onFirstActivityCreateWry(_: JNIEnv, _: JClass);
     fn Java_io_github_teith_notadict_Rust_onCreate();
     fn Java_io_github_teith_notadict_Rust_onStart();
     fn Java_io_github_teith_notadict_Rust_onResume();
@@ -42,6 +48,7 @@ static ACTIVITY: (Mutex<Option<bool>>, Condvar) = (Mutex::new(None), Condvar::ne
 extern "system" fn JNI_OnLoad(vm: JavaVM, _: *mut c_void) -> jint {
     guard(|| {
         let mut env = vm.get_env().unwrap();
+        let java = env.get_java_vm().unwrap();
         let mut tell = |class: &str, name: &str, sig: &str, function: *const ()| {
             let method = NativeMethod { name: name.into(), sig: sig.into(), fn_ptr: function as *mut c_void };
             let agreed = env.register_native_methods(class, &[method]).is_ok();
@@ -55,9 +62,12 @@ extern "system" fn JNI_OnLoad(vm: JavaVM, _: *mut c_void) -> jint {
         tell(rust, "onStart", window, Java_io_github_teith_notadict_Rust_onStart as *const ());
         tell(rust, "onResume", window, Java_io_github_teith_notadict_Rust_onResume as *const ());
         tell(rust, "onWindowFocusChanged", &window.replace(')', "Z)"), Java_io_github_teith_notadict_Rust_onWindowFocusChanged as *const ());
-        tell(rust, "onFirstActivityCreateWry", "()V", Java_io_github_teith_notadict_Rust_onFirstActivityCreateWry as *const ());
+        tell("dict/host/Native", "answer", "()V", Java_dict_host_Native_answer as *const ());
         tell("dict/host/Native", "missing", "(Ljava/lang/String;)Z", Java_dict_host_Native_missing as *const ());
         tell("dict/host/Native", "drawn", "(IZ)V", Java_dict_host_Native_drawn as *const ());
+        if tell(rust, "onFirstActivityCreateWry", "()V", later as *const ()) {
+            let _ = JAVA.set(java);
+        }
         *ACTIVITY.0.lock().unwrap() = tell(rust, "onFirstActivityCreate", "()V", activity as *const ()).then_some(false);
     });
     JNI_VERSION_1_6
@@ -84,14 +94,68 @@ static DRAWN: (Mutex<Vec<(jint, bool)>>, Condvar) = (Mutex::new(Vec::new()), Con
 /// come before it. Without an id it is the first window, whose id comes back. A window behind
 /// the lock screen draws nothing, so the wait has an end.
 pub fn drawn(id: Option<jint>) -> Option<jint> {
-    if id.is_none() {
-        // The process may have been started for something else, and then there will be no window.
-        drop(ACTIVITY.1.wait_while(ACTIVITY.0.lock().unwrap(), |there| *there == Some(false)).unwrap());
-    }
     let is = |w: &(jint, bool)| id.map_or(w.1, |id| id == w.0);
     let windows = DRAWN.0.lock().unwrap();
     let (mut windows, _) = DRAWN.1.wait_timeout_while(windows, Duration::from_millis(1500), |w| !w.iter().any(is)).unwrap();
     windows.iter().position(is).map(|i| windows.swap_remove(i).0)
+}
+
+/// There when the main thread leaves it to a deputy to answer.
+static JAVA: OnceLock<JavaVM> = OnceLock::new();
+
+/// Called by the main thread in the first activity, which would answer from then on.
+extern "system" fn later(_: JNIEnv, _: JClass) {}
+
+/// Before the first window Tauri has the main thread make two plugins and waits for each. But that thread has
+/// a frame to draw and then a browser to start, which takes a slow phone a second, and only after that the
+/// window could be prepared. The plugins do not mind who makes them, so meanwhile another thread answers.
+pub struct Deputy {
+    thread: JoinHandle<()>,
+    looper: ForeignLooper,
+    over: Arc<AtomicBool>,
+}
+impl Deputy {
+    /// Comes back when there is an activity, for the plugins belong to one.
+    pub fn new() -> Option<Self> {
+        let deputy = JAVA.get().map(|java| {
+            let (tx, rx) = mpsc::channel();
+            let over = Arc::new(AtomicBool::new(false));
+            let is_over = over.clone();
+            let thread = std::thread::spawn(move || {
+                let env = java.attach_current_thread().unwrap();
+                let looper = ThreadLooper::prepare();
+                unsafe { Java_io_github_teith_notadict_Rust_onFirstActivityCreateWry(env.unsafe_clone(), JClass::default()) };
+                let _ = tx.send(looper.as_foreign().clone());
+                while !is_over.load(Ordering::Acquire) {
+                    let _ = looper.poll_once();
+                }
+            });
+            Self { thread, looper: rx.recv().unwrap(), over }
+        });
+        // The process may have been started for something else, and then there will be no window.
+        drop(ACTIVITY.1.wait_while(ACTIVITY.0.lock().unwrap(), |there| *there == Some(false)).unwrap());
+        // The page will need them, and the main thread would have to read them then.
+        dispatch(|env, activity, _| {
+            for class in ["RustWebView", "RustWebViewClient", "RustWebChromeClient", "Ipc"] {
+                if find_class(env, activity, format!("io/github/teith/notadict/{class}")).is_err() {
+                    let _ = env.exception_clear();
+                }
+            }
+        });
+        deputy
+    }
+    /// The main thread answers itself, as soon as it is free.
+    pub fn leave(self, host: &Host<Wry>) {
+        self.over.store(true, Ordering::Release);
+        self.looper.wake();
+        let _ = self.thread.join();
+        let _ = host.answer();
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dict_host_Native_answer(env: JNIEnv, class: JClass) {
+    unsafe { Java_io_github_teith_notadict_Rust_onFirstActivityCreateWry(env, class) }
 }
 
 /// The threads of commands. Tauri would make one for every core at once, and those for slow work

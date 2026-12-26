@@ -268,9 +268,8 @@ pub fn run() {
     let (context, builder) = (tauri::generate_context!(), tauri::Builder::default());
     #[cfg(target_os = "android")]
     let builder = builder.invoke_system(include_str!("bridge.js"));
-    // So far the main thread is not needed.
     #[cfg(target_os = "android")]
-    let window = android::drawn(None);
+    let deputy = android::Deputy::new();
     builder
         .plugin(dict_host::init())
         .register_asynchronous_uri_scheme_protocol("dict", |ctx, request, responder| {
@@ -293,11 +292,16 @@ pub fn run() {
             app.manage(new_engine(app.host().files(), app.path().app_data_dir()?.join("index")));
             let config = &app.config().app.windows[0];
             let builder = WebviewWindowBuilder::from_config(app.handle(), config)?;
+            // So far the main thread was not needed.
             #[cfg(target_os = "android")]
-            let builder = match window {
+            let builder = match android::drawn(None) {
                 Some(id) => builder.activity_id(id),
                 None => builder,
             };
+            #[cfg(target_os = "android")]
+            if let Some(deputy) = deputy {
+                deputy.leave(app.host().inner());
+            }
             open(app.handle(), &config.label, builder);
             Ok(())
         })

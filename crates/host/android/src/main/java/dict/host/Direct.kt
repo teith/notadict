@@ -65,6 +65,14 @@ internal object Direct {
     @JvmStatic
     fun font(key: String): String? = systemFont(context, key)?.run { "${file.absolutePath}\u0000$mime" }
 
+    /** Rust is about to make the first window, for which it needs the main thread. */
+    @JvmStatic
+    fun answer(@Suppress("UNUSED_PARAMETER") none: String): String? {
+        // The page comes before all that has gathered while the browser was starting.
+        main.postAtFrontOfQueue(Native::answer)
+        return null
+    }
+
     /** What the page of a window is told about it. Given out once. */
     @JvmStatic
     fun start(window: String): String? = starts.remove(window)
