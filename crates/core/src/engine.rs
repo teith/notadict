@@ -6,7 +6,8 @@ use crate::{
     fulltext,
     guess::{distance, edits, readings},
     index::{Entry, Index, IndexBuilder},
-    io, lang,
+    io::{self, Draft, Scratch},
+    lang,
     mask::Mask,
     morph::Morph,
     render, sound, text, Error, Result, Source,
@@ -46,6 +47,22 @@ pub trait Store: Send + Sync {
     fn get(&self, name: &str) -> Option<Source>;
     fn put(&self, name: &str, data: &[u8]) -> Result<()>;
     fn remove(&self, name: &str);
+
+    /// `put` for a file that is too large to be made in the memory first.
+    fn write(&self, name: &str, fill: &mut dyn FnMut(&mut dyn Draft) -> Result<()>) -> Result<()> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        fill(&mut out)?;
+        self.put(name, &out.into_inner())
+    }
+    /// How many bytes of memory the system could give without closing anything. None where
+    /// nobody has to care.
+    fn free(&self) -> Option<u64> {
+        None
+    }
+    /// Asked for only when `free` tells of too little.
+    fn scratch(&self) -> std::io::Result<Arc<dyn Scratch>> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
 }
 
 /// Lets formats find companions whatever the letter case of their names.
@@ -180,11 +197,45 @@ pub struct Engine {
 /// Words inside a phrase that can lead to it.
 const DEEPEST: usize = 9;
 
+/// So much memory an index may take always. Less would only make more parts to put together.
+const LEAST: usize = 32 << 20;
+/// Of the memory that is free or taken by the index already, one part of so many is for it. The
+/// rest is for the page, for the file it reads and for the other apps.
+const SHARE: u64 = 3;
+/// A process of 32 bits has no more than 2 to 4 GB of addresses, whatever the phone has.
+const MOST: u64 = if cfg!(target_pointer_width = "32") { 256 << 20 } else { u64::MAX };
+
+/// The lists of a dictionary while it is scanned. On a phone with enough memory they stay there
+/// to the end; on another one they go to the disk in sorted parts.
 struct Builders {
     words: IndexBuilder,
     inner: IndexBuilder,
     resources: IndexBuilder,
     has_resources: bool,
+    store: Arc<dyn Store>,
+    least: usize,
+    /// At what size to look at the memory again: other apps want it too.
+    look: usize,
+}
+impl Builders {
+    fn new(store: Arc<dyn Store>, least: usize) -> Self {
+        Builders { words: Default::default(), inner: Default::default(), resources: Default::default(), has_resources: false, store, least, look: least }
+    }
+
+    fn make_room(&mut self) {
+        let taken = [&self.words, &self.inner, &self.resources].map(IndexBuilder::taken).iter().sum::<usize>();
+        if taken < self.look {
+            return;
+        }
+        self.look = taken + self.least / 8;
+        let Some(free) = self.store.free() else { return };
+        if taken as u64 <= ((free + taken as u64) / SHARE).min(MOST) {
+            return;
+        }
+        let done = [&mut self.words, &mut self.inner, &mut self.resources].into_iter().try_for_each(|b| b.spill(|| self.store.scratch()));
+        // Without room on the disk the memory is all there is.
+        self.look = if done.is_ok() { self.least } else { usize::MAX };
+    }
 }
 impl Sink for Builders {
     fn word(&mut self, word: &str, loc: (u64, u64)) {
@@ -196,10 +247,12 @@ impl Sink for Builders {
             self.inner.add_as(tail, word, (n, 0));
             rest = tail;
         }
+        self.make_room();
     }
     fn resource(&mut self, path: &str, loc: (u64, u64)) {
         self.has_resources = true;
-        self.resources.add_as(path, path, loc)
+        self.resources.add_as(path, path, loc);
+        self.make_room();
     }
 }
 
@@ -568,17 +621,19 @@ impl Engine {
         let files = self.files.read().unwrap().clone();
         let mut run = || -> Result<Option<Arc<Live>>> {
             let dict = self.open_dict(&files, &mut info)?;
-            let mut b = Builders { words: Default::default(), inner: Default::default(), resources: Default::default(), has_resources: false };
+            let mut b = Builders::new(self.store.clone(), LEAST);
             dict.scan(&mut b)?;
             // They refer to entries by their numbers.
             self.drop_texts(&info);
             self.drop_related(&info);
+            // Each is let go of before the next one is sorted.
+            let save = |kind, list: IndexBuilder| self.store.write(&Self::cache_name(&info, kind), &mut |out| list.write(out));
             if b.has_resources {
-                self.store.put(&Self::cache_name(&info, "files"), &b.resources.build())?;
+                save("files", b.resources)?;
             }
-            self.store.put(&Self::cache_name(&info, "inner"), &b.inner.build())?;
+            save("inner", b.inner)?;
             // Written last: its presence means the index is complete.
-            self.store.put(&Self::cache_name(&info, "words"), &b.words.build())?;
+            save("words", b.words)?;
             Ok(self.open_indexed(&mut info, Some(dict)))
         };
         let live = match run() {
@@ -1323,5 +1378,49 @@ pub(crate) mod testing {
             self.0.push((word.into(), loc))
         }
         fn resource(&mut self, _: &str, _: (u64, u64)) {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+    /// Has so much free memory, and counts the files it had to make for the rest.
+    struct Phone(Option<u64>, AtomicUsize);
+    impl Store for Phone {
+        fn get(&self, _: &str) -> Option<Source> {
+            None
+        }
+        fn put(&self, _: &str, _: &[u8]) -> Result<()> {
+            Ok(())
+        }
+        fn remove(&self, _: &str) {}
+        fn free(&self) -> Option<u64> {
+            self.0
+        }
+        fn scratch(&self) -> std::io::Result<Arc<dyn Scratch>> {
+            self.1.fetch_add(1, SeqCst);
+            Ok(Arc::new(tempfile::tempfile()?))
+        }
+    }
+
+    #[test]
+    fn the_disk_helps_only_where_memory_is_short() {
+        let index = |free: Option<u64>| {
+            let phone = Arc::new(Phone(free, AtomicUsize::new(0)));
+            let mut b = Builders::new(phone.clone(), 10_000);
+            for i in 0..5000u64 {
+                b.word(&format!("Word {} of {i}", i * 7919 % 5000), (i, 1));
+                b.resource(&format!("{}.png", i * 7919 % 5000), (i, 1));
+            }
+            (phone.1.load(SeqCst), [b.words, b.inner, b.resources].map(IndexBuilder::build))
+        };
+        let (files, whole) = index(None);
+        assert_eq!(files, 0);
+        // One file for each list, however many parts go there.
+        for (free, files) in [(1 << 30, 0), (100_000, 3), (0, 3)] {
+            assert!(index(Some(free)) == (files, whole.clone()), "{free}");
+        }
     }
 }

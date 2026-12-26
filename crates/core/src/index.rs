@@ -11,8 +11,18 @@
 //! table*  : var position, str folded key of the first entry
 //! ```
 
-use crate::{bad, fold, io::read_vec, Result, Source};
-use std::sync::{Arc, Mutex, OnceLock};
+use crate::{
+    bad, fold,
+    io::{read_vec, Draft, Scratch},
+    Result, Source,
+};
+use std::{
+    cmp::Ordering,
+    collections::{binary_heap::PeekMut, BinaryHeap},
+    io::{BufWriter, Cursor, Seek, SeekFrom, Write},
+    ops::Range,
+    sync::{Arc, Mutex, OnceLock},
+};
 
 const MAGIC: &[u8; 8] = b"DICTIX02";
 const HEAD: usize = 24;
@@ -26,16 +36,30 @@ pub struct Entry {
     pub loc: (u64, u64),
 }
 
+/// Collects entries in any order and writes them sorted. What does not fit in the memory can be
+/// put away with [`IndexBuilder::spill`]; the file is the same with it and without.
 #[derive(Default)]
 pub struct IndexBuilder {
-    text: String,
-    rows: Vec<Row>,
+    /// Entries as they will lie in the file. In pieces: one long list would be copied, and
+    /// be there twice, every time it has to grow.
+    pieces: Vec<Vec<u8>>,
+    count: usize,
+    size: usize,
+    /// Sorted parts that were put away, in the order they came, and the file they are in.
+    parts: Vec<Range<u64>>,
+    file: Option<Arc<dyn Scratch>>,
 }
+
+const PIECE: usize = 1 << 20;
+/// For all sorted parts together while they are read back.
+const READ: usize = 4 << 20;
+
+/// Where an entry is, for sorting.
 struct Row {
-    start: usize,
-    fold: u32,
-    word: u32,
-    loc: (u64, u64),
+    /// The first bytes of its key: most entries differ in them already.
+    first: u64,
+    /// The number of the piece and the place in it.
+    at: u64,
 }
 
 impl IndexBuilder {
@@ -48,42 +72,201 @@ impl IndexBuilder {
         if folded.is_empty() {
             return;
         }
-        let start = self.text.len();
         let shown = if word == folded { "" } else { word };
-        self.text.push_str(folded);
-        self.text.push_str(shown);
-        self.rows.push(Row { start, fold: folded.len() as u32, word: shown.len() as u32, loc });
+        // Four numbers take ten bytes each at most.
+        let most = folded.len() + shown.len() + 40;
+        if self.pieces.last().is_none_or(|p| p.capacity() - p.len() < most) {
+            self.pieces.push(Vec::with_capacity(most.max(PIECE)));
+        }
+        let out = self.pieces.last_mut().unwrap();
+        let before = out.len();
+        put_str(out, folded);
+        put_str(out, shown);
+        put_var(out, loc.0);
+        put_var(out, loc.1);
+        self.size += out.len() - before;
+        self.count += 1;
     }
 
-    pub fn build(mut self) -> Vec<u8> {
-        let text = &self.text;
-        let key = |r: &Row| &text[r.start..r.start + r.fold as usize];
-        let word = |r: &Row| &text[r.start + r.fold as usize..][..r.word as usize];
-        // Stable, so equal words keep the order of the dictionary.
-        self.rows.sort_by(|a, b| key(a).cmp(key(b)).then_with(|| word(a).cmp(word(b))));
-        self.rows.dedup_by(|a, b| a.loc == b.loc && key(a) == key(b) && word(a) == word(b));
+    /// How much memory the entries take, with what it takes to sort them.
+    pub fn taken(&self) -> usize {
+        self.size + self.count * (size_of::<Row>() + size_of::<Row>() / 2)
+    }
 
-        let mut out = vec![0; HEAD];
-        let mut table = Vec::new();
-        for block in self.rows.chunks(BLOCK) {
-            put_var(&mut table, out.len() as u64);
-            put_str(&mut table, key(&block[0]));
-            for r in block {
-                put_str(&mut out, key(r));
-                put_str(&mut out, word(r));
-                put_var(&mut out, r.loc.0);
-                put_var(&mut out, r.loc.1);
+    fn record(&self, at: u64) -> Record<'_> {
+        Parser(&self.pieces[(at >> 32) as usize][at as u32 as usize..]).record().unwrap_or_default()
+    }
+
+    fn sorted(&self) -> Vec<Row> {
+        let mut rows = Vec::with_capacity(self.count);
+        for (i, piece) in self.pieces.iter().enumerate() {
+            let mut p = Parser(piece);
+            while !p.0.is_empty() {
+                let at = (i as u64) << 32 | (piece.len() - p.0.len()) as u64;
+                let Ok(r) = p.record() else { break };
+                rows.push(Row { first: first(r.key), at });
             }
         }
-        let at = out.len() as u64;
-        out[..8].copy_from_slice(MAGIC);
-        out[8..12].copy_from_slice(&(self.rows.len() as u32).to_le_bytes());
-        out[12..16].copy_from_slice(&(self.rows.len().div_ceil(BLOCK) as u32).to_le_bytes());
-        out[16..24].copy_from_slice(&at.to_le_bytes());
-        out.extend(table);
-        out
+        // Stable, so equal words keep the order of the dictionary.
+        rows.sort_by(|a, b| a.first.cmp(&b.first).then_with(|| self.record(a.at).order().cmp(&self.record(b.at).order())));
+        rows
+    }
+
+    /// Puts what there is so far into a file that `scratch` makes. When that fails, everything
+    /// stays in the memory and can still be written.
+    pub fn spill(&mut self, scratch: impl FnOnce() -> std::io::Result<Arc<dyn Scratch>>) -> std::io::Result<()> {
+        if self.count == 0 {
+            return Ok(());
+        }
+        let file = match &self.file {
+            Some(f) => f.clone(),
+            None => self.file.insert(scratch()?).clone(),
+        };
+        let from = self.parts.last().map_or(0, |p| p.end);
+        let mut out = Vec::with_capacity(PIECE);
+        for row in self.sorted() {
+            let whole = self.record(row.at).whole;
+            if out.len() + whole.len() > PIECE {
+                file.append(&out)?;
+                out.clear();
+            }
+            out.extend(whole);
+        }
+        file.append(&out)?;
+        self.parts.push(from..from + self.size as u64);
+        self.pieces.clear();
+        (self.count, self.size) = (0, 0);
+        Ok(())
+    }
+
+    pub fn write(&self, out: &mut dyn Draft) -> Result<()> {
+        let room = (READ / (self.parts.len() + 1)).clamp(16 << 10, 256 << 10);
+        let mut parts = BinaryHeap::new();
+        let put_away = self.file.iter().flat_map(|f| self.parts.iter().map(move |p| (f, p.clone())));
+        let mut feeds: Vec<_> = put_away.map(|(file, left)| Feed::File { file: &**file, left, room, data: vec![], at: 0, len: 0 }).collect();
+        feeds.push(Feed::Memory { from: self, rows: self.sorted().into_iter(), at: 0 });
+        for (number, feed) in feeds.into_iter().enumerate() {
+            let mut part = Part { feed, first: 0, number };
+            if part.next()? {
+                parts.push(part);
+            }
+        }
+
+        let mut out = BufWriter::with_capacity(256 << 10, out);
+        out.write_all(&[0; HEAD])?;
+        let (mut at, mut count) = (HEAD as u64, 0u32);
+        let mut table = Vec::new();
+        let mut last: Vec<u8> = Vec::new();
+        while let Some(mut part) = parts.peek_mut() {
+            let r = part.record();
+            // Nobody needs the same entry twice.
+            if r.whole != last {
+                if count as usize % BLOCK == 0 {
+                    put_var(&mut table, at);
+                    put_bytes(&mut table, r.key);
+                }
+                out.write_all(r.whole)?;
+                at += r.whole.len() as u64;
+                count += 1;
+                last.clear();
+                last.extend(r.whole);
+            }
+            if !part.next()? {
+                PeekMut::pop(part);
+            }
+        }
+        out.write_all(&table)?;
+        out.seek(SeekFrom::Start(0))?;
+        out.write_all(MAGIC)?;
+        out.write_all(&count.to_le_bytes())?;
+        out.write_all(&count.div_ceil(BLOCK as u32).to_le_bytes())?;
+        out.write_all(&at.to_le_bytes())?;
+        Ok(out.flush()?)
+    }
+
+    /// For small ones, of which nothing was put away.
+    pub fn build(self) -> Vec<u8> {
+        let mut out = Cursor::new(Vec::with_capacity(HEAD + self.size));
+        self.write(&mut out).expect("there is no file that could fail");
+        out.into_inner()
     }
 }
+
+/// The first bytes of a key as a number. Such numbers are in the order of the keys, or equal.
+fn first(key: &[u8]) -> u64 {
+    let mut out = [0; 8];
+    let n = key.len().min(8);
+    out[..n].copy_from_slice(&key[..n]);
+    u64::from_be_bytes(out)
+}
+
+/// A sorted part of all entries, at one of them.
+struct Part<'a> {
+    feed: Feed<'a>,
+    first: u64,
+    /// Equal words keep the order of the dictionary.
+    number: usize,
+}
+enum Feed<'a> {
+    Memory { from: &'a IndexBuilder, rows: std::vec::IntoIter<Row>, at: u64 },
+    /// The entry is `len` bytes long and lies at `at` in `data`, after which `left` is to be read.
+    File { file: &'a dyn Scratch, left: Range<u64>, room: usize, data: Vec<u8>, at: usize, len: usize },
+}
+impl Part<'_> {
+    fn record(&self) -> Record<'_> {
+        match &self.feed {
+            Feed::Memory { from, at, .. } => from.record(*at),
+            Feed::File { data, at, .. } => Parser(&data[*at..]).record().unwrap_or_default(),
+        }
+    }
+    /// Goes on to the next entry, if there is one.
+    fn next(&mut self) -> Result<bool> {
+        match &mut self.feed {
+            Feed::Memory { rows, at, .. } => {
+                let Some(row) = rows.next() else { return Ok(false) };
+                (*at, self.first) = (row.at, row.first);
+            }
+            Feed::File { file, left, room, data, at, len } => {
+                *at += *len;
+                loop {
+                    if let Ok(r) = Parser(&data[*at..]).record() {
+                        (*len, self.first) = (r.whole.len(), first(r.key));
+                        break;
+                    }
+                    if left.is_empty() {
+                        return if *at == data.len() { Ok(false) } else { bad("index is cut") };
+                    }
+                    data.drain(..*at);
+                    *at = 0;
+                    let had = data.len();
+                    let more = (left.end - left.start).min(had.max(*room) as u64);
+                    data.resize(had + more as usize, 0);
+                    file.read_at(left.start, &mut data[had..])?;
+                    left.start += more;
+                }
+            }
+        }
+        Ok(true)
+    }
+}
+/// The heap gives the greatest, and what is wanted is the first.
+impl Ord for Part<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let same = || other.record().order().cmp(&self.record().order()).then(other.number.cmp(&self.number));
+        other.first.cmp(&self.first).then_with(same)
+    }
+}
+impl PartialOrd for Part<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl PartialEq for Part<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+impl Eq for Part<'_> {}
 
 pub struct Index {
     src: Source,
@@ -292,8 +475,24 @@ pub fn put_var(out: &mut Vec<u8>, mut v: u64) {
     out.push(v as u8);
 }
 pub fn put_str(out: &mut Vec<u8>, s: &str) {
+    put_bytes(out, s.as_bytes())
+}
+fn put_bytes(out: &mut Vec<u8>, s: &[u8]) {
     put_var(out, s.len() as u64);
-    out.extend(s.as_bytes());
+    out.extend(s);
+}
+
+/// An entry as it lies in the file, for sorting.
+#[derive(Default)]
+struct Record<'a> {
+    key: &'a [u8],
+    word: &'a [u8],
+    whole: &'a [u8],
+}
+impl<'a> Record<'a> {
+    fn order(&self) -> (&'a [u8], &'a [u8]) {
+        (self.key, self.word)
+    }
 }
 
 struct Raw<'a> {
@@ -311,6 +510,12 @@ impl Raw<'_> {
 /// Reads what `put_var` and `put_str` have written.
 pub struct Parser<'a>(pub &'a [u8]);
 impl<'a> Parser<'a> {
+    fn record(&mut self) -> Result<Record<'a>> {
+        let all = self.0;
+        let (key, word) = (self.bytes()?, self.bytes()?);
+        (self.var()?, self.var()?);
+        Ok(Record { key, word, whole: &all[..all.len() - self.0.len()] })
+    }
     fn entry(&mut self) -> Result<Raw<'a>> {
         Ok(Raw { key: self.str()?, word: self.str()?, loc: (self.var()?, self.var()?) })
     }
@@ -343,6 +548,7 @@ impl<'a> Parser<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ReadAt;
 
     #[test]
     fn finds_every_word_across_blocks() {
@@ -380,6 +586,83 @@ mod tests {
         let mut places = Vec::new();
         ix.places(|n, loc| places.push((n, loc))).unwrap();
         assert_eq!((places.len(), places[0], places[205]), (1200, (0, (0, 0)), (205, (5, 7))));
+    }
+
+    /// Has room for so many bytes.
+    struct Small(std::fs::File, usize);
+    impl ReadAt for Small {
+        fn len(&self) -> u64 {
+            ReadAt::len(&self.0)
+        }
+        fn read_at(&self, pos: u64, buf: &mut [u8]) -> std::io::Result<()> {
+            ReadAt::read_at(&self.0, pos, buf)
+        }
+    }
+    impl Scratch for Small {
+        fn append(&self, data: &[u8]) -> std::io::Result<()> {
+            if self.len() as usize + data.len() > self.1 {
+                // A full disk takes a part of it.
+                self.0.append(&data[..data.len() / 2])?;
+                return Err(std::io::ErrorKind::StorageFull.into());
+            }
+            self.0.append(data)
+        }
+    }
+
+    #[test]
+    fn the_same_file_however_little_memory_there_is() {
+        // Few different words, so that many are equal or begin alike; some entries come twice.
+        let mut x = 1u32;
+        let mut next = |n: u32| {
+            x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+            (x >> 8) % n
+        };
+        let mut all: Vec<(String, String, (u64, u64))> = Vec::new();
+        for i in 0..20_000 {
+            let key = match next(4) {
+                0 => format!("под{}", next(300)),
+                1 => format!("a{}", "\0".repeat(next(12) as usize)),
+                2 => format!("beginning {}", next(3000)),
+                _ => "z".repeat(1 + next(400) as usize),
+            };
+            let word = if next(2) == 0 { key.to_uppercase() } else { key.clone() };
+            all.push((key, word, (next(3) as u64, if next(9) == 0 { u64::MAX } else { 1 })));
+            if i % 7 == 0 {
+                all.push(all[next(all.len() as u32) as usize].clone());
+            }
+        }
+        let mut want: Vec<Entry> = all.iter().map(|(fold, word, loc)| Entry { fold: fold.clone(), word: word.clone(), loc: *loc }).collect();
+        // A word that is its own key comes before those written in another way.
+        fn order(e: &Entry) -> (&str, &str) {
+            (&e.fold, if e.word == e.fold { "" } else { &e.word })
+        }
+        want.sort_by(|a, b| order(a).cmp(&order(b)));
+        want.dedup();
+
+        let build = |every: usize, room: usize| {
+            let mut b = IndexBuilder::default();
+            let mut full = false;
+            for (i, (key, word, loc)) in all.iter().enumerate() {
+                b.add_as(key, word, *loc);
+                if i % every == every - 1 && !full {
+                    full = b.spill(|| Ok(Arc::new(Small(tempfile::tempfile()?, room)))).is_err();
+                }
+            }
+            assert_eq!(full, room < usize::MAX);
+            b.build()
+        };
+        let whole = build(usize::MAX, usize::MAX);
+        let ix = Index::open(Arc::new(whole.clone())).unwrap();
+        let mut found = Vec::new();
+        ix.walk(0, |_, e| {
+            found.push(e);
+            true
+        })
+        .unwrap();
+        assert!(found == want);
+        for (every, room) in [(1000, usize::MAX), (7001, usize::MAX), (all.len(), usize::MAX), (1000, 300_000), (1000, 0)] {
+            assert!(build(every, room) == whole, "{every} {room}");
+        }
     }
 
     #[test]

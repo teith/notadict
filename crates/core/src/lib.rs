@@ -25,7 +25,7 @@ mod text;
 pub use engine::{Engine, Look, Store, Vfs};
 pub use fold::fold;
 pub use index::{Index, IndexBuilder};
-pub use io::{ReadAt, Source};
+pub use io::{Draft, ReadAt, Scratch, Source};
 
 #[derive(Debug)]
 pub enum Error {

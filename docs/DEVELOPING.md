@@ -67,11 +67,18 @@ cargo test             # the core
 npm run check          # types of the interface, after `npm run wasm`
 npm run i18n           # translations
 cargo run --release --example dictcli -p dict-core -- <folder> <cache> suggest '{"query":"horse"}'
+FREE=300 cargo run --release --example dictcli -p dict-core -- <folder> <cache> dicts     # index like a phone with 300 MB of free memory
 cargo run --release --example related -p dict-core -- <folder> <cache> happy sail     # related words of these
 cargo run --release --example related -p dict-core -- <folder> <cache> --new 300      # of 300 random ones, with times of the index and of the reading
 ```
 
 `cargo test --workspace` also builds the desktop app and needs GTK on Linux.
+
+## The index and the memory of the phone
+
+A dictionary of 12 million words needs several hundred megabytes while its words are sorted (`index.rs`). On a phone that has them, all of it stays in the memory. `Builders` in `engine.rs` asks the system every 4 MB how much is free (`Store::free`, `/proc/meminfo` on Android), and when the index has more than a third of that and of its own part together, the words so far are sorted and go to a file without a name (`Store::scratch`); at the end all parts are read side by side. 32 MB are always allowed, 256 MB are the most for a process of 32 bits, and when the disk is full everything stays in the memory. The files of the index are the same byte for byte in every case, so an index never has to be made anew because of this.
+
+Formats read their lists of words in pieces (`in_pieces` in `io.rs`), not whole: such a list may have hundreds of megabytes too.
 
 ## Related words
 

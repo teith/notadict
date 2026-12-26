@@ -63,6 +63,49 @@ impl ReadAt for std::fs::File {
     }
 }
 
+/// A file that is written from its beginning on, except for a few numbers there.
+pub trait Draft: std::io::Write + std::io::Seek {}
+impl<T: std::io::Write + std::io::Seek> Draft for T {}
+
+/// A file for what the memory has no room for. Nobody else sees it, and it is gone as soon as
+/// nobody holds it, even if the app is killed.
+pub trait Scratch: ReadAt {
+    fn append(&self, data: &[u8]) -> std::io::Result<()>;
+}
+#[cfg(unix)]
+impl Scratch for std::fs::File {
+    fn append(&self, data: &[u8]) -> std::io::Result<()> {
+        // `read_at` does not move the place where it writes.
+        std::io::Write::write_all(&mut &*self, data)
+    }
+}
+
+/// Small in tests, so that every kind of file is cut everywhere.
+const PIECE: usize = if cfg!(test) { 16 } else { 1 << 20 };
+
+/// Goes through a file without having all of it in the memory. `f` is given a part, where that
+/// begins, and whether it is the last one, and tells how much of it is done with. The rest comes
+/// again with more after it.
+pub fn in_pieces(src: &dyn ReadAt, mut f: impl FnMut(&[u8], u64, bool) -> Result<usize>) -> Result<()> {
+    let len = src.len();
+    let (mut data, mut at) = (Vec::new(), 0);
+    loop {
+        let had = data.len();
+        let end = at + had as u64;
+        // Twice as much each time, or a long article would be looked through again and again.
+        let more = (len - end).min(had.max(PIECE) as u64);
+        data.resize(had + more as usize, 0);
+        src.read_at(end, &mut data[had..])?;
+        let last = end + more == len;
+        let done = f(&data, at, last)?;
+        if last {
+            return Ok(());
+        }
+        data.drain(..done);
+        at += done as u64;
+    }
+}
+
 /// Reads a range after checking it against the file size, so a damaged length
 /// field cannot make us allocate gigabytes.
 pub fn read_vec(src: &dyn ReadAt, pos: u64, len: u64) -> Result<Vec<u8>> {

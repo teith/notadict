@@ -1,4 +1,4 @@
-use dict_core::{Engine, Error, Look, Result, Source, Store, Vfs};
+use dict_core::{Draft, Engine, Error, Look, Result, Source, Store, Vfs};
 use dict_host::{Files, Host, HostExt};
 use serde_json::{json, Value};
 use std::{path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc}, time::Duration};
@@ -27,14 +27,17 @@ impl Store for Cache {
         Some(Arc::new(std::fs::File::open(self.0.join(name)).ok()?))
     }
     fn put(&self, name: &str, data: &[u8]) -> Result<()> {
+        self.write(name, &mut |out| Ok(out.write_all(data)?))
+    }
+    fn write(&self, name: &str, fill: &mut dyn FnMut(&mut dyn Draft) -> Result<()>) -> Result<()> {
         // Through a temporary file: the app may be killed at any moment.
         let tmp = self.0.join(format!("{name}.tmp"));
-        let done = std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, self.0.join(name)));
+        let done = std::fs::File::create(&tmp).map_err(Error::Io).and_then(|mut f| fill(&mut f)).and_then(|()| Ok(std::fs::rename(&tmp, self.0.join(name))?));
         if done.is_err() {
             // Half a file only makes a full disk fuller.
             let _ = std::fs::remove_file(tmp);
         }
-        Ok(done?)
+        done
     }
     fn remove(&self, name: &str) {
         // It may have been killed right then.
@@ -42,6 +45,40 @@ impl Store for Cache {
             let _ = std::fs::remove_file(self.0.join(file));
         }
     }
+    /// Desktops have swap files, and they close nothing.
+    #[cfg(target_os = "android")]
+    fn free(&self) -> Option<u64> {
+        // Where nobody can tell, better slowly than not at all.
+        Some(std::fs::read_to_string("/proc/meminfo").map_or(0, |text| free_memory(&text)))
+    }
+    #[cfg(target_os = "android")]
+    fn scratch(&self) -> std::io::Result<Arc<dyn dict_core::Scratch>> {
+        static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let path = self.0.join(format!("sort{}.tmp", MADE.fetch_add(1, Ordering::Relaxed)));
+        let file = std::fs::File::options().read(true).write(true).create(true).truncate(true).open(&path)?;
+        // Without a name it lives only as long as it is open.
+        std::fs::remove_file(path)?;
+        Ok(Arc::new(file))
+    }
+}
+
+/// What the system could give without closing anything, from `/proc/meminfo`.
+#[cfg(any(target_os = "android", test))]
+fn free_memory(text: &str) -> u64 {
+    let of = |name: &str| {
+        let line = text.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(':'))?;
+        Some(line.trim().split(' ').next()?.parse::<u64>().ok()? << 10)
+    };
+    // Kernels before 3.14 leave the sum to us.
+    of("MemAvailable").unwrap_or_else(|| ["MemFree", "Cached"].iter().filter_map(|n| of(n)).sum())
+}
+#[cfg(test)]
+#[test]
+fn memory_of_old_and_new_kernels() {
+    let old = "MemTotal:        2000 kB\nMemFree:           10 kB\nBuffers:            1 kB\nCached:            20 kB\nSwapCached:       500 kB\n";
+    assert_eq!(free_memory(old), 30 << 10);
+    assert_eq!(free_memory(&format!("{old}MemAvailable:    900 kB\n")), 900 << 10);
+    assert_eq!(free_memory(""), 0);
 }
 
 /// `dir` is for indexes and settings.

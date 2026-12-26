@@ -128,17 +128,21 @@ impl Dictionary for Xdxf {
 
     /// `loc` is the place of an `<ar>` with its tags.
     fn scan(&self, sink: &mut dyn Sink) -> Result<()> {
-        let data = io::read_all(&*self.src)?;
-        let mut from = 0;
-        while let Some((at, open, end, next)) = element(&data, &["ar"], from) {
-            for k in all(&data[open..end], &["k"]) {
-                for w in forms(&String::from_utf8_lossy(k)) {
-                    sink.word(&w, (at as u64, (next - at) as u64));
+        let mut found = false;
+        io::in_pieces(&*self.src, |data, start, _| {
+            let mut from = 0;
+            while let Some((at, open, end, next)) = element(data, &["ar"], from) {
+                for k in all(&data[open..end], &["k"]) {
+                    for w in forms(&String::from_utf8_lossy(k)) {
+                        sink.word(&w, (start + at as u64, (next - at) as u64));
+                    }
                 }
+                from = next;
+                found = true;
             }
-            from = next;
-        }
-        if from == 0 { bad("no articles") } else { Ok(()) }
+            Ok(from)
+        })?;
+        if found { Ok(()) } else { bad("no articles") }
     }
 
     fn article(&self, word: &str, (at, len): (u64, u64)) -> Result<Article> {

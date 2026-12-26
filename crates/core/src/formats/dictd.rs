@@ -67,16 +67,20 @@ impl Dictionary for Dictd {
     }
 
     fn scan(&self, sink: &mut dyn Sink) -> Result<()> {
-        let data = io::read_all(&*self.index)?;
         let mut found = false;
-        for l in data.split(|&b| b == b'\n') {
-            let l = String::from_utf8_lossy(l);
-            let Some((word, loc)) = line(&l) else { continue };
-            found = true;
-            if !is_service(word) {
-                sink.word(word, loc);
+        io::in_pieces(&*self.index, |data, _, last| {
+            // The end of the last line may be yet to come.
+            let done = if last { data.len() } else { data.iter().rposition(|&b| b == b'\n').map_or(0, |n| n + 1) };
+            for l in data[..done].split(|&b| b == b'\n') {
+                let l = String::from_utf8_lossy(l);
+                let Some((word, loc)) = line(&l) else { continue };
+                found = true;
+                if !is_service(word) {
+                    sink.word(word, loc);
+                }
             }
-        }
+            Ok(done)
+        })?;
         if !found { bad("not a dictd index") } else { Ok(()) }
     }
 

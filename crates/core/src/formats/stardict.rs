@@ -68,14 +68,20 @@ impl StarDict {
 
     /// The list of words without the `.syn` file.
     fn words(&self, f: &mut dyn FnMut(&str, (u64, u64))) -> Result<()> {
-        let data = io::read_all(&*self.idx)?;
         let n = if self.wide { 8 } else { 4 };
-        let mut rest = &data[..];
-        while let Some((word, nums)) = record(&mut rest, n + 4) {
-            f(&String::from_utf8_lossy(word), (be(&nums[..n]), be(&nums[n..])));
-        }
-        Ok(())
+        records(&self.idx, n + 4, &mut |word, nums| f(&String::from_utf8_lossy(word), (be(&nums[..n]), be(&nums[n..]))))
     }
+}
+
+/// Every string of a file with the `n` bytes after it.
+fn records(src: &Source, n: usize, f: &mut dyn FnMut(&[u8], &[u8])) -> Result<()> {
+    io::in_pieces(&**src, |data, _, _| {
+        let mut rest = data;
+        while let Some((word, nums)) = record(&mut rest, n) {
+            f(word, nums);
+        }
+        Ok(data.len() - rest.len())
+    })
 }
 
 /// Cuts a zero-terminated string and `n` bytes after it.
@@ -99,16 +105,16 @@ impl Dictionary for StarDict {
         let mut locs = Vec::new();
         self.words(&mut |word, loc| {
             sink.word(word, loc);
-            locs.push(loc);
+            if self.syn.is_some() {
+                locs.push(loc);
+            }
         })?;
         if let Some(syn) = &self.syn {
-            let data = io::read_all(&**syn)?;
-            let mut rest = &data[..];
-            while let Some((word, num)) = record(&mut rest, 4) {
+            records(syn, 4, &mut |word, num| {
                 if let Some(&loc) = locs.get(be(num) as usize) {
                     sink.word(&String::from_utf8_lossy(word), loc);
                 }
-            }
+            })?;
         }
         Ok(())
     }
