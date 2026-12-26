@@ -16,6 +16,9 @@ impl Vfs for Folders {
             Look::All => self.0.look(true),
         }
     }
+    fn find(&self, path: &str) -> Option<Option<(String, u64)>> {
+        self.0.find(path)
+    }
     fn open(&self, path: &str) -> Result<Source> {
         Ok(Arc::new(self.0.open(path).map_err(Error::Io)?))
     }

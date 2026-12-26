@@ -39,6 +39,11 @@ pub enum Look {
 /// The files the user gave us. Paths use `/` and are relative.
 pub trait Vfs: Send + Sync {
     fn list(&self, how: Look) -> Vec<(String, u64)>;
+    /// The path of a file as it really is, whatever the case of the letters in this one, and its size. None from those
+    /// who cannot tell without going through the whole list, for then it is kept here.
+    fn find(&self, _path: &str) -> Option<Option<(String, u64)>> {
+        None
+    }
     /// Like `open`, for what articles can do without: it may be opened when somebody reads it.
     fn later(&self, path: &str) -> Result<Source> {
         self.open(path)
@@ -56,7 +61,7 @@ pub trait Store: Send + Sync {
 /// Lets formats find companions whatever the letter case of their names.
 struct Files {
     vfs: Arc<dyn Vfs>,
-    /// Asked for when the first file is opened: a start can do without.
+    /// By their paths in lower case. Asked for when it is needed first: a start can do without.
     real: OnceLock<HashMap<String, (String, u64)>>,
 }
 impl Files {
@@ -72,20 +77,20 @@ impl Files {
     fn real(&self) -> &HashMap<String, (String, u64)> {
         self.real.get_or_init(|| Self::by_name(self.vfs.list(Look::Known)))
     }
+    fn real_path(&self, path: &str) -> Result<String> {
+        let found = self.vfs.find(path).unwrap_or_else(|| self.real().get(&path.to_lowercase()).cloned());
+        found.map(|f| f.0).ok_or(Error::Io(std::io::ErrorKind::NotFound.into()))
+    }
 }
 impl Vfs for Files {
     fn list(&self, _: Look) -> Vec<(String, u64)> {
-        self.real().values().cloned().collect()
+        self.real.get().map_or_else(|| self.vfs.list(Look::Known), |real| real.values().cloned().collect())
     }
     fn open(&self, path: &str) -> Result<Source> {
-        match self.real().get(&path.to_lowercase()) {
-            Some(f) => self.vfs.open(&f.0),
-            None => Err(Error::Io(std::io::ErrorKind::NotFound.into())),
-        }
+        self.vfs.open(&self.real_path(path)?)
     }
     fn later(&self, path: &str) -> Result<Source> {
-        let Some(f) = self.real().get(&path.to_lowercase()) else { return Err(Error::Io(std::io::ErrorKind::NotFound.into())) };
-        let (vfs, path) = (self.vfs.clone(), f.0.clone());
+        let (vfs, path) = (self.vfs.clone(), self.real_path(path)?);
         Ok(Arc::new(io::Later::new(move || vfs.open(&path))))
     }
 }
@@ -468,16 +473,16 @@ impl Engine {
         });
         let mut paths: Vec<_> = list.iter().filter(|f| formats::is_main_file(&f.0)).cloned().collect();
         paths.sort();
-        let sizes: HashMap<String, u64> = list.iter().map(|f| (f.0.to_lowercase(), f.1)).collect();
+        let files = Arc::new(Files::known(self.vfs.clone(), list));
         // Many programs have files called `.index`.
         paths.retain(|f| match f.0.to_lowercase().strip_suffix(".index") {
-            Some(base) => [".dict", ".dict.dz"].iter().any(|e| sizes.contains_key(&format!("{base}{e}"))),
+            Some(base) => [".dict", ".dict.dz"].iter().any(|e| files.real().contains_key(&format!("{base}{e}"))),
             None => true,
         });
-        paths.extend(formats::sounds::folders(&list, &paths));
-        self.meet_spellers(&list, &sizes);
-        let files = Arc::new(Files::known(self.vfs.clone(), list));
-        *self.files.write().unwrap() = files.clone();
+        paths.extend(formats::sounds::folders(files.real().values(), &paths));
+        self.meet_spellers(&files);
+        // Whoever finds files without a list needs no other one after this.
+        *self.files.write().unwrap() = if self.vfs.find("").is_some() { Arc::new(Files::new(self.vfs.clone())) } else { files.clone() };
 
         let old: HashMap<String, Slot> =
             // Copies: other windows go on searching meanwhile.
@@ -531,9 +536,10 @@ impl Engine {
     }
 
     /// Hunspell dictionaries among the files. Those that are the same stay open.
-    fn meet_spellers(&self, list: &[(String, u64)], sizes: &HashMap<String, u64>) {
-        let words = |rules: &str| sizes.get(&(rules[..rules.len() - 4].to_lowercase() + ".dic")).copied().unwrap_or(0);
-        let mut found: Vec<_> = list.iter().filter(|f| f.0.to_lowercase().ends_with(".aff")).map(|f| (f.0.clone(), (f.1, words(&f.0)))).collect();
+    fn meet_spellers(&self, files: &Files) {
+        let words = |rules: &str| files.real().get(&(rules.to_string() + ".dic")).map_or(0, |f| f.1);
+        let speller = |(name, f): (&String, &(String, u64))| Some((f.0.clone(), (f.1, words(name.strip_suffix(".aff")?))));
+        let mut found: Vec<_> = files.real().iter().filter_map(speller).collect();
         found.sort();
         let mut spellers = self.spellers.write().unwrap();
         let mut old = std::mem::take(&mut *spellers);

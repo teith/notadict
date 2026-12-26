@@ -370,6 +370,49 @@ fn a_start_leaves_dictionaries_alone() {
     assert_eq!(ask(&start(), "refresh", json!({ "quick": true })), (dicts, 0));
 }
 
+/// Finds a file without going through all of them, and counts how many times they were listed.
+struct Finds(Arc<Texts>, AtomicUsize);
+impl Vfs for Finds {
+    fn list(&self, how: Look) -> Vec<(String, u64)> {
+        self.1.fetch_add(1, SeqCst);
+        self.0.list(how)
+    }
+    fn find(&self, path: &str) -> Option<Option<(String, u64)>> {
+        Some(self.0.list(Look::Known).into_iter().find(|f| f.0.to_lowercase() == path.to_lowercase()))
+    }
+    fn open(&self, path: &str) -> Result<Source> {
+        self.0.open(path)
+    }
+}
+#[test]
+fn an_article_needs_no_list_of_all_files() {
+    // The other files are named in another case.
+    let texts = vec![("D/One.dsl", "#NAME \"One\"\n\ncat\n\t[p]n[/p] кошка [s]cat.png[/s]\n"), ("D/ONE_abrv.dsl", "#NAME \"a\"\n\nn\n\tnoun\n"), ("D/One.dsl.files/Cat.PNG", "picture")];
+    let (texts, store) = (Arc::new(Texts(texts)), Arc::new(Mem::default()));
+    let start = |finds: bool| {
+        let files = Arc::new(Finds(texts.clone(), AtomicUsize::new(0)));
+        (if finds { Engine::new(files.clone(), store.clone()) } else { Engine::new(texts.clone(), store.clone()) }, files)
+    };
+    let article = |e: &Engine, id: &Value| e.call("article", &json!({ "id": id, "word": "cat" })).unwrap()["html"].as_str().unwrap().to_string();
+    let (e, files) = start(true);
+    let id = e.call("refresh", &Value::Null).unwrap()[0]["id"].clone();
+    e.call("index", &json!({ "id": id })).unwrap();
+    let html = article(&e, &id);
+    assert!(html.contains("noun") && html.contains("data:image/png"), "{html}");
+    assert_eq!(files.1.load(SeqCst), 1);
+
+    let (e, files) = start(true);
+    e.wake();
+    assert_eq!((article(&e, &id), files.1.load(SeqCst)), (html.clone(), 0));
+    // The files that belong to a dictionary are only in the list.
+    let all = json!(["D/One.dsl", "D/ONE_abrv.dsl", "D/One.dsl.files/Cat.PNG"]);
+    assert_eq!(e.call("files", &json!({ "id": id })).unwrap(), all);
+    // Others find the same.
+    let (e, _) = start(false);
+    e.wake();
+    assert_eq!((article(&e, &id), e.call("files", &json!({ "id": id })).unwrap()), (html, all));
+}
+
 #[test]
 fn a_start_reads_the_outlines_of_all_indexes_at_once() {
     let (files, store, dicts) = watched();

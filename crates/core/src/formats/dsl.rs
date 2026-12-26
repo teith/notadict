@@ -388,8 +388,8 @@ pub(crate) fn url_encode(s: &str) -> String {
 }
 
 pub(crate) fn is_sound(name: &str) -> bool {
-    let n = name.to_lowercase();
-    [".wav", ".mp3", ".ogg", ".oga", ".opus", ".spx", ".m4a", ".aac", ".flac"].iter().any(|e| n.ends_with(e))
+    let end = name.rsplit_once('.').map_or(String::new(), |n| n.1.to_lowercase());
+    matches!(&*end, "wav" | "mp3" | "ogg" | "oga" | "opus" | "spx" | "m4a" | "aac" | "flac")
 }
 
 /// Converters cut transcriptions into pieces of one colour with a space between
