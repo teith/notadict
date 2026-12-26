@@ -20,7 +20,7 @@
   import Page from './lib/Page.svelte';
   import { SEATS, WordPage } from './lib/page.svelte.ts';
   import Rows from './lib/Rows.svelte';
-  import { due } from './lib/learn.svelte';
+  import { dueCount } from './lib/learn.svelte';
   import SideArrows from './lib/SideArrows.svelte';
   import { opened } from './lib/opened';
   import { cache, load, look, paint, painted, prefs, setSystemDynamic, setSystemFont, store } from './lib/settings.svelte.ts';
@@ -1026,7 +1026,7 @@
   /** Nothing to search in yet. */
   let bare = $derived(loaded && !dicts.length);
   /** Words to repeat today. */
-  let waiting = $derived(due().length);
+  let waiting = $derived(dueCount());
   let showList = $derived((screen.at === 'search' || screen.at === 'home' || (wide && !full)) && !bare);
   /** Something is asked for that has not been read yet. */
   let lacking = $derived(!Sheet && (full || bare || leafing || moving || !!overlay));
@@ -1260,7 +1260,7 @@
     const plain = loaded && !overlay && !notice && !typing && !wide && !muted.ids.length;
     const home = plain && screen.at === 'home' && !query && !popup;
     const word = plain && popup && reading && bars && !under.length && !now?.back?.length && !now?.next?.length && !focused && !selection;
-    void [recent, waiting, bare, width, JSON.stringify([prefs, painted, edges, language.code, tabs.map((x) => x.word), favorites.folders.map((f) => f.words)])];
+    void [recent, waiting, bare, width, favorites.folders.map((f) => f.words), JSON.stringify([prefs, painted, edges, language.code, tabs.map((x) => x.word)])];
     let done = false;
     const draw = () => {
       done = true;
@@ -1298,7 +1298,7 @@
     {/if}
   {:else}
     <!-- Nothing here waits for the dictionaries, or it would jump in a moment after the start. -->
-    {#if waiting && !popup && !bare}
+    {#if !popup && !bare && waiting}
       <div class="ideas"><button onclick={() => go({ at: 'review' })}><Icon name="note" />{t('reviewStart')}<small>{waiting}</small></button></div>
     {/if}
     {#if recent.length}

@@ -6,13 +6,14 @@
   import DictIcon from './DictIcon.svelte';
   import Icon from './Icon.svelte';
   import { prefs } from './settings.svelte.ts';
-  import { due } from './learn.svelte';
+  import { dueCount } from './learn.svelte';
   import { clearStats, dayOf, daysAgo, stats, statsCsv, streak } from './stats.svelte';
 
   let { dicts, dark, onopen, onreview, onsay }: { dicts: Dict[]; dark: boolean; onreview: () => void; onopen: (word: string, e?: Event) => void; onsay: (text: string) => void } = $props();
 
   const WEEKS = 16;
   let s = $derived(stats.now);
+  let waiting = $derived(dueCount());
   // Weeks are columns, and the last one ends with Sunday after today.
   const ahead = (7 - new Date().getDay()) % 7;
   const grid = Array.from({ length: WEEKS * 7 }, (_, i) => daysAgo(WEEKS * 7 - 1 - i - ahead));
@@ -38,8 +39,8 @@
 </script>
 
 <h1>{t('progress')}</h1>
-{#if due().length}
-  <button class="review" onclick={onreview}><span>{count('reviewDue', due().length)}</span><b>{t('reviewStart')}</b></button>
+{#if waiting}
+  <button class="review" onclick={onreview}><span>{count('reviewDue', waiting)}</span><b>{t('reviewStart')}</b></button>
 {/if}
 {#if !Object.keys(s.words).length}
   <p class="empty">{t(prefs.stats ? 'progressEmpty' : 'progressOff')}</p>

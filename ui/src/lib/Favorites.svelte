@@ -1,6 +1,6 @@
 <script lang="ts">
   import { backend, type Dict } from './backend';
-  import { addFolder, drop, favorites, take, toXml, type Folder } from './favorites.svelte.ts';
+  import { addFolder, drop, favorites, keep, take, toXml, type Folder } from './favorites.svelte.ts';
   import { count, t } from './i18n';
   import Icon from './Icon.svelte';
   import { within } from './groups.svelte';
@@ -32,12 +32,16 @@
   function away(word: string) {
     const from = folder;
     const at = from.words.indexOf(word);
-    from.words.splice(at, 1);
-    onsay(t('dropped', word), { label: t('undo'), run: () => from.words.splice(at, 0, word) });
+    from.words = from.words.filter((w) => w !== word);
+    const back = () => {
+      const now = from.words.filter((w) => w !== word);
+      from.words = [...now.slice(0, at), word, ...now.slice(at)];
+    };
+    onsay(t('dropped', word), { label: t('undo'), run: back });
   }
   function move(word: string, to: string) {
     drop(word);
-    favorites.folders.find((f) => f.id === to)?.words.unshift(word);
+    keep(word, to);
   }
   const save = (name: string, text: string) => backend.save(name, text).then((ok) => ok && onsay(t('saved')), (e) => onsay(t('error', String(e))));
   let busy = $state(false);

@@ -3,7 +3,7 @@
   import type { Snippet } from 'svelte';
   import { rows } from './lists.svelte';
 
-  let { items, id, row }: { items: T[]; id: (item: T) => string; row: Snippet<[T]> } = $props();
+  let { items, id, row }: { items: readonly T[]; id: (item: T) => string; row: Snippet<[T]> } = $props();
 
   const ready = rows(() => items.length);
 </script>
