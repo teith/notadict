@@ -72,7 +72,9 @@
   let busy = $state('');
   interface Action { label: string; run: () => void }
   let notice = $state<{ text: string; action?: Action }>();
+  /** Selected in an article, and how to let go of it there. */
   let selection = $state('');
+  let unselect = () => {};
   let recent = $state.raw<string[]>(load('recent', []));
   /** The group open on the screen of dictionaries. */
   let managed = $state('');
@@ -271,9 +273,16 @@
 
   // ---- navigation
 
+  /** The system would keep its menu and handles for the selected text over whatever comes next. */
+  function release() {
+    const some = !!selection;
+    selection = '';
+    unselect();
+    return some;
+  }
   function go(next: Screen, replace = false) {
     overlay = '';
-    selection = '';
+    release();
     bars = true;
     const here = { screen: screen.at === 'search' ? { at: screen.at, query } : screen, scroll: main?.scrollTop ?? list?.scrollTop ?? 0 };
     const same = here.screen.at === next.at;
@@ -339,7 +348,7 @@
     if (!to) return false;
     under = under.slice(0, -1);
     bars = true;
-    selection = '';
+    release();
     show(to.screen, to.scroll);
     return true;
   }
@@ -357,8 +366,8 @@
   const raise = (what: Overlay) => (overlay = what);
   const lower = () => (overlay = '');
   Object.assign(window, {
-    /** The system's back button. */
-    goBack: back,
+    /** The system's back button. As everywhere in Android, selected text goes first. */
+    goBack: () => (!opened.length && !overlay && release()) || back(),
     /** Volume keys. */
     flipPage: (by: number) => leaf(by),
     /** Two fingers: 0 when they come down, then how much farther apart they are. */
@@ -539,7 +548,7 @@
     }
     else if (m.type === 'pictures') void illustrate(m.id, m.word, m.urls);
     else if (m.type === 'open') backend.open(m.url);
-    else if (m.type === 'select') selection = m.text;
+    else if (m.type === 'select') [selection, unselect] = [m.text, m.clear];
     else if (m.type === 'scale') prefs.scale = m.value;
     else if (m.type === 'voice' && prefs.autoplay) void pronounce(p);
   }
@@ -666,7 +675,7 @@
   function leafTo(word: string) {
     if (!now) return;
     overlay = '';
-    selection = '';
+    release();
     bars = true;
     const id = panelDict;
     turn(now, word, id, true);
@@ -1205,7 +1214,7 @@
   {#if selection && screen.at === 'word' && !overlay}
     <div class="pick">
       <button onclick={(e) => open(selection, e)}><Icon name="search" /><span>{t('find', selection)}</span></button>
-      {#if !popup}<button class="aside" aria-label={t('findAside')} onclick={() => { const word = selection; selection = ''; open(word, true); }}><Icon name="plus" /></button>{/if}
+      {#if !popup}<button class="aside" aria-label={t('findAside')} onclick={() => { const word = selection; release(); open(word, true); }}><Icon name="plus" /></button>{/if}
     </div>
   {/if}
   {#if notice}

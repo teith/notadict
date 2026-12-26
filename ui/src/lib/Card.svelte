@@ -15,7 +15,7 @@
     | { type: 'lookup'; word: string; place?: string; apart?: boolean; /** The dictionary it comes from. */ from: string }
     | { type: 'open'; url: string }
     | { type: 'pictures'; id: string; word: string; urls: string[] }
-    | { type: 'select'; text: string }
+    | { type: 'select'; text: string; clear: () => void }
     | { type: 'scroll'; top: number; center?: boolean }
     | { type: 'scale'; value: number }
     | { type: 'touch' }
@@ -240,7 +240,10 @@
     else if (m.type === 'lookup') {
       if (typeof m.word === 'string') onmessage({ ...m, from: id });
     }
-    else if (m.type === 'select' ? typeof m.text === 'string' : m.type === 'touch') onmessage(m);
+    else if (m.type === 'select') {
+      if (typeof m.text === 'string') onmessage({ type: 'select', text: m.text, clear: () => send({ type: 'unselect' }) });
+    }
+    else if (m.type === 'touch') onmessage(m);
   }
 
   /** Recordings on their way from a site. */

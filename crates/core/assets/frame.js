@@ -376,6 +376,7 @@
       line = lineAt(m.y);
       tell(m.turn);
     } else if (m.type === 'measure') tell(m.turn);
+    else if (m.type === 'unselect') getSelection().removeAllRanges();
     else if (m.type === 'picture') {
       // On its way, not loaded, or here at last: then it has an address.
       for (const img of document.querySelectorAll('img[data-notadict-far]')) if (img.getAttribute('data-notadict-far') === m.url) {
