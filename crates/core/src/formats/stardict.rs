@@ -168,6 +168,10 @@ impl Dictionary for StarDict {
         }
         Ok(Article::Html(html))
     }
+
+    fn packed(&self) -> Option<&io::Gzip> {
+        io::ReadAt::packed(&*self.dict)
+    }
 }
 
 #[cfg(test)]

@@ -121,7 +121,11 @@ async fn shown(window: WebviewWindow) -> Answer<()> {
     on_host(window, |h, w| {
         // On Android it is done from Java, with less weight than what the reader does.
         #[cfg(not(target_os = "android"))]
-        w.state::<Arc<Engine>>().wake();
+        {
+            let engine = w.state::<Arc<Engine>>().inner().clone();
+            engine.wake();
+            std::thread::spawn(move || engine.tidy());
+        }
         h.shown(w)
     })
     .await

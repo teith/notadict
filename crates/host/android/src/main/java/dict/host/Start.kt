@@ -55,6 +55,8 @@ internal object Native {
     @JvmStatic external fun warm()
     /** Opens all dictionaries for a new version of the app. */
     @JvmStatic external fun renew()
+    /** Makes what an older version of the app did not have. */
+    @JvmStatic external fun tidy()
     /** The first frame of a window is on the screen, so its page may be made. `first` is the window that the process began with. */
     @JvmStatic external fun drawn(window: Int, first: Boolean)
     /** From now on the main thread does what Rust asks it for. */
@@ -270,21 +272,23 @@ internal fun settle() {
         work { writeDown(Direct.context) }
         // Android compiles what a start goes through, sooner or later.
         work { ProfileInstaller.writeProfile(Direct.context) }
+        behind(Native::tidy)
     }, 3000)
     warmUp()
 }
 
 /** Somebody is going to look for a word. */
 internal fun warmUp() {
-    if (warm.getAndSet(true)) return
-    workWithRust {
-        // Not as important as what the reader does now.
-        Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT + 4 * Process.THREAD_PRIORITY_LESS_FAVORABLE)
-        try {
-            Native.warm()
-        } finally {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
-        }
+    if (!warm.getAndSet(true)) behind(Native::warm)
+}
+
+/** For what is not as important as what the reader does now. */
+private fun behind(todo: () -> Unit) = workWithRust {
+    Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT + 4 * Process.THREAD_PRIORITY_LESS_FAVORABLE)
+    try {
+        todo()
+    } finally {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
     }
 }
 

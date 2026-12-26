@@ -250,7 +250,13 @@ extern "system" fn Java_dict_host_Native_renew(_: JNIEnv, _: JClass) {
         // That is how the page asks for it.
         let _ = engine.call("refresh", &json!({}));
         engine.wake();
+        engine.tidy();
     });
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dict_host_Native_tidy(_: JNIEnv, _: JClass) {
+    guard(|| ENGINE.wait().tidy());
 }
 
 #[unsafe(no_mangle)]

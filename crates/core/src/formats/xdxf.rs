@@ -162,6 +162,10 @@ impl Dictionary for Xdxf {
         to_html(&mut html, body.trim(), &self.abbr, self.logical);
         Ok(Article::Html(html))
     }
+
+    fn packed(&self) -> Option<&io::Gzip> {
+        io::ReadAt::packed(&*self.src)
+    }
 }
 
 /// How deep block quotes, the indents of visual XDXF, are nested.

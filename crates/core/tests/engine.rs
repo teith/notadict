@@ -743,3 +743,75 @@ fn pictures_from_sites_are_kept() {
     assert!(e.serve("http://x", address).is_none());
     assert!(!store.0.lock().unwrap().keys().any(|k| k.ends_with(".picture")));
 }
+
+/// A Babylon file is packed as a whole, and an article may stand at its end.
+#[test]
+fn a_packed_file_is_not_unpacked_for_one_article() {
+    struct One(Vec<u8>, Arc<AtomicUsize>);
+    impl Vfs for One {
+        fn list(&self, _: Look) -> Vec<(String, u64)> {
+            vec![("a.bgl".into(), self.0.len() as u64)]
+        }
+        fn open(&self, _: &str) -> Result<Source> {
+            Ok(Arc::new(Read(Arc::new(self.0.clone()), self.1.clone())))
+        }
+    }
+    let mut noise = 1u32;
+    let mut text = |len: usize| -> Vec<u8> {
+        let mut letter = || { noise = noise.wrapping_mul(1664525).wrapping_add(1013904223); b'a' + (noise >> 24) as u8 % 26 };
+        (0..len).map(|_| letter()).collect()
+    };
+    let mut data = Vec::new();
+    for i in 0..120u32 {
+        let (word, text) = (format!("word{i}"), text(50_000));
+        let entry = [&[word.len() as u8], word.as_bytes(), &50_000u16.to_be_bytes(), &text].concat();
+        data.push(1 << 4 | 1);
+        data.extend((entry.len() as u16).to_be_bytes());
+        data.extend(entry);
+    }
+    let mut z = flate2::write::GzEncoder::new(b"\x12\x34\0\x02\0\x06".to_vec(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut z, &data).unwrap();
+    let (file, reads) = (z.finish().unwrap(), Arc::new(AtomicUsize::new(0)));
+
+    let store = Arc::new(Mem::default());
+    let new = || Engine::new(Arc::new(One(file.clone(), reads.clone())), store.clone());
+    let places = || store.0.lock().unwrap().keys().find(|k| k.ends_with(".gzip")).cloned();
+    let read = |e: &Engine, word: &str| {
+        let id = e.call("refresh", &json!({ "quick": true })).unwrap()[0]["id"].as_str().unwrap().to_string();
+        let before = reads.load(SeqCst);
+        let html = html(e, &id, word);
+        assert!(html.contains(&format!("<h3>{word}</h3>")) && html.len() > 50_000, "{word}");
+        reads.load(SeqCst) - before
+    };
+    let e = new();
+    let id = e.call("refresh", &Value::Null).unwrap()[0]["id"].clone();
+    assert_eq!(e.call("index", &json!({ "id": id })).unwrap()["words"], 120);
+    let kept = places().unwrap();
+
+    // The next run knows where to begin.
+    let (e, all) = (new(), file.len() / (64 << 10));
+    let few = read(&e, "word119");
+    assert!(few < all / 2, "{few} reads of {all}");
+    assert!(read(&e, "word0") < 5);
+
+    // An older version did not write that down: the article is there all the same, and it is made up for.
+    store.remove(&kept);
+    let e = new();
+    assert!(read(&e, "word119") > all * 3 / 4);
+    assert!(places().is_none());
+    e.tidy();
+    let made = store.0.lock().unwrap()[&kept].clone();
+    assert!(read(&e, "word2") < all / 2);
+    // The same for a dictionary that nobody has used yet, and nothing is done twice.
+    store.remove(&kept);
+    let e = new();
+    e.call("refresh", &json!({ "quick": true })).unwrap();
+    e.tidy();
+    assert_eq!(store.0.lock().unwrap()[&kept], made);
+    let before = reads.load(SeqCst);
+    e.tidy();
+    assert_eq!(reads.load(SeqCst), before);
+
+    e.call("forget", &json!({ "id": id })).unwrap();
+    assert!(places().is_none());
+}

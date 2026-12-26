@@ -244,6 +244,10 @@ impl Dictionary for Dsl {
         let main = heads.first().map_or(word, String::as_str);
         Ok(Article::Html(heads_html(&heads) + &to_html(rest, main, &self.abbr)))
     }
+
+    fn packed(&self) -> Option<&io::Gzip> {
+        io::ReadAt::packed(&*self.src)
+    }
 }
 
 /// Headwords above an article.
