@@ -1295,8 +1295,7 @@ impl Live {
             if self.dict.get().is_none() {
                 let files = self.files.read().unwrap().clone();
                 // When it does not open, the next article tries again: a card may be back by then.
-                let dict = formats::open(&packed::Remembered { files: &files, live: self }, &self.path)?;
-                let _ = self.dict.set(dict);
+                let _ = self.dict.set(self.open(&files)?);
             }
         }
         Ok(&**self.dict.get().unwrap())

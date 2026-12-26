@@ -55,7 +55,7 @@ internal object Native {
     @JvmStatic external fun warm()
     /** Opens all dictionaries for a new version of the app. */
     @JvmStatic external fun renew()
-    /** Makes what an older version of the app did not have. */
+    /** Gets ready for the next words. */
     @JvmStatic external fun tidy()
     /** The first frame of a window is on the screen, so its page may be made. `first` is the window that the process began with. */
     @JvmStatic external fun drawn(window: Int, first: Boolean)

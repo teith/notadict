@@ -747,10 +747,10 @@ fn pictures_from_sites_are_kept() {
 /// A Babylon file is packed as a whole, and an article may stand at its end.
 #[test]
 fn a_packed_file_is_not_unpacked_for_one_article() {
-    struct One(Vec<u8>, Arc<AtomicUsize>);
+    struct One(Vec<u8>, Arc<AtomicUsize>, &'static str);
     impl Vfs for One {
         fn list(&self, _: Look) -> Vec<(String, u64)> {
-            vec![("a.bgl".into(), self.0.len() as u64)]
+            vec![(self.2.into(), self.0.len() as u64)]
         }
         fn open(&self, _: &str) -> Result<Source> {
             Ok(Arc::new(Read(Arc::new(self.0.clone()), self.1.clone())))
@@ -774,7 +774,7 @@ fn a_packed_file_is_not_unpacked_for_one_article() {
     let (file, reads) = (z.finish().unwrap(), Arc::new(AtomicUsize::new(0)));
 
     let store = Arc::new(Mem::default());
-    let new = || Engine::new(Arc::new(One(file.clone(), reads.clone())), store.clone());
+    let new = || Engine::new(Arc::new(One(file.clone(), reads.clone(), "a.bgl")), store.clone());
     let places = || store.0.lock().unwrap().keys().find(|k| k.ends_with(".gzip")).cloned();
     let read = |e: &Engine, word: &str| {
         let id = e.call("refresh", &json!({ "quick": true })).unwrap()[0]["id"].as_str().unwrap().to_string();
@@ -814,6 +814,19 @@ fn a_packed_file_is_not_unpacked_for_one_article() {
 
     e.call("forget", &json!({ "id": id })).unwrap();
     assert!(places().is_none());
+
+    // To open a Lingvo file in a plain gzip takes all of it, so that is enough.
+    let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut z, format!("#NAME \"D\"\n\nend\n\tlast {}", String::from_utf8(text(3_000_000)).unwrap()).as_bytes()).unwrap();
+    let file = z.finish().unwrap();
+    let new = || Engine::new(Arc::new(One(file.clone(), reads.clone(), "a.dsl.dz")), store.clone());
+    let e = new();
+    let id = e.call("refresh", &Value::Null).unwrap()[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(e.call("index", &json!({ "id": id })).unwrap()["state"], "ready");
+    store.remove(&places().unwrap());
+    let e = new();
+    e.call("refresh", &json!({ "quick": true })).unwrap();
+    assert!(html(&e, &id, "end").contains("last ") && places().is_some());
 }
 
 #[test]
@@ -874,5 +887,16 @@ fn an_article_opens_only_what_it_needs() {
         assert_eq!(taken(), ["plain.mdx"]);
         assert!(e.call("media", &json!({ "id": m, "name": "sound://uk/c.mp3" })).is_ok());
         assert_eq!(taken(), ["plain.mdd"]);
+
+        // Later the next words find them open.
+        let (e, opened) = start(lost);
+        ids(&e, json!({ "quick": true }));
+        e.tidy();
+        let taken = || std::mem::take(&mut *opened.lock().unwrap());
+        assert_eq!(taken(), ["plain.mdx", "s.ifo", "s.dict"]);
+        html(&e, &s, "wort");
+        html(&e, &m, "WORD0001");
+        e.tidy();
+        assert!(taken().is_empty());
     }
 }

@@ -111,6 +111,9 @@ enum Job<'a> {
 const FRESH: Duration = Duration::from_secs(20);
 /// How many articles are made in advance: as many as the interface loads at once.
 const FIRST: usize = 3;
+/// So many dictionaries that the reader has put in front are opened before a word needs them. Hardly any word has its
+/// first articles in others, and to open hundreds takes seconds.
+const FAVOURITES: usize = 8;
 /// How many dictionaries of a word may be seen in the first frame, and how much their pictures
 /// may weigh together.
 const SEEN: usize = 8;
@@ -155,6 +158,16 @@ impl Engine {
         if self.spellers.read().unwrap().len() + self.active().len() > 2 {
             crate::crew::gather();
         }
+    }
+
+    /// Gets ready for the next words. For hosts to call when nobody waits for anything, some seconds after the first page.
+    pub fn tidy(&self) {
+        // To open a file Android may have to begin a process of its own, which takes longer than all the rest of a word,
+        // and a phone with little memory ends it soon again. What is open stays open.
+        for (_, live) in self.chosen(&json!({ "dicts": self.habits().dicts })).iter().take(FAVOURITES) {
+            let _ = live.dict();
+        }
+        self.find_places();
     }
 
     /// The same as `wake` when the word is known: another app has sent it.

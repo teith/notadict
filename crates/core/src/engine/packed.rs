@@ -7,9 +7,9 @@ use super::*;
 const PLACES: &str = "gzip";
 
 /// The files of a dictionary with what is known about them.
-pub(super) struct Remembered<'a> {
-    pub(super) files: &'a Files,
-    pub(super) live: &'a Live,
+struct Remembered<'a> {
+    files: &'a Files,
+    live: &'a Live,
 }
 impl Vfs for Remembered<'_> {
     fn list(&self, how: Look) -> Vec<(String, u64)> {
@@ -30,6 +30,15 @@ impl Vfs for Remembered<'_> {
 }
 
 impl Live {
+    pub(super) fn open(&self, files: &Files) -> Result<Box<dyn Dictionary>> {
+        let dict = formats::open(&Remembered { files, live: self }, &self.path)?;
+        // Some formats go through all of it to learn how long it is.
+        if dict.packed().is_some_and(io::Gzip::is_unpacked) {
+            self.keep_places(&*dict);
+        }
+        Ok(dict)
+    }
+
     fn places(&self) -> Option<Source> {
         self.store.get(&format!("{}{PLACES}", self.own))
     }
@@ -48,7 +57,7 @@ impl Live {
         }
     }
 
-    /// The dictionary has been opened, or even gone through for its index.
+    /// The dictionary has been opened by somebody else, or even gone through for its index.
     pub(super) fn opened(&self, dict: &dyn Dictionary) {
         if dict.packed().is_some_and(io::Gzip::is_unpacked) {
             self.keep_places(dict);
@@ -59,9 +68,8 @@ impl Live {
 }
 
 impl Engine {
-    /// Makes files of ours that an older version did not have. For hosts to call when nobody waits for anything: it
-    /// may go through whole dictionaries, though only once.
-    pub fn tidy(&self) {
+    /// Makes the notes that an older version did not have. For that it goes through whole dictionaries, though only once.
+    pub(super) fn find_places(&self) {
         for (_, live) in self.active() {
             let used = live.dict.get();
             // Which others are packed as a whole nobody knows before they are opened, and those are rare.
