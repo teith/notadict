@@ -851,12 +851,17 @@
     return next;
   }
   /** One by one, so that finished dictionaries can be used right away. */
-  async function index() {
+  async function index(look = false) {
     // It takes along those that have come meanwhile.
     if (working) return;
     const tried: string[] = [];
     // Whatever is left when the app is closed in the middle has to be offered again.
     store('offered', '');
+    if (look) {
+      // A file that was still being copied when the app was opened has grown since.
+      working = dicts.find(isNew)?.id ?? '';
+      await scan();
+    }
     for (let d; (d = dicts.find((d) => isNew(d) && !tried.includes(d.id))); ) {
       tried.push((working = d.id));
       const done = await backend.call('index', { id: working }).catch(fail);
@@ -887,7 +892,7 @@
     store('offered', offered);
     const run = () => {
       section('dicts');
-      void index();
+      void index(true);
     };
     say(count('unindexed', fresh.length), { label: t('index'), run }, 10000);
   }
@@ -1366,7 +1371,7 @@
           {:else if screen.at === 'texts'}
             <Texts query={screen.query} {dicts} within={here} {building} onopen={openHit} onbuild={build} ontry={(q) => { query = q; seekTexts(); }} />
           {:else}
-            <Dicts bind:dicts bind:chosen={managed} {dark} {working} {busy} building={!!building} onadd={add} onrefresh={update} onbuild={build} onfolders={() => refresh()} onindex={index} onsay={say} oninfo={(d) => { about = d.id; raise('dict'); }} />
+            <Dicts bind:dicts bind:chosen={managed} {dark} {working} {busy} building={!!building} onadd={add} onrefresh={update} onbuild={build} onfolders={() => refresh()} onindex={() => index(true)} onsay={say} oninfo={(d) => { about = d.id; raise('dict'); }} />
           {/if}
         </main>
       {/if}
