@@ -53,6 +53,9 @@ pub(super) struct State {
 struct Open {
     roots: Roots,
     ties: Option<Vec<ties::Part>>,
+    /// Where the list has small letters only: how the article of each entry writes it. See
+    /// [`capitals`].
+    large: Vec<u8>,
     /// Main headwords, as far as the dictionary tells them from others.
     count: usize,
 }
@@ -80,7 +83,8 @@ enum Stage {
     /// Places of articles with the entries that lead there, in the order of the file. Each
     /// turn takes those from a place on.
     /// `mains`: headwords without those that only lead to others, when there are many such.
-    Read { turns: Vec<u64>, turn: usize, docs: Vec<(Place, u32)>, at: usize, part: ties::Builder, parts: usize, mains: Option<Mains> },
+    /// `large`: see [`Open`], for a list with small letters only.
+    Read { turns: Vec<u64>, turn: usize, docs: Vec<(Place, u32)>, at: usize, part: ties::Builder, parts: usize, mains: Option<Mains>, large: Vec<u8> },
 }
 type Place = (u64, u64);
 
@@ -92,12 +96,16 @@ impl Engine {
             return Some(kept.clone());
         }
         let roots = Roots::open(self.store.get(&name)?).ok().filter(|r| r.entries == live.words.count)?;
-        let parts = || -> Option<Vec<ties::Part>> {
-            let n: usize = String::from_utf8(io::read_all(&*self.store.get(&Self::cache_name(info, "ties"))?).ok()?).ok()?.parse().ok()?;
-            (0..n).map(|i| ties::Part::open(self.store.get(&Self::cache_name(info, &format!("ties{i}")))?).ok()).collect()
+        let parts = || -> Option<(Vec<ties::Part>, Vec<u8>)> {
+            let file = io::read_all(&*self.store.get(&Self::cache_name(info, "ties"))?).ok()?;
+            let end = file.iter().position(|b| *b == b'\n')?;
+            let n: usize = std::str::from_utf8(&file[..end]).ok()?.parse().ok()?;
+            let parts: Option<_> = (0..n).map(|i| ties::Part::open(self.store.get(&Self::cache_name(info, &format!("ties{i}")))?).ok()).collect();
+            Some((parts?, file[end + 1..].to_vec()))
         };
         let count = if roots.mains.told() { roots.mains.count() } else { roots.entries as usize };
-        let made = Arc::new(Open { roots, ties: parts(), count });
+        let (ties, large) = parts().map_or((None, vec![]), |(ties, large)| (Some(ties), large));
+        let made = Arc::new(Open { roots, ties, large, count });
         *open = Some((name, made.clone()));
         Some(made)
     }
@@ -215,13 +223,13 @@ impl Engine {
                     let file = roots::build(&words, &order, &rules, filter, mains, &habits, live.words.count);
                     self.store.put(&Self::cache_name(info, "kin"), &file)?;
                     if let Some(parts) = parts {
-                        return self.finish(info, parts);
+                        return self.finish(info, parts, &[]);
                     }
                     j.stage = Self::reading(live, &habits)?;
                 }
                 if parts.is_some() { ("read", 1.0) } else { ("list", 0.5 + done / 2.0) }
             }
-            Stage::Read { turns, turn, docs, at, part, parts, mains } => {
+            Stage::Read { turns, turn, docs, at, part, parts, mains, large } => {
                 let Some(open) = self.open_related(info, live) else { return bad("the file of roots is gone") };
                 let roots = &open.roots;
                 let mut read = 0;
@@ -240,6 +248,9 @@ impl Engine {
                             let told = open.told();
                             let main = if told { main.map(|d| (d.1, e.word.clone())) } else { main_word(live, card, &html)? };
                             let (n, word) = main.clone().unwrap_or((card[0].1, e.word));
+                            if let Some(large) = large.get_mut(n as usize) {
+                                *large = written_there(&html, &word).map_or(0, |there| capitals(&word, &there));
+                            }
                             let facts = rel::read(short(&html), &word, roots.habits.wrapped, &mut |w| roots.filter.maybe(&fold(w)));
                             if let Some(mains) = mains.as_mut().filter(|_| !form_of(&html, &word, &facts, &roots.habits).is_empty()) {
                                 card.iter().for_each(|d| mains.remove(d.1));
@@ -277,7 +288,7 @@ impl Engine {
                     *parts += 1;
                 }
                 if end {
-                    let Some(mains) = mains.take() else { return self.finish(info, *parts) };
+                    let Some(mains) = mains.take() else { return self.finish(info, *parts, large) };
                     j.stage = Stage::List { at: 0, words: Words::default(), filter: Filter::new(live.words.count as usize), marks: None, mains, parts: Some(*parts) };
                     return Ok(("read", 1.0));
                 }
@@ -300,8 +311,10 @@ impl Engine {
         })
     }
 
-    fn finish(&self, info: &Info, parts: usize) -> Result<(&'static str, f64)> {
-        self.store.put(&Self::cache_name(info, "ties"), parts.to_string().as_bytes())?;
+    fn finish(&self, info: &Info, parts: usize, large: &[u8]) -> Result<(&'static str, f64)> {
+        let mut file = format!("{parts}\n").into_bytes();
+        file.extend(large);
+        self.store.put(&Self::cache_name(info, "ties"), &file)?;
         *self.related.open.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Ok(("ready", 1.0))
     }
@@ -321,7 +334,8 @@ impl Engine {
             turns.dedup();
         }
         let mains = habits.leads.then(|| Mains::all(live.words.count));
-        Ok(Stage::Read { turns, turn: 0, docs: vec![], at: 0, part: Default::default(), parts: 0, mains })
+        let large = if habits.small { vec![0; live.words.count as usize] } else { vec![] };
+        Ok(Stage::Read { turns, turn: 0, docs: vec![], at: 0, part: Default::default(), parts: 0, mains, large })
     }
 
     /// Words that belong together with a word, in groups. `roots` and `ties` tell which
@@ -331,25 +345,14 @@ impl Engine {
         let open = self.open_related(&info, &live);
         let ready = live.words.count >= MOST;
         let key = fold(word);
-        let mut near = Near { live: &live, open: open.as_deref(), writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), groups: Groups::default() };
+        let mut near = Near { live: &live, open: open.as_deref(), writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), hints: HashMap::new(), groups: Groups::default() };
         let shown = near.find(&info, word)?;
         if near.open.is_some_and(|o| o.roots.habits.small) {
             let mut list = std::mem::take(&mut near.groups.list);
-            // Each word is an article to read. The first ones of a part are on the screen.
-            let mut left = 200;
-            for shown in [true, false] {
-                for (_, words) in list.iter_mut().flat_map(|g| &mut g.parts) {
-                    let at = words.len().min(12);
-                    let (first, others) = words.split_at_mut(at);
-                    for w in if shown { first } else { others } {
-                        if left == 0 {
-                            break;
-                        }
-                        left -= 1;
-                        if let Some(there) = near.written_there(w) {
-                            *w = there;
-                        }
-                    }
+            let mut left = 60;
+            for w in list.iter_mut().flat_map(|g| &mut g.parts).flat_map(|p| &mut p.1) {
+                if let Some(there) = near.written_there(w, &mut left) {
+                    *w = there;
                 }
             }
             near.groups.list = list;
@@ -572,6 +575,25 @@ fn written_there(html: &str, word: &str) -> Option<String> {
     }
     let rest = rest.as_str();
     (!rest.starts_with(is_word)).then(|| text[..text.len() - rest.len()].to_string())
+}
+
+/// Which words of a headword its article begins with a large letter: a bit for each of them,
+/// or [`OTHERWISE`] when it is written in any other way.
+fn capitals(word: &str, there: &str) -> u8 {
+    if word.split(' ').count() != there.split(' ').count() {
+        return OTHERWISE;
+    }
+    let differ = word.split(' ').zip(there.split(' ')).enumerate().filter(|(_, (a, b))| a != b);
+    differ.fold(0, |bits, (i, (a, b))| if i < 7 && with_capitals(a, 1) == b { bits | 1 << i } else { OTHERWISE })
+}
+const OTHERWISE: u8 = 255;
+fn with_capitals(word: &str, bits: u8) -> String {
+    let large = |(i, part): (usize, &str)| {
+        let mut letters = part.chars();
+        let first = letters.next().filter(|_| i < 7 && bits >> i & 1 != 0);
+        first.map_or(part.to_string(), |c| c.to_uppercase().chain(letters).collect())
+    };
+    word.split(' ').enumerate().map(large).collect::<Vec<_>>().join(" ")
 }
 /// "Somber, sombre", "destroy, destroyed": the article is about both, but not about a phrase
 /// further on. Most articles begin with their word, so that a few letters are enough to tell.
@@ -831,7 +853,14 @@ struct Near<'a> {
     /// Folded texts and how the headword is written, if it is one, and whether it is a main one.
     words: RefCell<HashMap<String, Option<(String, bool)>>>,
     beginnings: RefCell<HashMap<Vec<u16>, Rc<Words>>>,
+    /// Where the list has small letters only: how the article writes a word, or the entry that
+    /// names this one. "Sein" and "sein" are two words, and the list has "sein" for both.
+    hints: HashMap<String, Hint>,
     groups: Groups,
+}
+enum Hint {
+    Text(String),
+    Entry(u32),
 }
 
 /// Where a word leads.
@@ -923,13 +952,37 @@ impl Near<'_> {
         self.look(&fold(text), Some(text)).map(|w| w.0)
     }
 
-    /// A headword as its own article writes it.
-    fn written_there(&self, word: &str) -> Option<String> {
-        let own = self.live.words.some(&fold(word), SAME).ok()?;
-        own.iter().map(|e| &e.1).filter(|e| e.word == word).take(3).find_map(|e| match self.live.dict.article(&e.word, e.loc) {
-            Ok(Article::Html(html)) => written_there(&html, word),
-            _ => None,
+    /// A headword as its own article writes it. `left`: how many articles may be read for it.
+    fn written_there(&self, word: &str, left: &mut usize) -> Option<String> {
+        let hint = self.hints.get(word);
+        if let Some(Hint::Text(text)) = hint.filter(|h| matches!(h, Hint::Text(t) if t.to_lowercase() == word.to_lowercase())) {
+            return Some(text.clone());
+        }
+        let mut own = self.live.words.some(&fold(word), SAME).ok()?;
+        own.retain(|e| e.1.word == word);
+        if let Some(Hint::Entry(n)) = hint {
+            own.sort_by_key(|e| e.0 != *n);
+        }
+        // Most differ by the first letters alone.
+        match own.first().and_then(|e| self.open?.large.get(e.0 as usize)) {
+            Some(0) => return None,
+            Some(&bits) if bits != OTHERWISE => return Some(with_capitals(word, bits)),
+            _ => {}
+        }
+        own.iter().take(3).find_map(|(_, e)| {
+            *left = left.checked_sub(1)?;
+            match self.live.dict.article(&e.word, e.loc) {
+                Ok(Article::Html(html)) => written_there(&html, word),
+                _ => None,
+            }
         })
+    }
+
+    /// Remembers what tells which of two words that differ by a capital letter is meant.
+    fn hint(&mut self, word: &str, hint: impl FnOnce() -> Hint) {
+        if self.open.is_some_and(|o| o.roots.habits.small) && !self.hints.contains_key(word) {
+            self.hints.insert(word.into(), hint());
+        }
     }
 
     /// Articles of a word, those about the word itself before those it is only a form for.
@@ -1047,7 +1100,9 @@ impl Near<'_> {
         }
         // An affix is close only to affixes.
         let fits = whole(&word) || !whole(&self.shown);
-        if fits && unnumbered(&key) != unnumbered(&self.key) && word.chars().count() <= 60 && word.split_whitespace().count() <= 7 && rel::writing(&key) == self.writing {
+        // Some lists have whole sentences, and articles refer to them.
+        let long = if matches!(kind, "see" | "card" | "link") && !rel::in_phrase(&key, &self.key) { 5 } else { 7 };
+        if fits && unnumbered(&key) != unnumbered(&self.key) && word.chars().count() <= 60 && word.split_whitespace().count() <= long && rel::writing(&key) == self.writing {
             self.groups.add(kind, by, word, key);
         }
     }
@@ -1125,6 +1180,7 @@ impl Near<'_> {
         for facts in &all {
             for r in &facts.rels {
                 let Some(w) = self.word(&r.word) else { continue };
+                self.hint(&w, || Hint::Text(r.word.clone()));
                 match r.kind {
                     Kind::See => later.push(("see", w)),
                     kind => self.show(name(kind), "", w),
@@ -1178,6 +1234,7 @@ impl Near<'_> {
         for (n, note) in named {
             // Its own phrases stand in the same article.
             let Some(e) = self.live.words.get(n)?.filter(|e| !near(note) || (whole(&e.word) && whole(&shown) && !own.places.contains(&e.loc))) else { continue };
+            self.hint(&e.word, || Hint::Entry(n));
             match turned(note) {
                 kind @ ("see" | "card") => later.push((kind, e.word)),
                 // In a list of words made from "Abend" there may be "schön" too.
@@ -1348,6 +1405,7 @@ impl Near<'_> {
             }
             if let Some(e) = self.live.words.get(n)?.filter(|e| e.fold != own && (sound || !phrase(&e.fold))) {
                 shown += 1;
+                self.hint(&e.word, || Hint::Entry(n));
                 self.show("same", &pieces[i].text, e.word);
             }
         }

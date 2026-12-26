@@ -381,6 +381,11 @@ pub fn mark(text: &str) -> Option<Mark> {
     map.get(&fold(text)).or_else(bare).copied()
 }
 
+/// "Dér." and "sin." are abbreviations, "der" and "sin" are words of other languages.
+pub fn is_word_too(text: &str) -> bool {
+    matches!(&*fold(text), "der" | "sin" | "se" | "is" | "por" | "ver")
+}
+
 /// A caption with a word after it: "Synonyms of happy", "same as glad", "see joy".
 pub fn lead(text: &str) -> Option<(Mark, &str)> {
     let map = groups();
@@ -392,8 +397,8 @@ pub fn lead(text: &str) -> Option<(Mark, &str)> {
     // The longest caption: "see also joy" is not about "also joy".
     let ends = text.char_indices().filter(|c| c.1 == ' ').map(|c| c.0).take(3).collect::<Vec<_>>();
     let (at, m) = ends.iter().rev().find_map(|at| Some((*at, *map.get(&fold(&text[..*at]))?)))?;
-    // "s", "v", "a" are too short to be told from other words.
-    if text[..at].chars().filter(|c| is_letter(*c)).count() < 2 {
+    // "s", "v", "a" are too short to be told from other words, and "se livre" is a verb.
+    if text[..at].chars().filter(|c| is_letter(*c)).count() < 2 || (is_word_too(&text[..at]) && !text[..at].ends_with(['.', ':'])) {
         return None;
     }
     let rest = text[at..].trim_start();

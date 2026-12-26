@@ -341,3 +341,57 @@ fn forms_with_articles() {
     // "Partizip von lachen" makes it a form, and no relative.
     assert_eq!(book.of("lachen"), "card: lachend");
 }
+
+/// A list with small letters only: the articles know how words are written.
+#[test]
+fn small_letters() {
+    let of = |word: &str, html: &str| (word.to_string(), format!("<div>{html}</div>"), vec![]);
+    let words = [
+        of("dasein", "Dasein /n/<br>existence<br>Synonym: Sein"),
+        of("der sinn des lebens", "der Sinn des Lebens<br>meaning of life"),
+        of("dvd-spieler", "DVD-Spieler<br>DVD player"),
+        of("existieren", "existieren /v/<br>to exist<br>Synonym: sein"),
+        of("haus", "Haus /n/<br>house"),
+        of("heim", "Heim /n/<br>house"),
+        of("leben", "Leben /n/<br>life<br>Synonym: Dasein"),
+        of("leben", "leben /v/<br>to live<br>Synonym: existieren"),
+        of("sein", "Sein /n/<br>being"),
+        of("sein", "sein /v/<br>to be"),
+        of("sinn", "Sinn /n/<br>meaning"),
+        of("spieler", "Spieler /n/<br>player"),
+    ];
+    let book = stardict("Little de-en", &words).ready();
+    // The article says "Sein" or "sein".
+    assert_eq!(book.of("dasein"), "syn: Sein, Leben; family: Sein");
+    assert_eq!(book.of("existieren"), "syn: sein, leben");
+    // The entry that names this one does, too.
+    assert_eq!(book.of("haus"), "same: [house] Heim");
+    assert_eq!(book.of("sinn"), "phrase: der Sinn des Lebens");
+    assert_eq!(book.of("spieler"), "phrase: DVD-Spieler");
+}
+
+/// Words that only a number tells from each other, and a word that leads to all of them.
+#[test]
+fn words_with_numbers() {
+    let of = |word: &str, html: &str, forms: Vec<&'static str>| (word.to_string(), html.to_string(), forms);
+    let words = [
+        of("bank 1", "<i>n.</i> a place where money is kept<p><b>Synonyms:</b> depot</p>", vec!["bank"]),
+        of("bank 2", "<i>n.</i> the land along a river<p><b>Synonyms:</b> shore 1</p>", vec!["bank"]),
+        of("bank holiday", "<i>n.</i> a day when banks are closed", vec![]),
+        of("depot", "<i>n.</i> a place where things are kept", vec![]),
+        of("coast", "<i>n.</i> the land along a sea<p><b>Synonyms:</b> bank, march</p>", vec![]),
+        of("march", "<i>v.</i> to walk as soldiers do", vec![]),
+        of("march 17", "<i>n.</i> a day of spring", vec![]),
+        of("march past", "<i>n.</i> a parade", vec![]),
+        of("shore 1", "<i>n.</i> the land along a sea", vec!["shore"]),
+        of("shore 2", "<i>v.</i> to hold up with a beam", vec!["shore"]),
+    ];
+    let book = stardict("Little en-en", &words).ready();
+    assert_eq!(book.of("bank"), "card: bank 1, bank 2; syn: depot, shore, coast; phrase: bank holiday");
+    assert_eq!(book.of("bank 1"), "syn: depot, coast; phrase: bank holiday");
+    assert_eq!(book.of("bank 2"), "syn: shore, coast; phrase: bank holiday");
+    assert_eq!(book.of("shore 1"), "syn: bank");
+    assert_eq!(book.of("coast"), "syn: bank, march");
+    // A day of March is not that verb.
+    assert_eq!(book.of("march 17"), "");
+}

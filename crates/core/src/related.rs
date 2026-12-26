@@ -588,7 +588,7 @@ pub fn akin(a: &str, b: &str) -> bool {
 }
 
 /// Whether a folded word is in a folded phrase, as it is or with another ending.
-fn in_phrase(phrase: &str, word: &str) -> bool {
+pub fn in_phrase(phrase: &str, word: &str) -> bool {
     let words = |s: &'_ str| s.split(|c: char| !is_word(c)).filter(|w| !w.is_empty()).map(|w| w.chars().collect::<Vec<char>>()).collect::<Vec<_>>();
     let (parts, own) = (words(phrase), words(word));
     let single = parts.len() < 2;
@@ -1402,9 +1402,8 @@ impl Reader<'_> {
             Some(Mark::Other) => return (a.after == Sep::Colon || (apart && a.before != Sep::Look)).then_some(None),
             Some(Mark::Meaning) | None => return None,
         };
-        // "Dér." and "sin." are abbreviations, "der" and "sin" are words.
         let dotted = a.after == Sep::Colon || part.ends_with('.') || text[a.to..].starts_with('.');
-        if !dotted && matches!(&*crate::fold(part), "der" | "sin" | "se" | "is" | "por" | "ver") {
+        if !dotted && labels::is_word_too(part) {
             return None;
         }
         let abbreviated = part.chars().count() <= 4;
@@ -2019,6 +2018,7 @@ mod tests {
             ("I see <a href=\"entry://x\">x</a> it", "i it"),
             ("<i>v.</i> glad", "glad"),
             ("Translations: glad, merry", "glad merry"),
+            ("Qui donne, se rend maître ; et qui reçoit, se livre ; les princes", "livre"),
         ] {
             assert_eq!(rels(html, words), "", "{html}");
         }
