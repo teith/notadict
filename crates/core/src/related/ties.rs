@@ -28,8 +28,8 @@ pub enum Space {
     Said,
     /// The other word of a relation that an article states. The note is its kind.
     Named,
-    /// A root that an article gives for its word.
-    Root,
+    /// A subject that an article gives for its word.
+    Topic,
 }
 
 pub fn key(space: Space, text: &str) -> u64 {
@@ -186,7 +186,7 @@ mod tests {
             }
             let part = Part::open(Arc::new(b.build(whole))).unwrap();
             let find = |space, text: &str| part.find(key(space, text), 50).unwrap();
-            assert!(find(Space::Said, "nothing").is_empty() && find(Space::Root, "text 1").is_empty());
+            assert!(find(Space::Said, "nothing").is_empty() && find(Space::Topic, "text 1").is_empty());
             for i in (0..count).step_by(count as usize / 10 + 1) {
                 let n = i / 3 * 3;
                 let want: Vec<_> = (n..(n + 3).min(count)).map(|n| (n, (n % 32) as u8)).collect();

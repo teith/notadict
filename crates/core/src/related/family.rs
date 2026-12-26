@@ -686,3 +686,86 @@ pub fn family(rules: &Rules, list: &dyn Headwords, word: &[u16], least: f32) -> 
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct List(Words);
+    impl Headwords for List {
+        fn beginning(&self, with: &[u16], f: &mut dyn FnMut(&[u16])) {
+            (0..self.0.len()).map(|i| self.0.get(i)).filter(|w| w.starts_with(with)).for_each(f);
+        }
+        fn ending(&self, with: &[u16], most: usize, f: &mut dyn FnMut(&[u16])) -> usize {
+            let found: Vec<&[u16]> = (0..self.0.len()).map(|i| self.0.get(i)).filter(|w| w.ends_with(with)).collect();
+            if found.len() <= most {
+                found.iter().for_each(|w| f(w));
+            }
+            found.len()
+        }
+        fn has(&self, word: &[u16]) -> bool {
+            self.0.has(word)
+        }
+    }
+
+    /// Words of a language that nobody speaks: what belongs together is seen only from the list.
+    #[test]
+    fn a_language_teaches_its_own_word_formation() {
+        let (hard, soft) = (['b', 'd', 'g', 'k', 'm', 'p', 'r', 't', 'v', 'z'], ['a', 'e', 'i', 'o', 'u']);
+        // Five to seven letters.
+        let stem = |n: usize| {
+            let mut x = mix(n as u64 + 1);
+            let mut s = String::new();
+            for i in 0..5 + n % 3 {
+                let of: &[char] = if i % 2 == 0 { &hard } else { &soft };
+                s.push(of[x as usize % of.len()]);
+                x /= of.len() as u64;
+            }
+            s
+        };
+        let mut all: Vec<String> = Vec::new();
+        for n in 0..2000 {
+            let s = stem(n);
+            all.push(s.clone());
+            if n % 3 != 0 {
+                all.push(format!("{s}ost"));
+            }
+            if n % 5 < 3 {
+                all.push(format!("pre{s}"));
+            }
+            if n % 7 < 2 {
+                all.push(format!("{s}lik"));
+            }
+        }
+        all.sort();
+        all.dedup();
+        let mut words = Words::default();
+        all.iter().for_each(|w| assert!(words.push(&letters(w).unwrap())));
+        let mut learner = Learner::new(words);
+        while learner.step() < 1.0 {}
+        let (words, rules, _) = learner.finish();
+        let list = List(words);
+
+        let of = |word: &str| {
+            let mut out: Vec<String> = family(&rules, &list, &letters(word).unwrap(), 1.2).iter().map(|k| String::from_utf16_lossy(&k.word)).collect();
+            out.sort();
+            out
+        };
+        let (mut right, mut wrong, mut missed) = (0, 0, 0);
+        for n in (0..2000).step_by(31) {
+            let s = stem(n);
+            let mine: Vec<&String> = all.iter().filter(|w| **w != s && (w.strip_prefix(&s).is_some_and(|e| e == "ost" || e == "lik") || w.strip_prefix("pre") == Some(&s))).collect();
+            let found = of(&s);
+            right += found.iter().filter(|w| mine.contains(w)).count();
+            wrong += found.iter().filter(|w| !mine.contains(w)).count();
+            missed += mine.iter().filter(|w| !found.contains(w)).count();
+        }
+        assert!(right > 80 && wrong * 8 < right && missed * 20 < right, "{right} right, {wrong} wrong, {missed} missed");
+
+        // What was learnt is the same after it was written down.
+        let again = Rules::load(&rules.save()).unwrap();
+        let w = letters(&stem(13)).unwrap();
+        let sure = |r: &Rules| family(r, &list, &w, 0.0).iter().map(|k| (k.word.clone(), (k.sure * 100.0) as i32)).collect::<Vec<_>>();
+        assert_eq!(sure(&again), sure(&rules));
+    }
+}

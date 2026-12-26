@@ -194,6 +194,22 @@ pub fn without_heading<'a>(text: &'a str, word: &str) -> &'a str {
 }
 
 /// XDXF is close to HTML; only its own tags need replacing.
+/// What a type of a reference is called in classes of other formats: see `related::labels`.
+fn relation(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "syn" => "synonym",
+        "ant" => "antonym",
+        "hpr" => "hypernym",
+        "hpn" => "hyponym",
+        "mer" => "meronym",
+        "hol" => "holonym",
+        "ent" | "rel" => "related",
+        "phr" => "phrases",
+        "spv" => "see",
+        _ => return None,
+    })
+}
+
 pub fn to_html(out: &mut String, text: &str, abbr: &Abbreviations, logical: bool) {
     if logical {
         out.push_str("<div class=\"xd\">");
@@ -255,7 +271,10 @@ pub fn to_html(out: &mut String, text: &str, abbr: &Abbreviations, logical: bool
                 };
                 out.push_str("<a href=\"");
                 escape(out, &target);
-                out.push_str("\">");
+                match attribute(tag, "type").as_deref().and_then(relation) {
+                    Some(kind) => out.push_str(&format!("\" data-rel=\"{kind}\">")),
+                    None => out.push_str("\">"),
+                }
             }
             ("kref" | "iref", true) => out.push_str("</a>"),
             ("k", false) => out.push_str("<b class=\"k\">"),
@@ -357,9 +376,9 @@ mod tests {
             "<div class=\"heads\"><h3>home</h3></div><div class=\"xd\"><section class=\"def d1\"><span class=\"t\">həum</span> \
              <span class=\"p\">n.</span> <section class=\"def d2\">A house.</section> <section class=\"def d2\">A land.\
              <div class=\"com categ\"><a href=\"entry://Society\">Society</a></div></section> \
-             <div class=\"sr\"> <span class=\"com\">=</span> <a href=\"entry://house\">house</a>, \
-             <a href=\"entry://my%20place\">my place</a> <span class=\"com\">→</span> \
-             <a href=\"entry://home-made\">home-made</a> </div><a class=\"snd\" href=\"sound://home.mp3\"></a> </section></div>"
+             <div class=\"sr\"> <span class=\"com\">=</span> <a href=\"entry://house\" data-rel=\"synonym\">house</a>, \
+             <a href=\"entry://my%20place\" data-rel=\"synonym\">my place</a> <span class=\"com\">→</span> \
+             <a href=\"entry://home-made\" data-rel=\"related\">home-made</a> </div><a class=\"snd\" href=\"sound://home.mp3\"></a> </section></div>"
         );
     }
 

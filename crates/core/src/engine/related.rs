@@ -252,9 +252,13 @@ fn habits(info: &Info, live: &Live, filter: &Filter) -> Result<Habits> {
     let (mut said, mut apart, mut named, mut heads, mut counts) = (0, 0, 0, 0, Vec::new());
     let mut words: HashMap<String, u32> = HashMap::new();
     let mut lines = rel::Lines::default();
+    // Spots of a small dictionary overlap.
+    let mut next = 0;
     for spot in 1..=SPOTS {
         let mut docs = Vec::new();
-        live.words.walk(live.words.count / (SPOTS + 1) * spot, |_, e| {
+        let from = (live.words.count as u64 * spot as u64 / (SPOTS as u64 + 1)) as u32;
+        live.words.walk(from.max(next), |n, e| {
+            next = n + 1;
             docs.push(e);
             docs.len() < 10
         })?;
@@ -278,7 +282,7 @@ fn habits(info: &Info, live: &Live, filter: &Filter) -> Result<Habits> {
         }
     }
     // Words of one article in twenty: "the", "of", "adj".
-    let mut usual: Vec<(u32, String)> = words.into_iter().filter(|w| w.1 >= 3 && w.1 * 20 >= read).map(|w| (w.1, w.0)).collect();
+    let mut usual: Vec<(u32, String)> = words.into_iter().filter(|w| w.1 >= 5 && w.1 * 20 >= read).map(|w| (w.1, w.0)).collect();
     usual.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     usual.truncate(100);
     let own = match (info.meta.from.as_str(), info.meta.to.as_str()) {
@@ -316,12 +320,19 @@ fn about(begins: &Begins, fold: &str) -> bool {
 /// The headword that an article of several ones begins with: "white", not "Abies concolor".
 fn main_word(live: &Live, card: &[((u64, u64), u32)], html: &str, first: crate::index::Entry) -> Result<(u32, String)> {
     let begins = Begins::of(html);
+    // Formats that know all words of an article put them above it.
+    let above = html.split_once("<h3>").and_then(|h| Some(fold(&text::plain(h.1.split_once("</h3>")?.0))));
+    let mut second = None;
     for (_, n) in card.iter().take(40) {
-        if let Some(e) = live.words.get(*n)?.filter(|e| begins.before(&e.fold) == Some(0)) {
+        let Some(e) = live.words.get(*n)? else { continue };
+        if begins.before(&e.fold) == Some(0) {
             return Ok((*n, e.word));
         }
+        if above.as_ref() == Some(&e.fold) {
+            second.get_or_insert((*n, e.word));
+        }
     }
-    Ok((card[0].1, first.word))
+    Ok(second.unwrap_or((card[0].1, first.word)))
 }
 
 /// As much of an article as is worth reading.
@@ -342,6 +353,9 @@ fn note(part: &mut ties::Builder, roots: &Roots, n: u32, word: &str, html: &str)
         if !matches!(r.kind, Kind::Phrase | Kind::Topic) && (see || r.kind != Kind::See) {
             part.add(Space::Named, &fold(&r.word), n, r.kind as u8);
         }
+    }
+    for t in &facts.topics {
+        part.add(Space::Topic, &fold(t), n, 0);
     }
     if roots.habits.own {
         for m in facts.meanings(word, roots) {
@@ -594,6 +608,19 @@ impl Near<'_> {
             }
         }
         later.into_iter().for_each(|w| self.show("see", "", w));
+        let mut topics: Vec<&String> = all.iter().flat_map(|f| &f.topics).collect();
+        topics.dedup();
+        for t in topics {
+            let mut same = Vec::new();
+            for part in self.ties() {
+                same.extend(part.find(ties::key(Space::Topic, &fold(t)), COMMON)?);
+            }
+            for (n, _) in same.iter().filter(|_| same.len() <= COMMON) {
+                if let Some(e) = self.live.words.get(*n)? {
+                    self.show("topic", t, e.word);
+                }
+            }
+        }
 
         // What other articles say.
         let mut named = self.named(&key)?;

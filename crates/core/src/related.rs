@@ -72,6 +72,8 @@ pub enum Place {
 pub struct Facts {
     pub rels: Vec<Rel>,
     pub links: Vec<Link>,
+    /// Names of subjects that elements of the format give, whether they have articles or not.
+    pub topics: Vec<String>,
     pub pos: Vec<Pos>,
     /// Marks of grammar, style and domain as they are written.
     pub tags: Vec<String>,
@@ -981,6 +983,9 @@ impl Reader<'_> {
                 continue;
             }
             taken[i - 1] = true;
+            if a.look.kind == Some(Kind::Topic) && part.contains(char::is_alphabetic) && part.split_whitespace().count() <= 5 {
+                self.facts.topics.push(part.to_string());
+            }
             if scope.as_ref().is_some_and(|s| a.depth < s.depth) {
                 scope = None;
             }
@@ -1527,6 +1532,12 @@ mod tests {
                 "<p style=\"font-weight:bold;\">Synonyme:</p><dl><dd>[1, 2] <i><a href=\"umgangssprachlich\">umgangssprachlich</a></i><i>:</i> <a href=\"Winde\">Winde</a></dd></dl>",
                 "umgangssprachlich winde",
                 "Syn:Winde",
+            ),
+            // Types of references.
+            (
+                "<div class=\"sr\"><span class=\"com\">=</span> <a href=\"entry://glad\" data-rel=\"synonym\">glad</a> <span class=\"com\">→</span> <a href=\"entry://wheel\" data-rel=\"holonym\">wheel</a>, <a href=\"entry://x\">x</a></div>",
+                "glad wheel x",
+                "Syn:glad Whole:wheel See:x",
             ),
             ("<tr><th>Antonym<td>asukha, dukkha<tr><th>Synonym<td>nikāma, phāsu<tr><th>Sanskrit<td>sukha", "asukha dukkha nikama phasu sukha", "Ant:asukha Ant:dukkha Syn:nikāma Syn:phāsu"),
         ] {
