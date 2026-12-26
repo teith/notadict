@@ -95,7 +95,8 @@ async function run() {
       // Words of one root are there already.
       if (before?.stage === 'list') more(id);
       const s = spent.get(id);
-      if (!s) spent.set(id, { time: 0, first: done });
+      // At first it may only learn what the articles are like.
+      if (!s || !done) spent.set(id, { time: 0, first: done });
       else {
         s.time += (took + pause) / 1000;
         // The first steps tell how long all of it takes.

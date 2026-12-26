@@ -269,11 +269,18 @@ fn pages_of_forms() {
     }
     // Not a letter of it says whose form it is.
     words.push(("ging".into(), form("ging", "Genitiv", "Haus"), vec![]));
+    // It has other marks, and nothing else tells it from the word itself.
+    words.push(("Bäum".into(), form("Bäum", "Nominativ", "Baum"), vec![]));
+    // Many lines that say the same, and a short article with such a link.
+    let lines = form("Zaunen", "Dativ", "Zaun").replace("<ul>", &format!("<ul>{}", "<li>Dativ Singular des Substantivs <b><a href=\"Zaun\">Zaun</a></b></li>".repeat(30)));
+    words.push(("Zaunen".into(), lines, vec![]));
+    words.push(("Turmbau".into(), "<h2>Turmbau (Deutsch)</h2><h3>Substantiv</h3>Errichtung eines hohen schmalen Gebäudes, gemacht des Substantivs <a href=\"Turm\">Turm</a>".into(), vec![]));
     let book = stardict("Little de-de", &words).ready();
     assert_eq!((book.of("Haus").as_str(), book.of("Dach").as_str()), ("syn: Dach", "syn: Haus"));
     assert_eq!(book.of("Hauses"), "card: Haus; syn: Dach");
     assert_eq!(book.of("ging"), "card: Haus; syn: Dach");
-    assert_eq!((book.of("Baum").as_str(), book.of("Baumes").as_str()), ("", "card: Baum"));
+    assert_eq!((book.of("Baum").as_str(), book.of("Baumes").as_str(), book.of("Bäum").as_str()), ("", "card: Baum", "card: Baum"));
+    assert_eq!((book.of("Zaunen").as_str(), book.of("Turmbau").as_str()), ("card: Zaun", "link: Turm"));
 }
 
 /// StarDict keeps other forms of its words in a file of their own.
@@ -319,7 +326,11 @@ fn forms_with_articles() {
         ("wenn schon, denn schon", "ganz oder gar nicht", vec![]),
         ("bitte schön", "als Antwort auf einen Dank", vec![]),
         ("Mutter", "<i>S.</i> Frau, die Kinder hat<p><b>Synonyme:</b> Mama</p>", vec!["Mütter"]),
-        ("Mama", "<i>S.</i> die eigene Mutter", vec![]),
+        ("Mama", "<i>S.</i> die eigene Mutter<p><b>Synonyme:</b> Mutter</p>", vec![]),
+        // So does a large letter.
+        ("mutter", "<i>V.</i> leise reden<p><b>Synonyme:</b> raunen</p>", vec![]),
+        ("raunen", "<i>V.</i> nicht laut reden<p><b>Synonyme:</b> mutter</p>", vec![]),
+        ("murmeln", "<i>V.</i> undeutlich reden<p><b>Synonyme:</b> mutter</p>", vec![]),
         ("bemuttern", "<i>V.</i> umsorgen, als ob man eine Mutter ihrer Kinder wäre", vec!["mütter"]),
     ];
     // Verbs that teach an ending, and participles with an article that says nothing else.
@@ -336,6 +347,7 @@ fn forms_with_articles() {
     assert_eq!(book.of("ging"), "card: gehen");
     assert_eq!(book.of("gut"), "");
     assert_eq!(book.of("Mütter"), "card: Mutter; syn: Mama");
+    assert_eq!((book.of("Mutter").as_str(), book.of("mutter").as_str()), ("syn: Mama", "syn: raunen, murmeln"));
     assert_eq!(book.of("mütter"), "card: bemuttern");
     assert_eq!(book.of("schon"), "phrase: wenn schon, denn schon");
     // "Partizip von lachen" makes it a form, and no relative.

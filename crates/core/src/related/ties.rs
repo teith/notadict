@@ -10,16 +10,16 @@
 
 use crate::{bad, io::read_vec, Result, Source};
 
-const MAGIC: &[u8; 8] = b"DICTTI03";
+const MAGIC: &[u8; 8] = b"DICTTI04";
 const HEAD: u64 = 16;
 /// Pairs in a part.
 const PART: usize = 2_000_000;
 
-/// A hash has 38 bits: these six are told by the place in the file, the rest is in the pair.
-const TOP: u32 = 6;
-const REST: u32 = 32;
+/// A hash has 38 bits: these eight are told by the place in the file, the rest is in the pair.
+const TOP: u32 = 8;
+const REST: u32 = 30;
 const NUMBER: u32 = 24;
-const NOTE: u32 = 8;
+const NOTE: u32 = 10;
 
 /// What the texts are.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -58,9 +58,9 @@ impl Default for Builder {
     }
 }
 impl Builder {
-    pub fn add(&mut self, space: Space, text: &str, entry: u32, note: u8) {
+    pub fn add(&mut self, space: Space, text: &str, entry: u32, note: u16) {
         let (shard, rest) = cut(key(space, text));
-        let pair = rest | (entry as u64 & ((1 << NUMBER) - 1)) << NOTE | note as u64;
+        let pair = rest | (entry as u64 & ((1 << NUMBER) - 1)) << NOTE | (note as u64 & ((1 << NOTE) - 1));
         let to = if space == Space::Said { &mut self.loose } else { &mut self.firm };
         to[shard].push(pair);
         self.len += 1;
@@ -134,7 +134,7 @@ impl Part {
 
     /// Headwords whose articles have the text, with their notes; `most` at the most and
     /// one more, to tell that there are others.
-    pub fn find(&self, key: u64, most: usize) -> Result<Vec<(u32, u8)>> {
+    pub fn find(&self, key: u64, most: usize) -> Result<Vec<(u32, u16)>> {
         let (shard, want) = cut(key);
         let b = bucket(shard, want, self.bits) as u64;
         let ends = read_vec(&*self.src, HEAD + b * 4, 8)?;
@@ -163,7 +163,7 @@ impl Part {
                     return Ok(out);
                 }
                 if rest == want {
-                    out.push(((p >> NOTE) as u32 & ((1 << NUMBER) - 1), p as u8));
+                    out.push(((p >> NOTE) as u32 & ((1 << NUMBER) - 1), (p & ((1 << NOTE) - 1)) as u16));
                 }
             }
         }
@@ -189,7 +189,7 @@ mod tests {
         for (count, whole) in [(0, true), (10, true), (3000, false), (100_000, true)] {
             let mut b = Builder::default();
             for i in 0..count {
-                b.add(Space::Said, &format!("text {}", i / 3), i, i as u8);
+                b.add(Space::Said, &format!("text {}", i / 3), i, i as u16 % 1024);
                 b.add(Space::Said, "everywhere", i, 0);
                 b.add(Space::Said, &format!("once {i}"), i, 1);
                 b.add(Space::Named, &format!("text {i}"), i, 2);
@@ -199,7 +199,7 @@ mod tests {
             assert!(find(Space::Said, "nothing").is_empty() && find(Space::Topic, "text 1").is_empty());
             for i in (0..count).step_by(count as usize / 10 + 1) {
                 let n = i / 3 * 3;
-                let want: Vec<_> = (n..(n + 3).min(count)).map(|n| (n, n as u8)).collect();
+                let want: Vec<_> = (n..(n + 3).min(count)).map(|n| (n, n as u16 % 1024)).collect();
                 // The last one may be alone.
                 let want = if whole && want.len() < 2 { vec![] } else { want };
                 assert_eq!(find(Space::Said, &format!("text {}", i / 3)), want);

@@ -76,17 +76,94 @@ struct Job {
 }
 enum Stage {
     /// `marks`: main headwords, when the dictionary tells which they are. When only its
-    /// articles do, the list is gone through once more after them: `parts` says how many
-    /// files of ties there are then.
-    List { at: u32, words: Words, filter: Filter, marks: Option<Vec<u64>>, mains: Mains, parts: Option<usize> },
-    Learn { learner: Box<Learner>, filter: Filter, mains: Mains, parts: Option<usize> },
+    /// articles do, the list is gone through once more after them.
+    List { at: u32, words: Words, filter: Filter, marks: Option<Vec<u64>>, mains: Mains, read: Option<Read> },
+    Learn { learner: Box<Learner>, filter: Filter, mains: Mains, read: Option<Read> },
     /// Places of articles with the entries that lead there, in the order of the file. Each
     /// turn takes those from a place on.
-    /// `mains`: headwords without those that only lead to others, when there are many such.
     /// `large`: see [`Open`], for a list with small letters only.
-    Read { turns: Vec<u64>, turn: usize, docs: Vec<(Place, u32)>, at: usize, part: ties::Builder, parts: usize, mains: Option<Mains>, large: Vec<u8> },
+    Read { turns: Vec<u64>, turn: usize, docs: Vec<(Place, u32)>, at: usize, part: ties::Builder, parts: usize, leads: Option<Leads>, large: Vec<u8> },
 }
 type Place = (u64, u64);
+
+/// What the articles have told before the list is gone through once more: how many files of
+/// ties there are, and what pages of forms look like.
+struct Read {
+    parts: usize,
+    forms: Forms,
+}
+
+/// For a dictionary where many headwords only lead to others.
+struct Leads {
+    /// Headwords without those.
+    mains: Mains,
+    forms: Forms,
+    /// Short pages with links, from which the forms are learned before all is read.
+    pages: Vec<(String, Page)>,
+    spots: Spots,
+}
+impl Leads {
+    fn new(count: u32) -> Self {
+        Leads { mains: Mains::all(count), forms: Forms::default(), pages: vec![], spots: Spots::new(count, 40, 25) }
+    }
+
+    /// Goes on learning and answers whether it did. The few articles that told that the
+    /// dictionary has such pages do not have all kinds of them.
+    fn learn(&mut self, live: &Live, roots: &Roots) -> Result<bool> {
+        // Each of them may have to be unpacked by itself.
+        const TOGETHER: u32 = 4;
+        let from = self.spots.at;
+        let mut read = 0;
+        while read < STEP && self.spots.at < from + TOGETHER {
+            let Some(docs) = self.spots.next(live, &roots.mains)? else { break };
+            for e in docs {
+                if let Ok(Article::Html(html)) = live.dict.article(&e.word, e.loc) {
+                    read += html.len();
+                    let facts = rel::read(short(&html), &e.word, roots.habits.wrapped, &mut |w| roots.filter.maybe(&fold(w)));
+                    self.pages.extend(Page::of(&html, &e.word, &facts).map(|p| (e.fold, p)));
+                }
+            }
+        }
+        if self.spots.at == from {
+            return Ok(false);
+        }
+        if self.spots.at == self.spots.runs {
+            self.forms = Forms::learn(&std::mem::take(&mut self.pages));
+        }
+        Ok(true)
+    }
+}
+
+/// Runs of neighbours all over the list. In a small one they would overlap.
+struct Spots {
+    at: u32,
+    runs: u32,
+    each: usize,
+    count: u32,
+    next: u32,
+}
+impl Spots {
+    fn new(count: u32, runs: u32, each: usize) -> Self {
+        Spots { at: 0, runs, each, count, next: 0 }
+    }
+    /// The next run: main headwords with articles of their own.
+    fn next(&mut self, live: &Live, mains: &Mains) -> Result<Option<Vec<Entry>>> {
+        if self.at == self.runs {
+            return Ok(None);
+        }
+        self.at += 1;
+        let from = (self.count as u64 * self.at as u64 / (self.runs as u64 + 1)) as u32;
+        let mut docs: Vec<Entry> = Vec::new();
+        live.words.walk(from.max(self.next), |n, e| {
+            self.next = n + 1;
+            if mains.has(n) && docs.iter().all(|d| d.loc != e.loc) {
+                docs.push(e);
+            }
+            docs.len() < self.each && self.next - from < 5000
+        })?;
+        Ok(Some(docs))
+    }
+}
 
 impl Engine {
     fn open_related(&self, info: &Info, live: &Live) -> Option<Arc<Open>> {
@@ -148,7 +225,7 @@ impl Engine {
                         let told = live.dict.mains(&mut |word, loc| marks.push(mark(word, loc)))?;
                         marks.sort_unstable();
                         let count = live.words.count as usize;
-                        Stage::List { at: 0, words: Words::default(), filter: Filter::new(count), marks: told.then_some(marks), mains: Mains::new(if told { count } else { 0 }), parts: None }
+                        Stage::List { at: 0, words: Words::default(), filter: Filter::new(count), marks: told.then_some(marks), mains: Mains::new(if told { count } else { 0 }), read: None }
                     }
                 };
                 if jobs.len() > 1 {
@@ -167,7 +244,7 @@ impl Engine {
     /// One step of the work: its stage, and how much of the stage is done.
     fn step(&self, info: &Info, live: &Live, j: &mut Job) -> Result<(&'static str, f64)> {
         Ok(match &mut j.stage {
-            Stage::List { at, words, filter, marks, mains, parts } => {
+            Stage::List { at, words, filter, marks, mains, read } => {
                 let end = *at + LIST;
                 live.words.walk(*at, |n, e| {
                     if n == end {
@@ -196,14 +273,14 @@ impl Engine {
                     let words = if words.len() < SINGLE { words } else { Words::default() };
                     let mains = if mains.count() < live.words.count as usize { std::mem::take(mains) } else { Mains::default() };
                     let filter = std::mem::replace(filter, Filter::new(0));
-                    let parts = *parts;
-                    j.stage = Stage::Learn { learner: Box::new(Learner::new(words)), filter, mains, parts };
-                    return Ok(if parts.is_some() { ("read", 1.0) } else { ("list", 0.5) });
+                    let read = read.take();
+                    let done = if read.is_some() { ("read", 1.0) } else { ("list", 0.5) };
+                    j.stage = Stage::Learn { learner: Box::new(Learner::new(words)), filter, mains, read };
+                    return Ok(done);
                 }
-                if parts.is_some() { ("read", 1.0) } else { ("list", done / 2.0) }
+                if read.is_some() { ("read", 1.0) } else { ("list", done / 2.0) }
             }
-            Stage::Learn { learner, filter, mains, parts } => {
-                let parts = *parts;
+            Stage::Learn { learner, filter, mains, read } => {
                 let mut done = 0.0;
                 for _ in 0..8 {
                     done = learner.step();
@@ -215,23 +292,28 @@ impl Engine {
                     let learner = std::mem::replace(&mut **learner, Learner::new(Words::default()));
                     let (words, rules, order) = learner.finish();
                     let mut habits = habits(info, live, filter, mains)?;
-                    if parts.is_some() {
+                    if let Some(read) = read {
                         // Pages of forms are not among main words any more.
-                        let first = self.open_related(info, live).map(|o| o.roots.habits.forms.clone());
-                        (habits.leads, habits.forms) = (true, first.unwrap_or_default());
+                        (habits.leads, habits.forms) = (true, std::mem::take(&mut read.forms.before));
                     }
                     let file = roots::build(&words, &order, &rules, filter, mains, &habits, live.words.count);
                     self.store.put(&Self::cache_name(info, "kin"), &file)?;
-                    if let Some(parts) = parts {
-                        return self.finish(info, parts, &[]);
+                    if let Some(read) = read {
+                        return self.finish(info, read.parts, &[]);
                     }
                     j.stage = Self::reading(live, &habits)?;
+                    return Ok(("read", 0.0));
                 }
-                if parts.is_some() { ("read", 1.0) } else { ("list", 0.5 + done / 2.0) }
+                if read.is_some() { ("read", 1.0) } else { ("list", 0.5 + done / 2.0) }
             }
-            Stage::Read { turns, turn, docs, at, part, parts, mains, large } => {
+            Stage::Read { turns, turn, docs, at, part, parts, leads, large } => {
                 let Some(open) = self.open_related(info, live) else { return bad("the file of roots is gone") };
                 let roots = &open.roots;
+                if let Some(leads) = leads {
+                    if leads.learn(live, roots)? {
+                        return Ok(("read", 0.0));
+                    }
+                }
                 let mut read = 0;
                 while *at < docs.len() && read < STEP && !part.full() {
                     let loc = docs[*at].0;
@@ -252,8 +334,8 @@ impl Engine {
                                 *large = written_there(&html, &word).map_or(0, |there| capitals(&word, &there));
                             }
                             let facts = rel::read(short(&html), &word, roots.habits.wrapped, &mut |w| roots.filter.maybe(&fold(w)));
-                            if let Some(mains) = mains.as_mut().filter(|_| !form_of(&html, &word, &facts, &roots.habits).is_empty()) {
-                                card.iter().for_each(|d| mains.remove(d.1));
+                            if let Some(leads) = leads.as_mut().filter(|l| l.forms.page(&html, &word, &facts)) {
+                                card.iter().for_each(|d| leads.mains.remove(d.1));
                                 continue;
                             }
                             if all > 1 {
@@ -261,7 +343,7 @@ impl Engine {
                                 let place = place(loc);
                                 // Of a long list only the main one is of use.
                                 for d in card.iter().filter(|d| all <= CARD || Some(d.1) == sure) {
-                                    part.add(Space::Card, &place, d.1, (Some(d.1) == sure) as u8);
+                                    part.add(Space::Card, &place, d.1, (Some(d.1) == sure) as u16);
                                 }
                             }
                             if told || !roots.habits.heads || about(&html, &fold(&word)) {
@@ -273,8 +355,8 @@ impl Engine {
                             // "Gave" is only a form of "give", but "give up" is not.
                             let to = to.split('#').next().unwrap_or("");
                             let key = fold(to);
-                            match mains.as_mut().filter(|_| !e.fold.contains(' ') || key.contains(' ')) {
-                                Some(mains) => card.iter().for_each(|d| mains.remove(d.1)),
+                            match leads.as_mut().filter(|_| !bare(&e.fold).contains(' ') || key.contains(' ')) {
+                                Some(leads) => card.iter().for_each(|d| leads.mains.remove(d.1)),
                                 None => card.iter().for_each(|d| part.add(Space::Named, &key, d.1, spelled(FORM, to))),
                             }
                         }
@@ -288,8 +370,8 @@ impl Engine {
                     *parts += 1;
                 }
                 if end {
-                    let Some(mains) = mains.take() else { return self.finish(info, *parts, large) };
-                    j.stage = Stage::List { at: 0, words: Words::default(), filter: Filter::new(live.words.count as usize), marks: None, mains, parts: Some(*parts) };
+                    let Some(Leads { mains, forms, .. }) = leads.take() else { return self.finish(info, *parts, large) };
+                    j.stage = Stage::List { at: 0, words: Words::default(), filter: Filter::new(live.words.count as usize), marks: None, mains, read: Some(Read { parts: *parts, forms }) };
                     return Ok(("read", 1.0));
                 }
                 let done = (turn.max(&mut 1).to_owned() - 1) as f64 + *at as f64 / docs.len().max(1) as f64;
@@ -333,9 +415,9 @@ impl Engine {
             turns.extend((1..many).filter_map(|i| some.get((i * SOME) as usize)));
             turns.dedup();
         }
-        let mains = habits.leads.then(|| Mains::all(live.words.count));
+        let leads = habits.leads.then(|| Leads::new(live.words.count));
         let large = if habits.small { vec![0; live.words.count as usize] } else { vec![] };
-        Ok(Stage::Read { turns, turn: 0, docs: vec![], at: 0, part: Default::default(), parts: 0, mains, large })
+        Ok(Stage::Read { turns, turn: 0, docs: vec![], at: 0, part: Default::default(), parts: 0, leads, large })
     }
 
     /// Words that belong together with a word, in groups. `roots` and `ties` tell which
@@ -370,7 +452,6 @@ impl Engine {
 
 /// Looks at some articles all over the dictionary.
 fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Habits> {
-    const SPOTS: u32 = 12;
     // Pieces that are headwords, among all of one word.
     let (mut known, mut pieces, mut read) = (0, 0, 0);
     // Articles that say something, those that do it in another writing, those that name a
@@ -386,18 +467,8 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
     let (mut plain, mut capital) = (0, 0);
     // Short articles with a link, which may be pages of forms.
     let mut pages: Vec<(String, Page)> = Vec::new();
-    // Spots of a small dictionary overlap.
-    let mut next = 0;
-    for spot in 1..=SPOTS {
-        let mut docs: Vec<Entry> = Vec::new();
-        let from = (live.words.count as u64 * spot as u64 / (SPOTS as u64 + 1)) as u32;
-        live.words.walk(from.max(next), |n, e| {
-            next = n + 1;
-            if mains.has(n) && docs.iter().all(|d| d.loc != e.loc) {
-                docs.push(e);
-            }
-            docs.len() < 10 && next - from < 5000
-        })?;
+    let mut spots = Spots::new(live.words.count, 12, 10);
+    while let Some(docs) = spots.next(live, mains)? {
         for e in docs {
             let html = match live.dict.article(&e.word, e.loc) {
                 Ok(Article::Html(html)) => html,
@@ -454,22 +525,9 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
     counts.sort_unstable();
     let usual: Vec<String> = usual.into_iter().map(|w| w.1).collect();
     let linked: Vec<String> = linked.into_iter().filter(|w| w.1 >= 8 && w.1 * 10 >= read).map(|w| w.0).collect();
-    // "Plural of" stands on pages of regular forms, which begin as their word does. After it
-    // "men" is a form of "man" too.
-    pages.retain(|(_, p)| p.usual(&usual));
-    let mut before: HashMap<&str, HashSet<&str>> = HashMap::new();
-    for (word, page) in &pages {
-        let alike = |w: &str| letters(w).zip(letters(word)).is_some_and(|(a, b)| family::common(&a, &b) >= SHORT.max(a.len().min(b.len()) / 2));
-        for (_, after, _) in page.links.iter().filter(|l| !l.1.is_empty() && alike(&l.0)) {
-            before.entry(after).or_default().insert(word);
-        }
-    }
-    let mut forms: Vec<String> = before.into_iter().filter(|b| b.1.len() >= 3).map(|b| b.0.to_string()).collect();
-    let led = leads + pages.iter().filter(|p| !p.1.mains(&forms).is_empty()).count() as u32;
+    let forms = Forms::learn(&pages);
+    let led = leads + pages.iter().filter(|(_, p)| p.links.iter().any(|l| forms.leads(l)) && forms.fits(p)).count() as u32;
     let leads = !mains.told() && led * 5 >= read + leads;
-    if !leads {
-        forms.clear();
-    }
     Ok(Habits {
         own,
         wrapped: lines.wrapped(),
@@ -482,46 +540,98 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
         capitals: if plain >= 5 { capital * 2 >= plain } else { large * 10 >= read * 9 },
         usual,
         linked,
-        forms,
+        forms: if leads { forms.before } else { vec![] },
     })
 }
 
 /// A short article with links to other words.
 struct Page {
-    /// Its first words, but for the word itself and those it leads to.
-    words: Vec<String>,
-    /// Folded words, what stands before their links, and how the article writes them.
-    links: Vec<(String, String, String)>,
+    /// Its words, but for the word itself and those it leads to.
+    words: HashSet<String>,
+    links: Vec<Lead>,
 }
+/// A link to another word.
+struct Lead {
+    fold: String,
+    /// What stands before it, folded.
+    after: String,
+    word: String,
+}
+/// Longest page of that kind, in words: some adjectives have a dozen lines with cases.
+const LONGEST: usize = 300;
+
+/// Links of the article of a word to others. "Mütter" may lead to "Mutter".
+fn leads(word: &str, facts: &Facts) -> Vec<Lead> {
+    let (own, its) = (fold(word), marks(word));
+    let links = facts.links.iter().map(|l| Lead { fold: fold(&l.word), after: l.after.clone(), word: l.word.clone() });
+    links.filter(|l| l.fold != own || marks(&l.word) != its).collect()
+}
+
 impl Page {
     fn of(html: &str, word: &str, facts: &Facts) -> Option<Page> {
-        const LONGEST: u32 = 60;
-        if facts.count > LONGEST {
+        Self::with(html, word, facts, |_| true)
+    }
+    /// The same, if one of its links is as is wanted.
+    fn with(html: &str, word: &str, facts: &Facts, wanted: impl Fn(&Lead) -> bool) -> Option<Page> {
+        let links = if facts.count as usize <= LONGEST { leads(word, facts) } else { vec![] };
+        if !links.iter().any(wanted) {
             return None;
         }
         let own = fold(word);
-        let links: Vec<_> = facts.links.iter().map(|l| (fold(&l.word), l.after.clone(), l.word.clone())).filter(|l| l.0 != own).collect();
-        if links.is_empty() {
-            return None;
+        let mut words: HashSet<String> = rel::opening(short(html), word, LONGEST).into_iter().filter(|w| w.chars().count() > 1 && w.chars().all(char::is_alphabetic) && *w != own).collect();
+        for l in &links {
+            l.fold.split(' ').for_each(|w| _ = words.remove(w));
         }
-        let named = |w: &str| w == own || links.iter().any(|l| l.0.split(' ').any(|p| p == w));
-        let words = rel::opening(short(html), word).into_iter().filter(|w| w.chars().count() > 1 && w.chars().all(char::is_alphabetic) && !named(w)).collect();
         Some(Page { words, links })
     }
-    /// Whether it says little that many others do not say.
-    fn usual(&self, usual: &[String]) -> bool {
-        let known = self.words.iter().filter(|w| usual.contains(w)).count();
-        known > 0 && known * 10 >= self.words.len() * 8
-    }
-    /// The words that this one is a form of.
-    fn mains(&self, forms: &[String]) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        for (_, _, word) in self.links.iter().filter(|l| forms.contains(&l.1)) {
-            if !out.contains(word) {
-                out.push(word.clone());
+}
+
+/// What pages have in common that only tell whose form their word is: "Plural of glad".
+#[derive(Default)]
+struct Forms {
+    /// What stands before the links to main words.
+    before: Vec<String>,
+    /// All that such pages say otherwise.
+    usual: HashSet<String>,
+}
+impl Forms {
+    /// Learns it from short pages and their words.
+    fn learn(pages: &[(String, Page)]) -> Forms {
+        // Forms most often begin as their word does. After "plural of" even "men" is one of "man".
+        let alike = |a: &str, b: &str| letters(a).zip(letters(b)).is_some_and(|(a, b)| family::common(&a, &b) >= SHORT.max(a.len().min(b.len()) / 2));
+        let mut before: HashMap<&str, (u32, u32)> = HashMap::new();
+        for (word, page) in pages {
+            let mut here: HashMap<&str, bool> = HashMap::new();
+            page.links.iter().filter(|l| !l.after.is_empty()).for_each(|l| *here.entry(&l.after).or_default() |= alike(&l.fold, word));
+            for (after, alike) in here {
+                let n = before.entry(after).or_default();
+                *n = (n.0 + 1, n.1 + alike as u32);
             }
         }
-        out
+        let least = |n: usize, part: usize| 3.max(n / part) as u32;
+        let before = before.into_iter().filter(|(_, (all, alike))| *alike >= least(pages.len(), 200) && alike * 2 >= *all).map(|b| b.0.to_string()).collect();
+        let mut forms = Forms { before, usual: HashSet::new() };
+        // Some articles have such a link too, "made from the verb _glad_", but they say more.
+        let mut such: Vec<&Page> = pages.iter().map(|p| &p.1).filter(|p| p.links.iter().any(|l| forms.leads(l))).collect();
+        for part in [30, 100] {
+            let mut words: HashMap<&str, u32> = HashMap::new();
+            such.iter().flat_map(|p| &p.words).for_each(|w| *words.entry(w).or_default() += 1);
+            forms.usual = words.into_iter().filter(|w| w.1 >= least(such.len(), part)).map(|w| w.0.to_string()).collect();
+            such.retain(|p| forms.fits(p));
+        }
+        forms
+    }
+    /// Whether a link leads to a main word.
+    fn leads(&self, link: &Lead) -> bool {
+        self.before.contains(&link.after)
+    }
+    /// Whether a page with such a link says nothing that others do not say.
+    fn fits(&self, page: &Page) -> bool {
+        let known = page.words.iter().filter(|w| self.usual.contains(*w)).count();
+        known > 0 && known * 10 >= page.words.len() * 8
+    }
+    fn page(&self, html: &str, word: &str, facts: &Facts) -> bool {
+        Page::with(html, word, facts, |l| self.leads(l)).is_some_and(|p| self.fits(&p))
     }
 }
 
@@ -658,18 +768,19 @@ fn short(html: &str) -> &str {
     &html[..end]
 }
 
-/// The words that an article only tells to be the main ones of this one, in a dictionary with
-/// such pages.
-fn form_of(html: &str, word: &str, facts: &Facts, habits: &Habits) -> Vec<String> {
-    if habits.forms.is_empty() {
-        return vec![];
-    }
-    Page::of(html, word, facts).filter(|p| p.usual(&habits.usual)).map_or(vec![], |p| p.mains(&habits.forms))
+/// How a text is written, beside its letters: the marks over them, and whether the first one
+/// is large.
+type Spelling = (u8, bool);
+fn spelling(text: &str) -> Spelling {
+    (marks(text), text.starts_with(char::is_uppercase))
 }
-
-/// A note of five bits and the marks that the text has.
-fn spelled(note: u8, text: &str) -> u8 {
-    note | marks(text) << 5
+/// A note of five bits together with the spelling of the text.
+fn spelled(note: u8, text: &str) -> u16 {
+    let (marks, large) = spelling(text);
+    note as u16 | (marks as u16) << 5 | (large as u16) << 9
+}
+fn unspelled(note: u16) -> (u8, Spelling) {
+    (note as u8 & 31, ((note >> 5) as u8 & 15, note >> 9 != 0))
 }
 
 /// Writes down what an article says that is of use for other words.
@@ -678,7 +789,9 @@ fn note(part: &mut ties::Builder, roots: &Roots, n: u32, word: &str, facts: &Fac
     let see = facts.rels.iter().filter(|r| r.kind == Kind::See).count() <= 3;
     for r in &facts.rels {
         if r.kind != Kind::Phrase && (see || r.kind != Kind::See) {
-            part.add(Space::Named, &fold(&r.word), n, spelled(r.kind as u8, &r.word));
+            // "Us-" is not "us".
+            let key = if whole(&r.word) { fold(&r.word) } else { affix(&fold(&r.word)) };
+            part.add(Space::Named, &key, n, spelled(r.kind as u8, &r.word));
         }
     }
     for t in &facts.topics {
@@ -758,6 +871,10 @@ fn classes(all: &[Facts]) -> HashSet<u8> {
 /// An ending or a beginning has an article, but it is no word.
 fn whole(word: &str) -> bool {
     !word.starts_with(['-', '‑', '–']) && !word.ends_with(['-', '‑', '–'])
+}
+/// What articles that name an ending or a beginning have for it.
+fn affix(fold: &str) -> String {
+    format!("{fold}-")
 }
 /// "Bank.2" and "bank (2)" are the word "bank".
 fn unnumbered(fold: &str) -> &str {
@@ -920,14 +1037,14 @@ impl Near<'_> {
     /// A folded word without its number, if that is the same word: "bank" is not there, or
     /// leads to "bank 1". "March 17" is not "march".
     fn without_number(&self, key: &str) -> Result<Option<String>> {
-        let bare = bare(key);
-        if bare.len() == key.len() {
+        let word = bare(key);
+        if word.len() == key.len() {
             return Ok(None);
         }
-        let mut mains = self.live.words.some(bare, SAME)?;
-        mains.retain(|e| self.main(e.0));
-        let same = mains.is_empty() || self.twins(bare)?.iter().any(|t| mains.iter().any(|e| e.1.loc == t.1.loc));
-        Ok(same.then(|| bare.to_string()))
+        let (mains, others): (Vec<_>, Vec<_>) = self.live.words.some(word, SAME)?.into_iter().partition(|e| self.main(e.0));
+        let leads = |e: &Entry| matches!(self.live.dict.article(&e.word, e.loc), Ok(Article::Redirect(to)) if bare(&fold(&to)) == word);
+        let same = mains.is_empty() || others.iter().take(3).any(|e| leads(&e.1)) || self.twins(word)?.iter().any(|t| mains.iter().any(|e| e.1.loc == t.1.loc));
+        Ok(same.then(|| word.to_string()))
     }
 
     /// How a folded headword is written, best of all like the text, and whether it is a main one.
@@ -939,7 +1056,9 @@ impl Near<'_> {
         if let Some(w) = self.words.borrow().get(key).filter(|w| fits(w)) {
             return w.clone();
         }
-        let found = self.entries_of(key).unwrap_or_default();
+        let mut found = self.entries_of(key).unwrap_or_default();
+        // A beginning of words is not the word with the same letters.
+        found.retain(|e| text.is_none_or(whole) || !whole(&e.1.word));
         // "Grave" is not "-grave".
         let tests: [&dyn Fn(&(u32, Entry)) -> bool; 5] = [&|e| Some(&*e.1.word) == text, &|e| text.is_some_and(|t| e.1.word.eq_ignore_ascii_case(t)), &|e| self.main(e.0) && whole(&e.1.word), &|e| whole(&e.1.word), &|_| true];
         let best = tests.iter().find_map(|t| found.iter().find(|e| t(e))).map(|e| (e.1.word.clone(), found.iter().any(|e| self.main(e.0))));
@@ -1051,14 +1170,14 @@ impl Near<'_> {
                 }
                 // A page that only tells what it is a form of.
                 Article::Html(html) => {
-                    let page = Page::of(&html, &e.word, &self.read(&html, &e.word));
-                    let mains = self.open.zip(page).map_or(vec![], |(o, p)| p.mains(&o.roots.habits.forms));
-                    own.of.extend(mains.iter().filter_map(|w| self.word(w)));
+                    let before = self.open.map_or(&[][..], |o| &o.roots.habits.forms);
+                    let links = leads(&e.word, &self.read(&html, &e.word)).into_iter().filter(|l| before.contains(&l.after));
+                    own.of.extend(links.filter_map(|l| self.word(&l.word)));
                 }
                 Article::Redirect(to) => {
                     let main = self.word(&to).or_else(|| self.word(to.split('#').next()?));
-                    // "Give up" leads to "give", but is not a form of it.
-                    let phrase = e.fold.contains(' ') && !to.contains(' ');
+                    // "Give up" leads to "give", but is not a form of it, as "give 1" is.
+                    let phrase = bare(&e.fold).contains(' ') && !to.contains(' ');
                     if phrase { &mut own.under } else { &mut own.of }.extend(main);
                 }
             }
@@ -1094,14 +1213,24 @@ impl Near<'_> {
         if bare.len() < key.len() {
             // "Bank 1" and "bank 2" are "bank", if that leads to them.
             let (its, all) = [key.as_str(), bare].map(|k| self.live.words.some(k, SAME).unwrap_or_default()).into();
-            if let Some((_, e)) = all.into_iter().find(|(n, e)| !self.main(*n) || its.iter().any(|o| o.1.loc == e.loc)) {
+            let leads = all.into_iter().filter(|(n, e)| !self.main(*n) || its.iter().any(|o| o.1.loc == e.loc));
+            // "Sāta", not "sata", for "sāta 1".
+            if let Some((_, e)) = leads.min_by_key(|(_, e)| spelling(&e.word) != spelling(&word)) {
                 (key, word) = (e.fold, e.word);
             }
         }
-        // An affix is close only to affixes.
-        let fits = whole(&word) || !whole(&self.shown);
+        // An affix is close only to affixes, and a letter of an alphabet to short words.
+        let mut letters = word.chars();
+        let letter = letters.next().is_some_and(char::is_alphabetic) && letters.next().is_none() && word.to_lowercase() != word.to_uppercase();
+        let mark = (letter && self.key.chars().count() > 2) || (rel::is_object(&key) && !rel::is_object(&self.key));
+        let weak = matches!(kind, "see" | "card" | "link");
+        let fits = !(weak && mark) && (whole(&word) || !whole(&self.shown));
         // Some lists have whole sentences, and articles refer to them.
-        let long = if matches!(kind, "see" | "card" | "link") && !rel::in_phrase(&key, &self.key) { 5 } else { 7 };
+        let long = match kind {
+            "card" if !rel::in_phrase(&key, &self.key) => 3,
+            "see" | "link" if !rel::in_phrase(&key, &self.key) => 5,
+            _ => 7,
+        };
         if fits && unnumbered(&key) != unnumbered(&self.key) && word.chars().count() <= 60 && word.split_whitespace().count() <= long && rel::writing(&key) == self.writing {
             self.groups.add(kind, by, word, key);
         }
@@ -1143,6 +1272,9 @@ impl Near<'_> {
         let (key, shown) = (self.key.clone(), self.shown.clone());
         names.push(key.clone());
         names.extend(own.of.iter().filter(|_| twins).map(|w| fold(w)));
+        if !whole(&shown) {
+            names.extend(names.clone().iter().map(|n| affix(n)));
+        }
         names.sort();
         names.dedup();
         let own_language = match self.open {
@@ -1215,11 +1347,15 @@ impl Near<'_> {
 
         // What other articles say. A word with other marks is another word: "schon", "schön".
         let others = self.live.words.some(&key, SAME)?.into_iter().filter(|e| !own.places.contains(&e.1.loc)).map(|e| e.1.word);
-        let others: Vec<String> = others.filter(|w| !same_marks(w, &shown, false)).collect();
-        let mine = marks(&shown);
+        let (mine, others) = (spelling(&shown), others.collect::<Vec<_>>());
+        // "Mutter" and "mutter" too, unless all words of the list begin with a large letter.
+        let capitals = self.open.is_some_and(|o| o.roots.habits.capitals);
+        let alike = |a: Spelling, b: Spelling| a.0 == b.0 && (capitals || a.1 == b.1);
+        let theirs: Vec<Spelling> = others.iter().map(|w| spelling(w)).filter(|s| !alike(*s, mine)).collect();
+        let others: Vec<String> = others.into_iter().filter(|w| !same_marks(w, &shown, false)).collect();
         let mut named = Vec::new();
         for name in &names {
-            named.extend(self.named(name, |m| m == mine || others.iter().all(|w| marks(w) != m))?);
+            named.extend(self.named(name, |s| !theirs.iter().any(|t| alike(*t, s)))?);
         }
         let mark = a_mark(&named);
         let references = named.iter().filter(|n| n.1 == Kind::See as u8 || n.1 == FORM).count();
@@ -1298,12 +1434,12 @@ impl Near<'_> {
         self.open.and_then(|o| o.ties.as_deref()).unwrap_or(&[])
     }
 
-    /// Articles that name a folded word with the marks that are wanted, with their notes.
-    fn named(&self, key: &str, wanted: impl Fn(u8) -> bool) -> Result<Vec<(u32, u8)>> {
+    /// Articles that name a folded word written in a way that is wanted, with their notes.
+    fn named(&self, key: &str, wanted: impl Fn(Spelling) -> bool) -> Result<Vec<(u32, u8)>> {
         let mut out = Vec::new();
         for part in self.ties() {
             let found = part.find(ties::key(Space::Named, key), 1000)?;
-            out.extend(found.into_iter().filter(|(_, note)| wanted(note >> 5)).map(|(n, note)| (n, note & 31)));
+            out.extend(found.into_iter().map(|(n, note)| (n, unspelled(note))).filter(|(_, (_, s))| wanted(*s)).map(|(n, (note, _))| (n, note)));
         }
         Ok(out)
     }
@@ -1371,17 +1507,16 @@ impl Near<'_> {
         for (i, m) in pieces.iter().enumerate().filter(|(_, m)| !(m.weak && phrase(own))).take(100) {
             let mut list = Vec::new();
             for part in self.ties() {
-                list.extend(part.find(ties::key(Space::Said, &m.key), COMMON)?);
+                list.extend(part.find(ties::key(Space::Said, &m.key), COMMON)?.into_iter().map(|(n, note)| (n, unspelled(note))));
             }
             if list.len() > COMMON {
                 continue;
             }
             // "Already" and "beautiful" are "schon" and "schön" in German.
             let its = marks(&m.text);
-            list.retain(|(_, note)| note >> 5 == its);
-            list.iter_mut().for_each(|(_, note)| *note &= 31);
+            list.retain(|(_, (_, (marks, _)))| *marks == its);
             let rare = 1.0 / (1.0 + list.len() as f32).ln().max(0.7);
-            for (n, note) in list {
+            for (n, (note, _)) in list {
                 let (mine, other) = (class(m.pos), note >> 2);
                 // "A town in Ukraine" and "a river in Ukraine" are not close.
                 if (mine != 0 && other != 0 && mine != other) || (m.weak && note & 3 == WEAK) {
@@ -1534,7 +1669,7 @@ impl Near<'_> {
             if let (Some((_, e)), false, true) = (entries.iter().find(|e| self.main(e.0)), whose.is_empty(), asked < ASKED) {
                 asked += 1;
                 if let Article::Html(html) = self.live.dict.article(&e.word, e.loc)? {
-                    only = rel::opening(short(&html), key).iter().take(FIRST).any(|w| whose.contains(&w.as_str()));
+                    only = rel::opening(short(&html), key, FIRST).iter().take(FIRST).any(|w| whose.contains(&w.as_str()));
                 }
             }
             out.push(only);
@@ -1607,6 +1742,9 @@ impl Manner for Nothing {
     }
 }
 
+/// Words at the beginning of an article that may speak for a word of the same root.
+const WORDS: usize = 30;
+
 /// What articles of a word can say of its root.
 #[derive(Default)]
 struct Speech {
@@ -1617,7 +1755,7 @@ struct Speech {
 }
 impl Speech {
     fn add(&mut self, html: &str, facts: &Facts, word: &str, usual: &[String]) {
-        let words = rel::opening(html, word).into_iter().enumerate().filter(|(_, w)| !usual.contains(w));
+        let words = rel::opening(html, word, WORDS).into_iter().enumerate().filter(|(_, w)| !usual.contains(w));
         self.words.extend(words.filter_map(|(i, w)| Some((letters(&w)?, i))));
         let longest = |m: rel::Meaning| m.key.split(' ').filter_map(letters).max_by_key(Vec::len);
         self.said.extend(facts.meanings(word, &Nothing).into_iter().take(8).filter_map(longest));

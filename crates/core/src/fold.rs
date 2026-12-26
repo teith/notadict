@@ -57,7 +57,7 @@ pub fn is_word(c: char) -> bool {
     is_letter(c) || if c.is_ascii() { c.is_ascii_digit() } else { c.is_numeric() }
 }
 
-/// Which letters with marks a text has, in three bits: "schön" folds like "schon", but is
+/// Which letters with marks a text has, in four bits: "schön" folds like "schon", but is
 /// another word. 0 is none. The dots of "ё" are often left out and tell nothing. Neither do
 /// signs of stress and the vowels of Hebrew and Arabic, but those of Hindi do.
 pub fn marks(text: &str) -> u8 {
@@ -87,7 +87,7 @@ pub fn marks(text: &str) -> u8 {
         }
     }
     // This number keeps the marks that one letter may have apart in most languages.
-    if h == 0 { 0 } else { ((h.wrapping_mul(4_264_623_915) >> 16) % 7 + 1) as u8 }
+    if h == 0 { 0 } else { ((h.wrapping_mul(3_443_753_721) >> 16) % 15 + 1) as u8 }
 }
 
 /// Latin, Greek and Cyrillic letters, worked out once: they are most of what is folded.
