@@ -12,7 +12,9 @@
 //! ```
 
 use crate::{
-    bad, fold,
+    bad,
+    engine::cores,
+    fold,
     io::{read_vec, Draft, Scratch},
     Result, Source,
 };
@@ -54,10 +56,13 @@ const PIECE: usize = 1 << 20;
 /// For all sorted parts together while they are read back.
 const READ: usize = 4 << 20;
 
+/// The first bytes of a key as numbers, which are in the order of the keys, or equal. Most entries
+/// differ in them already, and reading an entry costs more. In Cyrillic they are eight letters.
+type First = (u64, u64);
+
 /// Where an entry is, for sorting.
 struct Row {
-    /// The first bytes of its key: most entries differ in them already.
-    first: u64,
+    first: First,
     /// The number of the piece and the place in it.
     at: u64,
 }
@@ -93,8 +98,9 @@ impl IndexBuilder {
         self.size + self.count * (size_of::<Row>() + size_of::<Row>() / 2)
     }
 
-    fn record(&self, at: u64) -> Record<'_> {
-        Parser(&self.pieces[(at >> 32) as usize][at as u32 as usize..]).record().unwrap_or_default()
+    /// An entry and all after it.
+    fn at(&self, at: u64) -> &[u8] {
+        &self.pieces[(at >> 32) as usize][at as u32 as usize..]
     }
 
     fn sorted(&self) -> Vec<Row> {
@@ -108,7 +114,13 @@ impl IndexBuilder {
             }
         }
         // Stable, so equal words keep the order of the dictionary.
-        rows.sort_by(|a, b| a.first.cmp(&b.first).then_with(|| self.record(a.at).order().cmp(&self.record(b.at).order())));
+        let sort = |rows: &mut [Row]| rows.sort_by(|a, b| a.first.cmp(&b.first).then_with(|| order(self.at(a.at), self.at(b.at))));
+        let part = rows.len().div_ceil(cores().min(4)).max(10_000);
+        if rows.len() > part {
+            std::thread::scope(|s| rows.chunks_mut(part).for_each(|p| _ = s.spawn(|| sort(p))));
+        }
+        // Finds the sorted parts and only puts them together.
+        sort(&mut rows);
         rows
     }
 
@@ -125,7 +137,7 @@ impl IndexBuilder {
         let from = self.parts.last().map_or(0, |p| p.end);
         let mut out = Vec::with_capacity(PIECE);
         for row in self.sorted() {
-            let whole = self.record(row.at).whole;
+            let whole = record(self.at(row.at)).whole;
             if out.len() + whole.len() > PIECE {
                 file.append(&out)?;
                 out.clear();
@@ -146,7 +158,7 @@ impl IndexBuilder {
         let mut feeds: Vec<_> = put_away.map(|(file, left)| Feed::File { file: &**file, left, room, data: vec![], at: 0, len: 0 }).collect();
         feeds.push(Feed::Memory { from: self, rows: self.sorted().into_iter(), at: 0 });
         for (number, feed) in feeds.into_iter().enumerate() {
-            let mut part = Part { feed, first: 0, number };
+            let mut part = Part { feed, first: (0, 0), number };
             if part.next()? {
                 parts.push(part);
             }
@@ -158,7 +170,7 @@ impl IndexBuilder {
         let mut table = Vec::new();
         let mut last: Vec<u8> = Vec::new();
         while let Some(mut part) = parts.peek_mut() {
-            let r = part.record();
+            let r = record(part.data());
             // Nobody needs the same entry twice.
             if r.whole != last {
                 if count as usize % BLOCK == 0 {
@@ -192,18 +204,31 @@ impl IndexBuilder {
     }
 }
 
-/// The first bytes of a key as a number. Such numbers are in the order of the keys, or equal.
-fn first(key: &[u8]) -> u64 {
-    let mut out = [0; 8];
-    let n = key.len().min(8);
+fn first(key: &[u8]) -> First {
+    let mut out = [0; 16];
+    let n = key.len().min(16);
     out[..n].copy_from_slice(&key[..n]);
-    u64::from_be_bytes(out)
+    let both = u128::from_be_bytes(out);
+    ((both >> 64) as u64, both as u64)
+}
+
+/// Which of the entries that these begin with comes first.
+fn order(a: &[u8], b: &[u8]) -> Ordering {
+    let (mut a, mut b) = (Parser(a), Parser(b));
+    let mut next = || a.bytes().unwrap_or_default().cmp(b.bytes().unwrap_or_default());
+    // The key, and only when that is the same the word.
+    next().then_with(next)
+}
+
+/// The entry that this begins with.
+fn record(data: &[u8]) -> Record<'_> {
+    Parser(data).record().unwrap_or_default()
 }
 
 /// A sorted part of all entries, at one of them.
 struct Part<'a> {
     feed: Feed<'a>,
-    first: u64,
+    first: First,
     /// Equal words keep the order of the dictionary.
     number: usize,
 }
@@ -213,10 +238,11 @@ enum Feed<'a> {
     File { file: &'a dyn Scratch, left: Range<u64>, room: usize, data: Vec<u8>, at: usize, len: usize },
 }
 impl Part<'_> {
-    fn record(&self) -> Record<'_> {
+    /// The entry, and maybe more after it.
+    fn data(&self) -> &[u8] {
         match &self.feed {
-            Feed::Memory { from, at, .. } => from.record(*at),
-            Feed::File { data, at, .. } => Parser(&data[*at..]).record().unwrap_or_default(),
+            Feed::Memory { from, at, .. } => from.at(*at),
+            Feed::File { data, at, .. } => &data[*at..],
         }
     }
     /// Goes on to the next entry, if there is one.
@@ -252,7 +278,7 @@ impl Part<'_> {
 /// The heap gives the greatest, and what is wanted is the first.
 impl Ord for Part<'_> {
     fn cmp(&self, other: &Self) -> Ordering {
-        let same = || other.record().order().cmp(&self.record().order()).then(other.number.cmp(&self.number));
+        let same = || order(other.data(), self.data()).then(other.number.cmp(&self.number));
         other.first.cmp(&self.first).then_with(same)
     }
 }
@@ -486,13 +512,7 @@ fn put_bytes(out: &mut Vec<u8>, s: &[u8]) {
 #[derive(Default)]
 struct Record<'a> {
     key: &'a [u8],
-    word: &'a [u8],
     whole: &'a [u8],
-}
-impl<'a> Record<'a> {
-    fn order(&self) -> (&'a [u8], &'a [u8]) {
-        (self.key, self.word)
-    }
 }
 
 struct Raw<'a> {
@@ -512,14 +532,23 @@ pub struct Parser<'a>(pub &'a [u8]);
 impl<'a> Parser<'a> {
     fn record(&mut self) -> Result<Record<'a>> {
         let all = self.0;
-        let (key, word) = (self.bytes()?, self.bytes()?);
-        (self.var()?, self.var()?);
-        Ok(Record { key, word, whole: &all[..all.len() - self.0.len()] })
+        let key = self.bytes()?;
+        (self.bytes()?, self.var()?, self.var()?);
+        Ok(Record { key, whole: &all[..all.len() - self.0.len()] })
     }
     fn entry(&mut self) -> Result<Raw<'a>> {
         Ok(Raw { key: self.str()?, word: self.str()?, loc: (self.var()?, self.var()?) })
     }
+    #[inline]
     pub fn var(&mut self) -> Result<u64> {
+        // Most are lengths of words.
+        if let [b @ 0..=0x7f, rest @ ..] = self.0 {
+            self.0 = rest;
+            return Ok(*b as u64);
+        }
+        self.long_var()
+    }
+    fn long_var(&mut self) -> Result<u64> {
         let mut v = 0;
         for shift in (0..64).step_by(7) {
             let Some((&b, rest)) = self.0.split_first() else { break };

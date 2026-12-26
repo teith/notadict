@@ -260,7 +260,7 @@ impl Sink for Builders {
 type Stem = (String, String);
 
 /// How many threads can work at once. Even asking for that takes a while.
-fn cores() -> usize {
+pub(crate) fn cores() -> usize {
     static CORES: OnceLock<usize> = OnceLock::new();
     *CORES.get_or_init(|| if cfg!(target_family = "wasm") { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()) })
 }
