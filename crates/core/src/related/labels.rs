@@ -283,7 +283,7 @@ pub const FIRST: u8 = 16;
 const POS: &[(Pos, &str)] = &[
     (
         Pos::Noun,
-        "n|noun|nouns|n pl|n sg|noun plural|plural noun|singular noun|mass noun|countable noun|uncountable noun|noun phrase|\
+        "n|noun|nouns|n pl|n sg|pl|sg|noun plural|plural noun|singular noun|mass noun|countable noun|uncountable noun|noun phrase|\
          substantiv|subst|s|sb|m|f|nt|sm|sf|s m|s f|s n|n m|n f|n n|nm|nf|nom|nom masculin|nom féminin|nom commun|sust|sustantivo|sostantivo|substantivo|zn|zelfstandig naamwoord|\
          сущ|существительное|им сущ|ім|іменник|м|ж|с|ср|мн|м р|ж р|ср р|rzeczownik|rzecz|podstatné jméno|podst|főnév|fn|isim|is|ουσ|ουσιαστικό|名詞|名词|名|명사|اسم|masc|fem|neut|masculine|feminine|neuter|noun common|noun common futsuumeishi",
     ),
@@ -620,7 +620,10 @@ pub fn pos(text: &str) -> Option<Pos> {
     if parts.len() > 5 || parts.len() < 2 {
         return None;
     }
-    of(parts[0]).or_else(|| of(parts[parts.len() - 1]).filter(|_| parts[parts.len() - 1].chars().count() > 2))
+    let (last, before) = parts.split_last()?;
+    // "die pl.", but not "sharp; hard, as f, p, s".
+    let number = || last.starts_with("pl") && before.iter().all(|w| article(w));
+    of(parts[0]).or_else(|| of(last).filter(|_| last.chars().count() > 2 || number()))
 }
 
 /// What the class of an element or a type of a reference says.

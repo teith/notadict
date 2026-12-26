@@ -1158,7 +1158,8 @@ impl Reader<'_> {
         let mut is_name = |inner: &str| {
             let parts = || inner.split(',').map(str::trim);
             let joined = |p: &str| p.starts_with("and ") || p.starts_with("& ");
-            inner.contains(',') && known(inner) && (parts().any(joined) || parts().rev().skip(1).any(|p| p.starts_with("or ")) || !parts().any(&mut *known))
+            // Some are not closed: "{Endless, or perpetual, {screw}".
+            inner.contains(',') && !inner.contains('{') && (parts().rev().skip(1).any(|p| p.starts_with("or ")) || (known(inner) && (parts().any(joined) || !parts().any(&mut *known))))
         };
         let mut name = 0;
         // Inside a letter that some files write so: "cro[^u]te", "[=a]ge".
@@ -2270,7 +2271,15 @@ impl Reader<'_> {
                 return (!words.is_empty()).then_some((kind, words, to));
             }
             let address = if b.look.link == BRACES { part.to_string() } else { self.links[b.look.link as usize - 1].clone() };
-            return Some((kind, vec![self.target(&address, part)?], at + 1));
+            let mut words: Vec<String> = self.target(&address, part).into_iter().collect();
+            // "Opposed to {dull}, {sluggish}, or {inert}". But "Dextrous, Dextrously. Same as
+            // {Dexterous}, {Dexterously}" is said of two words.
+            let mut to = at + 1;
+            while let Some(next) = next_link(text, atoms, to, way & labels::FORM == 0).filter(|_| !matches!(kind, Kind::Broader | Kind::Family) && words.len() < LISTED) {
+                words.extend(self.link(text, &atoms[next]));
+                to = next + 1;
+            }
+            return (!words.is_empty()).then_some((kind, words, to));
         }
         // "A type of light <a>perfume</a>", "abbreviation of English <i>Sandawe</i>": the words go together.
         // But after "a species of bird" comes its Latin name.
@@ -2498,7 +2507,10 @@ impl Reader<'_> {
         if let Some(word) = with_reading(text).and_then(|words| words.into_iter().find(|w| (self.known)(w))) {
             return Some(word.to_string());
         }
-        self.item(text)
+        // "{Weak, or regular, conjugation}" are two names.
+        let ends = text.rsplit_once(',').filter(|_| text.contains(", or "));
+        let mut names = ends.into_iter().flat_map(|(names, end)| names.split(',').map(move |n| format!("{}{end}", joined(n.trim()))));
+        self.item(text).or_else(|| names.find_map(|n| self.item(&n)))
     }
 
     fn address(&self, text: &str, a: &Atom) -> String {
@@ -2882,6 +2894,20 @@ fn one_by_one(text: &str, atoms: &[Atom]) -> bool {
     names > 1 && list[1].look.link > 0 && list.get(names).is_some_and(|a| see(a))
 }
 
+/// The link that goes on a list of them: from `n` on nothing but "or" stands before it, or a mere
+/// comma where `commas` do. In "opposed to {light}, {dark} colours" the second one only begins
+/// a phrase.
+fn next_link(text: &str, atoms: &[Atom], n: usize, commas: bool) -> Option<usize> {
+    let part = |a: &Atom| &text[a.from..a.to];
+    let last = &atoms[n - 1];
+    let next = n + atoms.get(n).is_some_and(|a| a.look.link == 0 && conjunction(part(a))) as usize;
+    let a = atoms.get(next).filter(|a| a.look.link > 0 && (a.look.link != last.look.link || a.look.link == BRACES) && a.depth == last.depth && a.look.kind.is_none())?;
+    let gap = text[last.to..a.from].trim_matches([' ', ',', '{', '}']);
+    let listed = if gap.is_empty() { commas && text[last.to..a.from].contains(',') } else { conjunction(gap) };
+    let ends = a.after != Sep::Look || atoms.get(next + 1).is_some_and(|b| b.look.link == 0 && conjunction(part(b)));
+    (listed && ends).then_some(next)
+}
+
 /// The link in "10^{2} = 100" and "x^{n}", while "{C}" is a language and the word "a" may be linked in a wiki.
 fn is_power(text: &str, link: u32) -> bool {
     let mut chars = text.chars();
@@ -3106,6 +3132,7 @@ mod tests {
         assert_eq!(of("счастливый; happy man; ради кого-л.; что-л., книжн. удачный", "happy", false), "счастливый|удачный");
         assert_eq!(of("heureux, content; happy birthday", "happy", false), "heureux|content");
         assert_eq!(of("vlk, krk; jmd", "Wolf", false), "vlk|krk");
+        assert_eq!(of("n: <i>die pl.</i> <b>maisons</b>", "Häuser", false), "maisons");
         assert_eq!(of("heureux; content, Plaut. Mil. ii. 3, 24; joyeux, Martial, xi. 24", "happy", false), "heureux|content|joyeux");
         assert_eq!(of("чешск., польск. дом, жилище; в.-луж., н.-луж. dom; чешск. dům", "house", false), "дом|жилище");
         assert_eq!(of("<i style=\"color:blue\">Ils se répandent souvent à la surface</i>, <i style=\"color:red\">L. Girard</i>, <i style=\"color:green\">Journ. offic.</i>. heureux", "happy", false), "heureux");
@@ -3282,6 +3309,10 @@ mod tests {
             ("To rejoice; -- opposed to <a href=\"entry://glad\">glad</a>; as, a merry day.", "Ant:glad"),
             ("One who acts, as opposed to an <a href=\"entry://idealist\">idealist</a>.", "Ant:idealist"),
             ("To act; -- called also {merry}, and opposed to {glad} and contrasted with {joy}. To go and opposed to the night.", "Syn:merry Ant:glad Ant:joy"),
+            // Lists of links. "Dextrous, Dextrously. Same as {Dexterous}, {Dexterously}" is said of two words.
+            ("To act; -- opposed to {glad}, {merry}, or {joy}; as, a day; contrasted with {night}, {coin} collections", "Ant:glad Ant:merry Ant:joy Ant:night"),
+            ("To act; -- opposed to {gladly}, {merry}, {merrily} and {joy}; opposed to {gladly}", "Ant:merry Ant:joy"),
+            ("To act; -- opposed to {glad} and <a href=\"entry://merry\">merry</a>, <a href=\"entry://joy\">joy</a>. Same as {Night}, {Coin}, etc.", "Ant:glad Ant:merry Ant:joy Syn:Night"),
             ("Opposed to joy or merry.", ""),
             ("A person opposed to joy, opposed to the merry men, opposed to the", ""),
             ("The time of light, as distinguished from the night; contrasted with merry. The opposite of joy.", "Near:night Ant:merry Ant:joy"),
@@ -3470,7 +3501,7 @@ mod tests {
     #[test]
     fn links_in_braces() {
         let words = "ant see bush george_w._bush george_w a._absinthium absinthium 2 n c h[ae]mal ae mal glad merry sad inc news \
-            glad_systems,_inc. canton china canton_or_china_matting glad,_merry merry,_sad_or_glad here_goes,_nowhere";
+            glad_systems,_inc. canton china canton_or_china_matting glad,_merry merry,_sad_or_glad here_goes,_nowhere merry_day";
         let known: Vec<String> = words.split(' ').map(|w| crate::fold(&w.replace('_', " "))).collect();
         for (html, rels, links) in [
             ("a man {George W. Bush} and {A. absinthium}, {C}", "", "George W. Bush, A. absinthium, C"),
@@ -3482,6 +3513,8 @@ mod tests {
             ("made by {Glad Systems, Inc.}, {Sad Systems, Inc.} and {Bush}", "", "Glad Systems, Inc, Bush"),
             ("{Canton, or China, matting}; {glad, merry}; {merry, sad, or glad}", "", "Canton, or China, matting, glad, merry, merry, sad, glad"),
             ("{Here goes, nowhere}, {glad, nowhere}", "", "Here goes, nowhere, glad"),
+            ("to go; -- opposed to {sad, or merry, day} and called also {glad, or sad, news}", "Ant:merry day", ""),
+            ("{Glad, or merry, {news}, a thing", "", "Glad, merry, news"),
             ("told in {news:comp.lang.c} and {news}", "", "news"),
         ] {
             let facts = read(html, "word", Custom::default(), &mut |w| known.contains(&crate::fold(w)));
