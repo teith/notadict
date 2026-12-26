@@ -5,7 +5,7 @@ use crate::{
     fold::{base_forms, fold},
     formats::{self, resource_key, zip::Zip, Article, Dictionary, Meta, Sink},
     fulltext,
-    guess::{distance, edits, readings},
+    guess::{edits, near, readings},
     index::{Entry, Index, IndexBuilder},
     io, lang,
     mask::Mask,
@@ -668,7 +668,7 @@ impl Engine {
     fn suggest(&self, query: &str, limit: usize, deep: u64, dicts: &Dicts) -> Result<Value> {
         let key = fold(query);
         if let Some(mask) = Mask::new(query) {
-            let found = collect(dicts, &mask.start, limit, |e| mask.fits(&e.fold))?;
+            let found = collect(dicts, &mask.start, limit, |fold| mask.fits(fold))?;
             // A question mark may be just that.
             if !found.is_empty() || !query.trim_end().ends_with('?') {
                 let list: Vec<_> = found.iter().take(limit).map(|((_, w), n)| json!({ "word": w, "dicts": n, "inner": false })).collect();
@@ -701,23 +701,15 @@ impl Engine {
     fn similar(&self, query: &str, key: &str, dicts: &Dicts, limit: usize) -> Result<Vec<Value>> {
         // The other keyboard layout or alphabet: words may go on after what is typed.
         let mut words = Vec::new();
-        for r in readings(query) {
-            let found = collect(dicts, &fold(&r), limit, |_| true)?;
-            words.extend(found.into_iter().map(|((_, w), n)| (w, n)));
+        let list = |found: Found| found.into_iter().map(|((_, w), n)| (w, n));
+        for found in each(readings(query), |r| collect(dicts, &fold(&r), limit, |_| true)) {
+            words.extend(list(found?));
         }
 
         // Words in the order of the forms, and how many dictionaries have them.
         let exact = |forms: Vec<String>| -> Result<Vec<(String, usize)>> {
-            let one = |d: &(Info, Arc<Live>)| -> Result<HashSet<(usize, String)>> {
-                let mut mine = HashSet::new();
-                for (i, form) in forms.iter().enumerate() {
-                    mine.extend(d.1.words.exact(form)?.into_iter().map(|e| (i, e.word)));
-                }
-                Ok(mine)
-            };
-            let all = each(dicts.iter().collect(), one);
             let mut found: BTreeMap<(usize, String), usize> = BTreeMap::new();
-            for mine in all {
+            for mine in written(dicts, &forms) {
                 mine?.into_iter().for_each(|w| *found.entry(w).or_default() += 1);
             }
             Ok(found.into_iter().map(|((_, w), n)| (w, n)).collect())
@@ -732,11 +724,16 @@ impl Engine {
         if words.is_empty() && key.chars().count() >= 5 {
             words = two_mistakes(dicts, key)?;
         }
-        // Drop letters from the end until something matches.
-        let mut short = key;
-        while words.is_empty() && short.chars().count() > 2 {
-            short = &short[..short.char_indices().next_back().unwrap().0];
-            words = collect(dicts, short, limit, |_| true)?.into_iter().map(|((_, w), n)| (w, n)).collect();
+        if words.is_empty() {
+            // Without letters from the end, as many as it takes for something to match.
+            let mut most = 0;
+            for common in each(dicts.iter().collect(), |(_, live)| live.words.common(key)) {
+                most = most.max(common?);
+            }
+            let short: String = key.char_indices().take_while(|(i, c)| i + c.len_utf8() <= most).map(|x| x.1).collect();
+            if short.chars().count() > 1 {
+                words = list(collect(dicts, &short, limit, |_| true)?).collect();
+            }
         }
         let mut seen = HashSet::new();
         words.retain(|w| seen.insert(w.0.clone()));
@@ -748,20 +745,20 @@ impl Engine {
     fn lookup(&self, word: &str, dicts: &Dicts) -> Result<Value> {
         let key = fold(word);
         let stems: Vec<_> = self.stems(word).into_iter().filter(|s| s.0 != key).collect();
-        // Whether a dictionary has the word, and the base forms as they are written there.
-        let known = each(dicts.iter().collect(), |(_, live)| -> Result<_> {
-            let first = |key: &str| Ok(live.words.exact(key)?.into_iter().next().map(|e| e.word));
-            Ok((first(&key)?.is_some(), stems.iter().map(|s| first(&s.0)).collect::<Result<Vec<_>>>()?))
-        });
+        // The word itself, and after it the base forms.
+        let forms: Vec<_> = std::iter::once(key).chain(stems.iter().map(|s| s.0.clone())).collect();
         let mut found = Vec::new();
         // The base form as it is written in the first dictionary that has it.
         let mut bases: Vec<Option<String>> = vec![None; stems.len()];
-        for ((info, _), known) in dicts.iter().zip(known) {
-            let (whole, forms) = known?;
-            let mut words: Vec<String> = if whole { vec![word.into()] } else { vec![] };
-            for (form, base) in forms.into_iter().zip(&mut bases) {
-                let Some(form) = form else { continue };
-                base.get_or_insert_with(|| form.clone());
+        for ((info, _), mine) in dicts.iter().zip(written(dicts, &forms)) {
+            let mut mine = mine?;
+            // Of several entries with the same letters the first one.
+            mine.dedup_by_key(|w| w.0);
+            mine.sort_by_key(|w| w.0);
+            let mut words: Vec<String> = Vec::new();
+            for (i, form) in mine {
+                let Some(i) = i.checked_sub(1) else { words.push(word.into()); continue };
+                bases[i].get_or_insert_with(|| form.clone());
                 words.push(form);
             }
             if let Some(first) = words.first() {
@@ -782,26 +779,31 @@ impl Engine {
             return Ok(vec![]);
         }
         let stems: Vec<_> = words.iter().map(|w| (fold(w), self.word_stems(w))).collect();
-        let known = |at: usize, n: usize| -> Result<Option<String>> {
-            let text = words[at..at + n].join(" ");
-            let mut forms = vec![fold(&text)];
+        let forms = |at: usize, n: usize| -> Vec<String> {
+            let itself = fold(&words[at..at + n].join(" "));
             // Fewer than for a whole query: this runs for every piece of a long text.
-            forms.extend(phrase_stems(&stems[at..at + n], if n == 1 { usize::MAX } else { 6 }).into_iter().map(|s| s.0));
-            for f in &forms {
-                for (_, live) in dicts {
-                    if let Some(e) = live.words.exact(f)?.into_iter().next() {
-                        return Ok(Some(if *f == forms[0] { text } else { e.word }));
-                    }
-                }
-            }
-            Ok(None)
+            let stems = phrase_stems(&stems[at..at + n], if n == 1 { usize::MAX } else { 6 });
+            std::iter::once(itself).chain(stems.into_iter().map(|s| s.0)).collect()
+        };
+        // How long a piece can be that begins there.
+        let longest = |at: usize| (words.len() - at).min(6);
+        // As they are written in the first dictionary that has them. All at once, for there may be hundreds.
+        let all: Vec<_> = (0..words.len()).flat_map(|at| (1..=longest(at)).map(move |n| (at, n))).flat_map(|(at, n)| forms(at, n)).collect();
+        let mut has: HashMap<&str, String> = HashMap::new();
+        for mine in written(dicts, &all) {
+            mine?.into_iter().for_each(|(i, w)| _ = has.entry(&all[i]).or_insert(w));
+        }
+        let known = |at: usize, n: usize| {
+            let forms = forms(at, n);
+            let i = forms.iter().position(|f| has.contains_key(f.as_str()))?;
+            Some(if i == 0 { words[at..at + n].join(" ") } else { has[forms[i].as_str()].clone() })
         };
         let mut out = Vec::new();
         let mut at = 0;
         while at < words.len() {
-            let mut n = (words.len() - at).min(6);
+            let mut n = longest(at);
             let word = loop {
-                let word = known(at, n)?;
+                let word = known(at, n);
                 if word.is_some() || n == 1 {
                     break word;
                 }
@@ -842,15 +844,15 @@ impl Engine {
         let mut next = None;
         live.words.walk(from, |n, e| {
             let fits = match &mask {
-                Some(m) => m.fits(&e.fold),
+                Some(m) => m.fits(e.fold),
                 None => e.fold.contains(&key),
             };
-            if fits && words.last() != Some(&e.word) {
+            if fits && words.last().is_none_or(|w| w != e.word) {
                 if words.len() == limit {
                     next = Some(n);
                     return false;
                 }
-                words.push(e.word);
+                words.push(e.word.into());
             }
             true
         })?;
@@ -891,7 +893,7 @@ impl Engine {
                 next = Some(n);
                 return false;
             }
-            words.push((n, e.word));
+            words.push((n, e.word.into()));
             true
         })?;
         Ok(json!({ "words": words, "next": next, "at": at, "found": found, "count": live.words.count }))
@@ -1054,21 +1056,38 @@ fn packed(mime: &str, data: &[u8]) -> Value {
 type Dicts = Vec<(Info, Arc<Live>)>;
 type Found = BTreeMap<(String, String), usize>;
 
+/// Which of some folded words each dictionary has: the number of the form, and how the word is written there.
+fn written(dicts: &Dicts, forms: &[String]) -> Vec<Result<Vec<(usize, String)>>> {
+    let mut order: Vec<usize> = (0..forms.len()).collect();
+    order.sort_by_key(|i| &forms[*i]);
+    let keys: Vec<&str> = order.iter().map(|i| forms[*i].as_str()).collect();
+    each(dicts.iter().collect(), |(_, live)| {
+        let mut mine: Vec<(usize, String)> = Vec::new();
+        live.words.among(&keys, |at, e| {
+            if mine.last().is_none_or(|w| w.0 != order[at] || w.1 != e.word) {
+                mine.push((order[at], e.word.into()));
+            }
+        })?;
+        Ok(mine)
+    })
+}
+
 /// Words starting with `key` that fit and how many dictionaries have them. The map is
 /// ordered by folded word, so exact matches come first.
-fn collect(dicts: &Dicts, key: &str, limit: usize, fits: impl Fn(&Entry) -> bool) -> Result<Found> {
-    let mut out = Found::new();
-    for (_, live) in dicts {
-        let mut mine: HashSet<(String, String)> = HashSet::new();
+fn collect(dicts: &Dicts, key: &str, limit: usize, fits: impl Fn(&str) -> bool + Sync) -> Result<Found> {
+    let all = each(dicts.iter().collect(), |(_, live)| -> Result<_> {
+        let mut mine: Vec<(String, String)> = Vec::new();
         live.words.prefix(key, |e| {
-            if fits(&e) {
-                mine.insert((e.fold, e.word));
+            if fits(e.fold) && mine.last().is_none_or(|w| w.0 != e.fold || w.1 != e.word) {
+                mine.push((e.fold.into(), e.word.into()));
             }
             mine.len() < limit
         })?;
-        for w in mine {
-            *out.entry(w).or_default() += 1;
-        }
+        Ok(mine)
+    });
+    let mut out = Found::new();
+    for mine in all {
+        mine?.into_iter().for_each(|w| *out.entry(w).or_default() += 1);
     }
     Ok(out)
 }
@@ -1080,20 +1099,23 @@ fn collect_inner(dicts: &Dicts, key: &str, limit: usize, deep: u64) -> Result<Ve
     }
     // By word: how well it fits (whole words first, then closer to the start), dictionaries.
     let mut out: BTreeMap<String, ((bool, u64), usize)> = BTreeMap::new();
-    for (_, live) in dicts {
-        let Some(inner) = live.inner() else { continue };
+    let all = each(dicts.iter().collect(), |(_, live)| -> Result<_> {
         let mut mine: BTreeMap<String, (bool, u64)> = BTreeMap::new();
+        let Some(inner) = live.inner() else { return Ok(mine) };
         let mut looked = 0;
         inner.prefix(key, |e| {
             if e.loc.0 <= deep {
                 let part = e.fold[key.len()..].chars().next().is_some_and(|c| c != ' ');
                 let rank = (part, e.loc.0);
-                mine.entry(e.word).and_modify(|r| *r = rank.min(*r)).or_insert(rank);
+                mine.entry(e.word.into()).and_modify(|r| *r = rank.min(*r)).or_insert(rank);
             }
             looked += 1;
             mine.len() < limit && looked < 5000
         })?;
-        for (w, rank) in mine {
+        Ok(mine)
+    });
+    for mine in all {
+        for (w, rank) in mine? {
             let x = out.entry(w).or_insert((rank, 0));
             *x = (x.0.min(rank), x.1 + 1);
         }
@@ -1107,15 +1129,15 @@ fn collect_inner(dicts: &Dicts, key: &str, limit: usize, deep: u64) -> Result<Ve
 fn two_mistakes(dicts: &Dicts, key: &str) -> Result<Vec<(String, usize)>> {
     let want: Vec<char> = key.chars().collect();
     let start = want[0].to_string();
-    let all = each(dicts.iter().collect(), |(_, live)| {
+    let all = each(dicts.iter().collect(), |(_, live)| -> Result<_> {
         let mut mine = HashSet::new();
-        let read = live.words.prefix(&start, |e| {
-            if e.fold.chars().count().abs_diff(want.len()) <= 2 && distance(&want, &e.fold) <= 2 {
-                mine.insert(e.word);
+        live.words.prefix(&start, |e| {
+            if near(&want, e.fold) {
+                mine.insert(e.word.to_string());
             }
             true
-        });
-        read.map(|_| mine)
+        })?;
+        Ok(mine)
     });
     let mut found: BTreeMap<String, usize> = BTreeMap::new();
     for mine in all {

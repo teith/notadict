@@ -11,12 +11,23 @@
 //! table*  : var position, str folded key of the first entry
 //! ```
 
-use crate::{bad, fold, io::read_vec, Result, Source};
-use std::sync::{Arc, Mutex, OnceLock};
+use crate::{bad, fold, Result, Source};
+use std::{
+    mem::replace,
+    ops::Range,
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 
 const MAGIC: &[u8; 8] = b"DICTIX02";
 const HEAD: usize = 24;
 const BLOCK: usize = 64;
+/// How many blocks are read at a time when it goes on and on.
+const MANY: usize = 32;
+/// What takes longer to read was not in memory.
+const SLOW: Duration = Duration::from_micros(50);
+/// From a slow disk this much comes sooner than a piece somewhere else.
+const NEAR: u64 = 32 << 10;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -88,9 +99,10 @@ impl IndexBuilder {
 pub struct Index {
     src: Source,
     pub count: u32,
-    /// How many blocks there are, and where they end and their table begins.
+    /// How many blocks there are, where they end and their table begins, and where that ends.
     n: u32,
     end: u64,
+    len: u64,
     table: OnceLock<Table>,
     /// The block read last: neighbours are often asked for one by one.
     last: Mutex<(usize, Arc<Vec<u8>>)>,
@@ -124,31 +136,48 @@ impl Table {
     fn position(&self, i: usize) -> u64 {
         self.row(i).var().unwrap_or(0)
     }
+    fn first(&self, row: u32) -> &[u8] {
+        let mut p = Parser(&self.data[row as usize..]);
+        let _ = p.var();
+        p.bytes().unwrap_or_default()
+    }
+    /// The first block, from this one on, that does not begin before the key. Mostly it is this one, when several keys
+    /// are looked for in their order.
+    fn from(&self, i: usize, key: &[u8]) -> usize {
+        let (mut i, mut end) = (i, self.rows.len());
+        let mut middle = i;
+        while i < end {
+            if self.first(self.rows[middle]) < key {
+                i = middle + 1;
+            } else {
+                end = middle;
+            }
+            middle = (i + end) / 2;
+        }
+        i
+    }
     /// The block where entries with this key, or the first ones after it, begin.
     fn find(&self, key: &str) -> usize {
-        let before = |row: &u32| {
-            let mut p = Parser(&self.data[*row as usize..]);
-            let _ = p.var();
-            p.bytes().is_ok_and(|first| first < key.as_bytes())
-        };
         // Equal keys may begin in the block before the first one that matches.
-        self.rows.partition_point(before).saturating_sub(1)
+        self.from(0, key.as_bytes()).saturating_sub(1)
     }
 }
 
 impl Index {
     pub fn open(src: Source) -> Result<Self> {
-        let head = read_vec(&*src, 0, HEAD as u64)?;
+        let len = src.len();
+        let mut head = [0; HEAD];
+        src.read_at(0, &mut head)?;
         if &head[..8] != MAGIC {
             return bad("index has another version");
         }
         let count = u32::from_le_bytes(head[8..12].try_into().unwrap());
         let n = u32::from_le_bytes(head[12..16].try_into().unwrap());
         let end = u64::from_le_bytes(head[16..24].try_into().unwrap());
-        if end > src.len() {
+        if end > len {
             return bad("index is cut");
         }
-        Ok(Index { src, count, n, end, table: OnceLock::new(), last: Default::default() })
+        Ok(Index { src, count, n, end, len, table: OnceLock::new(), last: Default::default() })
     }
 
     /// Reads what the first lookup would otherwise wait for.
@@ -160,38 +189,72 @@ impl Index {
         if let Some(t) = self.table.get() {
             return Ok(t);
         }
-        let data = read_vec(&*self.src, self.end, self.src.len().saturating_sub(self.end))?;
+        let mut data = vec![0; (self.len - self.end) as usize];
+        self.src.read_at(self.end, &mut data)?;
         let t = Table::read(data, self.n)?;
         Ok(self.table.get_or_init(|| t))
     }
 
-    /// Visits entries from the given number on, in order, until `f` returns false.
-    pub fn walk(&self, from: u32, mut f: impl FnMut(u32, Entry) -> bool) -> Result<()> {
-        for i in from as usize / BLOCK..self.n as usize {
-            let data = self.block(i)?;
+    /// Where the entries of some blocks are.
+    fn place(&self, blocks: &Range<usize>) -> Result<Range<u64>> {
+        let table = self.table()?;
+        let from = |i| if i < table.rows.len() { table.position(i) } else { self.end };
+        let place = from(blocks.start)..from(blocks.end);
+        if place.start > place.end || place.end > self.end {
+            return bad("index is cut");
+        }
+        Ok(place)
+    }
+    fn read(&self, blocks: Range<usize>) -> Result<Vec<u8>> {
+        let place = self.place(&blocks)?;
+        let mut data = vec![0; (place.end - place.start) as usize];
+        self.src.read_at(place.start, &mut data)?;
+        Ok(data)
+    }
+    fn block(&self, i: usize) -> Result<Arc<Vec<u8>>> {
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if last.0 != i || last.1.is_empty() {
+            *last = (i, Arc::new(self.read(i..i + 1)?));
+        }
+        Ok(last.1.clone())
+    }
+
+    /// Goes through entries from a block on, with their numbers, until `f` returns false. Mostly that is in the first
+    /// block already.
+    fn scan(&self, mut block: usize, mut f: impl FnMut(u32, Raw) -> Result<bool>) -> Result<()> {
+        let end = self.n as usize;
+        let mut many = 1;
+        while block < end {
+            let next = (block + many).min(end);
+            let data = if many == 1 { self.block(block)? } else { Arc::new(self.read(block..next)?) };
             let mut p = Parser(&data);
-            let mut n = (i * BLOCK) as u32;
+            let mut n = (block * BLOCK) as u32;
             while !p.0.is_empty() {
-                let e = p.entry()?;
-                if n >= from && !f(n, e.own()) {
+                if !f(n, p.entry()?)? {
                     return Ok(());
                 }
                 n += 1;
             }
+            block = next;
+            many = (many * 2).min(MANY);
         }
         Ok(())
     }
 
+    /// Visits entries from the given number on, in order, until `f` returns false.
+    pub fn walk(&self, from: u32, mut f: impl FnMut(u32, Seen) -> bool) -> Result<()> {
+        self.scan(from as usize / BLOCK, |n, e| Ok(n < from || f(n, e.see()?)))
+    }
+
     /// The number of the first entry whose key is not before `key`; `count` when all are.
     pub fn position(&self, key: &str) -> Result<u32> {
-        let i = self.table()?.find(key);
         let mut at = self.count;
-        self.walk((i * BLOCK) as u32, |n, e| {
-            let before = e.fold.as_str() < key;
+        self.scan(self.table()?.find(key), |n, e| {
+            let before = e.key < key.as_bytes();
             if !before {
                 at = n;
             }
-            before
+            Ok(before)
         })?;
         Ok(at)
     }
@@ -200,55 +263,98 @@ impl Index {
     pub fn get(&self, n: u32) -> Result<Option<Entry>> {
         let mut out = None;
         self.walk(n, |_, e| {
-            out = Some(e);
+            out = Some(e.own());
             false
         })?;
         Ok(out)
     }
 
-    fn block(&self, i: usize) -> Result<Arc<Vec<u8>>> {
-        let table = self.table()?;
-        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
-        if last.0 == i && !last.1.is_empty() {
-            return Ok(last.1.clone());
-        }
-        let from = table.position(i);
-        let to = if i + 1 < table.rows.len() { table.position(i + 1) } else { self.end };
-        *last = (i, Arc::new(read_vec(&*self.src, from, to.saturating_sub(from))?));
-        Ok(last.1.clone())
+    /// Goes through entries whose key starts with `prefix`.
+    fn starting(&self, prefix: &str, mut f: impl FnMut(u32, Raw) -> Result<bool>) -> Result<()> {
+        let key = prefix.as_bytes();
+        self.scan(self.table()?.find(prefix), |n, e| if e.key.starts_with(key) { f(n, e) } else { Ok(e.key < key) })
     }
 
-    /// Visits entries whose key starts with `prefix`, in order, until `f`
-    /// returns false.
-    pub fn prefix(&self, prefix: &str, mut f: impl FnMut(Entry) -> bool) -> Result<()> {
-        for i in self.table()?.find(prefix)..self.n as usize {
-            let data = self.block(i)?;
+    /// Visits entries whose key starts with `prefix`, in order, until `f` returns false.
+    pub fn prefix(&self, prefix: &str, mut f: impl FnMut(Seen) -> bool) -> Result<()> {
+        self.starting(prefix, |_, e| Ok(f(e.see()?)))
+    }
+
+    /// All entries whose key equals `key`.
+    pub fn exact(&self, key: &str) -> Result<Vec<Entry>> {
+        let mut out = Vec::new();
+        self.among(&[key], |_, e| out.push(e.own()))?;
+        Ok(out)
+    }
+
+    /// How much of the beginning of a key any entry has, in bytes.
+    pub fn common(&self, key: &str) -> Result<usize> {
+        let mut most = 0;
+        self.scan(self.table()?.find(key), |_, e| {
+            most = most.max(e.key.iter().zip(key.as_bytes()).take_while(|(a, b)| a == b).count());
+            Ok(e.key < key.as_bytes())
+        })?;
+        Ok(most)
+    }
+
+    /// Visits entries whose key is one of `keys`, with the place of that key among them. They are in order, and so is
+    /// the reading: hundreds of them take little longer than one.
+    pub fn among(&self, keys: &[&str], mut f: impl FnMut(usize, Seen)) -> Result<()> {
+        let table = self.table()?;
+        // Blocks that follow one another are read together.
+        let mut parts: Vec<Range<usize>> = Vec::new();
+        let mut next = 0;
+        for key in keys {
+            let key = key.as_bytes();
+            next = table.from(next, key);
+            // Those with this key may begin in the block before, and go on for several.
+            let end = table.rows[next..].iter().position(|row| table.first(*row) != key).map_or(table.rows.len(), |n| next + n);
+            let start = next.saturating_sub(1);
+            match parts.last_mut() {
+                Some(part) if part.end >= start => part.end = part.end.max(end),
+                _ if start < end => parts.push(start..end),
+                _ => {}
+            }
+        }
+        let mut at = 0;
+        let mut fetched = cfg!(target_family = "wasm");
+        for (i, part) in parts.iter().enumerate() {
+            let since = (!fetched).then(Instant::now);
+            let data = self.read(part.clone())?;
+            if since.is_some_and(|t| t.elapsed() > SLOW) {
+                fetched = true;
+                self.fetch(&parts[i + 1..])?;
+            }
             let mut p = Parser(&data);
             while !p.0.is_empty() {
                 let e = p.entry()?;
-                if e.key.starts_with(prefix) {
-                    if !f(e.own()) {
-                        return Ok(());
-                    }
-                } else if e.key > prefix {
-                    return Ok(());
+                while keys.get(at).is_some_and(|key| key.as_bytes() < e.key) {
+                    at += 1;
+                }
+                match keys.get(at) {
+                    Some(key) if key.as_bytes() == e.key => f(at, e.see()?),
+                    Some(_) => {}
+                    None => return Ok(()),
                 }
             }
         }
         Ok(())
     }
 
-    /// All entries whose key equals `key`.
-    pub fn exact(&self, key: &str) -> Result<Vec<Entry>> {
-        let mut out = Vec::new();
-        self.prefix(key, |e| {
-            let same = e.fold == key;
-            if same {
-                out.push(e);
+    /// Lets the disk bring what is not in memory all at once instead of piece after piece.
+    fn fetch(&self, parts: &[Range<usize>]) -> Result<()> {
+        let mut all = parts.iter().map(|p| self.place(p));
+        let Some(mut run) = all.next().transpose()? else { return Ok(()) };
+        for place in all {
+            let place = place?;
+            if place.start.saturating_sub(run.end) > NEAR {
+                self.src.ahead(replace(&mut run, place));
+            } else {
+                run.end = place.end;
             }
-            same
-        })?;
-        Ok(out)
+        }
+        self.src.ahead(run);
+        Ok(())
     }
 }
 
@@ -264,15 +370,31 @@ pub fn put_str(out: &mut Vec<u8>, s: &str) {
     out.extend(s.as_bytes());
 }
 
+/// An entry as it is in the file. Most are only passed by.
 struct Raw<'a> {
-    key: &'a str,
-    word: &'a str,
+    key: &'a [u8],
+    word: &'a [u8],
     loc: (u64, u64),
 }
-impl Raw<'_> {
-    fn own(&self) -> Entry {
+impl<'a> Raw<'a> {
+    fn see(&self) -> Result<Seen<'a>> {
         let word = if self.word.is_empty() { self.key } else { self.word };
-        Entry { fold: self.key.into(), word: word.into(), loc: self.loc }
+        Ok(Seen { fold: text(self.key)?, word: text(word)?, loc: self.loc })
+    }
+}
+fn text(bytes: &[u8]) -> Result<&str> {
+    std::str::from_utf8(bytes).or_else(|_| bad("index is not UTF-8"))
+}
+
+/// An entry that is only looked at.
+pub struct Seen<'a> {
+    pub fold: &'a str,
+    pub word: &'a str,
+    pub loc: (u64, u64),
+}
+impl Seen<'_> {
+    pub fn own(&self) -> Entry {
+        Entry { fold: self.fold.into(), word: self.word.into(), loc: self.loc }
     }
 }
 
@@ -280,7 +402,7 @@ impl Raw<'_> {
 pub struct Parser<'a>(pub &'a [u8]);
 impl<'a> Parser<'a> {
     fn entry(&mut self) -> Result<Raw<'a>> {
-        Ok(Raw { key: self.str()?, word: self.str()?, loc: (self.var()?, self.var()?) })
+        Ok(Raw { key: self.bytes()?, word: self.bytes()?, loc: (self.var()?, self.var()?) })
     }
     pub fn var(&mut self) -> Result<u64> {
         let mut v = 0;
@@ -304,7 +426,7 @@ impl<'a> Parser<'a> {
         Ok(s)
     }
     pub fn str(&mut self) -> Result<&'a str> {
-        std::str::from_utf8(self.bytes()?).or_else(|_| bad("index is not UTF-8"))
+        text(self.bytes()?)
     }
 }
 
@@ -338,9 +460,78 @@ mod tests {
         assert_eq!(n, 100);
     }
 
+    /// Remembers what has been read.
+    struct Counted(Vec<u8>, Mutex<Vec<Range<u64>>>);
+    impl crate::ReadAt for Counted {
+        fn len(&self) -> u64 {
+            self.0.len() as u64
+        }
+        fn read_at(&self, pos: u64, buf: &mut [u8]) -> std::io::Result<()> {
+            self.1.lock().unwrap().push(pos..pos + buf.len() as u64);
+            self.0.read_at(pos, buf)
+        }
+    }
+
+    #[test]
+    fn finds_many_words_in_one_pass() {
+        let mut b = IndexBuilder::default();
+        for i in 0..2000u64 {
+            b.add(&format!("w{i:04}"), (i, 1));
+        }
+        for i in 0..150u64 {
+            b.add("w1000", (10_000 + i, 1));
+        }
+        let src = Arc::new(Counted(b.build(), Mutex::default()));
+        let ix = Index::open(src.clone()).unwrap();
+        ix.warm().unwrap();
+        // Before the first, after the last, twice the same, on both sides of blocks, and in none.
+        let mut keys: Vec<String> = (0..2000).step_by(7).map(|i| format!("w{i:04}")).collect();
+        keys.extend(["", "a", "w", "w0062", "w0064", "w0065", "w1000", "w1000", "w1000x", "w1999", "w1999x", "x", "zzz"].map(String::from));
+        keys.sort();
+        let keys: Vec<&str> = keys.iter().map(|k| k.as_str()).collect();
+        let mut found = vec![vec![]; keys.len()];
+        src.1.lock().unwrap().clear();
+        ix.among(&keys, |i, e| found[i].push(e.own())).unwrap();
+        // What comes twice is told once.
+        let twice = keys.iter().rposition(|k| *k == "w1000").unwrap();
+        assert!(found[twice].is_empty());
+        found[twice] = found[twice - 1].clone();
+        let mut reads = std::mem::take(&mut *src.1.lock().unwrap());
+        for (key, found) in keys.iter().zip(&found) {
+            assert_eq!(found, &ix.exact(key).unwrap(), "{key}");
+        }
+        assert_eq!(found[twice].len(), 151);
+        // One after another, and nothing again.
+        assert!(reads.windows(2).all(|r| r[0].end <= r[1].start), "{reads:?}");
+        reads.retain(|r| r.is_empty());
+        assert!(reads.is_empty());
+
+        assert_eq!(["w0005", "w00055", "w2", "w19999", "v", "x", "w0", "wort"].map(|k| ix.common(k).unwrap()), [5, 5, 1, 5, 0, 0, 2, 1]);
+    }
+
     #[test]
     fn empty() {
         let ix = Index::open(Arc::new(IndexBuilder::default().build())).unwrap();
         assert!(ix.exact("a").unwrap().is_empty());
+        assert_eq!((ix.common("a").unwrap(), ix.position("a").unwrap()), (0, 0));
+        ix.among(&["a", "b"], |_, _| panic!("nothing is there")).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_index_is_no_disaster() {
+        let mut b = IndexBuilder::default();
+        (0..500u64).for_each(|i| b.add(&format!("word{i}"), (i, 1)));
+        let whole = b.build();
+        for at in (0..whole.len()).step_by(37) {
+            for with in [0, 0x7f, 0xff] {
+                let mut data = whole.clone();
+                data[at] = with;
+                let Ok(ix) = Index::open(Arc::new(data)) else { continue };
+                // Whatever they say, they come back.
+                let _ = (ix.exact("word77"), ix.prefix("word4", |_| true), ix.walk(0, |_, _| true), ix.position("word9"), ix.common("wordy"));
+                let _ = ix.among(&["word1", "word2", "word3", "x"], |_, _| {});
+            }
+            assert!(Index::open(Arc::new(whole[..at].to_vec())).and_then(|ix| ix.warm()).is_err());
+        }
     }
 }
