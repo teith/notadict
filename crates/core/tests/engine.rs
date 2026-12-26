@@ -22,11 +22,24 @@ impl Vfs for Fixtures {
         Ok(Arc::new(std::fs::File::open(root().join(path)).map_err(Error::Io)?))
     }
 }
+/// A file that counts how many times it was read.
+struct Read(Source, Arc<AtomicUsize>);
+impl ReadAt for Read {
+    fn len(&self) -> u64 {
+        self.0.len()
+    }
+    fn read_at(&self, pos: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        self.1.fetch_add(1, SeqCst);
+        self.0.read_at(pos, buf)
+    }
+}
+/// Our own files, and how many times they were read.
 #[derive(Default)]
-struct Mem(Mutex<HashMap<String, Vec<u8>>>);
+struct Mem(Mutex<HashMap<String, Vec<u8>>>, Arc<AtomicUsize>);
 impl Store for Mem {
     fn get(&self, name: &str) -> Option<Source> {
-        Some(Arc::new(self.0.lock().unwrap().get(name)?.clone()))
+        let data = self.0.lock().unwrap().get(name)?.clone();
+        Some(Arc::new(Read(Arc::new(data), self.1.clone())))
     }
     fn put(&self, name: &str, data: &[u8]) -> Result<()> {
         self.0.lock().unwrap().insert(name.into(), data.into());
@@ -252,7 +265,6 @@ fn languages_phrases_typos_and_forms() {
 /// Counts how many times files of the user are listed, opened and read.
 #[derive(Clone)]
 struct Watched(Arc<Texts>, Arc<AtomicUsize>);
-struct Read(Source, Arc<AtomicUsize>);
 impl Vfs for Watched {
     fn list(&self, quick: bool) -> Vec<(String, u64)> {
         self.1.fetch_add(1, SeqCst);
@@ -261,15 +273,6 @@ impl Vfs for Watched {
     fn open(&self, path: &str) -> Result<Source> {
         self.1.fetch_add(1, SeqCst);
         Ok(Arc::new(Read(self.0.open(path)?, self.1.clone())))
-    }
-}
-impl ReadAt for Read {
-    fn len(&self) -> u64 {
-        self.0.len()
-    }
-    fn read_at(&self, pos: u64, buf: &mut [u8]) -> std::io::Result<()> {
-        self.1.fetch_add(1, SeqCst);
-        self.0.read_at(pos, buf)
     }
 }
 /// Two dictionaries, already indexed, and forms of words.
@@ -315,6 +318,10 @@ fn a_start_leaves_dictionaries_alone() {
     // One look at the folder does not open what is there already.
     assert_eq!(ask(&e, "refresh", json!({})), (dicts.clone(), 1));
     assert_eq!(ask(&e, "lookup", cats), (found, 0));
+    // The search field is touched before anything is typed.
+    let read = store.1.load(SeqCst);
+    assert_eq!(ask(&e, "suggest", json!({ "query": "" })).0, json!({ "words": [], "similar": false }));
+    assert_eq!(store.1.load(SeqCst), read);
 
     // An index that is lost is made again.
     let gone = dicts[1]["id"].as_str().unwrap();

@@ -660,12 +660,16 @@ impl Engine {
                 return Ok(json!({ "words": list, "similar": false, "mask": true }));
             }
         }
-        let words = collect(dicts, &key, limit, |_| !key.is_empty())?;
+        // Everything begins with nothing: all the words there are would be read, and none shown.
+        if key.is_empty() {
+            return Ok(json!({ "words": [], "similar": false }));
+        }
+        let words = collect(dicts, &key, limit, |_| true)?;
         let mut inner = if deep > 0 { collect_inner(dicts, &key, limit, deep)? } else { vec![] };
         inner.retain(|w| !words.contains_key(&(fold(&w.0), w.0.clone())));
         let mut similar = false;
         let mut list = Vec::new();
-        if words.is_empty() && inner.is_empty() && !key.is_empty() {
+        if words.is_empty() && inner.is_empty() {
             similar = true;
             list = self.similar(query, &key, dicts, limit.min(20))?;
         }
