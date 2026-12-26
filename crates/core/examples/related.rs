@@ -1,7 +1,7 @@
 //! Related words of real dictionaries, to look at and to measure:
 //! `related <folder> <cache folder> [--new] [--raw=<characters>] [--only=<group>,<group>] <words | number>`.
-//! A number stands for so many words at random. `--new` makes the files with relations again,
-//! `--raw` shows the beginning of the article too.
+//! A number stands for so many words at random. `--new` makes the index and the files with
+//! relations again and tells how long each takes, `--raw` shows the beginning of the article too.
 
 use dict_core::{Engine, Error, Look, Result, Source, Store, Vfs};
 use serde_json::{json, Value};
@@ -47,23 +47,23 @@ fn main() {
     let raw: usize = flag("--raw").map_or(0, |v| v.parse().unwrap_or(1000));
     let only: Vec<&str> = flag("--only").map_or(vec![], |v| v.split(',').collect());
     std::fs::create_dir_all(cache).unwrap();
-    // Files with relations of the dictionary `id`.
-    let ours = |id: &str| -> Vec<PathBuf> {
+    // Megabytes of the index of a dictionary, or of its files with relations.
+    let size = |id: &str, related: bool| -> f64 {
         let files = std::fs::read_dir(cache).unwrap().flatten().map(|e| e.path());
-        files.filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(id) && p.extension().is_some_and(|x| x == "kin" || x.to_string_lossy().starts_with("ties"))).collect()
+        let kind = |p: &PathBuf| p.extension().is_some_and(|x| (x == "kin" || x.to_string_lossy().starts_with("ties")) == related);
+        files.filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(id) && kind(p)).map(|f| f.metadata().unwrap().len() as f64 / 1e6).sum()
     };
     let e = Engine::new(Arc::new(Dir(dir.into())), Arc::new(Dir(cache.into())));
     let call = |method: &str, args: Value| e.call(method, &args).unwrap_or_else(|e| json!({ "error": e.to_string() }));
     for d in call("refresh", Value::Null).as_array().unwrap() {
         let id = d["id"].as_str().unwrap();
-        let d = if d["state"] == "new" { call("index", json!({ "id": id })) } else { d.clone() };
+        let t = Instant::now();
+        let d = if d["state"] == "new" || flag("--new").is_some() { call("index", json!({ "id": id, "again": true })) } else { d.clone() };
+        let indexed = t.elapsed();
         let count = d["words"].as_u64().unwrap_or(0);
         if d["state"] != "ready" || count == 0 {
             println!("== {}: {} {}", d["name"], d["state"], d["error"]);
             continue;
-        }
-        if flag("--new").is_some() {
-            ours(id).iter().for_each(|f| std::fs::remove_file(f).unwrap());
         }
         let (all, mut longest, mut at) = (Instant::now(), Duration::ZERO, String::new());
         let end = loop {
@@ -76,8 +76,17 @@ fn main() {
                 break step;
             }
         };
-        let size: u64 = ours(id).iter().map(|f| f.metadata().unwrap().len()).sum();
-        println!("== {} [{}] {}>{}, {count} words; files {:.2?}, longest step {longest:.0?} ({at}), {:.1} MB {}", d["name"].as_str().unwrap(), d["format"].as_str().unwrap(), d["from"].as_str().unwrap_or(""), d["to"].as_str().unwrap_or(""), all.elapsed(), size as f64 / 1e6, end["error"].as_str().unwrap_or(""));
+        println!(
+            "== {} [{}] {}>{}, {count} words; index {indexed:.2?}, {:.1} MB; files {:.2?}, longest step {longest:.0?} ({at}), {:.1} MB {}",
+            d["name"].as_str().unwrap(),
+            d["format"].as_str().unwrap(),
+            d["from"].as_str().unwrap_or(""),
+            d["to"].as_str().unwrap_or(""),
+            size(id, false),
+            all.elapsed(),
+            size(id, true),
+            end["error"].as_str().unwrap_or("")
+        );
 
         let words: Vec<String> = match what.first().and_then(|n| n.parse::<usize>().ok()) {
             Some(n) => {

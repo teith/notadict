@@ -1,9 +1,11 @@
 // Files with which related words are found in the whole dictionary, not only in the article
-// being read. They are made once, a step at a time, for a dictionary that somebody looks at:
-// nothing of it happens when the app starts.
+// being read. They are made once, a step at a time: for a dictionary that somebody looks at, and
+// after the index of words for all the others, while the app is open and nobody touches it.
+// Nothing of it happens when the app starts.
 import { SvelteMap } from 'svelte/reactivity';
 import { backend, type Related } from './backend';
 import type { Key } from './i18n';
+import { prefs } from './settings.svelte.ts';
 
 /** Groups by the names that the core gives them, in the order they are shown in. */
 export const groupNames: Record<string, Key> = {
@@ -62,25 +64,43 @@ export interface Work {
 }
 /** Work that is under way or waits, by ids of dictionaries. */
 export const works = new SvelteMap<string, Work>();
+/** How much of the whole work that is. */
+export const part = (work: Work) => (work.stage === 'list' ? 0.1 * work.done : 0.1 + 0.9 * work.done);
 /** Grows when there is more to find in a dictionary than before. */
 export const grown = new SvelteMap<string, number>();
 /** Dictionaries whose files could not be made: there is nothing to wait for. */
 export const failed = new Set<string>();
 
-/** In seconds. Longer work is begun by the reader, not by the app. */
+/** In seconds. Longer work does not go on while the reader does something. */
 const LONG = 30;
 /** What ends so soon goes on when nobody looks any more: it will be there the next time. */
 const SOON = 10;
+/** In ms. So long after a touch the phone still belongs to the reader alone. */
+const QUIET = 2000;
+/** So many dictionaries that fail one after another tell that no other will do better: there is no room, or the card is gone. */
+const WRONG = 3;
 
-/** Whose turn it is. */
+/** Dictionaries that somebody looks at, whose turn it is. */
 let turns: string[] = [];
+/** Whether there may be others to read, for the time when nobody waits. */
+let ahead = false;
+/** Whether the app has nothing better to do then. */
+let free = () => true;
 /** Those told to go on however long it takes. */
 const told = new Set<string>();
 /** What the reading of articles has taken, and how much was done when it began. */
 const spent = new Map<string, { time: number; first: number }>();
 let running = false;
 
-const rest = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+/** Ends the pause that the work makes, when there is something new to do. */
+let wake = () => {};
+const rest = (ms: number) =>
+  new Promise<void>((ok) => {
+    wake = ok;
+    setTimeout(ok, ms);
+  });
+let touched = -QUIET;
+const touch = () => (touched = performance.now());
 /** While another app is on the screen this one does not work. */
 const seen = () =>
   document.visibilityState === 'visible' ||
@@ -88,10 +108,14 @@ const seen = () =>
     const back = () => {
       if (document.visibilityState !== 'visible') return;
       document.removeEventListener('visibilitychange', back);
+      // Whoever comes back is about to do something.
+      touch();
       ok();
     };
     document.addEventListener('visibilitychange', back);
   });
+/** What the reader does, and articles that have come. */
+const SIGNS = ['pointerdown', 'touchstart', 'touchmove', 'wheel', 'keydown', 'scroll', 'message'];
 
 /** Somebody looks at this dictionary now. `all` lets work that waits go on. */
 export function prepare(id: string, all = false) {
@@ -102,41 +126,67 @@ export function prepare(id: string, all = false) {
     works.set(id, { ...work, waits: false });
   }
   turns = [id, ...turns.filter((x) => x !== id)];
-  if (!running) void run();
+  go();
 }
 /** Nobody looks at it any more. */
 export function leave(id: string) {
   const left = works.get(id)?.left;
   if (!told.has(id) && !(left! < SOON)) turns = turns.filter((x) => x !== id);
 }
+/** All dictionaries are to be read, one after another, before anybody asks for their words. */
+export function readAhead(may: () => boolean) {
+  [ahead, free] = [true, may];
+  go();
+}
+function go() {
+  if (running) wake();
+  else void run();
+}
 
 /** The app may be closed for good once it is out of sight: what was read is kept. */
 const keep = () => {
-  if (document.visibilityState === 'hidden' && turns.length) backend.call('relate', { id: turns[0], keep: true }).catch(() => {});
+  if (document.visibilityState === 'hidden') backend.call('relate', { keep: true }).catch(() => {});
 };
 
 async function run() {
   running = true;
   document.addEventListener('visibilitychange', keep);
-  while (turns.length) {
-    const id = turns[0];
+  SIGNS.forEach((s) => addEventListener(s, touch, true));
+  let wrong = 0;
+  while (turns.length || (ahead &&= prefs.relatedAhead)) {
     await seen();
+    const mine = turns[0] as string | undefined;
+    if (!mine) {
+      const pause = free() ? touched + QUIET - performance.now() : QUIET;
+      if (pause > 0) {
+        await rest(pause);
+        continue;
+      }
+    }
     const from = performance.now();
-    const step = await backend.call('relate', { id }).catch(() => undefined);
+    // Which of the others it is the core tells.
+    const step = await backend.call('relate', { id: mine }).catch(() => undefined);
     const took = performance.now() - from;
+    const id = mine ?? step?.id;
+    const bad = !step || step.stage === 'failed';
+    if (!mine) {
+      wrong = bad ? wrong + 1 : 0;
+      ahead = wrong < WRONG && (bad || !!id);
+    }
+    if (!id) continue;
     const before = works.get(id);
     // Without these files the article itself still tells enough.
-    if (step) failed.delete(id);
-    else failed.add(id);
-    if (!step || step.stage === 'ready') {
+    if (bad) failed.add(id);
+    else failed.delete(id);
+    if (bad || step.stage === 'ready') {
       works.delete(id);
       spent.delete(id);
       told.delete(id);
       turns = turns.filter((x) => x !== id);
-      if (step && before) more(id);
+      if (!bad && before) more(id);
       continue;
     }
-    const { stage, done } = step;
+    const { stage, done } = step as Work;
     // The rest of the app takes its turn too.
     const pause = Math.min(40, took / 6);
     let left: number | undefined;
@@ -152,11 +202,14 @@ async function run() {
         if (s.time > 1.5 && done > s.first) left = (s.time / (done - s.first)) * (1 - done);
       }
     }
-    const waits = left! > LONG && !told.has(id);
-    works.set(id, { stage, done, left, waits });
-    if (waits) turns = turns.filter((x) => x !== id);
+    const long = !!mine && left! > LONG && !told.has(id);
+    if (long) turns = turns.filter((x) => x !== id);
+    // Then it is read together with the others, or when the reader says so.
+    ahead ||= long && prefs.relatedAhead;
+    works.set(id, { stage, done, left, waits: long && !ahead });
     await rest(pause);
   }
+  SIGNS.forEach((s) => removeEventListener(s, touch, true));
   document.removeEventListener('visibilitychange', keep);
   running = false;
 }

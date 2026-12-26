@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{bad, io::read_vec, Result, Source};
 
-const MAGIC: &[u8; 8] = b"DICTKN05";
+pub const VERSION: &str = "DICTKN06";
 const HEAD: usize = 8 + 9 + 32;
 const BLOCK: usize = 32;
 
@@ -163,7 +163,7 @@ pub fn build(words: &Words, order: &[u32], rules: &Rules, filter: &Filter, mains
     }
     let rules = rules.save();
     let [usual, linked, forms] = [&habits.usual, &habits.linked, &habits.forms].map(|list| list.join("\n"));
-    let mut out = MAGIC.to_vec();
+    let mut out = VERSION.as_bytes().to_vec();
     out.extend(entries.to_le_bytes());
     out.extend((words.len() as u32).to_le_bytes());
     out.push(habits.bits());
@@ -186,7 +186,7 @@ pub fn build(words: &Words, order: &[u32], rules: &Rules, filter: &Filter, mains
 impl Roots {
     pub fn open(src: Source) -> Result<Roots> {
         let head = read_vec(&*src, 0, HEAD as u64)?;
-        if &head[..8] != MAGIC {
+        if &head[..8] != VERSION.as_bytes() {
             return bad("the file of roots has another version");
         }
         let num = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().unwrap());

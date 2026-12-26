@@ -1,8 +1,11 @@
 //! Words close to a word, from files of small dictionaries to groups on the screen.
 
-use dict_core::{Engine, Error, Look, Result, Source, Store, Vfs};
+use dict_core::{Engine, Error, Look, ReadAt, Result, Source, Store, Vfs};
 use serde_json::{json, Value};
-use std::{collections::HashMap, sync::{Arc, Mutex}};
+use std::{
+    collections::HashMap,
+    sync::{atomic::{AtomicBool, Ordering::Relaxed}, Arc, Mutex},
+};
 
 /// Files and caches in memory.
 #[derive(Default)]
@@ -194,19 +197,26 @@ fn files_go_with_their_dictionary() {
     assert_eq!(files(&b), 0);
 }
 
-/// Closed in the middle of its work, the app goes on from there.
-#[test]
-fn reading_goes_on_after_a_stop() {
+/// Words of a dictionary that takes a while to read, and its text. Three words after each
+/// other have the same translations.
+fn long() -> (Vec<String>, String) {
     let letters = |of: &str, n: usize| {
         let of: Vec<char> = of.chars().collect();
         (0..4).map(|k| of[n / of.len().pow(k) % of.len()]).collect::<String>()
     };
-    let word = |i: usize| letters("abcdefghjklm", i);
     let said = |n: usize| letters("абвгдежзклмнопрстуфхцчш", n);
-    // Three words after each other have the same translations.
     let line = |n: usize| format!("\t[m1][trn]{}, {}[/trn][/m]\n\t[m2][ex]An example that is only there to be read, and nothing is found in it.[/ex][/m]\n", said(n * 2), said(n * 2 + 1));
-    let card = |i: usize| format!("{}\n{}", word(i), (0..14).map(|k| line(i / 3 * 14 + k)).collect::<String>());
-    let mut b = Book::new("en-ru.dsl", &dsl("English", "Russian", &(0..1500).map(card).collect::<String>()));
+    let words: Vec<String> = (0..1500).map(|i| letters("abcdefghjklm", i)).collect();
+    let card = |(i, word): (usize, &String)| format!("{word}\n{}", (0..14).map(|k| line(i / 3 * 14 + k)).collect::<String>());
+    let text = words.iter().enumerate().map(card).collect::<String>();
+    (words, dsl("English", "Russian", &text))
+}
+
+/// Closed in the middle of its work, the app goes on from there.
+#[test]
+fn reading_goes_on_after_a_stop() {
+    let (words, text) = long();
+    let mut b = Book::new("en-ru.dsl", &text);
     let (mut last, mut stops) = (0.0, vec![0.8, 0.4]);
     loop {
         let r = b.engine.call("relate", &json!({ "id": b.id })).unwrap();
@@ -219,7 +229,7 @@ fn reading_goes_on_after_a_stop() {
             last = done;
             if stops.last().is_some_and(|s| done >= *s) {
                 stops.pop();
-                b.engine.call("relate", &json!({ "id": b.id, "keep": true })).unwrap();
+                b.engine.call("relate", &json!({ "keep": true })).unwrap();
                 b = b.again();
             }
         }
@@ -227,13 +237,126 @@ fn reading_goes_on_after_a_stop() {
     let files: Vec<String> = b.store.0.lock().unwrap().keys().filter_map(|k| k.split_once(".ties").map(|k| k.1.to_string())).collect();
     assert_eq!((stops.len(), files.len()), (0, 4), "{files:?}");
     for i in (0..1500).step_by(3 * 37) {
-        let answer = b.ask(&word(i + 1));
+        let answer = b.ask(&words[i + 1]);
         let mut near: Vec<&str> = answer["groups"].as_array().unwrap().iter().filter(|g| g["kind"] == "same").flat_map(|g| g["parts"].as_array().unwrap()).flat_map(|p| p["words"].as_array().unwrap()).map(|w| w.as_str().unwrap()).collect();
         near.sort();
-        let mut others = [word(i), word(i + 2)];
+        let mut others = [&words[i], &words[i + 2]];
         others.sort();
         assert_eq!(near, others);
     }
+}
+
+/// While nobody waits for any of them, dictionaries get their files one after another.
+#[test]
+fn dictionaries_are_read_ahead() {
+    let little = dsl("English", "Russian", "glad\n\tрадостный\nmerry\n\tрадостный\n");
+    let (words, text) = long();
+    let b = Book::of_files(&[("a.dsl", little.as_bytes()), ("b.dsl", little.as_bytes()), ("c.dsl", text.as_bytes()), ("d.dsl", little.as_bytes())]);
+    let call = |method: &str, args: Value| b.engine.call(method, &args).unwrap();
+    let ids: Vec<Value> = call("dicts", json!({})).as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+    let [one, two, large, off] = &ids[..] else { panic!("{ids:?}") };
+    let done = |id: &Value| call("related", json!({ "id": id, "word": "glad" }))["ties"] == true;
+    // One has no index of words yet, and another is not used.
+    call("index", json!({ "id": large }));
+    call("index", json!({ "id": off }));
+    call("arrange", json!({ "order": [large, two, one, off], "off": [off] }));
+
+    // Somebody looked at a dictionary and went on to two others. What was read of it is kept.
+    let step = |id: &Value| call("relate", json!({ "id": id }))["done"].as_f64().unwrap();
+    while call("relate", json!({ "id": large }))["stage"] == "list" {}
+    let mut read = 0.0;
+    while read < 0.4 {
+        read = step(large);
+    }
+    call("index", json!({ "id": two }));
+    step(one);
+    step(two);
+    assert!(step(large) > read);
+
+    // First those that were begun, then the others in the order of the reader.
+    let ahead = || {
+        let mut order: Vec<Value> = Vec::new();
+        for _ in 0..200 {
+            let r = call("relate", json!({}));
+            let Some(id) = r.get("id") else {
+                assert_eq!(r, json!({ "stage": "ready", "done": 1 }));
+                return order;
+            };
+            if order.last() != Some(id) {
+                order.push(id.clone());
+            }
+        }
+        panic!("there is no end to it");
+    };
+    assert_eq!(ahead(), [large, two, one].map(Value::clone));
+    assert!([large, two, one].iter().all(|id| done(id)) && !done(off));
+    assert!(ahead().is_empty());
+    let same = &call("related", json!({ "id": large, "word": words[1] }))["groups"][0];
+    assert_eq!((&same["kind"], same["parts"][0]["words"].as_array().unwrap().len()), (&json!("same"), 2));
+    // Used again, it gets its files too. A new index takes them away.
+    call("arrange", json!({ "order": ids, "off": [] }));
+    assert_eq!(ahead(), [off.clone()]);
+    call("index", json!({ "id": one, "again": true }));
+    assert!(!done(one));
+    assert_eq!(ahead(), [one.clone()]);
+}
+
+/// A dictionary with which the app goes down before anything of it is kept, again and again.
+#[test]
+fn it_does_not_begin_for_ever() {
+    let mut b = Book::new("en-ru.dsl", &dsl("English", "Russian", "glad\n\tрадостный\nmerry\n\tрадостный\n"));
+    let step = |b: &Book| b.engine.call("relate", &json!({})).unwrap()["stage"].clone();
+    for _ in 0..5 {
+        assert_eq!(step(&b), "list");
+        b = b.again();
+    }
+    assert_eq!(step(&b), "ready");
+    assert_eq!(b.ask("glad")["ties"], false);
+    // Somebody looks at it.
+    let b = b.ready();
+    assert_eq!(b.of("glad"), "same: [радостный] merry");
+    assert!(b.store.0.lock().unwrap().keys().all(|k| !k.ends_with(".tries")));
+}
+
+/// Files on a card that somebody takes out while they are read.
+struct Card(Mem, Arc<AtomicBool>);
+struct Sheet(Source, Arc<AtomicBool>);
+impl ReadAt for Sheet {
+    fn len(&self) -> u64 {
+        self.0.len()
+    }
+    fn read_at(&self, pos: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        if self.1.load(Relaxed) { Err(std::io::ErrorKind::NotConnected.into()) } else { self.0.read_at(pos, buf) }
+    }
+}
+impl Vfs for Card {
+    fn list(&self, how: Look) -> Vec<(String, u64)> {
+        self.0.list(how)
+    }
+    fn open(&self, path: &str) -> Result<Source> {
+        if self.1.load(Relaxed) { Err(Error::Io(std::io::ErrorKind::NotConnected.into())) } else { Ok(Arc::new(Sheet(self.0.open(path)?, self.1.clone()))) }
+    }
+}
+#[test]
+fn a_card_that_goes_and_comes_back() {
+    let (words, text) = long();
+    let (files, out) = (Mem::default(), Arc::new(AtomicBool::new(false)));
+    files.put("en-ru.dsl", text.as_bytes()).unwrap();
+    let engine = Engine::new(Arc::new(Card(files, out.clone())), Arc::new(Mem::default()));
+    let id = engine.call("refresh", &Value::Null).unwrap()[0]["id"].clone();
+    engine.call("index", &json!({ "id": id })).unwrap();
+    let step = || engine.call("relate", &json!({}));
+    while step().unwrap()["stage"] == "list" {}
+    step().unwrap();
+    out.store(true, Relaxed);
+    assert_eq!(step().unwrap(), json!({ "id": id, "stage": "failed", "done": 0.0 }));
+    // It does not try for ever, unless somebody asks for this dictionary.
+    assert_eq!(step().unwrap(), json!({ "stage": "ready", "done": 1 }));
+    assert!((0..3).any(|_| engine.call("relate", &json!({ "id": id })).is_err()));
+    out.store(false, Relaxed);
+    while engine.call("relate", &json!({ "id": id })).unwrap()["stage"] != "ready" {}
+    let same = &engine.call("related", &json!({ "id": id, "word": words[1] })).unwrap()["groups"][0];
+    assert_eq!((&same["kind"], same["parts"][0]["words"].as_array().unwrap().len()), (&json!("same"), 2));
 }
 
 /// Words, their articles in HTML and their forms.

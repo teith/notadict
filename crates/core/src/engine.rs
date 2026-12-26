@@ -206,10 +206,14 @@ impl Sink for Builders {
 /// A base form, folded, and the name of the Hunspell dictionary that knows it.
 type Stem = (String, String);
 
+/// How many threads can work at once. Even asking for that takes a while.
+fn cores() -> usize {
+    static CORES: OnceLock<usize> = OnceLock::new();
+    *CORES.get_or_init(|| if cfg!(target_family = "wasm") { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()) })
+}
+
 /// Does the same with every item, with help where there are threads and enough to do.
 fn each<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R> {
-    /// Even asking for the number of cores takes a while.
-    static CORES: OnceLock<usize> = OnceLock::new();
     /// Making a thread takes a fifth of that, and sometimes a hundred times as long.
     const ALONE: Duration = Duration::from_micros(500);
     if cfg!(target_family = "wasm") || items.len() < 2 {
@@ -223,7 +227,7 @@ fn each<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R> {
         let Some((i, item)) = rest.next_back() else { break };
         done.push((i, f(item)));
     }
-    let many = if rest.len() < 2 { 1 } else { rest.len().min(4).min(*CORES.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()))) };
+    let many = if rest.len() < 2 { 1 } else { rest.len().min(4).min(cores()) };
     let (rest, done) = (Mutex::new(rest), Mutex::new(done));
     let work = || loop {
         let next = rest.lock().unwrap().next();
@@ -345,7 +349,9 @@ impl Engine {
             "headwords" => self.headwords(s("id"), s("filter"), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
             "neighbours" => self.neighbours(s("id"), args["word"].as_str(), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
             "related" => self.related(s("id"), s("word")),
-            "relate" => self.relate(s("id"), args["keep"] == true),
+            "relate" if args["keep"] == true => self.relate_later(),
+            "relate" if args["id"].is_null() => self.relate_next(),
+            "relate" => self.relate(s("id")),
             "article" => self.article(s("id"), s("word"), serde_json::from_value(args["look"].clone()).unwrap_or_default()),
             "media" => self.media(s("id"), s("name")),
             "icon" => self.icon(s("id")),
@@ -1188,6 +1194,13 @@ impl Live {
             }
         }
         Ok(&**self.dict.get().unwrap())
+    }
+
+    /// Fails when its file is out of reach, say with the card it was on.
+    fn reach(&self) -> Result<()> {
+        let files = self.files.read().unwrap().clone();
+        let file = files.open(&self.path)?;
+        io::read_vec(&*file, 0, file.len().min(1)).map(|_| ())
     }
 
     fn index<'a>(&self, cell: &'a OnceLock<Option<Index>>, kind: &str) -> Option<&'a Index> {

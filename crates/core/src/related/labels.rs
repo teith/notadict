@@ -33,6 +33,8 @@ pub enum Kind {
     Topic,
     /// "See", "see also", "compare".
     See,
+    /// Words of one subject that the article itself lists: "till", "counter" for "shop".
+    Field,
     /// "Mother" for "father". The reader takes it for one of the others.
     Pair,
 }
@@ -435,10 +437,14 @@ pub fn is_word_too(text: &str) -> bool {
 
 /// Small words that stand before a word in a list and say nothing: "das Glück", "to rejoice".
 pub fn article(word: &str) -> bool {
-    const ALL: &str = "a|an|the|to|der|die|das|den|dem|des|ein|eine|einen|einem|einer|eines|sich|le|la|les|l|un|une|se|s|el|los|las|lo|una|unos|unas|il|i|gli|uno|si|o|os|as|um|uma|uns|umas|\
-         de|het|een|zich|te|en|ett|den|det|et|ei|sig|seg|att|at|å|az|egy|bir|ο|η|το|οι|τα|να";
+    static SET: OnceLock<HashSet<&str>> = OnceLock::new();
+    let all = || {
+        let all = "a|an|the|to|der|die|das|den|dem|des|ein|eine|einen|einem|einer|eines|sich|le|la|les|l|un|une|se|s|el|los|las|lo|una|unos|unas|il|i|gli|uno|si|o|os|as|um|uma|uns|umas|\
+                   de|het|een|zich|te|en|ett|den|det|et|ei|sig|seg|att|at|å|az|egy|bir|ο|η|το|οι|τα|να";
+        all.split('|').collect()
+    };
     let word = word.trim_matches(|c: char| !is_letter(c));
-    word.len() <= 12 && ALL.split('|').any(|a| a == word.to_lowercase())
+    word.len() <= 12 && SET.get_or_init(all).contains(&*word.to_lowercase())
 }
 
 /// "Cyganić (imperfective) ocyganić" are two verbs of one meaning.
@@ -522,7 +528,8 @@ pub fn class(value: &str) -> Option<Class> {
             "hpn" | "hyponym" | "hyponyms" | "hypo" => Class::Group(Kind::Narrower),
             "mer" | "meronym" | "meronyms" => Class::Group(Kind::Part),
             "hol" | "holonym" | "holonyms" => Class::Group(Kind::Whole),
-            "ent" | "related" | "relatedwords" | "nearsyn" | "wordfinder" | "coordinate" | "vocab" => Class::Group(Kind::Near),
+            "ent" | "related" | "relatedwords" | "nearsyn" | "coordinate" | "vocab" => Class::Group(Kind::Near),
+            "wordfinder" => Class::Group(Kind::Field),
             "wordfamily" | "wordfam" | "wordfams" | "family" | "deriv" | "derivs" | "derived" | "derivedterms" | "derivative" | "derivatives" | "derivation" | "rootfamily" | "compoundfamily" => {
                 Class::Group(Kind::Family)
             }

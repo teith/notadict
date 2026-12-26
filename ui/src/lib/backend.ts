@@ -91,8 +91,9 @@ interface Methods {
   /** Words that belong together with a word, as one dictionary has them. */
   related: [{ id: string; word: string }, Related];
   /** One step of the work that `related` needs to know what other articles say. `done` is of the stage, 1 when all.
-      With `keep` nothing goes on, but what was done is there after a start too. */
-  relate: [{ id: string; keep?: boolean }, { stage: 'list' | 'read' | 'ready'; done: number }];
+      Without `id` the core chooses among dictionaries that lack it and tells which one it was, or none when nothing is
+      left. With `keep` nothing goes on, but what was done is there after a start too. */
+  relate: [{ id?: string; keep?: boolean }, { id?: string; stage: 'list' | 'read' | 'ready' | 'failed'; done: number }];
   codes: [{}, string[]];
   /** Hunspell dictionaries; one without words could not be read. */
   morphology: [{}, { path: string; words: number }[]];

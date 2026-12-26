@@ -1266,6 +1266,7 @@ impl Reader<'_> {
                 }
                 // A caption inside the line.
                 if let Some(kind) = self.caption(text, atoms, i - 1, next_link) {
+                    let kind = kind.filter(|k| *k != Kind::See || !of_origin(&text[start..a.from]));
                     if kind.is_none() && base.is_some() && a.after == Sep::Colon {
                         // "Dated, note: glad" in a list of synonyms: a mark of what follows.
                         self.facts.rels.truncate(since);
@@ -1286,7 +1287,8 @@ impl Reader<'_> {
                 let starts = matches!(a.before, Sep::Stop | Sep::Bracket | Sep::End | Sep::Dash | Sep::Item | Sep::Colon);
                 if starts && !broken(text, &a) && !matches!(a.after, Sep::Look | Sep::Colon) && scope.is_none() {
                     if let Some((kind, word)) = self.told(part, a.look.kind) {
-                        if !(kind == Kind::See && self.of_phrase(&text[start..a.from], &word)) {
+                        let before = &text[start..a.from];
+                        if !(kind == Kind::See && (of_origin(before) || self.of_phrase(before, &word))) {
                             self.facts.rels.push(Rel { kind, word, sense: self.sense });
                         }
                         continue;
@@ -2101,6 +2103,13 @@ impl Reader<'_> {
     }
 }
 
+/// "From Proto-Slavic *voda, see water": what follows a form that nobody has written down is
+/// about where that one comes from, not about the word of the article.
+fn of_origin(before: &str) -> bool {
+    let last = before.split_whitespace().next_back().unwrap_or("");
+    last.trim_start_matches(['(', '[', '«']).strip_prefix('*').is_some_and(|form| form.starts_with(is_letter))
+}
+
 /// The "J" of "J. Fletcher".
 fn is_initial(text: &str) -> bool {
     let mut chars = text.chars();
@@ -2125,7 +2134,7 @@ fn is_sign(c: char) -> bool {
 /// A phrase goes on after another word for this piece: "a Scottish (or Scotch) reel".
 fn broken(text: &str, a: &Atom) -> bool {
     let inner = text[a.to..].trim_start().strip_prefix(['(', '[']);
-    let (word, rest) = inner.and_then(|t| t.split_once([')', ']'])).unwrap_or_default();
+    let Some((word, rest)) = inner.and_then(|t| t.split_once([')', ']'])) else { return false };
     word.split(' ').next().is_some_and(conjunction) && rest.trim_start().starts_with(is_word)
 }
 
@@ -2466,6 +2475,14 @@ mod tests {
         assert_eq!(named("Rural, as opposed to city. A kind of city. Synonym of joy.", Custom { foreign: true, ..Custom::default() }), ["joy"]);
     }
 
+    /// A star stands for more than a form that nobody has written down.
+    #[test]
+    fn references_after_other_stars() {
+        for html in ["\\Le`ga*tu\"ra\\ (l[asl]`g[.a]*t[=oo]\"r[.a]), n. [It. See ligature.]", "<i>/los'*j/</i> n. See ligature", "*Glad, merry. See ligature"] {
+            assert_eq!(rels(html, "ligature"), "See:ligature", "{html}");
+        }
+    }
+
     /// A link that leads to no page has its words in its text.
     #[test]
     fn links_with_brackets() {
@@ -2497,7 +2514,7 @@ mod tests {
                      <span class=\"patterns\">Patterns</span><ul class=\"bullet\"><li class=\"li\">merry/\u{200b}jolly <span class=\"eb\">for</span> somebody</li></ul></span></span>";
         let words = "glad merry jolly for somebody happy noun joy to_make_merry good_word collocate form";
         assert_eq!(rels(&format!("{list}{notes}<p>See <a href=\"entry://joy\">joy</a></p>"), words), "Syn:glad Syn:merry Syn:jolly See:joy");
-        for (kind, want) in [("wordfinder", "Near:joy"), ("wordfamily", "Family:joy"), ("snippet", ""), ("mlt", "")] {
+        for (kind, want) in [("wordfinder", "Field:joy"), ("wordfamily", "Family:joy"), ("snippet", ""), ("mlt", "")] {
             assert_eq!(rels(&format!("<div unbox=\"{kind}\"><ul><li><a href=\"entry://joy\">joy</a> <span class=\"wfp\">noun</span></li></ul></div>"), words), want, "{kind}");
         }
         // Synonyms of an idiom are not those of its word.
@@ -2523,6 +2540,9 @@ mod tests {
             ("Glad [cf. OF. merry, joyful]", "of merry joyful"),
             ("Glad [cf. OF. gladde, F. mer[^u]ry, Icel. [94]l]", "of gladde f mer ry u icel l"),
             ("Glad [cf. Dan. gladnod] (Bot.) A nut", "dan bot"),
+            ("От лат. hydr- (hydro-), далее из др.-греч. ὕδωρ «вода», восходит к праиндоевр. *ap-. см. вода.", "вода"),
+            ("From Proto-Germanic *gladaz; see <a href=\"entry://glass\">glass</a>", "glass"),
+            ("From Proto-Slavic (*voda), see glass", "glass"),
         ] {
             assert_eq!(rels(html, words), "", "{html}");
         }

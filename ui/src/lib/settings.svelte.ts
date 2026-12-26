@@ -91,6 +91,8 @@ const defaults = {
   panelRelated: false,
   /** Kinds of related words that are not shown. */
   relatedOff: [] as string[],
+  /** Dictionaries are read for them before anybody asks, while the app is open and nobody touches it. */
+  relatedAhead: true,
   /** Arrows at the sides of the screen: none, between dictionaries, or by a screen. */
   arrows: (eink ? 'pages' : '') as '' | 'dicts' | 'pages',
   /** For electronic ink: no animation, no swipes, plain black on white. */

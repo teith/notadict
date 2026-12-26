@@ -5,7 +5,7 @@
   import { backend, type Related } from './backend';
   import { number, t } from './i18n';
   import Icon from './Icon.svelte';
-  import { cut, cutParts, failed, FEW, groupNames, grow, grown, leave, PARTS, prepare, works, type Shown } from './related.svelte.ts';
+  import { cut, cutParts, failed, FEW, groupNames, grow, grown, leave, part, PARTS, prepare, works, type Shown } from './related.svelte.ts';
   import { prefs } from './settings.svelte.ts';
 
   let { dict, word, onopen, onapart, onfail }: {
@@ -164,7 +164,7 @@
 </div>
 {#if work?.waits}
   <button class="wait" onclick={() => prepare(dict, true)}>{t('relRead')}<small>{minutes(work.left!)}</small></button>
-{:else if work}<i class="line"><i style:transform={`scaleX(${work.stage === 'list' ? 0.1 * work.done : 0.1 + 0.9 * work.done})`}></i></i>{/if}
+{:else if work}<i class="line"><i style:transform={`scaleX(${part(work)})`}></i></i>{/if}
 
 <style>
   .box {

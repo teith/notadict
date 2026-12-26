@@ -11,7 +11,7 @@
 use crate::{bad, io::read_vec, Result, Source};
 
 /// To be raised when the same dictionary has to get other files.
-pub const VERSION: &str = "DICTTI05";
+pub const VERSION: &str = "DICTTI06";
 const HEAD: u64 = 16;
 /// Pairs in a part.
 const PART: usize = 2_000_000;
@@ -58,13 +58,23 @@ impl Default for Builder {
         Builder { loose: vec![vec![]; 1 << TOP], firm: vec![vec![]; 1 << TOP], len: 0 }
     }
 }
-impl Builder {
+/// Pairs on their way to a [`Builder`]. Several threads have them for one.
+#[derive(Default)]
+pub struct Notes(Vec<(Space, u8, u64)>);
+impl Notes {
     pub fn add(&mut self, space: Space, text: &str, entry: u32, note: u16) {
         let (shard, rest) = cut(key(space, text));
         let pair = rest | (entry as u64 & ((1 << NUMBER) - 1)) << NOTE | (note as u64 & ((1 << NOTE) - 1));
-        let to = if space == Space::Said { &mut self.loose } else { &mut self.firm };
-        to[shard].push(pair);
-        self.len += 1;
+        self.0.push((space, shard as u8, pair));
+    }
+}
+impl Builder {
+    pub fn take(&mut self, notes: Notes) {
+        self.len += notes.0.len();
+        for (space, shard, pair) in notes.0 {
+            let to = if space == Space::Said { &mut self.loose } else { &mut self.firm };
+            to[shard as usize].push(pair);
+        }
     }
     pub fn full(&self) -> bool {
         self.len >= PART
@@ -191,13 +201,17 @@ mod tests {
     #[test]
     fn finds_what_was_added() {
         for (count, whole) in [(0, true), (10, true), (3000, false), (100_000, true)] {
-            let mut b = Builder::default();
+            // In whatever order they come.
+            let mut notes = [Notes::default(), Notes::default()];
             for i in 0..count {
-                b.add(Space::Said, &format!("text {}", i / 3), i, i as u16 % 1024);
-                b.add(Space::Said, "everywhere", i, 0);
-                b.add(Space::Said, &format!("once {i}"), i, 1);
-                b.add(Space::Named, &format!("text {i}"), i, 2);
+                let n = &mut notes[(i / 10 % 2) as usize];
+                n.add(Space::Said, &format!("text {}", i / 3), i, i as u16 % 1024);
+                n.add(Space::Said, "everywhere", i, 0);
+                n.add(Space::Said, &format!("once {i}"), i, 1);
+                n.add(Space::Named, &format!("text {i}"), i, 2);
             }
+            let mut b = Builder::default();
+            notes.into_iter().rev().for_each(|n| b.take(n));
             let part = Part::open(Arc::new(b.build(whole))).unwrap();
             let find = |space, text: &str| part.find(key(space, text), 50).unwrap();
             assert!(find(Space::Said, "nothing").is_empty() && find(Space::Topic, "text 1").is_empty());

@@ -2,8 +2,9 @@
 //! them, words of one root, phrases. All of it in one dictionary, where every word shown
 //! has an article.
 //!
-//! What the article itself says is there at once. The rest needs two files, made in steps
-//! while somebody looks: `kin` from the list of headwords, `ties` from all articles.
+//! What the article itself says is there at once. The rest needs two files, made in steps:
+//! `kin` from the list of headwords, `ties` from all articles. They are made for a dictionary
+//! that somebody looks at, and after the index of words for the others, one by one.
 
 use super::*;
 use crate::fold::{is_word, marks};
@@ -14,7 +15,11 @@ use crate::related::{
     ties::{self, Space},
     Custom, Facts, Kind, Manner, Pos,
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::atomic::{AtomicUsize, Ordering::Relaxed},
+};
 
 /// Headwords, and bytes of articles, that one call goes through.
 const LIST: u32 = 100_000;
@@ -48,6 +53,8 @@ pub(super) struct State {
     jobs: Mutex<Vec<Job>>,
     /// The dictionary that was asked last.
     open: Mutex<Option<(String, Arc<Open>)>>,
+    /// Those that could not be read while nobody looked. After the next start they get another try.
+    failed: Mutex<HashSet<String>>,
 }
 
 struct Open {
@@ -71,7 +78,10 @@ impl Open {
 }
 
 struct Job {
-    id: String,
+    info: Info,
+    /// Opened for this work alone, unless it was open: of a hundred dictionaries that are read
+    /// one after another none has to stay in memory.
+    live: Arc<Live>,
     stage: Stage,
 }
 enum Stage {
@@ -85,6 +95,7 @@ type Place = (u64, u64);
 
 /// The reading of all articles.
 struct Reading {
+    open: Arc<Open>,
     /// Each turn takes the articles from one of these places on.
     turns: Vec<u64>,
     /// How many of them began.
@@ -98,6 +109,27 @@ struct Reading {
     leads: Option<Leads>,
     /// See [`Open`], for a list with small letters only.
     large: Vec<u8>,
+}
+
+/// What some articles have told.
+#[derive(Default)]
+struct Told {
+    notes: ties::Notes,
+    /// See [`Open`], with the number of the entry.
+    large: Vec<(u32, u8)>,
+    /// Headwords that only lead to others.
+    leads: Vec<u32>,
+}
+
+/// Does the same on several threads at once. One core is left for the reader.
+fn together<R: Send>(f: impl Fn() -> R + Sync) -> Vec<R> {
+    let many = cores().saturating_sub(1).clamp(1, 4);
+    std::thread::scope(|s| {
+        let others: Vec<_> = (1..many).map(|_| s.spawn(&f)).collect();
+        let mut all = vec![f()];
+        all.extend(others.into_iter().map(|t| t.join().unwrap()));
+        all
+    })
 }
 
 /// What the articles have told before the list is gone through once more: how many files of
@@ -153,8 +185,9 @@ impl Leads {
 
 impl Reading {
     /// Places of millions of entries take too much memory to be there all at once.
-    fn new(live: &Live, habits: &Habits) -> Result<Reading> {
+    fn new(live: &Live, open: Arc<Open>) -> Result<Reading> {
         const SOME: u32 = 64;
+        let habits = &open.roots.habits;
         let many = live.words.count.div_ceil(TURN).max(1);
         let mut turns = vec![0];
         if many > 1 {
@@ -168,7 +201,7 @@ impl Reading {
         }
         let leads = habits.leads.then(|| Leads::new(live.words.count));
         let large = if habits.small { vec![0; live.words.count as usize] } else { vec![] };
-        Ok(Reading { turns, turn: 0, docs: vec![], at: 0, part: Default::default(), parts: 0, leads, large })
+        Ok(Reading { open, turns, turn: 0, docs: vec![], at: 0, part: Default::default(), parts: 0, leads, large })
     }
 
     /// Goes to the beginning of the next turn.
@@ -184,6 +217,89 @@ impl Reading {
         self.at = 0;
         self.turn += 1;
         Ok(())
+    }
+
+    /// Reads the next articles, on several threads where there are any.
+    fn read(&mut self, live: &Live) -> Result<()> {
+        let (next, read) = (Mutex::new(self.at), AtomicUsize::new(0));
+        let take = || {
+            let mut next = next.lock().unwrap();
+            let card = &self.docs[*next..];
+            // Several headwords may lead to one article.
+            let all = card.iter().take_while(|d| d.0 == card[0].0).count();
+            *next += all;
+            Some(&card[..all]).filter(|c| !c.is_empty())
+        };
+        let all = together(|| {
+            let mut told = Told::default();
+            while read.load(Relaxed) < STEP {
+                let Some(card) = take() else { break };
+                read.fetch_add(self.article(live, card, &mut told)?, Relaxed);
+            }
+            Ok(told)
+        });
+        // One that could not go on leaves all to be read again.
+        let all = all.into_iter().collect::<Result<Vec<Told>>>()?;
+        self.at = next.into_inner().unwrap();
+        for told in all {
+            self.part.take(told.notes);
+            told.large.into_iter().for_each(|(n, x)| self.large[n as usize] = x);
+            if let Some(leads) = &mut self.leads {
+                told.leads.into_iter().for_each(|n| leads.mains.remove(n));
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads one article, the one that the entries `card` lead to. Answers how long it is.
+    fn article(&self, live: &Live, card: &[(Place, u32)], told: &mut Told) -> Result<usize> {
+        const LITTLE: usize = 200;
+        let (roots, loc, all) = (&self.open.roots, card[0].0, card.len());
+        let main = card.iter().find(|d| roots.mains.has(d.1));
+        let Some(e) = live.words.get(main.unwrap_or(&card[0]).1)? else { return Ok(LITTLE) };
+        match live.dict()?.article(&e.word, loc) {
+            Ok(Article::Html(html)) => {
+                let named = self.open.told();
+                let main = if named { main.map(|d| (d.1, e.word.clone())) } else { main_word(live, card, &html)? };
+                let (n, word) = main.clone().unwrap_or((card[0].1, e.word));
+                if !self.large.is_empty() {
+                    told.large.push((n, written_there(&html, &word).map_or(0, |there| capitals(&word, &there))));
+                }
+                let words = if self.leads.is_some() { LONGEST } else { 0 };
+                let facts = rel::read_with_words(short(&html), &word, roots.habits.custom(), words, &mut |w| roots.filter.maybe(&fold(w)));
+                if self.leads.as_ref().is_some_and(|l| l.forms.page(&word, &facts)) {
+                    told.leads.extend(card.iter().map(|d| d.1));
+                    return Ok(html.len() + LITTLE);
+                }
+                if all > 1 {
+                    let sure = main.as_ref().map(|m| m.0);
+                    let place = place(loc);
+                    // Of a long list only the main one is of use.
+                    for d in card.iter().filter(|d| all <= CARD || Some(d.1) == sure) {
+                        told.notes.add(Space::Card, &place, d.1, (Some(d.1) == sure) as u16);
+                    }
+                }
+                if named || !roots.habits.heads || about(&html, &fold(&word)) {
+                    note(&mut told.notes, roots, n, &word, &facts);
+                }
+                Ok(html.len() + LITTLE)
+            }
+            Ok(Article::Redirect(to)) => {
+                // "Gave" is only a form of "give", but "give up" is not.
+                let to = to.split('#').next().unwrap_or("");
+                let key = fold(to);
+                if self.leads.is_some() && (!bare(&e.fold).contains(' ') || key.contains(' ')) {
+                    told.leads.extend(card.iter().map(|d| d.1));
+                } else {
+                    card.iter().for_each(|d| told.notes.add(Space::Named, &key, d.1, spelled(FORM, to)));
+                }
+                Ok(LITTLE)
+            }
+            // One damaged article is passed over. Without the card that the file is on all of
+            // them would be, for good.
+            Err(Error::Io(_)) => live.reach().map(|_| LITTLE),
+            Err(_) => Ok(LITTLE),
+        }
     }
 
     /// Where the reading is, for the time when the app is closed: a line of JSON and tables.
@@ -248,6 +364,11 @@ impl Spots {
     }
 }
 
+/// What the last file of a dictionary begins with. Of other versions nothing is of use.
+fn made() -> String {
+    format!("{}{} ", roots::VERSION, ties::VERSION)
+}
+
 impl Engine {
     fn open_related(&self, info: &Info, live: &Live) -> Option<Arc<Open>> {
         let name = Self::cache_name(info, "kin");
@@ -255,9 +376,16 @@ impl Engine {
         if let Some((_, kept)) = open.as_ref().filter(|o| o.0 == name) {
             return Some(kept.clone());
         }
-        let roots = Roots::open(self.store.get(&name)?).ok().filter(|r| r.entries == live.words.count)?;
+        let now = self.open_files(info, live)?;
+        *open = Some((name, now.clone()));
+        Some(now)
+    }
+
+    fn open_files(&self, info: &Info, live: &Live) -> Option<Arc<Open>> {
+        let roots = Roots::open(self.store.get(&Self::cache_name(info, "kin"))?).ok().filter(|r| r.entries == live.words.count)?;
         let parts = || -> Option<(Vec<ties::Part>, Vec<u8>)> {
             let file = io::read_all(&*self.store.get(&Self::cache_name(info, "ties"))?).ok()?;
+            let file = file.strip_prefix(made().as_bytes())?;
             let end = file.iter().position(|b| *b == b'\n')?;
             let n: usize = std::str::from_utf8(&file[..end]).ok()?.parse().ok()?;
             let parts: Option<_> = (0..n).map(|i| self.part(info, i)).collect();
@@ -265,9 +393,13 @@ impl Engine {
         };
         let count = if roots.mains.told() { roots.mains.count() } else { roots.entries as usize };
         let (ties, large) = parts().map_or((None, vec![]), |(ties, large)| (Some(ties), large));
-        let made = Arc::new(Open { roots, ties, large, count });
-        *open = Some((name, made.clone()));
-        Some(made)
+        Some(Arc::new(Open { roots, ties, large, count }))
+    }
+
+    /// Whether all files of a dictionary are there. It costs little to ask that of many.
+    fn complete(&self, info: &Info) -> bool {
+        let begins = || io::read_vec(&*self.store.get(&Self::cache_name(info, "ties"))?, 0, made().len() as u64).ok();
+        begins().is_some_and(|b| b == made().as_bytes())
     }
 
     fn part(&self, info: &Info, i: usize) -> Option<ties::Part> {
@@ -276,12 +408,14 @@ impl Engine {
 
     /// Forgets everything about a dictionary that changes or goes away.
     pub(super) fn drop_related(&self, info: &Info) {
-        self.related.jobs.lock().unwrap_or_else(|e| e.into_inner()).retain(|j| j.id != info.id);
+        self.related.jobs.lock().unwrap_or_else(|e| e.into_inner()).retain(|j| j.info.id != info.id);
+        self.related.failed.lock().unwrap_or_else(|e| e.into_inner()).remove(&info.id);
+        self.got_on(info);
         self.remove_related(info);
     }
 
     fn remove_related(&self, info: &Info) {
-        *self.related.open.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.close_related(info);
         ["kin", "ties", "tiesat"].iter().for_each(|k| self.store.remove(&Self::cache_name(info, k)));
         for name in (0..).map(|i| Self::cache_name(info, &format!("ties{i}"))) {
             if self.store.get(&name).is_none() {
@@ -291,29 +425,87 @@ impl Engine {
         }
     }
 
+    /// The next question opens its files anew.
+    fn close_related(&self, info: &Info) {
+        let name = Self::cache_name(info, "kin");
+        self.related.open.lock().unwrap_or_else(|e| e.into_inner()).take_if(|o| o.0 == name);
+    }
+
     /// Goes on with the files of a dictionary: first the one that needs only its headwords,
     /// then the one that needs its articles. Answers how much of the stage is done.
-    /// `keep`: only what is done is put away, the app may be closed.
-    pub(super) fn relate(&self, id: &str, keep: bool) -> Result<Value> {
-        let mut jobs = self.related.jobs.lock().unwrap_or_else(|e| e.into_inner());
+    pub(super) fn relate(&self, id: &str) -> Result<Value> {
         let (info, live) = self.live(id)?;
-        if keep {
-            if let Some(Stage::Read(r)) = jobs.iter_mut().find(|j| j.id == id).map(|j| &mut j.stage) {
-                self.keep(&info, r)?;
+        let (stage, done) = self.relate_step(&info, &live)?;
+        Ok(json!({ "stage": stage, "done": done }))
+    }
+
+    /// The app may be closed: what was read is put away.
+    pub(super) fn relate_later(&self) -> Result<Value> {
+        self.related.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().try_for_each(|j| self.keep(j)).map(|_| Value::Null)
+    }
+
+    /// The same for whatever dictionary lacks its files, while nobody waits for any of them.
+    /// Answers which one it was, or no `id` when nothing is left to do.
+    pub(super) fn relate_next(&self) -> Result<Value> {
+        /// Dictionaries larger than that take minutes. The others do not wait for them.
+        const LARGE: u64 = 64 << 20;
+        let state = &self.related;
+        let begun: Vec<String> = state.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter().rev().map(|j| j.info.id.clone()).collect();
+        let mut failed = state.failed.lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = self.active();
+        all.retain(|(info, live)| !is_bank(info) && live.words.count < MOST && !failed.contains(&info.id));
+        // First what was begun, and the last one asked for before the other.
+        all.sort_by_key(|(info, _)| (begun.iter().position(|id| *id == info.id).unwrap_or(begun.len()), info.size / LARGE));
+        let next = all.iter().find(|(info, _)| begun.contains(&info.id) || (!self.complete(info) && self.try_again(info)));
+        let Some((info, live)) = next else { return Ok(json!({ "stage": "ready", "done": 1 })) };
+        // It stays there when even the answer does not come.
+        failed.insert(info.id.clone());
+        drop(failed);
+        let (stage, done) = match self.relate_step(info, live) {
+            Ok(step) => {
+                state.failed.lock().unwrap_or_else(|e| e.into_inner()).remove(&info.id);
+                step
             }
-            return Ok(Value::Null);
-        }
+            Err(_) => {
+                state.jobs.lock().unwrap_or_else(|e| e.into_inner()).retain(|j| j.info.id != info.id);
+                ("failed", 0.0)
+            }
+        };
+        Ok(json!({ "id": info.id, "stage": stage, "done": done }))
+    }
+
+    /// Whether to begin with a dictionary that nobody asks for. When the app has gone away some
+    /// times before anything of it was kept, it may be the dictionary that brings the app down,
+    /// and doing the same at each start would be no good in any case.
+    fn try_again(&self, info: &Info) -> bool {
+        const TRIES: u32 = 5;
+        // The next version of the app may do better.
+        const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " ");
+        let name = Self::cache_name(info, "tries");
+        let was = || String::from_utf8(io::read_all(&*self.store.get(&name)?).ok()?).ok()?.strip_prefix(VERSION)?.parse::<u32>().ok();
+        let tries = was().unwrap_or(0);
+        tries < TRIES && self.store.put(&name, format!("{VERSION}{}", tries + 1).as_bytes()).is_ok()
+    }
+    /// Something of its work is kept.
+    fn got_on(&self, info: &Info) {
+        self.store.remove(&Self::cache_name(info, "tries"));
+    }
+
+    fn relate_step(&self, info: &Info, live: &Arc<Live>) -> Result<(&'static str, f64)> {
+        let mut jobs = self.related.jobs.lock().unwrap_or_else(|e| e.into_inner());
         if live.words.count >= MOST {
-            return Ok(json!({ "stage": "ready", "done": 1 }));
+            return Ok(("ready", 1.0));
         }
-        let mut j = match jobs.iter().position(|j| j.id == id) {
+        let mut j = match jobs.iter().position(|j| j.info.id == info.id) {
             Some(i) => jobs.remove(i),
             None => {
-                let open = self.open_related(&info, &live);
-                let stage = match open.as_ref() {
-                    Some(o) if o.ties.is_some() => return Ok(json!({ "stage": "ready", "done": 1 })),
-                    Some(o) => {
-                        let new = || Reading::new(&live, &o.roots.habits);
+                let mut info = info.clone();
+                let own = if live.dict.get().is_none() { self.open_indexed(&mut info, None) } else { None };
+                let live = own.unwrap_or_else(|| live.clone());
+                let stage = match self.open_files(&info, &live) {
+                    Some(open) if open.ties.is_some() => return Ok(("ready", 1.0)),
+                    Some(open) => {
+                        let new = || Reading::new(&live, open.clone());
                         let kept = || io::read_all(&*self.store.get(&Self::cache_name(&info, "tiesat"))?).ok();
                         let there = |r: &Reading| (0..r.parts).all(|i| self.part(&info, i).is_some());
                         let old = kept().and_then(|file| new().ok()?.load(&live, &file)).filter(there);
@@ -329,20 +521,22 @@ impl Engine {
                     }
                 };
                 if jobs.len() > 1 {
-                    jobs.remove(0);
+                    // What it has read is of use when it goes on.
+                    let _ = self.keep(&mut jobs.remove(0));
                 }
-                Job { id: id.into(), stage }
+                Job { info, live, stage }
             }
         };
-        let answer = self.step(&info, &live, &mut j)?;
+        let answer = self.step(&mut j)?;
         if answer.0 != "ready" {
             jobs.push(j);
         }
-        Ok(json!({ "stage": answer.0, "done": answer.1 }))
+        Ok(answer)
     }
 
     /// One step of the work: its stage, and how much of the stage is done.
-    fn step(&self, info: &Info, live: &Live, j: &mut Job) -> Result<(&'static str, f64)> {
+    fn step(&self, j: &mut Job) -> Result<(&'static str, f64)> {
+        let (info, live) = (&j.info, &*j.live);
         Ok(match &mut j.stage {
             Stage::List { at, words, filter, marks, mains, read } => {
                 let end = *at + LIST;
@@ -396,77 +590,29 @@ impl Engine {
                         // Pages of forms are not among main words any more.
                         (habits.leads, habits.forms) = (true, std::mem::take(&mut read.forms.before));
                     }
+                    // Without its articles nothing was learned.
+                    live.reach()?;
                     let file = roots::build(&words, &order, &rules, filter, mains, &habits, live.words.count);
                     self.store.put(&Self::cache_name(info, "kin"), &file)?;
+                    self.got_on(info);
                     if let Some(read) = read {
                         return self.finish(info, read.parts, &[]);
                     }
-                    j.stage = Stage::Read(Reading::new(live, &habits)?);
+                    let Some(open) = self.open_files(info, live) else { return bad("the file of roots was not saved") };
+                    j.stage = Stage::Read(Reading::new(live, open)?);
                     return Ok(("read", 0.0));
                 }
                 if read.is_some() { ("read", 1.0) } else { ("list", 0.5 + done / 2.0) }
             }
             Stage::Read(r) => {
-                let Some(open) = self.open_related(info, live) else { return bad("the file of roots is gone") };
-                let Reading { turns, turn, docs, at, part, leads, large, .. } = &mut *r;
-                let roots = &open.roots;
-                if let Some(leads) = leads {
-                    if leads.learn(live, roots)? {
+                if let Some(leads) = &mut r.leads {
+                    if leads.learn(live, &r.open.roots)? {
                         return Ok(("read", 0.0));
                     }
                 }
-                let mut read = 0;
-                while *at < docs.len() && read < STEP && !part.full() {
-                    let loc = docs[*at].0;
-                    // Several headwords may lead to one article.
-                    let all = docs[*at..].iter().take_while(|d| d.0 == loc).count();
-                    let card = &docs[*at..*at + all];
-                    *at += all;
-                    let main = card.iter().find(|d| roots.mains.has(d.1));
-                    let Some(e) = live.words.get(main.unwrap_or(&card[0]).1)? else { continue };
-                    // One damaged article should not stop the others.
-                    match live.dict()?.article(&e.word, loc) {
-                        Ok(Article::Html(html)) => {
-                            read += html.len() + 200;
-                            let told = open.told();
-                            let main = if told { main.map(|d| (d.1, e.word.clone())) } else { main_word(live, card, &html)? };
-                            let (n, word) = main.clone().unwrap_or((card[0].1, e.word));
-                            if let Some(large) = large.get_mut(n as usize) {
-                                *large = written_there(&html, &word).map_or(0, |there| capitals(&word, &there));
-                            }
-                            let words = if leads.is_some() { LONGEST } else { 0 };
-                            let facts = rel::read_with_words(short(&html), &word, roots.habits.custom(), words, &mut |w| roots.filter.maybe(&fold(w)));
-                            if let Some(leads) = leads.as_mut().filter(|l| l.forms.page(&word, &facts)) {
-                                card.iter().for_each(|d| leads.mains.remove(d.1));
-                                continue;
-                            }
-                            if all > 1 {
-                                let sure = main.as_ref().map(|m| m.0);
-                                let place = place(loc);
-                                // Of a long list only the main one is of use.
-                                for d in card.iter().filter(|d| all <= CARD || Some(d.1) == sure) {
-                                    part.add(Space::Card, &place, d.1, (Some(d.1) == sure) as u16);
-                                }
-                            }
-                            if told || !roots.habits.heads || about(&html, &fold(&word)) {
-                                note(part, roots, n, &word, &facts);
-                            }
-                        }
-                        Ok(Article::Redirect(to)) => {
-                            read += 200;
-                            // "Gave" is only a form of "give", but "give up" is not.
-                            let to = to.split('#').next().unwrap_or("");
-                            let key = fold(to);
-                            match leads.as_mut().filter(|_| !bare(&e.fold).contains(' ') || key.contains(' ')) {
-                                Some(leads) => card.iter().for_each(|d| leads.mains.remove(d.1)),
-                                None => card.iter().for_each(|d| part.add(Space::Named, &key, d.1, spelled(FORM, to))),
-                            }
-                        }
-                        Err(_) => read += 200,
-                    }
-                }
-                let end = *at == docs.len() && *turn == turns.len();
-                if (end || part.full()) && !part.is_empty() {
+                r.read(live)?;
+                let end = r.at == r.docs.len() && r.turn == r.turns.len();
+                if (end || r.part.full()) && !r.part.is_empty() {
                     self.put_part(info, r, end)?;
                 }
                 if end {
@@ -488,6 +634,7 @@ impl Engine {
         let file = std::mem::take(&mut r.part).build(end && r.parts == 0);
         self.store.put(&Self::cache_name(info, &format!("ties{}", r.parts)), &file)?;
         r.parts += 1;
+        self.got_on(info);
         if end && r.leads.is_none() {
             return Ok(());
         }
@@ -495,21 +642,22 @@ impl Engine {
     }
     /// The same before the app is closed. Every question looks into every file, so there
     /// should be few of them.
-    fn keep(&self, info: &Info, r: &mut Reading) -> Result<()> {
+    fn keep(&self, j: &mut Job) -> Result<()> {
         const LITTLE: usize = 10_000;
         const FILES: usize = 12;
-        if r.part.len() < LITTLE || r.parts >= FILES || r.leads.as_ref().is_some_and(|l| !l.learned()) {
-            return Ok(());
+        match &mut j.stage {
+            Stage::Read(r) if r.part.len() >= LITTLE && r.parts < FILES && r.leads.as_ref().is_none_or(Leads::learned) => self.put_part(&j.info, r, false),
+            _ => Ok(()),
         }
-        self.put_part(info, r, false)
     }
 
     fn finish(&self, info: &Info, parts: usize, large: &[u8]) -> Result<(&'static str, f64)> {
-        let mut file = format!("{parts}\n").into_bytes();
+        let mut file = format!("{}{parts}\n", made()).into_bytes();
         file.extend(large);
         self.store.put(&Self::cache_name(info, "ties"), &file)?;
         self.store.remove(&Self::cache_name(info, "tiesat"));
-        *self.related.open.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.got_on(info);
+        self.close_related(info);
         Ok(("ready", 1.0))
     }
 
@@ -877,26 +1025,26 @@ fn unspelled(note: u16) -> (u8, Spelling) {
 }
 
 /// Writes down what an article says that is of use for other words.
-fn note(part: &mut ties::Builder, roots: &Roots, n: u32, word: &str, facts: &Facts) {
+fn note(notes: &mut ties::Notes, roots: &Roots, n: u32, word: &str, facts: &Facts) {
     // A long list of references is about the word itself, not about those in it.
     let see = facts.rels.iter().filter(|r| r.kind == Kind::See).count() <= 3;
     for r in &facts.rels {
         if r.kind != Kind::Phrase && (see || r.kind != Kind::See) {
             // "Us-" is not "us".
             let key = if whole(&r.word) { fold(&r.word) } else { affix(&fold(&r.word)) };
-            part.add(Space::Named, &key, n, spelled(r.kind as u8, &r.word));
+            notes.add(Space::Named, &key, n, spelled(r.kind as u8, &r.word));
         }
     }
     for t in &facts.topics {
-        part.add(Space::Topic, &fold(t), n, 0);
+        notes.add(Space::Topic, &fold(t), n, 0);
     }
     if roots.habits.own {
         for m in facts.meanings(word, roots) {
-            part.add(Space::Named, &m.key, n, spelled(NEAR + class(m.pos) * 3 + m.stands as u8, &m.text));
+            notes.add(Space::Named, &m.key, n, spelled(NEAR + class(m.pos) * 3 + m.stands as u8, &m.text));
         }
     } else {
         for (i, m) in facts.meanings(word, roots).into_iter().enumerate() {
-            part.add(Space::Said, &m.key, n, spelled(class(m.pos) << 2 | turn(i, m.weak), &m.text));
+            notes.add(Space::Said, &m.key, n, spelled(class(m.pos) << 2 | turn(i, m.weak), &m.text));
         }
     }
 }
@@ -938,7 +1086,7 @@ fn name(kind: Kind) -> &'static str {
         Kind::Whole => "whole",
         Kind::Family => "family",
         Kind::Phrase => "phrase",
-        Kind::Topic => "topic",
+        Kind::Topic | Kind::Field => "topic",
         Kind::See => "see",
     }
 }
@@ -998,7 +1146,7 @@ fn spaced(fold: &str) -> String {
 
 /// What a word is for the one that names it so.
 fn turned(note: u8) -> &'static str {
-    let kinds = [Kind::Syn, Kind::Ant, Kind::Near, Kind::Broader, Kind::Narrower, Kind::Part, Kind::Whole, Kind::Family, Kind::See];
+    let kinds = [Kind::Syn, Kind::Ant, Kind::Near, Kind::Broader, Kind::Narrower, Kind::Part, Kind::Whole, Kind::Family, Kind::See, Kind::Field];
     match kinds.into_iter().find(|k| *k as u8 == note) {
         Some(Kind::Broader) => "narrower",
         Some(Kind::Narrower) => "broader",
@@ -1048,7 +1196,8 @@ impl Groups {
         match parts.iter_mut().find(|p| p.0 == by) {
             Some(p) if p.1.len() == SHOWN => {}
             Some(p) => p.1.push(word),
-            None => parts.push((by.into(), vec![word])),
+            // Those without a name would seem to belong to the name before them.
+            None => parts.insert(if by.is_empty() { 0 } else { parts.len() }, (by.into(), vec![word])),
         }
     }
 }

@@ -68,7 +68,7 @@ npm run check          # types of the interface, after `npm run wasm`
 npm run i18n           # translations
 cargo run --release --example dictcli -p dict-core -- <folder> <cache> suggest '{"query":"horse"}'
 cargo run --release --example related -p dict-core -- <folder> <cache> happy sail     # related words of these
-cargo run --release --example related -p dict-core -- <folder> <cache> --new 300      # of 300 random ones, with times
+cargo run --release --example related -p dict-core -- <folder> <cache> --new 300      # of 300 random ones, with times of the index and of the reading
 ```
 
 `cargo test --workspace` also builds the desktop app and needs GTK on Linux.
@@ -78,8 +78,9 @@ cargo run --release --example related -p dict-core -- <folder> <cache> --new 300
 - `related.rs` in the core reads one article: which words it names and what they are to its own word.
 - `related/labels.rs` has what dictionaries call such relations and parts of speech: "Syn.", "син.", "то же, что", `class="syn"`. A name that is missing is one more line there.
 - `related/family.rs` learns from a list of headwords how words of one root are made. Endings and prefixes of languages are not built in, and must not be.
-- `related/roots.rs` and `related/ties.rs` are the two files of a dictionary: `.kin` is made from its headwords, `.ties` from all its articles. When the same dictionary has to get other files after a change, raise the version in `MAGIC` or `VERSION`.
-- `engine/related.rs` makes these files a step at a time, only while somebody looks at "Related", and puts an answer together. Large dictionaries take minutes on slow phones, so what was read is kept with every file that is full and when the app goes out of sight (`Reading::save`, `.tiesat`), and the work goes on from there after a start.
+- `related/roots.rs` and `related/ties.rs` are the two files of a dictionary: `.kin` is made from its headwords, `.ties` from all its articles. When the same dictionary has to get other files after a change, raise `VERSION` in one of them: all dictionaries are then read again.
+- `engine/related.rs` makes these files a step at a time and puts an answer together. Large dictionaries take minutes on slow phones, so what was read is kept with every file that is full and when the app goes out of sight (`Reading::save`, `.tiesat`), and the work goes on from there after a start. Articles are read on several threads (`together`), and the files are the same whatever their number is.
+- `ui/src/lib/related.svelte.ts` tells when: a dictionary that somebody looks at in "Related" goes first (`prepare`), and all others follow after the index of words (`readAhead`), only while the app is on the screen, has nothing else to do and was not touched for two seconds. Nothing of it may happen in the first seconds after a start. Which dictionary is next the core says (`relate_next`): one that was begun, then the others in the order of the reader, those above 64 MB last. One that fails, or with which the app went down five times before anything of it was kept (`try_again`), is left alone.
 
 Some dictionaries list every form of every word. StarDict keeps forms in `.syn` (`Dictionary::mains`), in others entries that only lead to others are taken for forms when there are many of them (`Habits::leads`). Then only main words are learned from and shown, and a form is answered with what belongs to its main word.
 

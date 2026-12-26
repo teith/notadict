@@ -7,6 +7,7 @@
   import { count, formatName, t } from './i18n';
   import Icon from './Icon.svelte';
   import { pairName } from './lang';
+  import { part, works } from './related.svelte.ts';
   import { prefs, type Group } from './settings.svelte.ts';
   import Pull from './Pull.svelte';
   import Sortable from './Sortable.svelte';
@@ -138,14 +139,20 @@
   const status = (d: Dict) =>
     d.id === working ? t('indexing') : d.state === 'new' ? t(working ? 'waiting' : 'notIndexed') : d.state === 'error' ? d.error : count('words', d.words);
   let fresh = $derived(dicts.filter((d) => d.state === 'new' && d.enabled).length);
+  /** The dictionary is read for its related words. Its row tells that in words when it takes longer than a moment. */
+  const read = (d: Dict) => {
+    const work = d.id === working ? undefined : works.get(d.id);
+    return work && !work.waits ? { part: part(work), said: work.left !== undefined } : undefined;
+  };
 </script>
 
 {#snippet line(d: Dict, on: boolean)}
+  {const now = $derived(read(d))}
   <button class={['text', { off: !d.enabled }]} onclick={() => oninfo(d)}>
     <DictIcon id={d.id} name={d.name} {dark} ready={d.state === 'ready'} size={26} />
-    <span><b dir="auto">{d.name}</b><small class={{ bad: d.state === 'error' }}>{formatName(d.format)}{#if d.from || d.to}&ensp;{pairName(d.from, d.to, '?')}{/if}&ensp;{status(d)}</small></span>
+    <span><b dir="auto">{d.name}</b><small class={{ bad: d.state === 'error' }}>{#if now?.said}{t('relAhead', `${Math.round(now.part * 100)}%`)}{:else}{formatName(d.format)}{#if d.from || d.to}&ensp;{pairName(d.from, d.to, '?')}{/if}&ensp;{status(d)}{/if}</small></span>
   </button>
-  {#if d.id === working}<span class="bar"></span>{/if}
+  {#if d.id === working}<span class="bar"></span>{:else if now}<span class="read" style:transform={`scaleX(${now.part})`}></span>{/if}
   <input type="checkbox" role="switch" aria-label={d.name} checked={on} onchange={(e) => toggle(d, e.currentTarget.checked)} />
 {/snippet}
 
@@ -460,6 +467,23 @@
     height: 2px;
     background: linear-gradient(90deg, transparent, var(--accent), transparent) 0 / 40% 100% no-repeat;
     animation: run 1.1s linear infinite;
+  }
+  .read {
+    position: absolute;
+    left: 48px;
+    right: 12px;
+    bottom: 0;
+    height: 2px;
+    background: var(--accent);
+    opacity: 0.7;
+    transform-origin: left;
+    transition: transform 0.3s linear;
+    animation: come 0.3s 0.4s backwards;
+  }
+  @keyframes come {
+    from {
+      opacity: 0;
+    }
   }
   @keyframes run {
     from {
