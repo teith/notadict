@@ -3,7 +3,7 @@
 //! A number stands for so many words at random. `--new` makes the files with relations again,
 //! `--raw` shows the beginning of the article too.
 
-use dict_core::{Engine, Error, Result, Source, Store, Vfs};
+use dict_core::{Engine, Error, Look, Result, Source, Store, Vfs};
 use serde_json::{json, Value};
 use std::{path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};
 
@@ -19,7 +19,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, u64)>) {
     }
 }
 impl Vfs for Dir {
-    fn list(&self, _: bool) -> Vec<(String, u64)> {
+    fn list(&self, _: Look) -> Vec<(String, u64)> {
         let mut out = vec![];
         walk(&self.0, &self.0, &mut out);
         out

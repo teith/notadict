@@ -1,6 +1,6 @@
 //! Words close to a word, from files of small dictionaries to groups on the screen.
 
-use dict_core::{Engine, Error, Result, Source, Store, Vfs};
+use dict_core::{Engine, Error, Look, Result, Source, Store, Vfs};
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::{Arc, Mutex}};
 
@@ -8,7 +8,7 @@ use std::{collections::HashMap, sync::{Arc, Mutex}};
 #[derive(Default)]
 struct Mem(Mutex<HashMap<String, Vec<u8>>>);
 impl Vfs for Mem {
-    fn list(&self, _: bool) -> Vec<(String, u64)> {
+    fn list(&self, _: Look) -> Vec<(String, u64)> {
         self.0.lock().unwrap().iter().map(|(name, data)| (name.clone(), data.len() as u64)).collect()
     }
     fn open(&self, path: &str) -> Result<Source> {
