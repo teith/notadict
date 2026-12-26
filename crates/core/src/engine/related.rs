@@ -1255,7 +1255,12 @@ impl Near<'_> {
             self.writing = rel::writing(main);
         }
         if let ([main], true) = (&own.of[..], form) {
-            (self.key, self.shown) = (fold(main), main.clone());
+            let key = fold(main);
+            // Who names "mütter" says nothing of "bemuttern".
+            if bare(&key) != bare(&self.key) {
+                names.clear();
+            }
+            (self.key, self.shown) = (key, main.clone());
             let main = self.own(main)?;
             (own.html, own.places) = (main.html, main.places);
         }
