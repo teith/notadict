@@ -30,8 +30,18 @@ pub fn drawn(id: Option<jint>) -> Option<jint> {
     windows.iter().position(is).map(|i| windows.swap_remove(i).0)
 }
 
+/// The threads of commands. Tauri would make one for every core at once, and those for slow work
+/// would leave after ten seconds, but whoever makes a thread for a popup waits, see Start.kt.
+pub fn threads() {
+    let threads = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_keep_alive(Duration::from_secs(24 * 60 * 60)).enable_all().build();
+    if let Ok(threads) = threads {
+        tauri::async_runtime::set(threads.handle().clone());
+        std::mem::forget(threads);
+    }
+}
+
 /// A panic must not go on into Java.
-fn guard(f: impl FnOnce()) {
+pub fn guard(f: impl FnOnce()) {
     let _ = catch_unwind(AssertUnwindSafe(f));
 }
 

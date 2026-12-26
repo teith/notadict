@@ -3,7 +3,6 @@
 
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::time::{Duration, Instant};
 
 /// What was found the last time, so that a start does not open every dictionary just to learn its name.
 #[derive(Serialize, Deserialize)]
@@ -91,7 +90,9 @@ impl Engine {
     /// Gets everything ready for a word. For hosts to call on a thread of their own while the
     /// interface is still loading.
     pub fn wake(&self) {
-        let _ = self.refresh(true);
+        if self.slots.read().unwrap().is_empty() {
+            let _ = self.refresh(true);
+        }
         self.warm();
     }
 
@@ -128,9 +129,10 @@ impl Engine {
             Some(e) if e.word == word => e.pages = pages.clone(),
             _ => return,
         }
-        each(pages, |([id, word, look], page)| {
+        // Whoever asks for one of them sooner makes it without waiting for this.
+        for ([id, word, look], page) in pages {
             page.get_or_init(|| self.served_page(&id, &word, &look, origin));
-        });
+        }
     }
 
     /// What the interface would ask for before its first frame, for hosts to put into the page:

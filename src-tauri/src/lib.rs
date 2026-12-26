@@ -1,7 +1,7 @@
 use dict_core::{Engine, Error, Result, Source, Store, Vfs};
 use dict_host::{Files, Host, HostExt};
 use serde_json::{json, Value};
-use std::{path::PathBuf, sync::{mpsc, Arc}, thread, time::Duration};
+use std::{path::PathBuf, sync::{mpsc, Arc}, time::Duration};
 use tauri::{async_runtime::spawn_blocking, http, AppHandle, Manager, State, WebviewWindow, WebviewWindowBuilder, Wry};
 
 #[cfg(target_os = "android")]
@@ -207,12 +207,21 @@ fn first(engine: Arc<Engine>, start: Value) -> String {
     }
     let word = start["query"].as_str().map(str::to_string);
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || tx.send(engine.first(word.as_deref())));
+    spawn_blocking(move || tx.send(engine.first(word.as_deref())));
     // After an update it may take long. Then the page draws itself without that and asks.
     let mut first = rx.recv_timeout(Duration::from_millis(150)).unwrap_or_else(|_| json!({}));
     first["start"] = start;
     // Neither a tag nor what older browsers take for the end of a line.
     first.to_string().replace('<', "\\u003c").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
+}
+
+/// Finds a file for a page. On Android the browser asks for it on a thread that can do nothing
+/// else until it is there. Elsewhere that is the thread of the windows.
+fn find(f: impl FnOnce() + Send + 'static) {
+    #[cfg(target_os = "android")]
+    android::guard(f);
+    #[cfg(not(target_os = "android"))]
+    spawn_blocking(f);
 }
 
 /// Every window is made here.
@@ -237,6 +246,8 @@ fn open(app: &AppHandle, window: &str, builder: WebviewWindowBuilder<'_, Wry, Ap
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "android")]
+    android::threads();
+    #[cfg(target_os = "android")]
     let window = android::drawn(None);
     let builder = tauri::Builder::default();
     #[cfg(target_os = "android")]
@@ -249,14 +260,12 @@ pub fn run() {
             if let Some(key) = clean.strip_prefix("sysfont/") {
                 let key = key.to_string();
                 let host = ctx.app_handle().host().inner().clone();
-                spawn_blocking(move || responder.respond(answer_sysfont(&host, &key)));
+                find(move || responder.respond(answer_sysfont(&host, &key)));
                 return;
             }
             let Some(engine) = ctx.app_handle().try_state::<Arc<Engine>>() else { return };
             let engine = engine.inner().clone();
-            spawn_blocking(move || {
-                responder.respond(answer(&engine, &path));
-            });
+            find(move || responder.respond(answer(&engine, &path)));
         })
         .setup(move |app| {
             #[cfg(target_os = "android")]
@@ -285,7 +294,7 @@ pub fn run() {
                 // The popup, or the app itself after the popup: each has a window of its own.
                 tauri::RunEvent::ActivityRequested { activity_id, .. } if activity_id != android::GUEST => {
                     let app = _app.clone();
-                    thread::spawn(move || {
+                    std::thread::spawn(move || {
                         android::drawn(Some(activity_id));
                         let label = format!("activity{activity_id}");
                         let builder = WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::default()).activity_id(activity_id);

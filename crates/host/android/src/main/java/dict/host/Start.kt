@@ -11,7 +11,7 @@ import android.webkit.WebSettings
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewStartUpConfig
 import app.tauri.plugin.PluginManager
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
@@ -35,16 +35,42 @@ internal object Native {
 }
 
 private val started = AtomicBoolean()
-private val begun = CountDownLatch(1)
 private val warm = AtomicBoolean()
 
-/** Does something in advance. It would be done without this too, only later, so a failure does no harm. */
+/** As many as are busy at a time: with the library, the browser, the looks of Android 12 and a sketch. */
+private const val HANDS = 4
+private val hands = AtomicBoolean()
+private val jobs = LinkedBlockingQueue<() -> Unit>()
+/** Those that need Rust, until it is there. */
+private var early: MutableList<() -> Unit>? = mutableListOf()
+
+/**
+ * Does something in advance. It would be done without this too, only later, so a failure does no harm.
+ *
+ * It never makes a thread but once. When a window opens, the system moves its process to those that
+ * are seen, and whoever wants a thread meanwhile stands still for 20 ms: that would be the main one.
+ */
 internal fun work(todo: () -> Unit) {
-    thread {
-        try {
-            todo()
-        } catch (e: Throwable) {
-            Log.w("dict", "not ready in advance", e)
+    jobs.put(todo)
+    if (!hands.getAndSet(true)) hand(HANDS - 1)
+}
+
+/** The same for what cannot be done without Rust. */
+private fun workWithRust(todo: () -> Unit) {
+    val ready = synchronized(jobs) { early?.add(todo) == null }
+    if (ready) work(todo)
+}
+
+/** Every one makes the next one, so that the first job begins at once. */
+private fun hand(more: Int) {
+    thread(isDaemon = true, name = "dict") {
+        if (more > 0) hand(more - 1)
+        while (true) {
+            try {
+                jobs.take()()
+            } catch (e: Throwable) {
+                Log.w("dict", "not ready in advance", e)
+            }
         }
     }
 }
@@ -60,10 +86,10 @@ fun begin(context: Context, library: String) {
     work {
         System.loadLibrary(library)
         Native.begin(Direct::class.java, app.applicationInfo.dataDir, app.cacheDir.path)
-        begun.countDown()
+        synchronized(jobs) { early.also { early = null } }?.forEach(::work)
     }
-    // The system reads them on a thread of its own, and the first window asks for them at once.
-    settings(app)
+    // The first window asks for them at once.
+    work { settings(app) }
 }
 
 /** To be called from onCreate of the application: the system lets nobody load the browser before. */
@@ -79,10 +105,7 @@ fun beginBrowser(app: Application) {
 fun expect(activity: Activity) {
     val text = textOf(activity.intent) ?: return
     warm.set(true)
-    work {
-        begun.await()
-        Native.expect(text)
-    }
+    workWithRust { Native.expect(text) }
 }
 
 /** The first frame of a window has reached the screen. To be called on the main thread. */
@@ -101,11 +124,14 @@ internal fun drawn(activity: Activity, window: Int, first: Boolean) {
 /** The first page is on the screen, and nobody waits for anything. */
 internal fun settle() {
     if (warm.getAndSet(true)) return
-    work {
+    workWithRust {
         // Not as important as what the reader does now.
         Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT + 4 * Process.THREAD_PRIORITY_LESS_FAVORABLE)
-        begun.await()
-        Native.warm()
+        try {
+            Native.warm()
+        } finally {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
+        }
     }
 }
 

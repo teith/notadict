@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex, OnceLock, RwLock},
+    time::{Duration, Instant},
 };
 
 mod pictures;
@@ -191,24 +192,34 @@ impl Sink for Builders {
 /// A base form, folded, and the name of the Hunspell dictionary that knows it.
 type Stem = (String, String);
 
-/// Does the same with every item, several at a time where there are threads.
+/// Does the same with every item, with help where there are threads and enough to do.
 fn each<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R> {
-    let cores = if cfg!(target_family = "wasm") { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()) };
-    let many = items.len().min(cores).min(4);
-    if many < 2 {
+    /// Even asking for the number of cores takes a while.
+    static CORES: OnceLock<usize> = OnceLock::new();
+    /// Making a thread takes a fifth of that, and sometimes a hundred times as long.
+    const ALONE: Duration = Duration::from_micros(500);
+    if cfg!(target_family = "wasm") || items.len() < 2 {
         return items.into_iter().map(f).collect();
     }
-    let queue = Mutex::new(items.into_iter().enumerate());
-    let done = Mutex::new(Vec::new());
+    let mut done = Vec::new();
+    let mut rest = items.into_iter().enumerate();
+    // Mostly everything is known already. The longest work is in front, so this begins with the last one.
+    let since = Instant::now();
+    while since.elapsed() < ALONE {
+        let Some((i, item)) = rest.next_back() else { break };
+        done.push((i, f(item)));
+    }
+    let many = if rest.len() < 2 { 1 } else { rest.len().min(4).min(*CORES.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()))) };
+    let (rest, done) = (Mutex::new(rest), Mutex::new(done));
+    let work = || loop {
+        let next = rest.lock().unwrap().next();
+        let Some((i, item)) = next else { break };
+        let r = f(item);
+        done.lock().unwrap().push((i, r));
+    };
     std::thread::scope(|s| {
-        for _ in 0..many {
-            s.spawn(|| loop {
-                let next = queue.lock().unwrap().next();
-                let Some((i, item)) = next else { break };
-                let r = f(item);
-                done.lock().unwrap().push((i, r));
-            });
-        }
+        (1..many).for_each(|_| _ = s.spawn(work));
+        work();
     });
     let mut done = done.into_inner().unwrap();
     done.sort_by_key(|x| x.0);
@@ -695,8 +706,7 @@ impl Engine {
                 }
                 Ok(mine)
             };
-            // A few are found sooner than a thread begins.
-            let all: Vec<_> = if forms.len() < 100 { dicts.iter().map(one).collect() } else { each(dicts.iter().collect(), one) };
+            let all = each(dicts.iter().collect(), one);
             let mut found: BTreeMap<(usize, String), usize> = BTreeMap::new();
             for mine in all {
                 mine?.into_iter().for_each(|w| *found.entry(w).or_default() += 1);
