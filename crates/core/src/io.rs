@@ -493,21 +493,23 @@ const ROOM: usize = 8 << 20;
 /// The last ones stay however large they are: several files may be read from end to end at the same
 /// time, and none should drive out what another one goes on with.
 const LAST: usize = 4;
-/// So many a file may have among them.
-const EACH: usize = 4;
+/// So many a file may have among them. Several threads may read it, and each of them goes from one to the next.
+const EACH: usize = 8;
 
 struct Part {
     file: usize,
     number: u64,
-    data: Arc<Vec<u8>>,
+    data: Arc<Slot>,
+    /// Zero until it has been unpacked.
+    size: usize,
 }
+type Slot = Mutex<Option<Arc<Vec<u8>>>>;
 
 fn parts() -> MutexGuard<'static, Vec<Part>> {
     PARTS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The parts of one file. Whoever wants one that somebody else is unpacking should wait for it, so
-/// this belongs into a `Mutex`.
+/// The parts of one file.
 pub struct Parts(usize);
 
 impl Default for Parts {
@@ -522,26 +524,39 @@ impl Drop for Parts {
     }
 }
 impl Parts {
-    pub fn get<E>(&mut self, number: u64, unpack: impl FnOnce() -> std::result::Result<Vec<u8>, E>) -> std::result::Result<Arc<Vec<u8>>, E> {
-        let mut all = parts();
-        if let Some(i) = all.iter().rposition(|p| (p.file, p.number) == (self.0, number)) {
-            let part = all.remove(i);
-            let data = part.data.clone();
-            all.push(part);
-            return Ok(data);
-        }
-        drop(all);
-        let data = Arc::new(unpack()?);
-        let mut all = parts();
+    /// Whoever comes first unpacks the part, and others who want the same one wait for that. Different ones are
+    /// unpacked at the same time.
+    pub fn get<E>(&self, number: u64, unpack: impl FnOnce() -> std::result::Result<Vec<u8>, E>) -> std::result::Result<Arc<Vec<u8>>, E> {
         let own = |p: &Part| p.file == self.0;
-        if all.iter().filter(|p| own(p)).count() == EACH {
-            let first = all.iter().position(own).unwrap();
-            all.remove(first);
+        let mut all = parts();
+        let part = match all.iter().rposition(|p| own(p) && p.number == number) {
+            Some(i) => all.remove(i),
+            None => {
+                if all.iter().filter(|p| own(p)).count() == EACH {
+                    let first = all.iter().position(own).unwrap();
+                    all.remove(first);
+                }
+                Part { file: self.0, number, data: Arc::default(), size: 0 }
+            }
+        };
+        let slot = part.data.clone();
+        all.push(part);
+        drop(all);
+
+        let mut there = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(data) = &*there {
+            return Ok(data.clone());
         }
-        all.push(Part { file: self.0, number, data: data.clone() });
-        let mut size: usize = all.iter().map(|p| p.data.len()).sum();
+        let data = Arc::new(unpack()?);
+        *there = Some(data.clone());
+        drop(there);
+        let mut all = parts();
+        if let Some(part) = all.iter_mut().rfind(|p| Arc::ptr_eq(&p.data, &slot)) {
+            part.size = data.len();
+        }
+        let mut size: usize = all.iter().map(|p| p.size).sum();
         while size > ROOM && all.len() > LAST {
-            size -= all.remove(0).data.len();
+            size -= all.remove(0).size;
         }
         Ok(data)
     }
@@ -553,7 +568,7 @@ struct DictZip {
     /// Start of every compressed chunk, plus the end of the last one.
     offsets: Vec<u64>,
     len: u64,
-    cache: Mutex<Parts>,
+    cache: Parts,
 }
 
 impl DictZip {
@@ -608,11 +623,11 @@ impl DictZip {
         if len > chunk_len as u64 * (offsets.len() as u64 - 1) {
             return bad("dictzip chunk table does not match the size");
         }
-        Ok(Some(DictZip { src, chunk_len, offsets, len, cache: Mutex::default() }))
+        Ok(Some(DictZip { src, chunk_len, offsets, len, cache: Parts::default() }))
     }
 
     fn chunk(&self, n: usize) -> std::io::Result<Arc<Vec<u8>>> {
-        self.cache.lock().unwrap().get(n as u64, || {
+        self.cache.get(n as u64, || {
             let (from, to) = (self.offsets[n], self.offsets[n + 1]);
             let mut packed = vec![0; (to - from) as usize];
             self.src.read_at(from, &mut packed)?;
@@ -663,38 +678,62 @@ mod tests {
     fn unpacked_parts_share_the_room() {
         // Other tests put theirs there too, so this looks at its own ones, and at what is true at any time.
         let made = AtomicUsize::new(0);
-        let part = |of: &mut Parts, n: u64, len: usize| {
+        let part = |of: &Parts, n: u64, len: usize| {
             let data = of.get(n, || { made.fetch_add(1, Relaxed); Ok::<_, ()>(vec![n as u8; len]) }).unwrap();
             assert!(data.len() == len && data[0] == n as u8);
             let all = parts();
-            assert!(all.len() <= LAST || all.iter().map(|p| p.data.len()).sum::<usize>() <= ROOM);
+            assert!(all.len() <= LAST || all.iter().map(|p| p.size).sum::<usize>() <= ROOM);
         };
         let own = |of: &Parts| parts().iter().filter(|p| p.file == of.0).map(|p| p.number).collect::<Vec<_>>();
-        let mut one = Parts::default();
-        for n in [1, 2, 3, 4, 1, 5] {
-            part(&mut one, n, 10);
+        let one = Parts::default();
+        for n in [1, 2, 3, 4, 5, 6, 7, 8, 1, 9] {
+            part(&one, n, 10);
         }
-        assert_eq!((own(&one), made.load(Relaxed)), (vec![3, 4, 1, 5], 5));
-        assert!(one.get(6, || Err(())).is_err());
+        assert_eq!((own(&one), made.load(Relaxed)), (vec![3, 4, 5, 6, 7, 8, 1, 9], 9));
+        assert!(one.get(10, || Err(())).is_err());
+        part(&one, 10, 10);
 
-        let mut many: Vec<_> = (0..200).map(|_| Parts::default()).collect();
+        let many: Vec<_> = (0..200).map(|_| Parts::default()).collect();
         for n in 0..4 {
-            many.iter_mut().for_each(|of| part(of, n, 58_000));
+            many.iter().for_each(|of| part(of, n, 58_000));
         }
         // Whoever was used last has the room.
         assert_eq!(own(&many[199]).last(), Some(&3));
         assert!(own(&one).is_empty() && own(&many[0]).is_empty());
         // Unless another test comes in between.
-        assert!((0..20).any(|_| { part(&mut one, 7, 2 * ROOM); own(&one) == [7] }));
+        assert!((0..20).any(|_| { part(&one, 7, 2 * ROOM); own(&one) == [7] }));
         let before = made.load(Relaxed);
         for n in 0..100 {
-            part([&mut one, &mut many[n % 2]][n % 2], 8, ROOM / 2 + 1);
+            part([&one, &many[1]][n % 2], 8, ROOM / 2 + 1);
         }
         assert!(made.load(Relaxed) - before < 100);
         drop(one);
         let left: Vec<_> = many.iter().map(|of| of.0).collect();
         drop(many);
         assert!(parts().iter().all(|p| !left.contains(&p.file)));
+    }
+
+    #[test]
+    fn parts_are_unpacked_at_the_same_time_but_once() {
+        let of = Parts::default();
+        let both = std::sync::Barrier::new(2);
+        std::thread::scope(|s| {
+            for n in 0..2 {
+                let (of, both) = (&of, &both);
+                s.spawn(move || of.get(n, || { both.wait(); Ok::<_, ()>(vec![]) }).unwrap());
+            }
+        });
+        // Unless another test drives it out.
+        assert!((2..20).any(|n| {
+            let made = AtomicUsize::new(0);
+            let unpack = || {
+                made.fetch_add(1, Relaxed);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                Ok::<_, ()>(vec![1])
+            };
+            std::thread::scope(|s| (0..4).for_each(|_| _ = s.spawn(|| assert_eq!(of.get(n, unpack).unwrap()[..], [1]))));
+            made.into_inner() == 1
+        }));
     }
 
     #[test]

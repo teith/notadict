@@ -77,8 +77,12 @@
     near.observe(end);
     return () => near.disconnect();
   });
+  // The search on the page needs all of them. A few at a time, for the reader is typing.
   $effect(() => {
-    if (finding) depth = Infinity;
+    const { length } = placed;
+    if (!finding || length === shown.length) return;
+    const next = setTimeout(() => deepen(length + 8, 0));
+    return () => clearTimeout(next);
   });
   /** The card of a dictionary may have been there before the word was. */
   function seat(id: string) {
@@ -260,7 +264,7 @@
     if (found && onwhole && !open.length) untrack(onwhole);
   });
   function onscroll() {
-    if (!active) return;
+    if (!active || !main) return;
     moved = Date.now();
     if (calm) settleThen();
     const at = main.scrollTop;

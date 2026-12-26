@@ -165,6 +165,9 @@ private fun tellWord(activity: Activity) {
     pages[activity]?.tell("dispatchEvent(new Event('focus'))")
 }
 
+/** The system has other colours now, or another font. An old WebView keeps that to itself, and the page asks for it together with a word. */
+fun changed(activity: Activity) = tellWord(activity)
+
 private fun tellEdges(activity: Activity) {
     val now = edges[activity] ?: return
     pages[activity]?.tell("window.setEdges && setEdges(${now.top}, ${now.bottom}, ${now.buttons})")

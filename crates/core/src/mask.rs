@@ -13,6 +13,8 @@ enum Part {
 pub struct Mask {
     /// What every match begins with.
     pub start: String,
+    /// The longest piece that every match has somewhere.
+    pub piece: String,
     parts: Vec<Part>,
 }
 
@@ -57,40 +59,40 @@ impl Mask {
             }
             special |= !matches!(parts.last(), None | Some(Part::Text(_)));
         }
-        let start = parts.iter().map_while(|p| if let Part::Text(c) = p { Some(*c) } else { None }).collect();
-        special.then_some(Mask { start, parts })
+        let text = |p: &Part| if let Part::Text(c) = p { Some(*c) } else { None };
+        let start = parts.iter().map_while(text).collect();
+        let piece = parts.split(|p| text(p).is_none()).map(|run| run.iter().filter_map(text).collect::<String>()).max_by_key(String::len);
+        special.then_some(Mask { start, piece: piece.unwrap_or_default(), parts })
     }
 
     pub fn fits(&self, key: &str) -> bool {
-        let key: Vec<char> = key.chars().collect();
-        let (mut p, mut k) = (0, 0);
+        let (mut p, mut rest) = (0, key.chars());
         // Where to go on from when the last `*` has to take one letter more.
         let mut back = None;
         loop {
-            let ok = match (self.parts.get(p), key.get(k)) {
+            let from = rest.clone();
+            let ok = match (self.parts.get(p), rest.next()) {
                 (None, None) => return true,
                 (Some(Part::Any), _) => {
-                    back = Some((p + 1, k));
                     p += 1;
+                    rest = from.clone();
+                    back = Some((p, from));
                     continue;
                 }
-                (Some(Part::Text(a)), Some(b)) => a == b,
+                (Some(Part::Text(a)), Some(b)) => *a == b,
                 (Some(Part::One), Some(_)) => true,
-                (Some(Part::Set(not, set)), Some(b)) => set.iter().any(|(x, y)| (x..=y).contains(&b)) != *not,
+                (Some(Part::Set(not, set)), Some(b)) => set.iter().any(|(x, y)| (*x..=*y).contains(&b)) != *not,
                 _ => false,
             };
             if ok {
                 p += 1;
-                k += 1;
                 continue;
             }
-            match &mut back {
-                Some((after, from)) if *from < key.len() => {
-                    *from += 1;
-                    (p, k) = (*after, *from);
-                }
-                _ => return false,
+            let Some((after, from)) = &mut back else { return false };
+            if from.next().is_none() {
+                return false;
             }
+            (p, rest) = (*after, from.clone());
         }
     }
 }
@@ -109,7 +111,10 @@ mod tests {
         assert!(fits("C*fé*s", "cafe cafes"));
         assert!(fits("hot *", "hot dog") && !fits("hot *", "hotel"));
         assert!(fits("a*b*c", "aXbXbXc"));
+        assert!(fits("*?ing", "sing") && !fits("*?ing", "ing") && fits("*", "") && !fits("?*", ""));
         assert_eq!(Mask::new("Ход*").unwrap().start, "ход");
+        let piece = |m: &str| Mask::new(m).unwrap().piece;
+        assert_eq!([piece("a*Tion of*b"), piece("c?t"), piece("*[ab]?")], ["tion of", "t", ""].map(String::from));
         assert!(Mask::new("[abc").is_none());
     }
 }

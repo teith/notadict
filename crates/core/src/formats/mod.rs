@@ -69,7 +69,7 @@ pub trait Dictionary: Send + Sync {
     fn path_of(&self, _loc: (u64, u64)) -> Option<&str> {
         None
     }
-    /// A picture of the dictionary that is kept inside it.
+    /// A picture of the dictionary that is kept inside it. Kinds that have one are named in [`may_have_icon`].
     fn icon(&self) -> Option<Vec<u8>> {
         None
     }
@@ -157,6 +157,13 @@ pub fn stem(path: &str) -> &str {
 
 /// Endings of a picture next to a dictionary that serves as its icon.
 pub const ICONS: [&str; 4] = [".png", ".bmp", ".ico", ".jpg"];
+
+/// Whether [`Dictionary::icon`] can give anything for this file. To ask it the file has to be
+/// opened, which takes long on Android.
+pub fn may_have_icon(path: &str) -> bool {
+    let path = path.to_lowercase();
+    path.ends_with(".bgl") || path.ends_with(".lsd")
+}
 
 /// Whether a file belongs to a dictionary; `tail` is what follows their common
 /// stem, in lower case.

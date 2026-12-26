@@ -6,90 +6,255 @@
 //! headwords, each stored as the distance from the previous one.
 
 use crate::{
+    crew::each,
     fold::fold,
     index::{put_var, Entry, Index, IndexBuilder},
     io::read_vec,
     Result, Source,
 };
-use std::collections::HashMap;
+use std::ops::Range;
+use unicode_normalization::char::is_combining_mark;
 
 /// Postings kept in memory before a part is written.
-const PART: usize = 6_000_000;
+pub const PART: usize = 6_000_000;
 const LONGEST: usize = 40;
 
 /// Words of a text: folded, with their places.
-pub fn words(text: &str) -> impl Iterator<Item = (String, std::ops::Range<usize>)> + '_ {
+pub fn words(text: &str) -> impl Iterator<Item = (String, Range<usize>)> + '_ {
     let mut at = 0;
     std::iter::from_fn(move || loop {
-        let start = at + text[at..].find(char::is_alphanumeric)?;
-        let first = text[start..].chars().next()?;
-        let mut end = start + first.len_utf8();
-        // Languages without spaces: every sign is a word.
-        if !single(first) {
-            for (i, c) in text[end..].char_indices() {
-                // An apostrophe or a stress mark does not cut a word.
-                let inside = c.is_alphanumeric() || unicode_normalization::char::is_combining_mark(c) || (matches!(c, '\'' | '’') && text[end + i + c.len_utf8()..].starts_with(char::is_alphanumeric));
-                if !inside || single(c) {
-                    end += i;
-                    break;
-                }
-                if end + i + c.len_utf8() == text.len() {
-                    end = text.len();
-                    break;
-                }
-            }
-        }
-        at = end;
-        let word = fold(&text[start..end]);
+        let place = word(text, at)?;
+        at = place.end;
+        let word = fold(&text[place.clone()]);
         if word.len() <= LONGEST * 4 {
-            return Some((word, start..end));
+            return Some((word, place));
         }
     })
+}
+/// The first word that begins at `at` or later.
+fn word(text: &str, at: usize) -> Option<Range<usize>> {
+    let start = at + text[at..].find(letter)?;
+    let mut end = start;
+    loop {
+        // Most letters are known at once.
+        end += text.as_bytes()[end..].iter().take_while(|b| b.is_ascii_alphanumeric()).count();
+        let mut rest = text[end..].chars();
+        let Some(c) = rest.next() else { break };
+        // Languages without spaces: every sign is a word.
+        let alone = single(c);
+        // An apostrophe or a stress mark does not cut a word.
+        let inside = letter(c) || is_combining_mark(c) || (matches!(c, '\'' | '’') && rest.as_str().starts_with(letter));
+        if alone && end == start {
+            return Some(start..start + c.len_utf8());
+        }
+        if alone || !inside {
+            break;
+        }
+        end += c.len_utf8();
+    }
+    Some(start..end)
+}
+/// `char::is_alphanumeric`, which has to search for letters that are not ASCII. Here those of most dictionaries are
+/// known at once.
+fn letter(c: char) -> bool {
+    matches!(c, '\u{400}'..='\u{481}' | '\u{d8}'..='\u{f6}' | '\u{c0}'..='\u{d6}') || c.is_alphanumeric()
 }
 fn single(c: char) -> bool {
     matches!(c as u32, 0xe00..=0xeff | 0x3040..=0x30ff | 0x3400..=0x9fff | 0x20000..=0x3ffff)
 }
 
+/// Different words, each with a number, in the order they come.
+#[derive(Default)]
+struct Words {
+    text: String,
+    /// The hash of each, and where it ends.
+    all: Vec<(u32, u32)>,
+    /// Numbers from 1 on: at the place the hash tells or, if that is taken, after it.
+    places: Vec<u32>,
+}
+impl Words {
+    fn len(&self) -> usize {
+        self.all.len()
+    }
+    fn get(&self, n: usize) -> &str {
+        let start = if n == 0 { 0 } else { self.all[n - 1].1 };
+        &self.text[start as usize..self.all[n].1 as usize]
+    }
+    fn number(&mut self, word: &str) -> usize {
+        if self.places.len() <= 2 * self.all.len() {
+            self.places = vec![0; (2 * self.places.len()).max(1 << 10)];
+            for n in 0..self.all.len() {
+                let at = self.place(self.all[n].0, "");
+                self.places[at] = n as u32 + 1;
+            }
+        }
+        let hash = hash(word);
+        let at = self.place(hash, word);
+        if self.places[at] == 0 {
+            self.text.push_str(word);
+            self.all.push((hash, self.text.len() as u32));
+            self.places[at] = self.all.len() as u32;
+        }
+        self.places[at] as usize - 1
+    }
+    /// Where the number of a word is, or can be.
+    fn place(&self, hash: u32, word: &str) -> usize {
+        let mask = self.places.len() - 1;
+        let mut at = hash as usize & mask;
+        while let Some(n) = (self.places[at] as usize).checked_sub(1) {
+            if self.all[n].0 == hash && self.get(n) == word {
+                break;
+            }
+            at = (at + 1) & mask;
+        }
+        at
+    }
+}
+fn hash(word: &str) -> u32 {
+    let mut hash = 0u64;
+    for some in word.as_bytes().chunks(8) {
+        let mut eight = [0; 8];
+        eight[..some.len()].copy_from_slice(some);
+        hash = (hash.rotate_left(5) ^ u64::from_le_bytes(eight)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    (hash >> 32) as u32
+}
+
+/// Most of a text are words that have just been there: so many are at hand as they were written, with their numbers.
+/// They need neither folding nor a search.
+const FREQUENT: usize = 1 << 12;
+type Frequent = (u8, [u8; 23], u32);
+
+/// Entries in which each word stands.
 #[derive(Default)]
 pub struct PartBuilder {
-    lists: HashMap<String, Vec<u32>>,
-    size: usize,
+    words: Words,
+    /// The last entry of each word.
+    last: Vec<u32>,
+    /// Which words an entry has, each of them once, and the entries, with the ends of what they have.
+    has: Vec<u32>,
+    entries: Vec<(u32, usize)>,
+    frequent: Vec<Frequent>,
 }
 impl PartBuilder {
     pub fn add(&mut self, entry: u32, text: &str) {
-        for (word, _) in words(text) {
-            match self.lists.get_mut(&word) {
-                Some(l) if l.last() == Some(&entry) => continue,
-                Some(l) => l.push(entry),
-                None => {
-                    self.lists.insert(word, vec![entry]);
+        self.frequent.resize(FREQUENT, Default::default());
+        let mut at = 0;
+        while let Some(place) = word(text, at) {
+            at = place.end;
+            let word = &text[place];
+            let known = &mut self.frequent[hash(word) as usize % FREQUENT];
+            let n = if known.1.get(..known.0 as usize) == Some(word.as_bytes()) {
+                known.2 as usize
+            } else {
+                let folded = fold(word);
+                if folded.len() > LONGEST * 4 {
+                    continue;
                 }
+                let n = self.words.number(&folded);
+                if let Some(text) = known.1.get_mut(..word.len()) {
+                    text.copy_from_slice(word.as_bytes());
+                    (known.0, known.2) = (word.len() as u8, n as u32);
+                }
+                n
+            };
+            if n == self.last.len() {
+                self.last.push(!entry);
             }
-            self.size += 1;
+            if self.last[n] != entry {
+                self.last[n] = entry;
+                self.has.push(n as u32);
+            }
         }
+        self.entries.push((entry, self.has.len()));
     }
-    pub fn full(&self) -> bool {
-        self.size >= PART
+    /// How many words all entries have.
+    pub fn size(&self) -> usize {
+        self.has.len()
     }
-    pub fn is_empty(&self) -> bool {
-        self.lists.is_empty()
+
+    /// `ends` are the first words of all shares but the first one.
+    fn turn(self, ends: &[String]) -> Turned {
+        let mut shares = vec![Vec::new(); ends.len() + 1];
+        for n in 0..self.words.len() {
+            let word = self.words.get(n);
+            shares[ends.partition_point(|end| end.as_str() <= word)].push(n as u32);
+        }
+        let mut places = vec![0; self.words.len() + 1];
+        self.has.iter().for_each(|n| places[*n as usize + 1] += 1);
+        for n in 1..places.len() {
+            places[n] += places[n - 1];
+        }
+        let mut entries = vec![0; self.has.len()];
+        let mut free = places.clone();
+        let mut from = 0;
+        for (entry, to) in self.entries {
+            for n in &self.has[from..to] {
+                let at = &mut free[*n as usize];
+                entries[*at as usize] = entry;
+                *at += 1;
+            }
+            from = to;
+        }
+        Turned { words: self.words, places, entries, shares }
     }
-    /// The words and the lists.
-    pub fn build(self) -> (Vec<u8>, Vec<u8>) {
-        let mut words = IndexBuilder::default();
-        let mut lists = Vec::new();
-        for (word, mut list) in self.lists {
+}
+
+/// The same the other way round: which entries a word has.
+struct Turned {
+    words: Words,
+    /// Where those of each word begin, and the end of all.
+    places: Vec<u32>,
+    entries: Vec<u32>,
+    /// Which words belong to each share.
+    shares: Vec<Vec<u32>>,
+}
+
+/// The words are divided into so many shares, for as many threads as there are.
+const SHARES: usize = 8;
+
+/// The words and the lists of a part. Each entry has been read by one of the builders.
+pub fn build(parts: Vec<PartBuilder>) -> (Vec<u8>, Vec<u8>) {
+    // A few words tell where to divide all of them.
+    let few = |p: &PartBuilder| (0..p.words.len()).step_by(p.words.len() / 200 + 1).map(|n| p.words.get(n).to_string()).collect::<Vec<_>>();
+    let mut few: Vec<String> = parts.iter().flat_map(few).collect();
+    few.sort_unstable();
+    let ends: Vec<String> = (1..SHARES).filter_map(|i| few.get(i * few.len() / SHARES).cloned()).collect();
+
+    let parts = each(parts, |part| part.turn(&ends));
+    let shares = each((0..=ends.len()).collect(), |share| {
+        let mut all: Vec<(&str, &[u32])> = Vec::new();
+        for part in &parts {
+            let entries = |n: usize| &part.entries[part.places[n] as usize..part.places[n + 1] as usize];
+            all.extend(part.shares[share].iter().map(|n| (part.words.get(*n as usize), entries(*n as usize))));
+        }
+        all.sort_unstable();
+        let (mut words, mut lists, mut list) = (Vec::new(), Vec::new(), Vec::new());
+        for same in all.chunk_by(|a, b| a.0 == b.0) {
+            list.clear();
+            same.iter().for_each(|(_, entries)| list.extend_from_slice(entries));
             list.sort_unstable();
             let start = lists.len();
             let mut last = 0;
-            for n in list {
+            for n in &list {
                 put_var(&mut lists, (n - last) as u64);
-                last = n;
+                last = *n;
             }
-            words.add_as(&word, &word, (start as u64, (lists.len() - start) as u64));
+            words.push((same[0].0, (lists.len() - start) as u64));
         }
-        (words.build(), lists)
+        (words, lists)
+    });
+    let mut words = IndexBuilder::default();
+    let mut lists = Vec::with_capacity(shares.iter().map(|s| s.1.len()).sum());
+    for (mine, list) in shares {
+        let mut start = lists.len() as u64;
+        for (word, len) in mine {
+            words.add_as(word, word, (start, len));
+            start += len;
+        }
+        lists.extend(list);
     }
+    (words.build(), lists)
 }
 
 pub struct Part {
@@ -157,8 +322,9 @@ struct Term {
     open: bool,
 }
 impl Term {
-    fn fits(&self, word: &str) -> bool {
-        if self.open { word.starts_with(&self.word) } else { word == self.word }
+    /// Whether it is this word, whose letters come one after the other, folded.
+    fn fits(&self, mut word: impl Iterator<Item = u8>) -> bool {
+        self.word.bytes().all(|b| word.next() == Some(b)) && (self.open || word.next().is_none())
     }
 }
 
@@ -184,19 +350,43 @@ impl Query {
         self.0.is_empty()
     }
 
+    /// Which groups stand where in a text: the number of the first word, the group, and how many words it has.
+    fn hits(&self, text: &str) -> Vec<(usize, usize, usize)> {
+        let mut hits = Vec::new();
+        // The same for those that have begun, with as many words as have been there.
+        let mut begun: Vec<(usize, usize, usize)> = Vec::new();
+        let (mut at, mut i) = (0, 0);
+        while let Some(place) = word(text, at) {
+            at = place.end;
+            let word = &text[place];
+            // Folding takes most of the time, and these need none.
+            let plain = word.len() <= LONGEST * 4 && word.is_ascii();
+            let folded = if plain { String::new() } else { fold(word) };
+            if folded.len() > LONGEST * 4 {
+                continue;
+            }
+            begun.extend((0..self.0.len()).map(|g| (i, g, 0)));
+            begun.retain_mut(|(start, g, n)| {
+                let (terms, plainly) = (&self.0[*g], word.bytes().filter(|b| *b != b'\'').map(|b| b.to_ascii_lowercase()));
+                if !(if plain { terms[*n].fits(plainly) } else { terms[*n].fits(folded.bytes()) }) {
+                    return false;
+                }
+                *n += 1;
+                if *n == terms.len() {
+                    hits.push((*start, *g, *n));
+                }
+                *n < terms.len()
+            });
+            i += 1;
+        }
+        hits.sort_unstable();
+        hits
+    }
+
     /// The place in a text where the words stand closest together. Every second
     /// piece is one of the words. None when quoted words are not side by side.
     pub fn snippet(&self, text: &str) -> Option<Vec<String>> {
-        let all: Vec<_> = words(text).collect();
-        // Which group a word may begin, for every word of the text.
-        let mut hits: Vec<(usize, usize, usize)> = Vec::new();
-        for i in 0..all.len() {
-            for (g, terms) in self.0.iter().enumerate() {
-                if terms.len() <= all.len() - i && terms.iter().zip(&all[i..]).all(|(t, w)| t.fits(&w.0)) {
-                    hits.push((i, g, terms.len()));
-                }
-            }
-        }
+        let hits = self.hits(text);
         // The shortest stretch with every group in it.
         let mut best: Option<(usize, usize)> = None;
         let mut seen = vec![0; self.0.len()];
@@ -217,10 +407,11 @@ impl Query {
             }
         }
         let (a, b) = best?;
+        let all: Vec<_> = words(text).map(|w| w.1).collect();
         let from = hits[a].0.saturating_sub(6);
         let to = (hits[b].0 + 14).min(hits[a].0 + 40).min(all.len());
         let mut out = vec![String::new()];
-        let mut at = if from == 0 { 0 } else { all[from].1.start };
+        let mut at = if from == 0 { 0 } else { all[from].start };
         if from > 0 {
             out[0].push('…');
         }
@@ -229,15 +420,15 @@ impl Query {
             if h.0 < from.max(skip) || h.0 >= to {
                 continue;
             }
-            let end = all[h.0 + h.2 - 1].1.end;
-            let start = all[h.0].1.start;
+            let end = all[h.0 + h.2 - 1].end;
+            let start = all[h.0].start;
             out.last_mut().unwrap().push_str(&text[at..start]);
             out.push(text[start..end].to_string());
             out.push(String::new());
             at = end;
             skip = h.0 + h.2;
         }
-        let end = all[to - 1].1.end.max(at);
+        let end = all[to - 1].end.max(at);
         out.last_mut().unwrap().push_str(&text[at..end]);
         if to < all.len() {
             out.last_mut().unwrap().push('…');
@@ -252,7 +443,7 @@ impl Query {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
+    use std::{collections::HashSet, sync::Arc};
 
     #[test]
     fn cuts_words() {
@@ -266,7 +457,7 @@ mod tests {
         let texts = ["the quick brown fox", "a fox that is quick", "quickly the brown dog", "nothing"];
         let mut b = PartBuilder::default();
         texts.iter().enumerate().for_each(|(i, t)| b.add(i as u32 * 300, t));
-        let (words, lists) = b.build();
+        let (words, lists) = build(vec![b]);
         let part = Part { words: Index::open(Arc::new(words)).unwrap(), lists: Arc::new(lists) };
         let find = |q: &str| part.find(&Query::new(q)).unwrap();
         assert_eq!(find("Fox quick"), [0, 300]);
@@ -277,7 +468,38 @@ mod tests {
         assert_eq!(show("fox quick", texts[1]).unwrap(), "a |fox| that is |quick|");
         assert_eq!(show("\"quick brown\"", texts[0]).unwrap(), "the |quick brown| fox");
         assert_eq!(show("\"quick fox\"", texts[0]), None);
+        assert_eq!(show("\"DONT stop*\" e\u{301}te", "I don't stopped l'\u{e9}t\u{e9}; Don't Stopping \u{c9}TE").unwrap(), "I |don't stopped| l'\u{e9}t\u{e9}; |Don't Stopping| |\u{c9}TE|");
+        assert_eq!(show("\"b b\" b", "a b b b").unwrap(), "a |b b| |b|");
         let long = format!("{} fox {} quick fox {}", "a ".repeat(50), "b ".repeat(50), "c ".repeat(50));
         assert_eq!(show("fox quick", &long).unwrap(), "…b b b b b b  |quick| |fox| c c c c c c c c c c c c c…");
+    }
+
+    #[test]
+    fn many_words_and_several_builders() {
+        // Some are written in several ways, some are long, some too long.
+        let word = |n: u32| match n % 5 {
+            0 => format!("word{n}"),
+            1 => format!("WORD{}", n - 1),
+            2 => format!("Слово{n}"),
+            3 => format!("é{}", "long".repeat(n as usize % 61)),
+            _ => format!("o'word {n}"),
+        };
+        let text = |entry: u32| (0..30).map(|i| word((entry * 7919 + i * i * 31) % 6000)).collect::<Vec<_>>().join(", ");
+        let part = |builders: u32| {
+            let mut all: Vec<_> = (0..builders).map(|_| PartBuilder::default()).collect();
+            (0..2000).for_each(|entry| all[(entry * 7 % builders) as usize].add(entry, &text(entry)));
+            build(all)
+        };
+        let (names, lists) = part(1);
+        assert!((names.clone(), lists.clone()) == part(3));
+        let part = Part { words: Index::open(Arc::new(names)).unwrap(), lists: Arc::new(lists) };
+        let has: Vec<HashSet<String>> = (0..2000).map(|entry| words(&text(entry)).map(|w| w.0).collect()).collect();
+        for n in (0..6000).step_by(37) {
+            let query = word(n);
+            let wanted: Vec<String> = words(&query).map(|w| w.0).collect();
+            let fits = |entry: &u32| !wanted.is_empty() && wanted.iter().all(|w| has[*entry as usize].contains(w));
+            let expected: Vec<u32> = (0..2000).filter(fits).collect();
+            assert_eq!(part.find(&Query::new(&query)).unwrap(), expected, "{query}");
+        }
     }
 }

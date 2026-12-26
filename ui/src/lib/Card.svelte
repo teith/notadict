@@ -189,7 +189,10 @@
     return onPictures(id, word, {
       picture: (url, state) => {
         if (state !== 'here') return send({ type: 'picture', url, state, still: prefs.reader });
-        void backend.call('picture_address', { url, look, served }).then((address) => address && send({ type: 'picture', url, address }), () => {});
+        void backend.call('picture_address', { url, look, served }).then(
+          (address) => address && send({ type: 'picture', url, address: served ? new URL(address, backend.fontBase).href : address }),
+          () => {},
+        );
       },
       progress: (p) => (loading = p),
     });

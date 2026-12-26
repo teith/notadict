@@ -4,7 +4,7 @@
 
 use super::{base_name, dsl::{escape, heads_html}, resource_key, told, Article, Dictionary, Meta, Sink};
 use crate::{bad, engine::Vfs, io::{read_vec, ReadAt}, Error, Result, Source};
-use std::{collections::HashMap, io::Read, sync::{Arc, Mutex}};
+use std::{collections::HashMap, io::Read, sync::Arc};
 
 pub struct Slob {
     src: Source,
@@ -16,7 +16,7 @@ pub struct Slob {
     keys: Table,
     bins: Table,
     /// The bins opened last: neighbours are often needed together.
-    cache: Mutex<crate::io::Parts>,
+    cache: crate::io::Parts,
 }
 
 /// A count, that many positions, and the things at those positions.
@@ -107,7 +107,7 @@ impl Slob {
         let about = ["description", "copyright", "source", "uri", "license.name", "license.url", "created.by", "created.at"];
         let about = told(about.iter().filter_map(|k| tags.get(*k)).map(String::as_str));
         let (keys, bins) = (Table::open(&*src, keys_at)?, Table::open(&*src, bins_at)?);
-        Ok(Slob { src, meta, about, packing, types, keys, bins, cache: Mutex::default() })
+        Ok(Slob { src, meta, about, packing, types, keys, bins, cache: Default::default() })
     }
 
     /// Where the kinds of items of a bin are, and how many items it has.
@@ -117,7 +117,7 @@ impl Slob {
     }
 
     fn bin(&self, n: u64) -> Result<Arc<Vec<u8>>> {
-        self.cache.lock().unwrap().get(n, || {
+        self.cache.get(n, || {
             let (at, count) = self.kinds(n)?;
             let len = number(&read_vec(&*self.src, at + count, 4)?);
             let packed = read_vec(&*self.src, at + count + 4, len)?;

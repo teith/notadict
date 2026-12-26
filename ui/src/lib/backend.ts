@@ -83,7 +83,7 @@ interface Methods {
   /** How the first article for a word begins. */
   gist: [{ word: string; whole?: boolean } & Within, { text: string; name: string }];
   /** Search in the text of articles; `missing` dictionaries have no index for it. */
-  texts: [{ query: string; from?: [number, number] | null; limit?: number } & Within, { hits: TextHit[]; next: [number, number] | null; missing: string[] }];
+  texts: [{ query: string; from?: number[] | null; limit?: number } & Within, { hits: TextHit[]; next: number[] | null; missing: string[] }];
   /** Does a part of the work and tells how much is done, 1 when all. */
   index_text: [{ id: string; again?: boolean }, { done: number }];
   forget_text: [{ id: string }, Dict[]];

@@ -466,21 +466,29 @@ impl Index {
         Ok(last.1.clone())
     }
 
-    /// Goes through entries from a block on, with their numbers, until `f` returns false. Mostly that is in the first
-    /// block already.
-    fn scan(&self, mut block: usize, mut f: impl FnMut(u32, Raw) -> Result<bool>) -> Result<()> {
+    /// Goes through entries from a block on, with their numbers, until `f` returns false.
+    fn scan(&self, block: usize, mut f: impl FnMut(u32, Raw) -> Result<bool>) -> Result<()> {
+        self.read_on(block, |blocks, data| {
+            let mut p = Parser(data);
+            let mut n = (blocks.start * BLOCK) as u32;
+            while !p.0.is_empty() {
+                if !f(n, p.entry()?)? {
+                    return Ok(false);
+                }
+                n += 1;
+            }
+            Ok(true)
+        })
+    }
+    /// Reads from a block on until `f` returns false. Mostly that is with the first one already.
+    fn read_on(&self, mut block: usize, mut f: impl FnMut(Range<usize>, &[u8]) -> Result<bool>) -> Result<()> {
         let end = self.n as usize;
         let mut many = 1;
         while block < end {
             let next = (block + many).min(end);
             let data = if many == 1 { self.block(block)? } else { Arc::new(self.read(block..next)?) };
-            let mut p = Parser(&data);
-            let mut n = (block * BLOCK) as u32;
-            while !p.0.is_empty() {
-                if !f(n, p.entry()?)? {
-                    return Ok(());
-                }
-                n += 1;
+            if !f(block..next, &data)? {
+                break;
             }
             block = next;
             many = (many * 2).min(MANY);
@@ -514,6 +522,38 @@ impl Index {
         Ok(at)
     }
 
+    /// Visits entries from the given number on that have `piece` in their key, in order, until `f` returns false.
+    /// Blocks without it are only passed by.
+    pub fn having(&self, piece: &str, from: u32, mut f: impl FnMut(u32, Seen) -> bool) -> Result<()> {
+        if piece.is_empty() {
+            return self.walk(from, f);
+        }
+        let finder = memchr::memmem::Finder::new(piece);
+        self.read_on(from as usize / BLOCK, |blocks, mut data| {
+            for i in blocks {
+                let place = self.place(&(i..i + 1))?;
+                let Some((block, rest)) = data.split_at_checked((place.end - place.start) as usize) else { return bad("index is cut") };
+                data = rest;
+                let mut p = Parser(block);
+                let mut n = (i * BLOCK) as u32;
+                // Where it is next: in a key, in a word as it is written, or where two of them meet.
+                let mut next = finder.find(block);
+                while let Some(at) = next {
+                    let e = p.entry()?;
+                    let end = block.len() - p.0.len();
+                    if at < end {
+                        if n >= from && finder.find(e.key).is_some() && !f(n, e.see()?) {
+                            return Ok(false);
+                        }
+                        next = finder.find(p.0).map(|at| end + at);
+                    }
+                    n += 1;
+                }
+            }
+            Ok(true)
+        })
+    }
+
     /// The entry with a number that `walk` told.
     pub fn get(&self, n: u32) -> Result<Option<Entry>> {
         let mut out = None;
@@ -522,6 +562,29 @@ impl Index {
             false
         })?;
         Ok(out)
+    }
+    /// The entries with these numbers, which are in order. `f` gets the place among them.
+    pub fn these(&self, numbers: &[u32], mut f: impl FnMut(usize, Seen)) -> Result<()> {
+        let mut i = 0;
+        while let Some(first) = numbers.get(i).filter(|n| **n < self.count) {
+            let block = *first as usize / BLOCK;
+            let data = self.block(block)?;
+            let mut p = Parser(&data);
+            let mut n = block * BLOCK;
+            while let Some(wanted) = numbers.get(i).filter(|n| **n as usize / BLOCK == block) {
+                if p.0.is_empty() {
+                    i += 1;
+                    continue;
+                }
+                let e = p.entry()?;
+                if n == *wanted as usize {
+                    f(i, e.see()?);
+                    i += 1;
+                }
+                n += 1;
+            }
+        }
+        Ok(())
     }
 
     /// Goes through entries whose key starts with `prefix`.
@@ -912,6 +975,58 @@ mod tests {
     }
 
     #[test]
+    fn many_entries_by_their_numbers() {
+        let mut b = IndexBuilder::default();
+        (0..1000u64).for_each(|i| b.add(&format!("word{i:04}"), (i, i * 7)));
+        let ix = Index::open(Arc::new(b.build())).unwrap();
+        for step in [1, 3, 63, 64, 65, 500, 2000] {
+            let numbers: Vec<u32> = (step as u32 / 2..1200).step_by(step).collect();
+            let mut got = Vec::new();
+            ix.these(&numbers, |i, e| got.push((i, e.own()))).unwrap();
+            let all: Vec<_> = numbers.iter().enumerate().filter_map(|(i, n)| Some((i, ix.get(*n).unwrap()?))).collect();
+            assert!(got == all && got.len() == numbers.iter().filter(|n| **n < 1000).count(), "{step}");
+        }
+        // Nobody asks like that, but it comes to an end.
+        ix.these(&[5, 5, 3, 70, 2], |_, _| {}).unwrap();
+    }
+
+    #[test]
+    fn finds_a_piece_in_the_middle() {
+        let mut b = IndexBuilder::default();
+        for i in 0..5000u64 {
+            // The length of a key that has 97 letters looks like an "a", and what is written may have more than its key.
+            let (key, word) = match i % 7 {
+                0 => (format!("{}{i}", "na".repeat(48)), format!("Na{i}")),
+                1 => (format!("word{i}"), format!("banana{i}")),
+                _ => (format!("{:x} anna{}", i * 7919 % 5000, i % 100), String::new()),
+            };
+            b.add_as(&key, if word.is_empty() { &key } else { &word }, (i, 0));
+        }
+        let ix = Index::open(Arc::new(b.build())).unwrap();
+        for piece in ["ana", "anna7", "aana", "a", "word", "nothing", "f3 ", ""] {
+            for from in [0, 1, 64, 1000, 4999, 5000] {
+                let mut all = Vec::new();
+                ix.walk(from, |n, e| {
+                    if e.fold.contains(piece) {
+                        all.push((n, e.own()));
+                    }
+                    true
+                })
+                .unwrap();
+                for most in [1, 3, usize::MAX] {
+                    let mut got = Vec::new();
+                    ix.having(piece, from, |n, e| {
+                        got.push((n, e.own()));
+                        got.len() < most
+                    })
+                    .unwrap();
+                    assert_eq!(got[..], all[..all.len().min(most)], "{piece} from {from}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn empty() {
         let ix = Index::open(Arc::new(IndexBuilder::default().build())).unwrap();
         assert!(ix.exact("a").unwrap().is_empty());
@@ -930,7 +1045,7 @@ mod tests {
                 data[at] = with;
                 let Ok(ix) = Index::open(Arc::new(data)) else { continue };
                 // Whatever they say, they come back.
-                let _ = (ix.exact("word77"), ix.prefix("word4", |_| true), ix.walk(0, |_, _| true), ix.position("word9"), ix.common("wordy"));
+                let _ = (ix.exact("word77"), ix.prefix("word4", |_| true), ix.walk(0, |_, _| true), ix.position("word9"), ix.common("wordy"), ix.having("7", 0, |_, _| true), ix.these(&[1, 70, 99, 999], |_, _| {}));
                 let _ = ix.among(&["word1", "word2", "word3", "x"], |_, _| {});
             }
             assert!(Index::open(Arc::new(whole[..at].to_vec())).and_then(|ix| ix.warm()).is_err());

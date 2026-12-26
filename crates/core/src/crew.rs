@@ -53,6 +53,11 @@ pub fn side_by_side<T: Send>(items: Vec<T>, f: impl Fn(T) + Sync) {
     });
 }
 
+/// The same work by several threads, which share it out among themselves.
+pub fn together(hands: usize, work: impl Fn() + Sync) {
+    with_help(hands.clamp(1, MOST) - 1, &work);
+}
+
 /// How many threads can work at once. Even asking for that takes a while.
 pub fn cores() -> usize {
     static CORES: OnceLock<usize> = OnceLock::new();
@@ -214,7 +219,7 @@ mod tests {
         side_by_side(vec![], |n| _ = slow(n));
         gather();
         let all = Barrier::new(cores().min(MOST));
-        let seen = Mutex::new(vec![]);
+        let (seen, ids) = (Mutex::new(vec![]), Mutex::new(vec![]));
         side_by_side((0..cores().min(MOST) as u64).collect(), |n| {
             all.wait();
             lock(&seen).push(n);
@@ -222,6 +227,9 @@ mod tests {
         let mut seen = seen.into_inner().unwrap();
         seen.sort_unstable();
         assert_eq!(seen, (0..cores().min(MOST) as u64).collect::<Vec<_>>());
+        together(cores().min(MOST), || _ = all.wait());
+        together(0, || lock(&ids).push(thread::current().id()));
+        assert_eq!(lock(&ids)[..], [thread::current().id()]);
     }
 
     #[test]

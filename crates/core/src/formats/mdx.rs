@@ -7,7 +7,7 @@ use ripemd::{Digest, Ripemd128};
 use std::{
     collections::HashMap,
     io::Read,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, OnceLock},
 };
 
 /// The container shared by both file types.
@@ -20,7 +20,7 @@ struct Container {
     keys_at: u64,
     /// Packed position and unpacked position of every record block, and the end.
     blocks: Vec<(u64, u64)>,
-    cache: Mutex<crate::io::Parts>,
+    cache: crate::io::Parts,
 }
 
 /// Sequential big-endian fields whose width depends on the version.
@@ -86,7 +86,7 @@ impl Container {
             encrypted_index: encrypted & 2 != 0,
             keys_at: 4 + len + 4,
             blocks: vec![],
-            cache: Mutex::default(),
+            cache: Default::default(),
         };
         c.read_blocks()?;
         Ok(c)
@@ -167,7 +167,7 @@ impl Container {
     }
 
     fn block(&self, n: usize) -> Result<Arc<Vec<u8>>> {
-        self.cache.lock().unwrap().get(n as u64, || {
+        self.cache.get(n as u64, || {
             let (a, b) = (self.blocks[n], self.blocks[n + 1]);
             unpack(&read_vec(&*self.src, a.0, b.0 - a.0)?, b.1 - a.1)
         })

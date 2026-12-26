@@ -921,7 +921,7 @@ impl Engine {
     fn suggest(&self, query: &str, limit: usize, deep: u64, dicts: &Dicts) -> Result<Value> {
         let key = fold(query);
         if let Some(mask) = Mask::new(query) {
-            let found = collect(dicts, &mask.start, limit, |fold| mask.fits(fold))?;
+            let found = collect(dicts, &mask.start, limit, Some(&mask))?;
             // A question mark may be just that.
             if !found.is_empty() || !query.trim_end().ends_with('?') {
                 let list: Vec<_> = found.iter().take(limit).map(|((_, w), n)| json!({ "word": w, "dicts": n, "inner": false })).collect();
@@ -932,7 +932,7 @@ impl Engine {
         if key.is_empty() {
             return Ok(json!({ "words": [], "similar": false }));
         }
-        let words = collect(dicts, &key, limit, |_| true)?;
+        let words = collect(dicts, &key, limit, None)?;
         let mut inner = if deep > 0 { collect_inner(dicts, &key, limit, deep)? } else { vec![] };
         inner.retain(|w| !words.contains_key(&(fold(&w.0), w.0.clone())));
         let mut similar = false;
@@ -955,7 +955,7 @@ impl Engine {
         // The other keyboard layout or alphabet: words may go on after what is typed.
         let mut words = Vec::new();
         let list = |found: Found| found.into_iter().map(|((_, w), n)| (w, n));
-        for found in each(readings(query), |r| collect(dicts, &fold(&r), limit, |_| true)) {
+        for found in each(readings(query), |r| collect(dicts, &fold(&r), limit, None)) {
             words.extend(list(found?));
         }
 
@@ -985,7 +985,7 @@ impl Engine {
             }
             let short: String = key.char_indices().take_while(|(i, c)| i + c.len_utf8() <= most).map(|x| x.1).collect();
             if short.chars().count() > 1 {
-                words = list(collect(dicts, &short, limit, |_| true)?).collect();
+                words = list(collect(dicts, &short, limit, None)?).collect();
             }
         }
         let mut seen = HashSet::new();
@@ -1095,12 +1095,8 @@ impl Engine {
         let (mask, key) = (Mask::new(filter), if filter.is_empty() { String::new() } else { fold(filter) });
         let mut words: Vec<String> = Vec::new();
         let mut next = None;
-        live.words().walk(from, |n, e| {
-            let fits = match &mask {
-                Some(m) => m.fits(e.fold),
-                None => e.fold.contains(&key),
-            };
-            if fits && words.last().is_none_or(|w| w != e.word) {
+        live.words().having(mask.as_ref().map_or(&key, |m| &m.piece), from, |n, e| {
+            if mask.as_ref().is_none_or(|m| m.fits(e.fold)) && words.last().is_none_or(|w| w != e.word) {
                 if words.len() == limit {
                     next = Some(n);
                     return false;
@@ -1173,10 +1169,11 @@ impl Engine {
         let files = self.files.read().unwrap().clone();
         let resolve = |name: &str| live.resource(&files, name);
         let from = match origin {
-            Some(origin) => render::Files::Served(origin, format!("/file/{id}/{}/", letter(&look))),
+            // With the origin, for an article that comes together with its word is a page without an address.
+            Some(origin) => render::Files::Served(origin, format!("{origin}/file/{id}/{}/", letter(&look))),
             None => render::Files::Embedded(&resolve),
         };
-        let kept = |url: &str| self.kept_address(url, origin.is_some(), &look);
+        let kept = |url: &str| Some(format!("{}{}", origin.unwrap_or_default(), self.kept_address(url, origin.is_some(), &look)?));
         Ok(render::page(&info.meta.format, &articles, &look, from, &kept))
     }
 
@@ -1254,6 +1251,9 @@ impl Engine {
     /// a list of dictionaries should not open them all.
     fn icon(&self, id: &str) -> Result<Value> {
         let (info, live) = self.live(id)?;
+        if info.picture.is_none() && !formats::may_have_icon(&info.path) {
+            return Ok(Value::Null);
+        }
         // Another picture has another name or size.
         let from = info.picture.as_ref().map_or("inside\n".into(), |p| format!("{} {}\n", p.1, p.0));
         let name = Self::cache_name(&info, "icon");
@@ -1327,15 +1327,19 @@ fn written(dicts: &Dicts, forms: &[String]) -> Vec<Result<Vec<(usize, String)>>>
 
 /// Words starting with `key` that fit and how many dictionaries have them. The map is
 /// ordered by folded word, so exact matches come first.
-fn collect(dicts: &Dicts, key: &str, limit: usize, fits: impl Fn(&str) -> bool + Sync) -> Result<Found> {
+fn collect(dicts: &Dicts, key: &str, limit: usize, mask: Option<&Mask>) -> Result<Found> {
     let all = each(dicts.iter().collect(), |(_, live)| -> Result<_> {
         let mut mine: Vec<(String, String)> = Vec::new();
-        live.words().prefix(key, |e| {
-            if fits(e.fold) && mine.last().is_none_or(|w| w.0 != e.fold || w.1 != e.word) {
+        let mut take = |e: crate::index::Seen| {
+            if mask.is_none_or(|m| m.fits(e.fold)) && mine.last().is_none_or(|w| w.0 != e.fold || w.1 != e.word) {
                 mine.push((e.fold.into(), e.word.into()));
             }
             mine.len() < limit
-        })?;
+        };
+        match mask {
+            Some(m) if key.is_empty() => live.words().having(&m.piece, 0, |_, e| take(e))?,
+            _ => live.words().prefix(key, take)?,
+        }
         Ok(mine)
     });
     let mut out = Found::new();

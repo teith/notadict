@@ -95,7 +95,8 @@ fn styles_of_an_mdd_lead_to_its_files() {
     let id = &ids["mdx/plain.mdx"];
     let get = |path: &str| e.serve("http://x", path).map(|(mime, data)| (mime, String::from_utf8_lossy(&data).into_owned()));
     let page = get(&format!("/page/{id}/naive?")).unwrap().1;
-    assert!(page.contains(&format!("href=\"/file/{id}/n/s.css\"")), "{page}");
+    // Complete, for an article that comes together with its word has no address to begin from.
+    assert!(page.contains(&format!("href=\"http://x/file/{id}/n/s.css\"")) && !page.contains("\"/file/"), "{page}");
     for letter in ["n", "d", "l", "o"] {
         let picture = format!("/file/{id}/{letter}/img/dot.png");
         assert_eq!(get(&format!("/file/{id}/{letter}/s.css")).unwrap(), ("text/css", format!("b{{background:url({picture})}}")));
@@ -389,6 +390,7 @@ fn a_start_leaves_dictionaries_alone() {
     assert_eq!(ask(&e, "refresh", json!({ "quick": true })), (dicts.clone(), 0));
     assert_eq!(ask(&e, "warm", json!({})).1, 0);
     assert_eq!(ask(&e, "lookup", cats.clone()), (found.clone(), 0));
+    assert_eq!(ask(&e, "icon", json!({ "id": dicts[0]["id"] })), (Value::Null, 0));
     let (article, looked) = ask(&e, "text", text);
     assert!(article.as_str().unwrap().contains("кошка") && looked > 0);
     // One look at the folder does not open what is there already.
@@ -721,18 +723,54 @@ fn phrases_are_found_by_the_base_forms_of_their_words() {
     assert_eq!(parts, [("She", None), ("took out", Some("take out")), ("two", None), ("cats", Some("cat"))]);
 }
 
+struct Raw(HashMap<&'static str, Vec<u8>>);
+impl Vfs for Raw {
+    fn list(&self, _: Look) -> Vec<(String, u64)> {
+        self.0.iter().map(|(n, d)| (n.to_string(), d.len() as u64)).collect()
+    }
+    fn open(&self, path: &str) -> Result<Source> {
+        Ok(Arc::new(self.0[path].clone()))
+    }
+}
+
+#[test]
+fn a_phrase_is_found_page_by_page() {
+    let mut file = String::from("#NAME \"A\"\n\n");
+    // They lie in another order than that of the words, and most that have both words do not have the phrase.
+    for i in (0..3000).map(|i| i * 7919 % 3000) {
+        let text = if i % 7 == 0 { "a [b]small[/b] house" } else if i % 2 == 0 { "a house so small" } else { "nothing" };
+        file += &format!("word{i:04}\n\t{text}\n");
+    }
+    let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut packed, file.as_bytes()).unwrap();
+    let files = HashMap::from([("a.dsl", file.into_bytes()), ("b.dsl.dz", packed.finish().unwrap())]);
+    let e = Engine::new(Arc::new(Raw(files)), Arc::new(Mem::default()));
+    let call = |m: &str, a: Value| e.call(m, &a).unwrap();
+    let mut wanted = Vec::new();
+    for d in call("refresh", json!({})).as_array().unwrap() {
+        assert_eq!(call("index", json!({ "id": d["id"] }))["words"], 3000);
+        while call("index_text", json!({ "id": d["id"] }))["done"] != 1 {}
+        wanted.extend((0..3000).step_by(7).map(|i| (d["id"].clone(), json!(format!("word{i:04}")))));
+    }
+    for limit in [1, 7, 40, 10_000] {
+        let (mut found, mut next) = (vec![], Value::Null);
+        loop {
+            let r = call("texts", json!({ "query": "\"Small house\"", "limit": limit, "from": next }));
+            let hits = r["hits"].as_array().unwrap();
+            assert!(hits.len() <= limit && hits.iter().all(|h| h["text"][1] == "small house"));
+            found.extend(hits.iter().map(|h| (h["id"].clone(), h["word"].clone())));
+            next = r["next"].clone();
+            if next.is_null() {
+                break;
+            }
+        }
+        assert!(found == wanted, "{limit}: {} of {}", found.len(), wanted.len());
+    }
+}
+
 #[test]
 fn icons_sounds_and_stray_indexes() {
     let spx = std::fs::read(root().join("sound/tone.spx")).unwrap();
-    struct Raw(HashMap<&'static str, Vec<u8>>);
-    impl Vfs for Raw {
-        fn list(&self, _: Look) -> Vec<(String, u64)> {
-            self.0.iter().map(|(n, d)| (n.to_string(), d.len() as u64)).collect()
-        }
-        fn open(&self, path: &str) -> Result<Source> {
-            Ok(Arc::new(self.0[path].clone()))
-        }
-    }
     let e = Engine::new(
         Arc::new(Raw(HashMap::from([
             ("a.dsl", "#NAME \"A\"\n\ncat\n\t[s]cat.spx[/s]\n".into()),
@@ -812,6 +850,7 @@ fn pictures_from_sites_are_kept() {
     assert!(html(&e, id, "cat").contains("<img src=\"data:image/png;base64,iVBORw0KGgo=\"><img src=\"data:image/svg+xml,"));
     let page = String::from_utf8(e.serve("http://x", &format!("/page/{id}/cat")).unwrap().1.to_vec()).unwrap();
     let address = page.split("<img src=\"").nth(1).unwrap().split('"').next().unwrap();
+    let address = address.strip_prefix("http://x").unwrap();
     assert!(address.starts_with("/picture/"), "{address}");
     assert_eq!(e.serve("http://x", address).unwrap().0, "image/png");
     assert!(e.serve("http://x", "/picture/n/../settings").is_none());
@@ -849,7 +888,8 @@ fn a_packed_file_is_not_unpacked_for_one_article() {
         let mut letter = || { noise = noise.wrapping_mul(1664525).wrapping_add(1013904223); b'a' + (noise >> 24) as u8 % 26 };
         (0..len).map(|_| letter()).collect()
     };
-    let mut data = Vec::new();
+    // The picture of the dictionary comes before the articles.
+    let mut data = b"\x13\0\x0c\0\x0bBM picture".to_vec();
     for i in 0..120u32 {
         let (word, text) = (format!("word{i}"), text(50_000));
         let entry = [&[word.len() as u8], word.as_bytes(), &50_000u16.to_be_bytes(), &text].concat();
@@ -874,6 +914,7 @@ fn a_packed_file_is_not_unpacked_for_one_article() {
     let e = new();
     let id = e.call("refresh", &Value::Null).unwrap()[0]["id"].clone();
     assert_eq!(e.call("index", &json!({ "id": id })).unwrap()["words"], 120);
+    assert_eq!(e.call("icon", &json!({ "id": id })).unwrap()["mime"], "image/bmp");
     let kept = places().unwrap();
 
     // The next run knows where to begin.
