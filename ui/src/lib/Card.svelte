@@ -21,6 +21,7 @@
   import DictIcon from './DictIcon.svelte';
   import { t } from './i18n';
   import Icon from './Icon.svelte';
+  import { idle } from './later';
   import type { Look } from './settings.svelte.ts';
   import { autoPictures, onPictures, trusted, type Progress } from './pictures';
   import { prefs } from './settings.svelte.ts';
@@ -109,8 +110,14 @@
     if (wait) return;
     if (eager) near = true;
     if (near) return;
-    // Far cards wait: a word may be in twenty dictionaries.
-    const seen = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && (near = true), { rootMargin: '1000px' });
+    // Far cards wait: a word may be in twenty dictionaries. The next ones are read when there is
+    // nothing else to do, before somebody scrolls to them.
+    let close = false;
+    const come = () => void (near ||= close);
+    const seen = new IntersectionObserver((e) => {
+      close = e[e.length - 1].isIntersecting;
+      if (close) unseen ? come() : idle(come);
+    }, { root: card.parentElement, rootMargin: '600px' });
     seen.observe(card);
     return () => seen.disconnect();
   });

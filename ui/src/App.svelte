@@ -952,7 +952,7 @@
   let broad = $state(innerWidth >= 900);
   /** The on-screen keyboard takes a part of the window. */
   let typing = $derived(keyboard.up);
-  let tallest = innerHeight, widest = innerWidth;
+  let tallest = $state(innerHeight), widest = innerWidth;
   function onresize() {
     width = innerWidth;
     broad = innerWidth >= 900;
@@ -1351,7 +1351,7 @@
     {#if showList && !leafing}<nav class="list" bind:this={list}>{@render words()}</nav>{/if}
     <div class={['stage', { gone: showList && !wide, moving }]} bind:this={stage} style:transform={moving ? across(pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
       {#each pages as p (p.key)}
-        <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
+        <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} tall={tallest} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
           onmessage={(m) => onmessage(p, m)} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onwhole={seen || (found && !found.dicts.length && !suggestions) ? undefined : whole} onopen={open}
           onall={() => { muted.ids = []; choose(''); }} onnote={() => note(found?.word ?? p.word)}
           onmenu={(id) => { menuOf = id; raise('article'); }} similar={wide ? undefined : words} />

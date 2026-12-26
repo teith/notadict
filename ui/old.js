@@ -31,6 +31,8 @@
     path.push(window);
     return path;
   };
+  // Before 58 it tells only how much of an element is seen.
+  if (!('isIntersecting' in IntersectionObserverEntry.prototype)) Object.defineProperty(IntersectionObserverEntry.prototype, 'isIntersecting', { get: function () { return this.intersectionRatio > 0; } });
   // Svelte asks whether an element is one of them.
   if (!window.customElements) window.customElements = { get: function () {} };
   if (window.PointerEvent) return;
