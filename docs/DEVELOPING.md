@@ -94,6 +94,8 @@ Definitions name words too: "called also glad", "opposed to sad", "a kind of bre
 
 Articles have entries inside: "**Emerald green**, a pigment, called also Paris green" stands under "green". A line that begins with a phrase apart from the text after it, and the lines set deeper under it, tell of that phrase (`Reader::is_inner`), so nothing they say of synonyms goes to the word itself. A short definition with a style of its own looks much the same ("a building where things are stored" under "storehouse"), so the phrase has to have the word itself, and an explanation has to follow it.
 
+Many old dictionaries are plain text: "A happy mood. Syn. glad, merry; ant. sad", "2: _n. = alignment", "{Glad}". Without a look only the place of a caption tells it from a word ("ant" is an insect, "adj. ant." is "antiquated"), see `Reader::begins_list` and `Reader::signed`. Names in braces are whole whatever is in them: "{George W. Bush}", "{H[ae]mal}". "Of the family {Cruciferae} (syn. {Brassicaceae})" says something of the family and not of the word. The forms that an article begins with ("Battle, v. i. [imp. & p. p. {Battled}]") are no words close to it, and where a file has a copy of the article for each form, only that of the word itself counts for others (`Reader::names_form`).
+
 Links out of the dictionary, under pictures and in tables with headings (forms of verbs) are not shown, unless a caption makes them synonyms or the like.
 
 A link that leads nowhere and has a bracket in its text is one phrase or several words (`Reader::unfold`): "Zorn(es)ausbruch", but "cyganić (imperfective) ocyganić".

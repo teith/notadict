@@ -69,6 +69,8 @@ pub enum Mark {
     Meaning,
     /// A caption of something else: what follows it does not belong to a group.
     Other,
+    /// The same, but it is still about the word: "Note: common species are {glad} and {merry}".
+    Note,
 }
 
 const GROUPS: &[(Kind, &str)] = &[
@@ -182,7 +184,7 @@ const GROUPS: &[(Kind, &str)] = &[
 
 /// Captions of what is not a group of words. Any caption written like the one that opened
 /// a group ends it; these do so however they are written.
-const OTHERS: &str = "translation|translations|etymology|origin|word origin|word history|history|pronunciation|examples|example|usage|usage notes|usage note|note|notes|\
+const OTHERS: &str = "translation|translations|etymology|origin|word origin|word history|history|pronunciation|examples|example|\
      references|further reading|anagrams|descendants|statistics|quotations|inflection|conjugation|declension|\
      übersetzungen|übersetzung|herkunft|aussprache|beispiele|beispiel|worttrennung|reime|homophone|ähnliche wörter|ähnlichkeiten|referenzen|quellen|\
      anagramme|anmerkung|anmerkungen|bekannte namensträger|entlehnungen|ähnliche wörter aus allen sprachen|\
@@ -190,6 +192,8 @@ const OTHERS: &str = "translation|translations|etymology|origin|word origin|word
      etimología|traducciones|pronunciación|ejemplos|etimologia|traduzione|pronuncia|esempi|tradução|pronúncia|\
      перевод|переводы|этимология|этим|произношение|примеры|пример|морфологические и синтаксические свойства|библиография|\
      paronyms|homophones|homonyms|омонимы|паронимы|омофоны";
+
+const NOTES: &str = "usage|usage notes|usage note|note|notes";
 
 const MEANINGS: &str = "definition|definitions|meaning|meanings|sense|senses|bedeutung|bedeutungen|grammatische merkmale|définition|définitions|signification|significations|definición|definiciones|\
      significado|significados|definizione|definizioni|significato|significati|definição|definições|betekenis|betekenissen|betydelse|betydning|\
@@ -352,7 +356,7 @@ fn groups() -> &'static Names<Mark> {
     static MAP: OnceLock<Names<Mark>> = OnceLock::new();
     MAP.get_or_init(|| {
         let of = |names: &'static str, mark: Mark| names.split('|').map(move |s| (fold(s), mark));
-        let mut map: HashMap<String, Mark> = of(OTHERS, Mark::Other).chain(of(MEANINGS, Mark::Meaning)).collect();
+        let mut map: HashMap<String, Mark> = of(OTHERS, Mark::Other).chain(of(NOTES, Mark::Note)).chain(of(MEANINGS, Mark::Meaning)).collect();
         for (kind, names) in GROUPS.iter().rev() {
             map.extend(of(names, Mark::Group(*kind)));
         }

@@ -280,7 +280,9 @@ impl Reading {
                         told.notes.add(Space::Card, &place, d.1, (Some(d.1) == sure) as u16);
                     }
                 }
-                if named || !roots.habits.heads || about(&html, &fold(&word)) {
+                // Some files have a copy of an article for each form of its word. Who is close to
+                // "faculty" need not be told of "faculties" too.
+                if !facts.form && (named || !roots.habits.heads || about(&html, &fold(&word))) {
                     note(&mut told.notes, roots, n, &word, &facts);
                 }
                 Ok(html.len() + LITTLE)
@@ -457,10 +459,11 @@ impl Engine {
         let begun: Vec<String> = state.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter().rev().map(|j| j.info.id.clone()).collect();
         let mut failed = state.failed.lock().unwrap_or_else(|e| e.into_inner());
         let mut all = self.active();
-        all.retain(|(info, live)| !is_bank(info) && live.words().count < MOST && !failed.contains(&info.id));
+        all.retain(|(info, _)| !is_bank(info) && !failed.contains(&info.id));
         // First what was begun, and the last one asked for before the other.
         all.sort_by_key(|(info, _)| (begun.iter().position(|id| *id == info.id).unwrap_or(begun.len()), info.size / LARGE));
-        let next = all.iter().find(|(info, _)| begun.contains(&info.id) || (!self.complete(info) && self.try_again(info)));
+        // The index of words is opened last: there may be hundreds of them, and most are done.
+        let next = all.iter().find(|(info, live)| begun.contains(&info.id) || (!self.complete(info) && live.words().count < MOST && self.try_again(info)));
         let Some((info, live)) = next else { return Ok(json!({ "stage": "ready", "done": 1 })) };
         // It stays there when even the answer does not come.
         failed.insert(info.id.clone());
@@ -671,7 +674,7 @@ impl Engine {
         let open = self.open_related(&info, &live);
         let ready = live.words().count >= MOST;
         let key = fold(word);
-        let mut near = Near { live: &live, open: open.as_deref(), writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), hints: HashMap::new(), groups: Groups::default() };
+        let mut near = Near { live: &live, open: open.as_deref(), writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), hints: HashMap::new(), forms: HashSet::new(), groups: Groups::default() };
         let shown = near.find(&info, word)?;
         if near.open.is_some_and(|o| o.roots.habits.small) {
             let mut list = std::mem::take(&mut near.groups.list);
@@ -1219,6 +1222,8 @@ struct Near<'a> {
     /// Where the list has small letters only: how the article writes a word, or the entry that
     /// names this one. "Sein" and "sein" are two words, and the list has "sein" for both.
     hints: HashMap<String, Hint>,
+    /// Other forms of the word: they lead to the article that is open.
+    forms: HashSet<String>,
     groups: Groups,
 }
 enum Hint {
@@ -1491,7 +1496,7 @@ impl Near<'_> {
             "see" | "link" if !rel::in_phrase(&key, &self.key) => 5,
             _ => 7,
         };
-        if fits && unnumbered(&key) != unnumbered(&self.key) && word.chars().count() <= 60 && word.split_whitespace().count() <= long && rel::writing(&key) == self.writing {
+        if fits && !self.forms.contains(&key) && unnumbered(&key) != unnumbered(&self.key) && word.chars().count() <= 60 && word.split_whitespace().count() <= long && rel::writing(&key) == self.writing {
             self.groups.add(kind, by, word, key);
         }
     }
@@ -1571,6 +1576,13 @@ impl Near<'_> {
             }
         }
         let classes: HashSet<u8> = classes(&all);
+        // "Building" is a form of "build", but has an article of its own as well.
+        let forms: HashSet<String> = all.iter_mut().flat_map(|f| std::mem::take(&mut f.forms)).take(8).collect();
+        for form in forms {
+            if !self.articles(&form, 3)?.iter().any(|html| Begins::of(html).first(&form)) {
+                self.forms.insert(form);
+            }
+        }
 
         // What the article says.
         let mut later: Vec<(&'static str, String)> = Vec::new();

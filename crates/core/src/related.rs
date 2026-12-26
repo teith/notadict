@@ -99,6 +99,11 @@ pub struct Facts {
     /// Pages with words on one subject, and how the article calls them.
     pub pages: Vec<(String, String)>,
     pub links: Vec<Link>,
+    /// Other forms of the word, as its article begins with them: "Battle, v. i. [imp. & p. p.
+    /// {Battled}]".
+    pub forms: Vec<String>,
+    /// The word is such a form itself, and the article is about another.
+    pub form: bool,
     /// Names of subjects that elements of the format give, whether they have articles or not.
     pub topics: Vec<String>,
     pub pos: Vec<Pos>,
@@ -1022,6 +1027,13 @@ impl Reader<'_> {
         };
         // Inside braces, unless they hold more than a word or a phrase.
         let mut braces = false;
+        // "{cf. glad}" is no link but a remark in brackets.
+        let mut remark = false;
+        let closes = |inner: &str| inner.bytes().take(60).position(|b| b == b'}');
+        let begins_remark = |inner: &str| {
+            let first = closes(inner).and_then(|n| inner[..n].split_once(". ").or(inner[..n].split_once(": ")));
+            first.is_some_and(|(first, rest)| first.len() < 20 && rest.contains(is_word) && mark(first).is_some())
+        };
         // Inside a letter that some files write so: "cro[^u]te", "[=a]ge".
         let mut letter = false;
         for (i, run) in self.runs.iter().enumerate() {
@@ -1047,6 +1059,10 @@ impl Reader<'_> {
                     ',' | ';' | '、' | '，' | '；' | '،' | '؛' | '|' | '¦' | '•' | '■' | '♦' | '◆' | '▪' | '∙' | '●' | '‖' | '¶' | '□' | '·' if c != '·' || prev == ' ' => Some(Sep::Item),
                     '/' if prev == ' ' && next == ' ' => Some(Sep::Item),
                     ':' | '：' if !next.is_ascii_digit() && next != '/' => Some(Sep::Colon),
+                    // "{A. absinthium}"
+                    '.' if braces && next != '}' => None,
+                    '{' if begins_remark(&text[end..]) => Some(Sep::Bracket),
+                    '}' if remark => Some(Sep::Bracket),
                     '。' | '!' | '?' | '！' | '？' => Some(Sep::Stop),
                     '.' if !is_word(next) && next != ',' && next != '.' => (!inside_phrase(&text[from..at], &text[end..])).then_some(Sep::Stop),
                     '—' | '–' if prev == ' ' || next == ' ' => Some(Sep::Dash),
@@ -1057,10 +1073,10 @@ impl Reader<'_> {
                     _ => None,
                 };
                 let braced = Look { link: if braces { BRACES } else { run.look.link }, ..run.look };
-                if c == '{' || (c == '}' && braces) {
+                if sep.is_none() && (c == '{' || (c == '}' && braces)) {
                     push(from, at, braced, &mut before, Sep::Look, depth);
                     from = end;
-                    braces = c == '{' && run.look.link == 0 && text.as_bytes()[end..].iter().take(60).any(|b| *b == b'}');
+                    braces = c == '{' && run.look.link == 0 && closes(&text[end..]).is_some();
                     prev = c;
                     continue;
                 }
@@ -1068,10 +1084,13 @@ impl Reader<'_> {
                     push(from, at, braced, &mut before, sep, depth);
                     from = end;
                     match c {
-                        '(' | '[' | '（' | '【' | '〔' | '<' => depth = depth.saturating_add(1),
-                        ')' | ']' | '）' | '】' | '〕' | '>' => depth = depth.saturating_sub(1),
+                        '(' | '[' | '（' | '【' | '〔' | '<' | '{' => depth = depth.saturating_add(1),
+                        ')' | ']' | '）' | '】' | '〕' | '>' | '}' => depth = depth.saturating_sub(1),
                         _ if is_sign(c) => push(at, end, run.look, &mut before, Sep::Look, depth),
                         _ => {}
+                    }
+                    if matches!(c, '{' | '}') {
+                        remark = c == '{';
                     }
                 }
                 prev = c;
@@ -1108,7 +1127,7 @@ impl Reader<'_> {
             let listed = self.atoms.get(i + 1).is_some_and(|n| n.look.link > 0);
             let caption = |text: &str| match mark(text) {
                 Some(Mark::Group(kind)) => kind != Kind::Topic && (listed || text.starts_with(char::is_uppercase)),
-                Some(Mark::Other) => text.starts_with(char::is_uppercase),
+                Some(Mark::Other | Mark::Note) => text.starts_with(char::is_uppercase),
                 Some(Mark::Meaning) | None => false,
             };
             // "Near synonyms" is one caption.
@@ -1204,7 +1223,7 @@ impl Reader<'_> {
                         self.carry = None;
                         return;
                     }
-                    Some(Mark::Other) => {
+                    Some(Mark::Other | Mark::Note) => {
                         self.section = Some(Section { kind: None, level: head, style: first.look.style, indent, lines: 0, numbered: false, inner: false });
                         self.carry = None;
                         return;
@@ -1276,6 +1295,8 @@ impl Reader<'_> {
         let mut only_links = linked;
         // The line told the part of speech: "dog, v. [p. p. dogged; vb. n. dogging]".
         let mut named = false;
+        // The rest of the line is a note.
+        let mut note = false;
         let mut extra = 0;
         // Where the list, or what goes on after a mark, begins.
         let mut begin = own;
@@ -1302,6 +1323,16 @@ impl Reader<'_> {
             let next_link = a.after == Sep::Look && next.is_some_and(|n| n.look.link > 0);
 
             if a.look.link == 0 {
+                // "1. = glad": the whole meaning is a sign and a word.
+                if let Some((kind, words)) = self.signed(text, atoms, i - 1) {
+                    self.sense += 1;
+                    let sense = self.sense;
+                    self.facts.rels.extend(words.into_iter().map(|word| Rel { kind, word, sense }));
+                    taken[i] = true;
+                    i += 1;
+                    found_here = self.facts.rels.len();
+                    continue;
+                }
                 // "The same as glad", "dim. of house": a definition that is another word.
                 if let Some((kind, words, to)) = self.formula(text, atoms, i - 1) {
                     self.tag(part);
@@ -1325,6 +1356,12 @@ impl Reader<'_> {
                     begin = i;
                     prose = false;
                     self.sense += 1;
+                    if a.after == Sep::Colon {
+                        note = kind.is_none() && matches!(mark(part), Some(Mark::Note));
+                        if note {
+                            self.compared(text, &atoms[i..]);
+                        }
+                    }
                     found_here = self.facts.rels.len();
                     since = found_here;
                     continue;
@@ -1334,11 +1371,18 @@ impl Reader<'_> {
                     continue;
                 }
                 let starts = matches!(a.before, Sep::Stop | Sep::Bracket | Sep::End | Sep::Dash | Sep::Item | Sep::Colon);
-                if starts && !broken(text, &a) && !matches!(a.after, Sep::Look | Sep::Colon) && scope.is_none() {
+                // "SYN glad, merry; ANT sad": such captions have a list after them.
+                let capital = |p: &(&str, &str)| p.0.chars().count() <= 4 && (i == 1 || !p.0.contains(char::is_lowercase));
+                let short = matches!(part.split_once(' ').filter(capital).and_then(|p| mark(p.0)), Some(Mark::Group(Kind::Syn | Kind::Ant)));
+                if starts && !broken(text, &a) && !matches!(a.after, Sep::Look | Sep::Colon) && (scope.is_none() || short) {
                     if let Some((kind, word)) = self.told(part, a.look.kind) {
                         let before = &text[start..a.from];
                         if !(kind == Kind::See && (of_origin(before) || self.of_phrase(before, &word))) {
                             self.facts.rels.push(Rel { kind, word, sense: self.sense });
+                        }
+                        if short {
+                            scope = Some(Scope { kind: Some(kind), at: a.from, depth: a.depth, tight: false }).filter(|_| a.after == Sep::Item);
+                            (begin, prose) = (i, false);
                         }
                         continue;
                     }
@@ -1369,8 +1413,12 @@ impl Reader<'_> {
                 Some(s) => s.kind,
                 None => base,
             });
-            let shut = scope.as_ref().is_some_and(|s| s.kind.is_none()) && a.look.kind.is_none();
+            let shut = scope.as_ref().map_or(note, |s| s.kind.is_none()) && a.look.kind.is_none();
             if shut {
+                if note && a.look.link > 0 && !a.look.table && !is_power(part, a.look.link) {
+                    let word = self.link(text, &a);
+                    self.facts.links.extend(word.map(|word| Link { word, inside: true, after: String::new() }));
+                }
                 continue;
             }
             // Marks stand before their words, and a list may have some: "colloq.: glad".
@@ -1398,7 +1446,7 @@ impl Reader<'_> {
                 if a.depth > 0 && a.look.kind.is_none() && scope.is_none() && base.is_some() && bare {
                     continue;
                 }
-                let target = if a.look.link == BRACES { part.to_string() } else { self.links[a.look.link as usize - 1].clone() };
+                let target = self.address(text, &a);
                 if kind == Some(Kind::Topic) {
                     self.subject(&target, part);
                     continue;
@@ -1432,7 +1480,8 @@ impl Reader<'_> {
                         Some(_) if phrase => self.facts.links.push(Link { word, inside: true, after: String::new() }),
                         Some(kind) => self.facts.rels.push(Rel { kind, word, sense: self.sense }),
                         // What leads out of the dictionary is no word of it, unless a caption says so.
-                        None if a.look.table || target.is_empty() => {}
+                        None if a.look.table || target.is_empty() || is_power(part, a.look.link) => {}
+                        None if self.names_form(text, atoms, n, &word) => {}
                         None => {
                             let inside = in_sentence(atoms, n);
                             let after = if self.facts.links.len() < 12 { last_words(&text[..a.from]) } else { String::new() };
@@ -1467,9 +1516,16 @@ impl Reader<'_> {
                 continue;
             }
             // "Syn.: obs. gladsome": the list goes on after such a mark, but not in "cf. Goth. glad".
-            if !part.contains(' ') && a.after == Sep::Stop && text[a.to..].starts_with('.') && next.is_some_and(|n| n.depth == a.depth && text[n.from..].starts_with(char::is_lowercase)) {
-                if kind == Kind::See && part.starts_with(char::is_uppercase) {
+            let foreign = kind == Kind::See && part.starts_with(char::is_uppercase);
+            let goes_on = |n: &&Atom| n.depth == a.depth && text[n.from..].starts_with(char::is_lowercase) && (foreign || conjunction(part) || !captioned(&text[n.from..n.to]));
+            let after = next.filter(|_| !part.contains(' ') && a.after == Sep::Stop && text[a.to..].starts_with('.')).filter(goes_on);
+            // "См. калибр. калиберный", "Syn.: quick, swift. usu. with at".
+            if after.is_some_and(|n| !self.is_whole(part) || (kind != Kind::See && self.item(&text[n.from..n.to]).is_some())) {
+                if foreign {
                     scope = None;
+                } else if matches!(mark(part), Some(Mark::Group(other @ (Kind::Syn | Kind::Ant))) if other != kind) {
+                    // "Glad, ant. sad": nobody knows what the rest is.
+                    scope = Some(Scope { kind: None, at: a.from, depth: a.depth, tight: false });
                 }
                 continue;
             }
@@ -1640,11 +1696,17 @@ impl Reader<'_> {
         let bare = || part.rsplit_once(' ').filter(|p| next_link && labels::article(p.1)).and_then(|p| self.mark(p.0));
         let kind = match self.mark(part).or_else(bare) {
             Some(Mark::Group(kind)) => kind,
-            Some(Mark::Other) => return (a.after == Sep::Colon || (apart && a.before != Sep::Look)).then_some(None),
+            Some(Mark::Other | Mark::Note) => return (a.after == Sep::Colon || (apart && a.before != Sep::Look)).then_some(None),
             Some(Mark::Meaning) | None => return None,
         };
         let dotted = a.after == Sep::Colon || part.ends_with('.') || text[a.to..].starts_with('.');
         if !dotted && labels::is_word_too(part) {
+            return None;
+        }
+        // "Of the genus <a>Plasmodium</a> (syn. <a>Haematozoon</a>)": the other name of another word.
+        let beside = |b: &Atom| text[b.to..a.from].chars().all(|c| c.is_whitespace() || matches!(c, '}' | '(' | '['));
+        let of_link = |b: &Atom| b.look.link > 0 && b.before == Sep::Look && b.depth < a.depth && beside(b) && !self.is_own(&text[b.from..b.to]);
+        if matches!(kind, Kind::Syn | Kind::Ant) && a.before == Sep::Bracket && n > 0 && of_link(&atoms[n - 1]) {
             return None;
         }
         let abbreviated = part.chars().count() <= 4;
@@ -1660,9 +1722,17 @@ impl Reader<'_> {
             // "Syn. -- Glad; merry".
             _ if n == 0 && matches!(kind, Kind::Syn | Kind::Ant) => matches!(a.after, Sep::Stop | Sep::Dash),
             _ if starts && kind == Kind::See && a.after == Sep::Stop && abbreviated => self.follows(text, atoms, n),
+            _ if starts && matches!(kind, Kind::Syn | Kind::Ant) && a.after == Sep::Stop && abbreviated => self.begins_list(text, atoms, n, kind),
             _ => false,
         };
         fits.then_some(Some(kind))
+    }
+
+    /// A headword that is not an abbreviation: those are short, and no vowel is at their end.
+    fn is_whole(&mut self, word: &str) -> bool {
+        let long = word.chars().count();
+        let last = crate::fold(word).chars().next_back();
+        word.chars().all(char::is_lowercase) && (long > 4 || (long > 2 && last.is_some_and(|c| "aeiouyаеиоуыьэюя".contains(c)))) && self.item(word).is_some()
     }
 
     fn mark(&self, text: &str) -> Option<Mark> {
@@ -1680,7 +1750,35 @@ impl Reader<'_> {
         if by.is_some() || !matches!(kind, Kind::Syn | Kind::Ant | Kind::See) || (self.custom.foreign && kind == Kind::Ant) || crate::fold(rest) == self.own || mark(rest).is_some() {
             return None;
         }
+        // "Ant hill"
+        if matches!(text.split(' ').next(), Some(first @ ("ant" | "ants" | "Ant" | "Ants")) if self.item(first).is_some()) {
+            return None;
+        }
         Some((kind, self.item_of(rest, kind != Kind::See)?))
+    }
+
+    /// "Battle, v. i. [imp. & p. p. {Battled}]": the link `n` stands after the name of a form.
+    fn names_form(&mut self, text: &str, atoms: &[Atom], n: usize, word: &str) -> bool {
+        // No dash is between them: "Famous, a. Known, etc. -- {Famously}, adv."
+        let beside = |b: &Atom| text[b.to..atoms[n].from].chars().all(|c| matches!(c, '.' | ' ' | '{'));
+        let short = |b: &Atom| b.look.link == 0 && b.after == Sep::Stop && b.to - b.from <= 10 && beside(b);
+        if self.line > 3 || n == 0 || !short(&atoms[n - 1]) {
+            return false;
+        }
+        let same = |text: &str| text.chars().zip(self.own.chars()).take_while(|(a, b)| a == b).count();
+        let (head, key) = (crate::fold(text), crate::fold(word));
+        // The line begins with the word or its main one.
+        if same(&head) < 3 {
+            return false;
+        }
+        if key == self.own {
+            self.facts.form |= head.strip_prefix(self.own.as_str()).is_none_or(|rest| rest.starts_with(is_word));
+        } else if same(&key) < 3 || key.len() < self.own.len() || key.chars().count() > same(&key) + 4 {
+            return false;
+        } else {
+            self.facts.forms.push(key);
+        }
+        true
     }
 
     /// "White house (see white)": a phrase is described at another word of it, and that word
@@ -1788,6 +1886,49 @@ impl Reader<'_> {
         Some((kind, words, to))
     }
 
+    /// "Yuletide = yule", "2: _n. = alignment", "→ glad": the words after the sign `n`, when nothing
+    /// but numbers and marks stands before it in this meaning.
+    fn signed(&mut self, text: &str, atoms: &[Atom], n: usize) -> Option<(Kind, Vec<String>)> {
+        let a = &atoms[n];
+        let kind = match &text[a.from..a.to] {
+            "=" => Kind::Syn,
+            sign if sign.chars().all(is_sign) && matches!(mark(sign), Some(Mark::Group(Kind::See))) => Kind::See,
+            _ => return None,
+        };
+        let b = atoms.get(n + 1).filter(|b| b.look.link == 0 && b.depth == a.depth && a.depth == 0 && !matches!(b.after, Sep::Look | Sep::Dash))?;
+        let marks = |c: &Atom| {
+            let part = &text[c.from..c.to];
+            let number = part.len() <= 3 && part.chars().all(|c| c.is_ascii_digit());
+            !part.contains(' ') && matches!(c.after, Sep::Stop | Sep::Colon | Sep::Bracket) && (number || part.starts_with('_') || pos(part).is_some())
+        };
+        // A sound may stand before it, but in "f(x) = max" and "* = zero" there is more.
+        let begins = match atoms[..n].last() {
+            Some(c) => text[..a.from].ends_with(' ') && ((c.depth == 0 && marks(c)) || atoms[..n].iter().all(|c| c.depth > 0 || c.look.role != Role::Text || marks(c))),
+            None => text[..a.from].trim().is_empty(),
+        };
+        Some((kind, self.every(&text[b.from..b.to]).filter(|words| begins && !words.is_empty())?))
+    }
+
+    /// "A happy mood. Syn. glad, merry; ant. sad": whether an abbreviation in the middle of a line
+    /// is a caption.
+    fn begins_list(&mut self, text: &str, atoms: &[Atom], n: usize, kind: Kind) -> bool {
+        let (a, next) = (&atoms[n], atoms.get(n + 1));
+        let part = &text[a.from..a.to];
+        let upper = part.starts_with(char::is_uppercase);
+        let fits = match kind {
+            // "Wickedness, crime; sin."
+            Kind::Syn => !labels::is_word_too(part) || (upper && a.before == Sep::Stop),
+            // By itself it may be "antiquated" or a name: "adj. ant. Feliz", "Ant. Palladio".
+            _ => {
+                let after = next.is_some_and(|b| text[b.from..].starts_with(char::is_lowercase));
+                (upper && after) || atoms[..n].iter().any(|b| matches!(mark(&text[b.from..b.to]), Some(Mark::Group(Kind::Syn))))
+            }
+        };
+        // "Emmet, pismire, ant."
+        let listed = text[..a.from].trim_end().ends_with(',') && self.item(part).is_some();
+        fits && !listed && next.is_some_and(|b| b.look.link > 0 || !self.items(kind, &text[b.from..b.to]).is_empty())
+    }
+
     /// The next piece is a headword.
     fn follows(&mut self, text: &str, atoms: &[Atom], n: usize) -> bool {
         match atoms.get(n + 1) {
@@ -1879,6 +2020,27 @@ impl Reader<'_> {
             return Some(if named { text.to_string() } else if page { address.replace('-', " ") } else { address.to_string() });
         }
         self.item(text)
+    }
+
+    fn address(&self, text: &str, a: &Atom) -> String {
+        if a.look.link == BRACES { text[a.from..a.to].to_string() } else { self.links[a.look.link as usize - 1].clone() }
+    }
+    fn link(&mut self, text: &str, a: &Atom) -> Option<String> {
+        let address = self.address(text, a);
+        self.target(&address, &text[a.from..a.to])
+    }
+
+    /// "Usage: {Glad}, {Merry}, {Gay}. Merry goes further than glad": a word is compared with its
+    /// synonyms.
+    fn compared(&mut self, text: &str, atoms: &[Atom]) {
+        let end = atoms.iter().take(12).position(|a| a.look.link == 0 && !conjunction(&text[a.from..a.to])).unwrap_or(atoms.len().min(12));
+        let end = atoms[..end].iter().position(|a| a.after != Sep::Item && a.after != Sep::Look).filter(|i| atoms[*i].after == Sep::Stop);
+        let Some(list) = end.map(|i| &atoms[..=i]) else { return };
+        let words: Vec<String> = list.iter().filter(|a| a.look.link > 0).filter_map(|a| self.link(text, a)).collect();
+        let (own, others): (Vec<_>, Vec<_>) = words.into_iter().partition(|w| crate::fold(w) == self.own);
+        if !own.is_empty() {
+            self.facts.rels.extend(others.into_iter().map(|word| Rel { kind: Kind::Syn, word, sense: self.sense }));
+        }
     }
 
     /// A headword in a piece of a list, without what may stand around it.
@@ -2179,6 +2341,18 @@ fn is_form(word: &str, of: &str) -> bool {
     word == of || (of.chars().count() > 2 && begins(word, of) && word.chars().count().max(of.chars().count()) <= same + 3)
 }
 
+/// "ant.", "see also fast"
+fn captioned(text: &str) -> bool {
+    mark(text).is_some() || labels::lead(text).is_some()
+}
+
+/// The link in "10^{2} = 100" and "x^{n}", while "{C}" is a language and the word "a" may be linked in a wiki.
+fn is_power(text: &str, link: u32) -> bool {
+    let mut chars = text.chars();
+    let first = chars.next().filter(|_| chars.next().is_none());
+    first.is_some_and(|c| c.is_ascii_digit() || (link == BRACES && c.is_ascii_lowercase()))
+}
+
 /// The "J" of "J. Fletcher".
 fn is_initial(text: &str) -> bool {
     let mut chars = text.chars();
@@ -2223,8 +2397,8 @@ fn is_bracket(c: char) -> bool {
     matches!(c, '(' | '[' | '<' | ')' | ']' | '>')
 }
 
-/// What comes after a bracket is a letter with its mark: "^u]te", "=a]ge", "94]l". A note is
-/// a number and no part of the word: "glad[2], merry".
+/// What comes after a bracket is a letter with its mark or two in one: "^u]te", "=a]ge", "94]l",
+/// "ae]sar". A note is a number and no part of the word: "glad[2], merry".
 fn letter_in_brackets(text: &str) -> bool {
     let b = text.as_bytes();
     let n = b.iter().take(4).position(|c| *c == b']').unwrap_or(0);
@@ -2232,7 +2406,7 @@ fn letter_in_brackets(text: &str) -> bool {
     let code = |c: &u8| c.is_ascii_hexdigit() && !c.is_ascii_lowercase();
     match n {
         2 | 3 if b[..n].iter().filter(|c| sign(c)).count() == n - 1 => b[..n].iter().any(u8::is_ascii_alphabetic),
-        2 => b[..2].iter().all(code) && b.get(3).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'['),
+        2 => matches!(&b[..2], b"ae" | b"oe" | b"AE" | b"OE") || (b[..2].iter().all(code) && b.get(3).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'[')),
         _ => false,
     }
 }
@@ -2603,6 +2777,124 @@ mod tests {
             ("Plural of light <i>n.</i>", "Family:light"),
         ] {
             assert_eq!(rels(html, "light perfume english eau_de_cologne eau de"), want, "{html}");
+        }
+    }
+
+    /// "Of the family Merry (syn. glad)" tells of the family when that is a link.
+    #[test]
+    fn other_names_of_other_words() {
+        for (line, want) in [
+            ("a herb of the family {Merry} (syn. {glad}), common here", ""),
+            ("a herb of the family {Merry} (syn. {glad}).", ""),
+            ("including {quick} (also called {swift} and {fast}); {sad}", ""),
+            ("including the {word} (also called {swift} and {fast})", "Syn:swift Syn:fast"),
+            ("yielding one kind of {merry}. [Written also {glad}.]", "Syn:glad"),
+            ("{merry} (syn. {glad})", "Syn:glad"),
+            ("a happy mood (syn. {glad})", "Syn:glad"),
+        ] {
+            let html = line.replace('{', "<a href=\"").replace('}', "</a>");
+            let html = html.split("<a href=\"").enumerate().map(|(i, t)| if i == 0 { t.into() } else { format!("<a href=\"{}\">{t}", t.split('<').next().unwrap()) }).collect::<String>();
+            for text in [line, &html] {
+                assert_eq!(rels(text, "quick swift glad merry sad fast"), want, "{text}");
+            }
+        }
+    }
+
+    /// Forms of a word are no other words.
+    #[test]
+    fn forms_at_the_beginning() {
+        let of = |word: &str, html: &str| {
+            let facts = read(html, word, Custom::default(), &mut |_| true);
+            (facts.forms.join(" "), facts.form, facts.links.iter().map(|l| l.word.as_str()).collect::<Vec<_>>().join(" "))
+        };
+        let battle = "<h3>Battle</h3>Battle \\Bat&quot;tle\\, v. i. [imp. &amp; p. p. {Battled} (-tl'd); p. pr. &amp; vb. n. {Battling}.] [F. batailler. See {Battel}, n.]<br>1. To {fight}, etc. {Battles}.";
+        assert_eq!(of("battle", battle), ("battled battling".into(), false, "fight Battles".into()));
+        assert_eq!(of("battled", battle), ("battling".into(), true, "fight Battles".into()));
+        assert_eq!(of("faculties", "Faculty, n.; pl. {Faculties}. See {Facility}"), ("".into(), true, "".into()));
+        assert_eq!(of("sheep", "Sheep, n. pl. {Sheep}."), ("".into(), false, "".into()));
+        // "One who battles", "from fame".
+        assert_eq!(of("battler", "Battler, n. One who {battles}"), ("".into(), false, "battles".into()));
+        assert_eq!(of("famous", "Famous, a. fr. {fame}. Known, etc. -- {Famously}"), ("".into(), false, "fame Famously".into()));
+    }
+
+    /// Webster and WordNet have links in braces, and letters in brackets.
+    #[test]
+    fn links_in_braces() {
+        let words = "ant see bush george_w._bush george_w a._absinthium absinthium 2 n c h[ae]mal ae mal glad merry sad";
+        let known: Vec<String> = words.split(' ').map(|w| crate::fold(&w.replace('_', " "))).collect();
+        for (html, rels, links) in [
+            ("a man {George W. Bush} and {A. absinthium}, {C}", "", "George W. Bush, A. absinthium, C"),
+            ("[syn: {George W. Bush}, {glad}]", "Syn:George W. Bush Syn:glad", ""),
+            ("10^{2} = 100, x^{n}; {H[ae]mal}, {glad, merry}", "", "H[ae]mal, glad, merry"),
+            ("The {Ant.} See {See}", "See:See", "Ant"),
+            ("sadness _n. and so on {cf. sad 1}; {glad}", "See:sad", "glad"),
+        ] {
+            let facts = read(html, "word", Custom::default(), &mut |w| known.contains(&crate::fold(w)));
+            let got: Vec<_> = facts.rels.iter().map(|r| format!("{:?}:{}", r.kind, r.word)).collect();
+            let to: Vec<_> = facts.links.iter().map(|l| l.word.as_str()).collect();
+            assert_eq!((got.join(" "), to.join(", ")), (rels.into(), links.into()), "{html}");
+        }
+    }
+
+    /// Links in a note are words of the article, and the rest of it is no definition.
+    #[test]
+    fn notes() {
+        let words = "quick swift glad merry sad fast word h[ae]mal ae green";
+        let of = |html: &str| {
+            let mut known = |w: &str| words.split(' ').any(|x| crate::fold(x) == crate::fold(w));
+            let facts = read(html, "word", Custom::default(), &mut known);
+            (facts.rels.iter().map(|r| format!("{:?}:{}", r.kind, r.word)).collect::<Vec<_>>().join(" "), facts.links.iter().map(|l| l.word.as_str()).collect::<Vec<_>>().join(" "), facts.pieces.len())
+        };
+        for (html, rels, links) in [
+            ("Note: The common species are {glad}, green, sad, including {quick} (also called {swift}); {fast}, green.", "", "glad quick swift fast"),
+            ("Usage: {Word}, {Glad}, {Merry}. {Sad} is the opposite.", "Syn:Glad Syn:Merry", "Word Glad Merry Sad"),
+            ("Usage: {Word}, {Glad} and {Merry}. All of them are used", "Syn:Glad Syn:Merry", "Word Glad Merry"),
+            ("Usage: {Glad}, {Merry}. All of them are used", "", "Glad Merry"),
+            ("Usage: {Word} is used with {glad}, {merry}.", "", "Word glad merry"),
+            ("Etymology: {glad}, {merry}", "", ""),
+            ("Note: See {H[ae]mal}, {h[ae]m}", "See:H[ae]mal", ""),
+        ] {
+            assert_eq!(of(html), (rels.into(), links.into(), 0), "{html}");
+        }
+    }
+
+    /// Without any look and links only the words themselves tell what is a list.
+    #[test]
+    fn lines_of_plain_text() {
+        let words = "quick swift glad gladsome merry sad fast froh traurig gai triste joyeux радостный весёлый грустный colloq sin ant ant_hill hill nest";
+        for (line, want) in [
+            ("Syn. glad, merry. Ant. sad.", "Syn:glad Syn:merry Ant:sad"),
+            ("syn. glad, merry; ant. sad", "Syn:glad Syn:merry Ant:sad"),
+            ("SYN glad, merry; ANT sad", "Syn:glad Syn:merry Ant:sad"),
+            ("a happy mood. synonyms: glad, merry. antonyms: sad.", "Syn:glad Syn:merry Ant:sad"),
+            ("a happy mood (syn. glad, merry; ant. sad)", "Syn:glad Syn:merry Ant:sad"),
+            ("fröhlich. Syn. froh, glad. Ant. traurig.", "Syn:froh Syn:glad Ant:traurig"),
+            ("Gai. Syn. joyeux, gai. Ant. triste. Voy. merry.", "Syn:joyeux Syn:gai Ant:triste See:merry"),
+            ("чувство; син. радостный, весёлый; ант. грустный", "Syn:радостный Syn:весёлый Ant:грустный"),
+            ("Syn. glad and merry. Ant. sad and quick.", "Syn:glad Syn:merry Ant:sad Ant:quick"),
+            // Where a list ends, and where a mark stands in it.
+            ("Syn. quick, swift. see also fast", "Syn:quick Syn:swift See:fast"),
+            ("Syn: glad, merry. usu. with at", "Syn:glad Syn:merry"),
+            ("Syn.: colloq. glad, obs. gladsome", "Syn:glad Syn:gladsome"),
+            ("См. грустный. веселый, веселого", "See:грустный"),
+            // An insect, a sin, a name, and "antiquated".
+            ("Syn. glad, ant. sad", "Syn:glad"),
+            ("Syn: Emmet; glad; ant. See Merry", "Syn:glad Syn:ant See:Merry"),
+            ("a mound; ant hill; nest", ""),
+            ("Crime; glad; sin. See Merry.", "See:Merry"),
+            ("Mood. Ant. Glad", ""),
+            ("adj. ant. Triste.", ""),
+            // Signs.
+            ("= glad", "Syn:glad"),
+            ("→ glad", "See:glad"),
+            ("[ˈtæfı] _n. _ам. 1: = glad 2: _разг. quick", "Syn:glad"),
+            ("n. = glad or merry", "Syn:glad Syn:merry"),
+            ("in 100 glad = merry", ""),
+            ("* = glad or more characters", ""),
+            ("a function, w(n) = merry", ""),
+            ("joint (= glad)", ""),
+        ] {
+            assert_eq!(rels(line, words), want, "{line}");
         }
     }
 
