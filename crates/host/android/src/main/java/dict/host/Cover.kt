@@ -99,7 +99,8 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
         gone = true
         page.setWillNotDraw(false)
         val remove = Runnable { (parent as? ViewGroup)?.removeView(this) }
-        if (sketch?.still == false) animate().alpha(0f).setDuration(FADE).withLayer().withEndAction(remove) else remove.run()
+        // The system makes a layer of it on its own. With withLayer the main thread would wait for that.
+        if (sketch?.still == false) animate().alpha(0f).setDuration(FADE).withEndAction(remove) else remove.run()
         val at = tap ?: return
         tap = null
         val now = SystemClock.uptimeMillis()
@@ -136,5 +137,10 @@ internal fun uncover(activity: Activity, page: WebView) {
 
 /** For pages that never tell that they are ready: a very old browser cannot run the app at all. */
 internal fun uncoverLater(activity: Activity, page: WebView) {
-    page.postDelayed({ if (!activity.isDestroyed) uncover(activity, page) }, PATIENCE)
+    page.postDelayed({
+        if (!activity.isDestroyed) {
+            arrived(activity)
+            uncover(activity, page)
+        }
+    }, PATIENCE)
 }

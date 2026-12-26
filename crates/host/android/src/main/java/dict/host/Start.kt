@@ -22,6 +22,8 @@ import kotlin.concurrent.thread
 
 /** Rust as it is before the plugin is there, see src-tauri/src/android.rs. */
 internal object Native {
+    /** Begins the thread that makes windows, which waits for one. */
+    @JvmStatic external fun windows()
     /** Opens what is known about the dictionaries. The class is Direct. */
     @JvmStatic external fun begin(direct: Class<*>, data: String, cache: String)
     /** Another app has sent this text, and a window for it is on its way. */
@@ -87,6 +89,7 @@ fun begin(context: Context, library: String) {
     Direct.context = app
     work {
         System.loadLibrary(library)
+        work(Native::windows)
         Native.begin(Direct::class.java, app.applicationInfo.dataDir, app.cacheDir.path)
         synchronized(jobs) { early.also { early = null } }?.forEach(::work)
     }

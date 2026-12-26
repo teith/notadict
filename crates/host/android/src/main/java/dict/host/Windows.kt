@@ -22,12 +22,14 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.webkit.WebView
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnLayout
 import app.tauri.plugin.JSObject
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
@@ -39,7 +41,14 @@ import kotlin.math.hypot
 internal fun settings(context: Context) = context.getSharedPreferences("host", Context.MODE_PRIVATE)
 
 /** A page, and the name of the window that Tauri has made for it. */
-internal class Page(val view: WebView, val name: String)
+internal class Page(val view: WebView, val name: String) {
+    /** It has only been asked for: there is nothing to draw, and nobody to tell anything. */
+    var empty = false
+
+    fun tell(script: String) {
+        if (!empty) view.evaluateJavascript(script, null)
+    }
+}
 
 /** The page in each window. */
 internal val pages = WeakHashMap<Activity, Page>()
@@ -66,7 +75,7 @@ fun turnPage(activity: Activity, event: KeyEvent): Boolean {
         else -> return false
     }
     val page = pages[activity] ?: return false
-    if (event.action == KeyEvent.ACTION_DOWN) page.view.evaluateJavascript("window.flipPage && flipPage($by)", null)
+    if (event.action == KeyEvent.ACTION_DOWN) page.tell("window.flipPage && flipPage($by)")
     // The release is taken too, or the system would beep.
     return true
 }
@@ -104,12 +113,12 @@ internal fun uncover(name: String) {
 
 private fun tellEdges(activity: Activity) {
     val now = edges[activity] ?: return
-    pages[activity]?.view?.evaluateJavascript("window.setEdges && setEdges(${now.top}, ${now.bottom}, ${now.buttons})", null)
+    pages[activity]?.tell("window.setEdges && setEdges(${now.top}, ${now.bottom}, ${now.buttons})")
 }
 
 /** The page cannot know it from its height: a small window grows when the keyboard comes, see `shape`. */
 private fun tellKeyboard(activity: Activity, up: Boolean) {
-    pages[activity]?.view?.evaluateJavascript("window.setKeyboard && setKeyboard($up)", null)
+    pages[activity]?.tell("window.setKeyboard && setKeyboard($up)")
 }
 
 /**
@@ -174,6 +183,39 @@ private fun place(activity: Activity, content: View, insets: WindowInsetsCompat)
 fun prepare(activity: Activity, webView: WebView, name: String) {
     join(activity, webView, name)
     starts[name] = startOf(activity).withLooks(activity.applicationContext).toString()
+    pages.getValue(activity).empty = true
+    webView.setWillNotDraw(true)
+}
+
+/**
+ * The page of a window has begun to come. For its first frame the browser sets up the graphics, and the main thread
+ * waits for that. It may do so now, while the page reads itself, but not before it has asked for the page.
+ */
+fun arrived(activity: Activity) {
+    val page = pages[activity] ?: return
+    if (!page.empty) return
+    page.empty = false
+    page.view.setWillNotDraw(false)
+}
+
+/** Where the page of a window stands. */
+class Room(context: Context) : FrameLayout(context) {
+    /**
+     * wry has sent the page its address through the queue of the page, which goes on when that is in a window.
+     * addView would ask for a frame first, and then the queue stands still until there has been one.
+     */
+    fun take(page: View) {
+        // The page knows its size from the beginning.
+        if (width > 0 && height > 0) {
+            page.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+            page.layout(0, 0, width, height)
+        }
+        addViewInLayout(page, 0, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT), true)
+        requestLayout()
+        invalidate()
+        // They may have been handed out before the page was ready.
+        ViewCompat.requestApplyInsets(this)
+    }
 }
 
 /** Brings a window and its page together. */
@@ -193,9 +235,7 @@ internal fun join(activity: Activity, webView: WebView, name: String) {
     if (Build.VERSION.SDK_INT >= 26) webView.defaultFocusHighlightEnabled = false
 
     // Until the page is drawn there would be a white flash.
-    val paper = paper(activity)
-    webView.setBackgroundColor(paper)
-    activity.window.decorView.setBackgroundColor(paper)
+    webView.setBackgroundColor(paper(activity))
 
     // The page is drawn under the system bars and leaves room for them itself. Older
     // WebViews do not tell it about them, so it is told from here.
@@ -219,8 +259,6 @@ internal fun join(activity: Activity, webView: WebView, name: String) {
         }
         ViewCompat.onApplyWindowInsets(v, insets)
     }
-    // They may have been handed out before the page was ready.
-    ViewCompat.requestApplyInsets(activity.window.decorView)
     pages[activity] = Page(webView, name)
     coming[name] = WeakReference(activity)
     uncoverLater(activity, webView)
@@ -402,8 +440,11 @@ fun shape(activity: Activity) {
         dimAmount = 0.2f
     }
     window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+    // A window has corners of its own only while its background can be seen through, so the colour comes after that.
     window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-    activity.setFinishOnTouchOutside(true)
+    window.decorView.setBackgroundColor(paper(activity))
+    // Before it has a size, every touch is outside of it.
+    window.decorView.doOnLayout { activity.setFinishOnTouchOutside(true) }
     window.decorView.outlineProvider = object : ViewOutlineProvider() {
         override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, 24 * dp)
     }

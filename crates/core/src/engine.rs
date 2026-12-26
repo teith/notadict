@@ -97,6 +97,9 @@ struct Info {
     texts: bool,
     /// A file next to it that serves as its icon, and the size of that.
     picture: Option<(String, u64)>,
+    /// Tells which files were next to it when it could not be read: others may help.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    failed: String,
 }
 
 #[derive(Clone)]
@@ -300,7 +303,7 @@ impl Engine {
     pub fn call(&self, method: &str, args: &Value) -> std::result::Result<Value, String> {
         let s = |k: &str| args[k].as_str().unwrap_or("");
         let r = match method {
-            "refresh" => self.refresh(args["quick"].as_bool().unwrap_or(false)),
+            "refresh" => self.refresh(args["quick"].as_bool().unwrap_or(false), args["again"].as_bool().unwrap_or(false)),
             "dicts" => Ok(self.dicts()),
             "index" => self.index(s("id"), args["again"].as_bool().unwrap_or(false)),
             "arrange" => self.arrange(args),
@@ -354,8 +357,9 @@ impl Engine {
     }
 
     /// Looks at the files again. With `quick` what is known is enough: from another window, or
-    /// from the last time.
-    fn refresh(&self, quick: bool) -> Result<Value> {
+    /// from the last time. Files that are the same are not opened, but with `again` those that could
+    /// not be read are tried once more: the reader has asked for it.
+    fn refresh(&self, quick: bool, again: bool) -> Result<Value> {
         if quick && !self.slots.read().unwrap().is_empty() {
             return Ok(self.dicts());
         }
@@ -384,7 +388,16 @@ impl Engine {
             let id = hash(&path);
             let stem = formats::stem(&path).to_lowercase();
             let picture = formats::ICONS.iter().find_map(|e| files.real().get(&format!("{stem}{e}"))).cloned();
-            if let Some(slot) = old.get(&id).filter(|s| s.info.size == size && s.live.is_some()) {
+            let known = old.get(&id).filter(|s| {
+                s.info.size == size
+                    && match s.info.state {
+                        State::Ready => s.live.is_some(),
+                        State::New => !again,
+                        // It took long to find that out, and it would again.
+                        State::Error => !again && s.info.failed == Self::beside(&files, &path),
+                    }
+            });
+            if let Some(slot) = known {
                 return Slot { info: Info { picture, ..slot.info.clone() }, live: slot.live.clone() };
             }
             let mut info = Info {
@@ -398,13 +411,13 @@ impl Engine {
                 error: String::new(),
                 texts: false,
                 picture,
+                failed: String::new(),
                 path,
             };
             let live = match self.open_dict(&files, &mut info) {
                 Ok(dict) => self.open_indexed(&mut info, Some(dict)),
                 Err(e) => {
-                    info.state = State::Error;
-                    info.error = e.to_string();
+                    Self::fail(&files, &mut info, e.to_string());
                     None
                 }
             };
@@ -447,6 +460,24 @@ impl Engine {
         speller.morph.get_or_init(open).as_ref()
     }
 
+    /// The files of a dictionary besides the main one.
+    fn companions(files: &Files, main: &str) -> Vec<(String, u64)> {
+        let stem = formats::stem(main).to_lowercase();
+        let own = |(name, f): &(&String, &(String, u64))| f.0 != main && name.strip_prefix(&stem).is_some_and(|tail| formats::is_companion(main, tail));
+        let mut all: Vec<_> = files.real().iter().filter(own).map(|(_, f)| f.clone()).collect();
+        all.sort();
+        all
+    }
+
+    fn beside(files: &Files, main: &str) -> String {
+        hash(&json!(Self::companions(files, main)).to_string())
+    }
+    fn fail(files: &Files, info: &mut Info, error: String) {
+        info.state = State::Error;
+        info.error = error;
+        info.failed = Self::beside(files, &info.path);
+    }
+
     fn cache_name(info: &Info, kind: &str) -> String {
         format!("{}-{:x}.{kind}", info.id, info.size)
     }
@@ -481,6 +512,7 @@ impl Engine {
         info.words = words.count;
         info.state = State::Ready;
         info.error.clear();
+        info.failed.clear();
         let dir = info.path.rsplit_once('/').map_or(String::new(), |d| format!("{}/", d.0));
         let stem = formats::unpacked(&info.path);
         let live = Live {
@@ -531,8 +563,7 @@ impl Engine {
         let live = match run() {
             Ok(Some(l)) => Some(l),
             other => {
-                info.state = State::Error;
-                info.error = other.err().map_or("the index was not saved".into(), |e| e.to_string());
+                Self::fail(&files, &mut info, other.err().map_or("the index was not saved".into(), |e| e.to_string()));
                 None
             }
         };
@@ -561,12 +592,8 @@ impl Engine {
             all.retain(|f| f.0.starts_with(main.as_str()));
             return Ok(json!(all.into_iter().map(|f| f.0).collect::<Vec<_>>()));
         }
-        let stem = formats::stem(main).to_lowercase();
         let mut out = vec![main.clone()];
-        let mut rest: Vec<_> = self.files.read().unwrap().real().values().map(|f| f.0.clone()).collect();
-        rest.retain(|p| p != main && p.to_lowercase().strip_prefix(&stem).is_some_and(|tail| formats::is_companion(main, tail)));
-        rest.sort();
-        out.extend(rest);
+        out.extend(Self::companions(&self.files.read().unwrap(), main).into_iter().map(|f| f.0));
         Ok(json!(out))
     }
 

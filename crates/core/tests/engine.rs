@@ -262,6 +262,40 @@ fn languages_phrases_typos_and_forms() {
     assert_eq!(call("files", json!({ "id": one })), json!(["d/enru.dsl", "d/enru.dsl.files/a.png", "d/enru_abrv.dsl"]));
 }
 
+#[test]
+fn a_broken_dictionary_is_not_indexed_at_every_start() {
+    let store = Arc::new(Mem::default());
+    let mut files = vec![
+        ("a.dsl", "#NAME \"A\"\n\ncat\n\tкошка\n"),
+        ("lacks files.ifo", "StarDict's dict ifo file\nversion=2.4.2\nbookname=B\nwordcount=1\nidxfilesize=12\nsametypesequence=m\n"),
+        ("no articles.xdxf", "<xdxf lang_from=\"ENG\" lang_to=\"RUS\"><full_name>C</full_name></xdxf>"),
+    ];
+    // Opens the app; `again` is what its button does.
+    let open = |files: &[(&'static str, &'static str)], again: bool| {
+        let e = Engine::new(Arc::new(Texts(files.to_vec())), store.clone());
+        e.call("refresh", &json!({ "quick": true })).unwrap();
+        let all = e.call("refresh", &json!({ "again": again })).unwrap().as_array().unwrap().clone();
+        let states = all.iter().map(|d| d["state"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        (e, all, states)
+    };
+    let index = |e: &Engine, d: &Value| e.call("index", &json!({ "id": d["id"] })).unwrap();
+    // What is new waits for as long as the reader likes.
+    assert_eq!(open(&files, false).2, ["new", "error", "new"]);
+    let (e, all, states) = open(&files, false);
+    assert_eq!(states, ["new", "error", "new"]);
+    assert_eq!((index(&e, &all[0])["state"].clone(), index(&e, &all[2])["state"].clone()), (json!("ready"), json!("error")));
+    let (_, all, states) = open(&files, false);
+    assert_eq!(states, ["ready", "error", "error"]);
+    assert_eq!(all[2]["error"], "damaged file: no articles");
+    // Files that it lacked have come.
+    files.extend([("lacks files.idx", "word\0\0\0\0\0\0\0\0\u{4}"), ("lacks files.dict", "text")]);
+    let (e, all, states) = open(&files, false);
+    assert_eq!(states, ["ready", "new", "error"]);
+    assert_eq!(index(&e, &all[1])["state"], "ready");
+    assert_eq!(open(&files, false).2, ["ready", "ready", "error"]);
+    assert_eq!(open(&files, true).2, ["ready", "ready", "new"]);
+}
+
 /// Counts how many times files of the user are listed, opened and read.
 #[derive(Clone)]
 struct Watched(Arc<Texts>, Arc<AtomicUsize>);
