@@ -18,7 +18,6 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.WindowCompat
 import app.tauri.annotation.Command
-import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
@@ -29,48 +28,10 @@ import kotlin.concurrent.thread
 
 private const val BOTH = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
-@InvokeArg
-class FullArgs { var full = false }
-
-@InvokeArg
-class DockArgs {
-    var top = false
-    var smooth = true
-}
-
-@InvokeArg
-class WordArgs { lateinit var word: String }
-
-@InvokeArg
-class NamesArgs {
-    var codes: List<String> = listOf()
-    var lang: String = "en"
-}
-
-@InvokeArg
-class UriArgs { lateinit var uri: String }
-
-@InvokeArg
-class UrlArgs { lateinit var url: String }
-
-@InvokeArg
-class SpeakArgs {
-    lateinit var text: String
-    var lang: String = "en-US"
-}
-
-@InvokeArg
-class ThemeArgs {
-    var dark = false
-    lateinit var color: String
-}
-
-@InvokeArg
-class SaveArgs {
-    lateinit var name: String
-    lateinit var text: String
-}
-
+/**
+ * What the page asks of the system. Arguments are read as plain JSON: the library that Tauri has for
+ * that would take the main thread for long with the first command, right after the first frame.
+ */
 @TauriPlugin
 class HostPlugin(private val first: Activity) : Plugin(first) {
     private val context = first.applicationContext
@@ -95,11 +56,12 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
     /** Matches the system bars to the theme chosen in the app. */
     @Command
     fun theme(invoke: Invoke) {
-        val args = invoke.parseArgs(ThemeArgs::class.java)
+        val args = invoke.getArgs()
+        val dark = args.getBoolean("dark")
+        val bg = Color.parseColor(args.getString("color"))
         val activity = window(invoke)
         activity.runOnUiThread {
             val window = activity.window
-            val bg = Color.parseColor(args.color)
             window.decorView.setBackgroundColor(bg)
             settings(context).edit().putInt(paperKey(activity), bg).apply()
             // Before Android 8 the buttons on it are always white.
@@ -113,14 +75,14 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
             if (Build.VERSION.SDK_INT >= 31 && activity !is Popup) runCatching {
                 activity.splashScreen.setSplashScreenTheme(when {
                     bg == Color.BLACK -> R.style.dict_start_black
-                    args.dark -> R.style.dict_start_dark
+                    dark -> R.style.dict_start_dark
                     else -> R.style.dict_start_light
                 })
             }
             if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
             WindowCompat.getInsetsController(window, window.decorView).apply {
-                isAppearanceLightStatusBars = !args.dark
-                isAppearanceLightNavigationBars = !args.dark
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
             }
             invoke.resolve()
         }
@@ -131,24 +93,24 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
 
     @Command
     fun popupFull(invoke: Invoke) {
-        settings(context).edit().putBoolean("popupFull", invoke.parseArgs(FullArgs::class.java).full).apply()
+        settings(context).edit().putBoolean("popupFull", invoke.getArgs().getBoolean("full")).apply()
         invoke.resolve()
     }
 
     /** Moves the popup to the other side of the screen. */
     @Command
     fun dock(invoke: Invoke) {
-        val args = invoke.parseArgs(DockArgs::class.java)
+        val args = invoke.getArgs()
         val activity = window(invoke)
         activity.runOnUiThread {
-            dock(activity, args.top, args.smooth)
+            dock(activity, args.getBoolean("top"), args.getBoolean("smooth"))
             invoke.resolve()
         }
     }
 
     @Command
     fun volumeKeys(invoke: Invoke) {
-        volumeKeys = invoke.parseArgs(FullArgs::class.java).full
+        volumeKeys = invoke.getArgs().getBoolean("full")
         invoke.resolve()
     }
 
@@ -156,7 +118,7 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
     fun openMain(invoke: Invoke) {
         val activity = window(invoke)
         val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)!!
-            .putExtra(WORD, invoke.parseArgs(WordArgs::class.java).word)
+            .putExtra(WORD, invoke.getArgs().getString("word"))
         activity.startActivity(intent)
         invoke.resolve()
         activity.finish()
@@ -203,7 +165,7 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
 
     @Command
     fun forgetFolder(invoke: Invoke) {
-        val uri = Uri.parse(invoke.parseArgs(UriArgs::class.java).uri)
+        val uri = Uri.parse(invoke.getArgs().getString("uri"))
         resolver.persistedUriPermissions.find { it.uri == uri }?.let {
             resolver.releasePersistableUriPermission(uri, if (it.isWritePermission) BOTH else Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -213,7 +175,7 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
     @Command
     fun openUrl(invoke: Invoke) {
         try {
-            window(invoke).startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(invoke.parseArgs(UrlArgs::class.java).url)))
+            window(invoke).startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(invoke.getArgs().getString("url"))))
             invoke.resolve()
         } catch (e: Exception) {
             invoke.reject(e.message ?: e.toString())
@@ -222,7 +184,7 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
 
     @Command
     fun picture(invoke: Invoke) {
-        val url = invoke.parseArgs(UrlArgs::class.java).url
+        val url = invoke.getArgs().getString("url")
         thread {
             try {
                 invoke.resolve(JSObject().put("text", Base64.encodeToString(download(context, url), Base64.NO_WRAP)))
@@ -247,7 +209,7 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
     @Command
     fun copy(invoke: Invoke) {
         val activity = window(invoke)
-        val text = invoke.parseArgs(WordArgs::class.java).word
+        val text = invoke.getArgs().getString("word")
         activity.runOnUiThread {
             clipboard(activity).setPrimaryClip(ClipData.newPlainText(text, text))
             invoke.resolve()
@@ -257,9 +219,9 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
     /** The subject becomes the front of a card in AnkiDroid, the text its back. */
     @Command
     fun share(invoke: Invoke) {
-        val args = invoke.parseArgs(SaveArgs::class.java)
+        val args = invoke.getArgs()
         val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
-            .putExtra(Intent.EXTRA_SUBJECT, args.name).putExtra(Intent.EXTRA_TEXT, args.text)
+            .putExtra(Intent.EXTRA_SUBJECT, args.getString("name")).putExtra(Intent.EXTRA_TEXT, args.getString("text"))
         val chooser = Intent.createChooser(intent, null)
         // The app takes text too, but not its own.
         val own = ownScreens(intent).map { ComponentName(it.activityInfo.packageName, it.activityInfo.name) }
@@ -274,27 +236,30 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
     /** Names of languages: the browser inside older systems knows only codes. */
     @Command
     fun languageNames(invoke: Invoke) {
-        val args = invoke.parseArgs(NamesArgs::class.java)
+        val args = invoke.getArgs()
+        val codes = args.getJSONArray("codes")
+        val lang = Locale.forLanguageTag(args.getString("lang"))
         val names = JSObject()
-        for (code in args.codes) names.put(code, Locale(code).getDisplayLanguage(Locale.forLanguageTag(args.lang)))
+        for (i in 0 until codes.length()) codes.getString(i).let { names.put(it, Locale(it).getDisplayLanguage(lang)) }
         invoke.resolve(names)
     }
 
     @Command
     fun save(invoke: Invoke) {
-        val args = invoke.parseArgs(SaveArgs::class.java)
+        val args = invoke.getArgs()
+        val name = args.getString("name")
         // The type has to be the one the system itself gives to the extension, or it adds another one to the name.
-        val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(args.name.substringAfterLast('.').lowercase())
+        val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.').lowercase())
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType(type ?: "application/octet-stream")
-            .putExtra(Intent.EXTRA_TITLE, args.name)
+            .putExtra(Intent.EXTRA_TITLE, name)
         ask(invoke, intent) { uri ->
             if (uri == null) invoke.resolve(JSObject().put("picked", false))
             else thread {
                 try {
                     val out = resolver.openOutputStream(uri, "wt") ?: throw Exception("cannot write there")
-                    out.use { it.write(args.text.toByteArray()) }
+                    out.use { it.write(args.getString("text").toByteArray()) }
                     invoke.resolve(JSObject().put("picked", true))
                 } catch (e: Exception) {
                     invoke.reject(e.message ?: e.toString())
@@ -305,12 +270,13 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
 
     @Command
     fun speak(invoke: Invoke) {
-        val args = invoke.parseArgs(SpeakArgs::class.java)
+        val args = invoke.getArgs()
+        val lang = args.getString("lang")
         val say = { tts: TextToSpeech ->
-            if (tts.setLanguage(Locale.forLanguageTag(args.lang)) < TextToSpeech.LANG_AVAILABLE) {
-                invoke.reject("no voice for ${args.lang}")
+            if (tts.setLanguage(Locale.forLanguageTag(lang)) < TextToSpeech.LANG_AVAILABLE) {
+                invoke.reject("no voice for $lang")
             } else {
-                tts.speak(args.text, TextToSpeech.QUEUE_FLUSH, null, "word")
+                tts.speak(args.getString("text"), TextToSpeech.QUEUE_FLUSH, null, "word")
                 invoke.resolve()
             }
         }

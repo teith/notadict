@@ -4,18 +4,13 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
-import android.view.KeyEvent
-import android.webkit.WebView
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import dict.host.begin
 import dict.host.cover
 import dict.host.expect
-import dict.host.prepare
-import dict.host.takeBack
-import dict.host.turnPage
 
-class MainActivity : TauriActivity() {
+class MainActivity : PageActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     begin(this, App.LIBRARY)
     expect(this)
@@ -26,15 +21,6 @@ class MainActivity : TauriActivity() {
     val bars = if (cover(this) { id }) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, shade)
     enableEdgeToEdge(bars, if (Build.VERSION.SDK_INT < 26) SystemBarStyle.dark(shade) else bars)
     super.onCreate(savedInstanceState)
-  }
-
-  override fun onWebViewCreate(webView: WebView) = prepare(this, webView, (webView as RustWebView).id)
-
-  override fun dispatchKeyEvent(event: KeyEvent) = turnPage(this, event) || super.dispatchKeyEvent(event)
-
-  override fun onWebViewHistoryChanged(webView: WebView) {
-    super.onWebViewHistoryChanged(webView)
-    takeBack(this, webView)
   }
 
   override fun onNewIntent(intent: Intent) {

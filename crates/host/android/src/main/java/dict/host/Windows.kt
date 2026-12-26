@@ -226,21 +226,17 @@ internal fun join(activity: Activity, webView: WebView, name: String) {
 
 /**
  * The back button asks the page, which knows its own history better than the
- * WebView: that one skips pages opened without a touch. Called again whenever
- * the history changes, because the last handler added wins, and Tauri's own one
- * works with a single window only.
+ * WebView: that one skips pages opened without a touch. Tauri has a handler of
+ * its own, for a single window; nobody tells it about the history, so it is off.
  */
-fun takeBack(activity: Activity, webView: WebView) {
-    (webView.tag as? OnBackPressedCallback)?.remove()
-    val handler = object : OnBackPressedCallback(true) {
+private fun takeBack(activity: Activity, webView: WebView) {
+    (activity as ComponentActivity).onBackPressedDispatcher.addCallback(activity, object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() = webView.evaluateJavascript("window.goBack ? goBack() : false") {
             if (it != "true") {
                 if (activity is Popup) activity.finish() else activity.moveTaskToBack(true)
             }
         }
-    }
-    webView.tag = handler
-    (activity as ComponentActivity).onBackPressedDispatcher.addCallback(activity, handler)
+    })
 }
 
 /**

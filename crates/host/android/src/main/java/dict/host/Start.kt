@@ -64,11 +64,6 @@ fun begin(context: Context, library: String) {
     }
     // The system reads them on a thread of its own, and the first window asks for them at once.
     settings(app)
-    // Hundreds of small classes for the commands of plugins.
-    work {
-        PluginManager.activity
-        HostPlugin::class.java.declaredMethods
-    }
 }
 
 /** To be called from onCreate of the application: the system lets nobody load the browser before. */
@@ -93,8 +88,14 @@ fun expect(activity: Activity) {
 /** The first frame of a window has reached the screen. To be called on the main thread. */
 internal fun drawn(activity: Activity, window: Int, first: Boolean) {
     Native.drawn(window, first)
+    if (!first) return
+    // Rust asks for it next. Hundreds of small classes, and the first frame had better things to do.
+    work {
+        PluginManager.activity
+        HostPlugin::class.java.declaredMethods
+    }
     // Starts the browser, which takes long, while Rust prepares the window. That is the way of WebViewCompat too.
-    if (first) runCatching { WebSettings.getDefaultUserAgent(activity.applicationContext) }
+    runCatching { WebSettings.getDefaultUserAgent(activity.applicationContext) }
 }
 
 /** The first page is on the screen, and nobody waits for anything. */

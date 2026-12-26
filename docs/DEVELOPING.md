@@ -25,7 +25,7 @@ Places to know in `ui/src/lib`:
 The browser inside the app takes a second or so of the main thread on a slow phone, so everything else goes on beside it. The order is described in `Start.kt` in `crates/host`:
 
 - from the first moment of the process other threads load the library, open the dictionaries (`engine/start.rs`) and read the code of the browser;
-- the window draws its first frame without a page, and only then the browser gets the main thread;
+- the window draws its first frame without a page, and only then the browser gets the main thread and Tauri its plugins, see `PageActivity.kt`;
 - what the page would ask for before its own first frame comes inside it, as `window.first`;
 - whatever the first frame can do without waits in `later()`.
 

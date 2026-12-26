@@ -5,21 +5,16 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.Bundle
-import android.view.KeyEvent
-import android.webkit.WebView
 import dict.host.Popup
 import dict.host.adopt
 import dict.host.begin
 import dict.host.cover
 import dict.host.expect
 import dict.host.leave
-import dict.host.prepare
 import dict.host.shape
-import dict.host.takeBack
-import dict.host.turnPage
 
 /** Words from other apps, in a window over them. */
-class PopupActivity : TauriActivity(), Popup {
+class PopupActivity : PageActivity(), Popup {
   @Volatile override var heir: Activity? = null
   private var staying = false
 
@@ -43,15 +38,6 @@ class PopupActivity : TauriActivity(), Popup {
     staying = leave(this)
     super.onDestroy()
     staying = false
-  }
-
-  override fun onWebViewCreate(webView: WebView) = prepare(this, webView, (webView as RustWebView).id)
-
-  override fun dispatchKeyEvent(event: KeyEvent) = turnPage(this, event) || super.dispatchKeyEvent(event)
-
-  override fun onWebViewHistoryChanged(webView: WebView) {
-    super.onWebViewHistoryChanged(webView)
-    takeBack(heir ?: this, webView)
   }
 
   // This window may be closed while its page lives on in another one, see Spare.kt.
