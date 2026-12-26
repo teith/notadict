@@ -1080,6 +1080,18 @@
     if (!popup) later(() => void refresh());
   }
   void rest();
+  /** The window has shown itself. */
+  let seen = $state(false);
+  function whole() {
+    if (!seen) backend.shown?.();
+    seen = true;
+  }
+  // At once, or together with the articles that it was opened for, so that nothing appears bit by bit.
+  $effect(() => {
+    if (!first?.start.query || !['home', 'word'].includes(screen.at)) untrack(whole);
+  });
+  // Some articles take long.
+  setTimeout(whole, 500);
   later(() => void learnNames().catch(() => {}));
   later(() => void $effect.root(() => {
     $effect(() => backend.popupFull(prefs.popupFull));
@@ -1244,7 +1256,7 @@
     <div class={['stage', { gone: showList && !wide, moving }]} bind:this={stage} style:transform={moving ? across(pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
       {#each pages as p (p.key)}
         <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
-          onmessage={(m) => onmessage(p, m)} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onopen={open}
+          onmessage={(m) => onmessage(p, m)} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onwhole={seen ? undefined : whole} onopen={open}
           onall={() => { muted.ids = []; choose(''); }} onnote={() => note(found?.word ?? p.word)}
           onmenu={(id) => { menuOf = id; raise('article'); }} similar={wide ? undefined : words} />
       {/each}

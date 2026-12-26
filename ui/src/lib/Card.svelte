@@ -24,7 +24,7 @@
     | { type: 'found'; id: string; count: number }
     | { type: 'voice'; id: string; name: string };
 
-  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, eager, finding, mark, active, swipes, width, open = $bindable(), onmessage, onsize, onmenu }: {
+  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, eager, finding, mark, active, swipes, width, open = $bindable(), onmessage, onsize, onready, onmenu }: {
     id: string;
     name: string;
     /** Several are on lines of their own. */
@@ -53,6 +53,8 @@
     onmessage: (m: FrameMessage) => void;
     /** `line` is where the line that is held has come to. */
     onsize: (line?: number) => void;
+    /** The article is there, and its height is known. */
+    onready: () => void;
     onmenu: () => void;
   } = $props();
 
@@ -213,6 +215,7 @@
       waiting.delete(m.turn);
     } else if (m.type === 'ready') {
       ready++;
+      onready();
       if (m.sound) onmessage({ type: 'voice', id, name: m.sound });
     }
     else if (m.type === 'scroll') onmessage({ type: 'scroll', top: frame.getBoundingClientRect().top + m.y, center: m.center });

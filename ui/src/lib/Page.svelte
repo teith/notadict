@@ -11,7 +11,7 @@
   import Sites from './Sites.svelte';
   import type { Rules } from './swipe';
 
-  let { page, active, dark, looks, above, below, aside, dim, led, swipes, finding, mark, onmessage, onmove, onopen, onall, onnote, onmenu, similar }: {
+  let { page, active, dark, looks, above, below, aside, dim, led, swipes, finding, mark, onmessage, onmove, onwhole, onopen, onall, onnote, onmenu, similar }: {
     page: WordPage;
     active: boolean;
     dark: boolean;
@@ -30,6 +30,8 @@
     onmessage: (m: FrameMessage) => void;
     /** The page was scrolled, by so much. */
     onmove: (by: number) => void;
+    /** Every article that is on the screen has come. Missing when nobody waits for that. */
+    onwhole?: () => void;
     onopen: (word: string, e?: Event) => void;
     /** Search in all dictionaries instead of the chosen ones. */
     onall: () => void;
@@ -182,6 +184,13 @@
       if (held) held.at += by;
     });
   }
+  const come = new Set<string>();
+  /** The height of an article that has come may leave no room for the others. */
+  const whole = () => onwhole && void tick().then(() => main && shown.every((d, i) => come.has(d.id) || !isOpen(d.id, i) || !onScreen(d.id)) && onwhole?.());
+  $effect(() => {
+    // There may be nothing to wait for.
+    if (found) untrack(whole);
+  });
   function onscroll() {
     if (!active) return;
     const at = main.scrollTop;
@@ -274,7 +283,7 @@
       {/if}
       {#each shown as d, i (d.id)}
         <Card bind:this={() => frames[d.id], (card) => (frames[d.id] = card)} id={d.id} name={d.name} word={d.words.join('\n')} place={() => placeIn(d.id)} look={lookOf(d.id, looks)} scale={prefs.scale} zoom={prefs.views[d.id]?.scale} colored={prefs.colored} {dark} eager={i < 3 || !!finding}
-          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} {active} {swipes} onmessage={receive} width={late[d.id]} onsize={(line) => onsize(d.id, line)} onmenu={() => onmenu(d.id)} />
+          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} {active} {swipes} onmessage={receive} width={late[d.id]} onsize={(line) => onsize(d.id, line)} onready={() => { come.add(d.id); whole(); }} onmenu={() => onmenu(d.id)} />
       {/each}
       {#if shown.length < found.dicts.length}
         <button class="plain rest" onclick={() => (page.everything = true)}>{t('showMore', String(found.dicts.length - shown.length))}</button>
