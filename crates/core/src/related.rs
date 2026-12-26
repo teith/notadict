@@ -1144,9 +1144,14 @@ impl Reader<'_> {
     /// "<b>Head money</b>, a kind of tax": this line, and those set deeper under it, tell of a
     /// phrase with the word, not of the word itself.
     fn is_inner(&self, text: &str, atoms: &[Atom]) -> bool {
-        let [a, next, ..] = atoms else { return false };
-        let apart = a.look.link > 0 || (a.look.style != 0 && a.look.style != next.look.style);
-        if !apart || a.depth > 0 || a.look.role != Role::Text || a.look.kind.is_some() || self.section.is_some() || a.to - a.from > 100 {
+        let Some(a) = atoms.first().filter(|a| a.look.link > 0 || a.look.style != 0) else { return false };
+        // What it is has to follow: "<b>Dutch leaf</b>, or <b>Dutch gold</b>, a kind of brass". After a
+        // definition may stand a link, or a list that has a class of its own.
+        let same = |b: &Atom| (b.look.link > 0, b.look.style) == (a.look.link > 0, a.look.style) || conjunction(&text[b.from..b.to]);
+        let told = atoms.iter().find(|b| !same(b)).is_some_and(|b| b.look.link == 0 && b.look.kind.is_none());
+        // And the phrase is all that looks so, not the beginning of a quote.
+        let whole = a.look.link > 0 || self.runs.iter().find(|r| r.end >= a.to).is_none_or(|r| !text[a.to..r.end].contains(is_letter));
+        if !told || !whole || a.depth > 0 || a.look.role != Role::Text || a.look.kind.is_some() || self.section.is_some() || a.to - a.from > 100 {
             return false;
         }
         let phrase = crate::fold(&text[a.from..a.to]);
@@ -1154,10 +1159,13 @@ impl Reader<'_> {
         if phrase.split(' ').next().is_some_and(|w| mark(w).is_some()) {
             return false;
         }
-        let words = |s: &'_ str| s.split(' ').filter(|w| !labels::article(w) && !is_object(w)).map(str::to_string).collect::<Vec<_>>();
+        // "Hold something over" is "hold over".
+        let any = |w: &str| labels::article(w) || is_object(w) || labels::anything(w) || w == "somebody";
+        let words = |s: &str| s.split(' ').filter(|w| !any(w)).map(str::to_string).collect::<Vec<_>>();
         let (parts, own) = (words(&phrase), words(&self.own));
-        // Longer ones are sentences: examples.
-        (own.len() + 1..=6.max(own.len() + 1)).contains(&parts.len()) && !own.is_empty() && own.iter().all(|o| parts.iter().any(|p| p == o || (o.chars().count() > 2 && begins(p, o))))
+        // Longer ones are sentences: examples. And words of one root are in definitions:
+        // "a building where things are stored" is no phrase with "storehouse".
+        (own.len() + 1..=6.max(own.len() + 1)).contains(&parts.len()) && !own.is_empty() && own.iter().all(|o| parts.iter().any(|p| is_form(p, o)))
     }
 
     fn walk_text(&mut self, text: &str, atoms: &[Atom], head: u8, indent: u16) {
@@ -1739,7 +1747,9 @@ impl Reader<'_> {
             return Some((kind, vec![self.target(&address, part)?], at + 1));
         }
         // "A type of light <a>perfume</a>", "abbreviation of English <i>Sandawe</i>": the words go together.
-        let goes_on = |c: &&Atom| b.look.style == 0 && b.after == Sep::Look && c.look.role == Role::Text && (c.look.link > 0 || c.look.style != 0);
+        // But after "a species of bird" comes its Latin name.
+        let marked = |c: &Atom| c.look.link > 0 || (c.look.style != 0 && b.look.style == 0 && kind != Kind::Broader);
+        let goes_on = |c: &&Atom| b.look.style == a.look.style && b.after == Sep::Look && c.look.role == Role::Text && marked(c);
         if let Some(c) = atoms.get(at + 1).filter(goes_on) {
             let rest = &text[c.from..c.to];
             if rest.starts_with(is_letter) && pos(rest).is_none() && mark(rest).is_none() {
@@ -1916,7 +1926,8 @@ impl Reader<'_> {
             return Some(vec![word]);
         }
         let join = JOINS.iter().find(|j| part.contains(**j))?;
-        part.split(join).map(|p| self.item(p)).collect()
+        // "Espèce de santoline ou de <i>semen-contra</i>"
+        part.split(join).filter(|p| !labels::article(p)).map(|p| self.item(p)).collect()
     }
 
     fn items(&mut self, kind: Kind, part: &str) -> Vec<String> {
@@ -2160,6 +2171,12 @@ fn of_origin(before: &str) -> bool {
 fn begins(word: &str, of: &str) -> bool {
     let (same, long) = (word.chars().zip(of.chars()).take_while(|(a, b)| a == b).count(), of.chars().count());
     same >= if long < 3 { long } else { (long - 1).min(3) } && same * 2 >= long
+}
+
+/// The same for a word that has to be this one: "green" is "greenest", but "stored" is not "storehouse".
+fn is_form(word: &str, of: &str) -> bool {
+    let same = word.chars().zip(of.chars()).take_while(|(a, b)| a == b).count();
+    word == of || (of.chars().count() > 2 && begins(word, of) && word.chars().count().max(of.chars().count()) <= same + 3)
 }
 
 /// The "J" of "J. Fletcher".
@@ -2555,8 +2572,19 @@ mod tests {
         assert_eq!(of(all, "green"), ("Syn:Jolly".into(), "Emerald green glad Joy merry".into()));
         // The same lines tell of the phrase when it has an article of its own, and a word may stand with its article.
         assert_eq!(of(line(1, green), "emerald green").0, "Syn:glad See:Joy");
+        let two = "<b>Green leaf</b>, or <b>Green gold</b>, a kind of brass; -- called also <a href=\"entry://glad\">glad</a>.";
+        assert_eq!((of(line(1, two), "green").0, of(line(1, two), "greenest").1), (String::new(), "glad".into()));
         assert_eq!(of(line(1, "<b>to green</b>, to make green. Syn.: jolly"), "green").0, "Syn:jolly");
         assert_eq!(of(line(1, "<b>See merry</b> [web]"), "merri").0, "See:merry");
+        // Definitions have words of one root with the word, or the word itself.
+        let def = |text: &str, more: &str| format!("<span class=\"def\">{text}</span>{more}");
+        let list = "<span class=\"xrefs\" xt=\"nsyn\"><span class=\"prefix\">synonym</span> <a href=\"entry://glad\">glad</a></span>";
+        assert_eq!(of(def("a building where things are stored", " <b>syn.</b> <a href=\"entry://glad\">glad</a>"), "storehouse").0, "Syn:glad");
+        assert_eq!(of(def("at a slow speed", list), "slow").0, "Syn:glad");
+        let over = "<div><span class=\"pv\">hold something <span class=\"pvarr\"/> over</span> <span class=\"grammar\">[usually passive]</span></div>";
+        assert_eq!(of(format!("{over}<ol><li>{}</li></ol>", def("to do something later", list)), "hold-over").0, "Syn:glad");
+        let quote = "<i>We do like green, it is said</i>, <b>Voltaire</b>.";
+        assert_eq!(of(line(1, quote) + &line(2, "Something green. Syn.: jolly"), "green").0, "Syn:jolly");
         // A list of synonyms may begin with a phrase.
         assert_eq!(of(line(1, "Syn:") + &line(1, "<a href=\"entry://emerald%20green\">emerald green</a>, <a href=\"entry://glad\">glad</a>"), "green").0, "Syn:emerald green Syn:glad");
     }
@@ -2566,11 +2594,15 @@ mod tests {
     fn formulas_before_two_words() {
         for (html, want) in [
             ("a type of light <a href=\"entry://perfume_1\">perfume</a>", ""),
+            ("<span class=\"def\">a type of light <a href=\"entry://perfume_1\"><span class=\"ndv\">perfume</span></a></span>", ""),
             ("Abbreviation of English <i><b>Sa</b>n<b>d</b>awe</i>.", ""),
-            ("a type of eau <i>de cologne</i>", "Broader:eau de cologne"),
+            ("same as eau <i>de cologne</i>", "Syn:eau de cologne"),
+            ("A smell (<span class=\"com\"><i>opposed to light</i> or <i>perfume</i></span>).", "Ant:light"),
+            ("A species of light <i>Lux mycteria</i> in the genus <i>Lux</i>", "Broader:light"),
+            ("Espèce de light ou de <i>semen-contra</i>", "Broader:light"),
             ("Plural of light <i>n.</i>", "Family:light"),
         ] {
-            assert_eq!(rels(html, "light perfume english eau_de_cologne eau"), want, "{html}");
+            assert_eq!(rels(html, "light perfume english eau_de_cologne eau de"), want, "{html}");
         }
     }
 
