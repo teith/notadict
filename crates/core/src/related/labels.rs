@@ -33,6 +33,8 @@ pub enum Kind {
     Topic,
     /// "See", "see also", "compare".
     See,
+    /// "Mother" for "father". The reader takes it for one of the others.
+    Pair,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -127,7 +129,7 @@ const GROUPS: &[(Kind, &str)] = &[
         "word family|word families|derived terms|derived term|derived words|derived|deriv|derivatives|derivations|\
          derivationally related forms|derivationally related|related terms|related forms|related form|related adjective|cognates|cognate|\
          other parts of speech|root family|compound family|\
-         wortfamilie|wortbildungen|wortbildung|ableitung|ableitungen|abgeleitete begriffe|verkleinerungsformen|weibliche wortformen|männliche wortformen|\
+         wortfamilie|wortbildungen|wortbildung|ableitung|ableitungen|abgeleitete begriffe|verkleinerungsformen|\
          dérivés|dérivé|mots dérivés|dér|famille de mots|famille|apparentés étymologiques|mots de la même famille|\
          derivados|palabras derivadas|familia de palabras|términos relacionados|formas derivadas|\
          derivati|parole derivate|termini derivati|famiglia|\
@@ -140,6 +142,7 @@ const GROUPS: &[(Kind, &str)] = &[
          派生語|派生词|派生詞|파생어|مشتقات|נגזרות|\
          compounds|komposita|zusammensetzungen|composés|compuestos|composti|samenstellingen|sammansättningar|сложные слова|σύνθετα",
     ),
+    (Kind::Pair, "weibliche wortformen|männliche wortformen"),
     (
         Kind::Phrase,
         "idiom|idioms|phrase|phrases|phr|phrasal verb|phrasal verbs|phr v|phr verb|expression|expressions|set phrases|collocations|collocation|proverbs|proverb|sayings|\
@@ -384,6 +387,14 @@ pub fn mark(text: &str) -> Option<Mark> {
 /// "Dér." and "sin." are abbreviations, "der" and "sin" are words of other languages.
 pub fn is_word_too(text: &str) -> bool {
     matches!(&*fold(text), "der" | "sin" | "se" | "is" | "por" | "ver")
+}
+
+/// Small words that stand before a word in a list and say nothing: "das Glück", "to rejoice".
+pub fn article(word: &str) -> bool {
+    const ALL: &str = "a|an|the|to|der|die|das|den|dem|des|ein|eine|einen|einem|einer|eines|sich|le|la|les|l|un|une|se|s|el|los|las|lo|una|unos|unas|il|i|gli|uno|si|o|os|as|um|uma|uns|umas|\
+         de|het|een|zich|te|en|ett|den|det|et|ei|sig|seg|att|at|å|az|egy|bir|ο|η|το|οι|τα|να";
+    let word = word.trim_matches(|c: char| !is_letter(c));
+    word.len() <= 12 && ALL.split('|').any(|a| a == word.to_lowercase())
 }
 
 /// A caption with a word after it: "Synonyms of happy", "same as glad", "see joy".

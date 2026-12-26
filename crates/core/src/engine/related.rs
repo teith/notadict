@@ -119,8 +119,8 @@ impl Leads {
             for e in docs {
                 if let Ok(Article::Html(html)) = live.dict.article(&e.word, e.loc) {
                     read += html.len();
-                    let facts = rel::read(short(&html), &e.word, roots.habits.wrapped, &mut |w| roots.filter.maybe(&fold(w)));
-                    self.pages.extend(Page::of(&html, &e.word, &facts).map(|p| (e.fold, p)));
+                    let facts = rel::read_with_words(short(&html), &e.word, roots.habits.wrapped, LONGEST, &mut |w| roots.filter.maybe(&fold(w)));
+                    self.pages.extend(Page::of(&e.word, &facts).map(|p| (e.fold, p)));
                 }
             }
         }
@@ -333,8 +333,9 @@ impl Engine {
                             if let Some(large) = large.get_mut(n as usize) {
                                 *large = written_there(&html, &word).map_or(0, |there| capitals(&word, &there));
                             }
-                            let facts = rel::read(short(&html), &word, roots.habits.wrapped, &mut |w| roots.filter.maybe(&fold(w)));
-                            if let Some(leads) = leads.as_mut().filter(|l| l.forms.page(&html, &word, &facts)) {
+                            let words = if leads.is_some() { LONGEST } else { 0 };
+                            let facts = rel::read_with_words(short(&html), &word, roots.habits.wrapped, words, &mut |w| roots.filter.maybe(&fold(w)));
+                            if let Some(leads) = leads.as_mut().filter(|l| l.forms.page(&word, &facts)) {
                                 card.iter().for_each(|d| leads.mains.remove(d.1));
                                 continue;
                             }
@@ -479,7 +480,7 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
                 Err(_) => continue,
             };
             lines.add(short(&html));
-            let facts = rel::read(short(&html), &e.word, false, &mut |w| filter.maybe(&fold(w)));
+            let facts = rel::read_with_words(short(&html), &e.word, false, LONGEST, &mut |w| filter.maybe(&fold(w)));
             let mine = rel::writing(&e.word);
             said += !facts.pieces.is_empty() as u32;
             named += !facts.pos.is_empty() as u32;
@@ -504,7 +505,7 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
             mine.into_iter().for_each(|w| *words.entry(w).or_default() += 1);
             let links: HashSet<String> = facts.links.iter().map(|l| fold(&l.word)).collect();
             links.into_iter().for_each(|w| *linked.entry(w).or_default() += 1);
-            pages.extend(Page::of(&html, &e.word, &facts).map(|p| (e.fold.clone(), p)));
+            pages.extend(Page::of(&e.word, &facts).map(|p| (e.fold.clone(), p)));
             read += 1;
         }
     }
@@ -568,17 +569,17 @@ fn leads(word: &str, facts: &Facts) -> Vec<Lead> {
 }
 
 impl Page {
-    fn of(html: &str, word: &str, facts: &Facts) -> Option<Page> {
-        Self::with(html, word, facts, |_| true)
+    fn of(word: &str, facts: &Facts) -> Option<Page> {
+        Self::with(word, facts, |_| true)
     }
     /// The same, if one of its links is as is wanted.
-    fn with(html: &str, word: &str, facts: &Facts, wanted: impl Fn(&Lead) -> bool) -> Option<Page> {
+    fn with(word: &str, facts: &Facts, wanted: impl Fn(&Lead) -> bool) -> Option<Page> {
         let links = if facts.count as usize <= LONGEST { leads(word, facts) } else { vec![] };
         if !links.iter().any(wanted) {
             return None;
         }
         let own = fold(word);
-        let mut words: HashSet<String> = rel::opening(short(html), word, LONGEST).into_iter().filter(|w| w.chars().count() > 1 && w.chars().all(char::is_alphabetic) && *w != own).collect();
+        let mut words: HashSet<String> = facts.words.iter().filter(|w| w.chars().count() > 1 && w.chars().all(char::is_alphabetic) && **w != own).cloned().collect();
         for l in &links {
             l.fold.split(' ').for_each(|w| _ = words.remove(w));
         }
@@ -630,8 +631,8 @@ impl Forms {
         let known = page.words.iter().filter(|w| self.usual.contains(*w)).count();
         known > 0 && known * 10 >= page.words.len() * 8
     }
-    fn page(&self, html: &str, word: &str, facts: &Facts) -> bool {
-        Page::with(html, word, facts, |l| self.leads(l)).is_some_and(|p| self.fits(&p))
+    fn page(&self, word: &str, facts: &Facts) -> bool {
+        Page::with(word, facts, |l| self.leads(l)).is_some_and(|p| self.fits(&p))
     }
 }
 
@@ -838,7 +839,7 @@ fn name(kind: Kind) -> &'static str {
     match kind {
         Kind::Syn => "syn",
         Kind::Ant => "ant",
-        Kind::Near => "near",
+        Kind::Near | Kind::Pair => "near",
         Kind::Broader => "broader",
         Kind::Narrower => "narrower",
         Kind::Part => "part",
@@ -1735,7 +1736,8 @@ impl Near<'_> {
         found.retain(|f| f.1.split_once(", ").is_none_or(|(_, end)| end.chars().filter(|c| c.is_alphabetic()).count() > 4 || end.contains(' ')));
         found.sort_by_cached_key(|f| (f.0.split(' ').count(), f.0.chars().count(), f.0.clone()));
         found.dedup_by(|a, b| a.0 == b.0);
-        let told = self.open.is_some_and(|o| o.told());
+        // "Kessem Vater" is a form of "kesser Vater".
+        let told = self.open.is_some_and(|o| o.roots.mains.told());
         for (key, w) in found.into_iter().take(200) {
             if (!told || self.look(&key, None).is_some_and(|w| w.1)) && (others.is_empty() || marked(&w)) {
                 self.show("phrase", "", w);

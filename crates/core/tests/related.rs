@@ -286,14 +286,17 @@ fn pages_of_forms() {
     words.push(("ging".into(), form("ging", "Genitiv", "Haus"), vec![]));
     // It has other marks, and nothing else tells it from the word itself.
     words.push(("Bäum".into(), form("Bäum", "Nominativ", "Baum"), vec![]));
+    // Phrases have pages for their forms too.
+    words.push(("altes Haus".into(), main("altes Haus", "ein Ausdruck für einen Freund", ""), vec![]));
+    words.push(("altem Haus".into(), form("altem Haus", "Dativ", "altes Haus"), vec![]));
     // Many lines that say the same, and a short article with such a link.
     let lines = form("Zaunen", "Dativ", "Zaun").replace("<ul>", &format!("<ul>{}", "<li>Dativ Singular des Substantivs <b><a href=\"Zaun\">Zaun</a></b></li>".repeat(30)));
     words.push(("Zaunen".into(), lines, vec![]));
     words.push(("Turmbau".into(), "<h2>Turmbau (Deutsch)</h2><h3>Substantiv</h3>Errichtung eines hohen schmalen Gebäudes, gemacht des Substantivs <a href=\"Turm\">Turm</a>".into(), vec![]));
     let book = stardict("Little de-de", &words).ready();
-    assert_eq!((book.of("Haus").as_str(), book.of("Dach").as_str()), ("syn: Dach", "syn: Haus"));
-    assert_eq!(book.of("Hauses"), "card: Haus; syn: Dach");
-    assert_eq!(book.of("ging"), "card: Haus; syn: Dach");
+    assert_eq!((book.of("Haus").as_str(), book.of("Dach").as_str()), ("syn: Dach; phrase: altes Haus", "syn: Haus"));
+    assert_eq!(book.of("Hauses"), "card: Haus; syn: Dach; phrase: altes Haus");
+    assert_eq!(book.of("ging"), "card: Haus; syn: Dach; phrase: altes Haus");
     assert_eq!((book.of("Baum").as_str(), book.of("Baumes").as_str(), book.of("Bäum").as_str()), ("", "card: Baum", "card: Baum"));
     assert_eq!((book.of("Zaunen").as_str(), book.of("Turmbau").as_str()), ("card: Zaun", "link: Turm"));
 }
