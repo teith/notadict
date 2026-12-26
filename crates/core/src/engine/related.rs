@@ -1508,8 +1508,6 @@ impl Near<'_> {
             found.push((e.fold, e.word));
             found.len() < 300
         })?;
-        // "Voilé, ée" and "Bank, die" are words with their grammar.
-        found.retain(|f| f.1.split_once(", ").is_none_or(|(_, end)| end.chars().filter(|c| c.is_alphabetic()).count() > 4 || end.contains(' ')));
         if let Some(inner) = &self.live.inner {
             let mut looked = 0;
             inner.prefix(key, |e| {
@@ -1520,6 +1518,8 @@ impl Near<'_> {
                 looked < 5000 && found.len() < 600
             })?;
         }
+        // "Voilé, ée" and "Bank, die" are words with their grammar.
+        found.retain(|f| f.1.split_once(", ").is_none_or(|(_, end)| end.chars().filter(|c| c.is_alphabetic()).count() > 4 || end.contains(' ')));
         found.sort_by_cached_key(|f| (f.0.split(' ').count(), f.0.chars().count(), f.0.clone()));
         found.dedup_by(|a, b| a.0 == b.0);
         let told = self.open.is_some_and(|o| o.told());

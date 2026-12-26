@@ -65,17 +65,19 @@ fn main() {
         if flag("--new").is_some() {
             ours(id).iter().for_each(|f| std::fs::remove_file(f).unwrap());
         }
-        let (all, mut longest) = (Instant::now(), Duration::ZERO);
+        let (all, mut longest, mut at) = (Instant::now(), Duration::ZERO, String::new());
         let end = loop {
             let t = Instant::now();
             let step = call("relate", json!({ "id": id }));
-            longest = longest.max(t.elapsed());
+            if t.elapsed() > longest {
+                (longest, at) = (t.elapsed(), format!("{} {:.2}", step["stage"].as_str().unwrap_or(""), step["done"].as_f64().unwrap_or(0.0)));
+            }
             if step["stage"] != "list" && step["stage"] != "read" {
                 break step;
             }
         };
         let size: u64 = ours(id).iter().map(|f| f.metadata().unwrap().len()).sum();
-        println!("== {} [{}] {}>{}, {count} words; files {:.2?}, longest step {longest:.0?}, {:.1} MB {}", d["name"].as_str().unwrap(), d["format"].as_str().unwrap(), d["from"].as_str().unwrap_or(""), d["to"].as_str().unwrap_or(""), all.elapsed(), size as f64 / 1e6, end["error"].as_str().unwrap_or(""));
+        println!("== {} [{}] {}>{}, {count} words; files {:.2?}, longest step {longest:.0?} ({at}), {:.1} MB {}", d["name"].as_str().unwrap(), d["format"].as_str().unwrap(), d["from"].as_str().unwrap_or(""), d["to"].as_str().unwrap_or(""), all.elapsed(), size as f64 / 1e6, end["error"].as_str().unwrap_or(""));
 
         let words: Vec<String> = match what.first().and_then(|n| n.parse::<usize>().ok()) {
             Some(n) => {
