@@ -39,6 +39,10 @@ pub enum Look {
 pub trait Vfs: Send + Sync {
     fn list(&self, how: Look) -> Vec<(String, u64)>;
     fn open(&self, path: &str) -> Result<Source>;
+    /// The same for what articles can do without: it may be opened when somebody reads it.
+    fn later(&self, path: &str) -> Result<Source> {
+        self.open(path)
+    }
 }
 
 /// Our own files: indexes and settings.
@@ -78,6 +82,11 @@ impl Vfs for Files {
             None => Err(Error::Io(std::io::ErrorKind::NotFound.into())),
         }
     }
+    fn later(&self, path: &str) -> Result<Source> {
+        let Some(f) = self.real().get(&path.to_lowercase()) else { return Err(Error::Io(std::io::ErrorKind::NotFound.into())) };
+        let (vfs, path) = (self.vfs.clone(), f.0.clone());
+        Ok(Arc::new(io::Later::new(move || vfs.open(&path))))
+    }
 }
 /// The files of a dictionary with what is known about them.
 struct Remembered<'a> {
@@ -96,6 +105,9 @@ impl Vfs for Remembered<'_> {
             Some(places) => Arc::new(io::Known { file, places }),
             None => file,
         })
+    }
+    fn later(&self, path: &str) -> Result<Source> {
+        self.files.later(path)
     }
 }
 

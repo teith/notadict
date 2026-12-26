@@ -23,7 +23,9 @@ impl StarDict {
         Ok(sd)
     }
 
-    fn as_abbreviations(&self) -> Result<Abbreviations> {
+    fn as_abbreviations(mut self) -> Result<Abbreviations> {
+        // All of them are needed: one question to the system instead of hundreds.
+        self.dict = std::sync::Arc::new(io::read_all(&*self.dict)?);
         let data = io::read_all(&*self.idx)?;
         let n = if self.wide { 8 } else { 4 };
         let mut out = Abbreviations::new();
@@ -51,10 +53,19 @@ impl StarDict {
             }
             bad(format!("{} is missing next to the .ifo file", names[0]))
         };
+        // Lists of words are read for the index. Articles do not wait until they are opened.
+        let list = |names: &[&str]| {
+            for ext in names {
+                if let Ok(s) = vfs.later(&format!("{base}{ext}")) {
+                    return Ok(if ext.ends_with('z') { std::sync::Arc::new(io::Later::new(move || io::open_gz(s.clone()))) } else { s });
+                }
+            }
+            bad(format!("{} is missing next to the .ifo file", names[0]))
+        };
         Ok(StarDict {
-            idx: any(&[".idx", ".idx.gz", ".idx.dz"])?,
+            idx: list(&[".idx", ".idx.gz", ".idx.dz"])?,
             dict: any(&[".dict", ".dict.dz"])?,
-            syn: any(&[".syn", ".syn.dz"]).ok(),
+            syn: list(&[".syn", ".syn.dz"]).ok(),
             types: info.get("sametypesequence").unwrap_or(&"").to_string(),
             wide: info.get("idxoffsetbits") == Some(&"64"),
             meta: Meta {

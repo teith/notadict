@@ -200,10 +200,9 @@ impl Engine {
             _ = guess.get_or_init(|| self.suggest(word, how.0, how.1, &dicts).map_err(|e| e.to_string()));
             return;
         }
-        // Whoever asks for one of them sooner makes it without waiting for this.
-        for ([id, word, look], page) in self.opening(word, found) {
-            page.get_or_init(|| self.served_page(&id, &word, &look, origin));
-        }
+        // Whoever asks for one of them sooner makes it without waiting for this. To open a dictionary takes the
+        // system longer than everything else, so it opens them at the same time.
+        each(self.opening(word, found), |([id, word, look], page)| _ = page.get_or_init(|| self.served_page(&id, &word, &look, origin)));
         self.whole(word, origin);
     }
 

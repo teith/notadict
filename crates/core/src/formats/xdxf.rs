@@ -86,10 +86,20 @@ impl Xdxf {
         if path.to_lowercase().ends_with(".dz") {
             src = io::open_gz(src)?;
         }
-        // Abbreviations are listed before the articles.
-        let mut head = io::read_vec(&*src, 0, src.len().min(1 << 20))?;
-        if let Some(e) = element(&head, &["ar"], 0) {
-            head.truncate(e.0);
+        // Abbreviations are listed before the articles, but mostly there are few or none.
+        let mut size = 1 << 15;
+        let mut head = io::read_vec(&*src, 0, src.len().min(size))?;
+        loop {
+            if let Some(e) = element(&head, &["ar"], 0) {
+                head.truncate(e.0);
+                break;
+            }
+            if head.len() < size as usize || size == 1 << 20 {
+                break;
+            }
+            size *= 2;
+            let more = io::read_vec(&*src, head.len() as u64, src.len().min(size) - head.len() as u64)?;
+            head.extend(more);
         }
         let top = String::from_utf8_lossy(&head[..head.len().min(20_000)]).into_owned();
         let Some(root) = top.find("<xdxf").and_then(|n| top[n..].split('>').next()) else {
@@ -378,6 +388,19 @@ mod tests {
     fn heading_once() {
         assert_eq!(without_heading("<k>a &amp; b</k>\n<b>c</b>", "a & b"), "<b>c</b>");
         assert_eq!(without_heading("<k>go</k>\nc", "went"), "<k>go</k>\nc");
+    }
+
+    #[test]
+    fn long_head() {
+        let dir = tempfile::tempdir().unwrap();
+        let abbr: String = (0..3000).map(|i| format!("<abr_def><k>a{i}.</k><v>meaning {i}</v></abr_def>")).collect();
+        let file = format!("<xdxf format=\"visual\"><abbreviations>{abbr}</abbreviations><ar><k>a</k><abr>a2999.</abr></ar></xdxf>");
+        std::fs::write(dir.path().join("dict.xdxf"), file).unwrap();
+        let d = Xdxf::open(&DirVfs(dir.path().into()), "dict.xdxf").unwrap();
+        let mut words = Words::default();
+        d.scan(&mut words).unwrap();
+        let Article::Html(html) = d.article("a", words.0[0].1).unwrap() else { panic!() };
+        assert!(html.contains("meaning 2999"), "{html}");
     }
 
     #[test]

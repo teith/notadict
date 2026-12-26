@@ -815,3 +815,64 @@ fn a_packed_file_is_not_unpacked_for_one_article() {
     e.call("forget", &json!({ "id": id })).unwrap();
     assert!(places().is_none());
 }
+
+#[test]
+fn an_article_opens_only_what_it_needs() {
+    /// Remembers what was opened. One of the files may be out of reach.
+    struct Files(Vec<(&'static str, Vec<u8>)>, Arc<Mutex<Vec<String>>>, &'static str);
+    impl Vfs for Files {
+        fn list(&self, _: Look) -> Vec<(String, u64)> {
+            self.0.iter().map(|(name, data)| (name.to_string(), data.len() as u64)).collect()
+        }
+        fn open(&self, path: &str) -> Result<Source> {
+            self.1.lock().unwrap().push(path.into());
+            match self.0.iter().find(|f| f.0 == path && path != self.2) {
+                Some(f) => Ok(Arc::new(f.1.clone())),
+                None => Err(Error::Io(std::io::ErrorKind::PermissionDenied.into())),
+            }
+        }
+    }
+    let mdict = |name| std::fs::read(root().join("mdx").join(name)).unwrap();
+    let all = vec![
+        ("plain.mdd", mdict("plain.mdd")),
+        ("plain.mdx", mdict("plain.mdx")),
+        ("s.dict", b"text".to_vec()),
+        ("s.idx", b"word\0\0\0\0\0\0\0\0\x04".to_vec()),
+        ("s.ifo", b"StarDict's dict ifo file\nversion=2.4.2\nbookname=S\nwordcount=1\nidxfilesize=13\nsametypesequence=m\n".to_vec()),
+        ("s.syn", b"wort\0\0\0\0\0".to_vec()),
+    ];
+    let store = Arc::new(Mem::default());
+    let start = |lost| {
+        let opened = Arc::new(Mutex::new(vec![]));
+        (Engine::new(Arc::new(Files(all.clone(), opened.clone(), lost)), store.clone()), opened)
+    };
+    let ids = |e: &Engine, how: Value| {
+        let all = e.call("refresh", &how).unwrap();
+        ["plain.mdx", "s.ifo"].map(|path| all.as_array().unwrap().iter().find(|d| d["path"] == path).unwrap()["id"].as_str().unwrap().to_string())
+    };
+    let index = |e: &Engine, id: &str| {
+        let d = e.call("index", &json!({ "id": id })).unwrap();
+        (d["state"].as_str().unwrap().to_string(), d["words"].clone())
+    };
+
+    // A list of words that cannot be read is an error, not an empty dictionary.
+    let (e, _) = start("s.idx");
+    assert_eq!(index(&e, &ids(&e, json!({}))[1]).0, "error");
+    let (e, _) = start("");
+    let [m, s] = ids(&e, json!({ "again": true }));
+    assert_eq!(index(&e, &s), ("ready".into(), json!(2)));
+    assert_eq!(index(&e, &m).0, "ready");
+
+    for lost in ["", "s.idx"] {
+        let (e, opened) = start(lost);
+        let taken = || std::mem::take(&mut *opened.lock().unwrap());
+        ids(&e, json!({ "quick": true }));
+        assert!(taken().is_empty());
+        assert!(html(&e, &s, "wort").contains("text"));
+        assert_eq!(taken(), ["s.ifo", "s.dict"]);
+        assert!(html(&e, &m, "WORD0001").contains("article 1<"));
+        assert_eq!(taken(), ["plain.mdx"]);
+        assert!(e.call("media", &json!({ "id": m, "name": "sound://uk/c.mp3" })).is_ok());
+        assert_eq!(taken(), ["plain.mdd"]);
+    }
+}

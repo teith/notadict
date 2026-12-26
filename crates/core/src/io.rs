@@ -1,6 +1,6 @@
 //! Random access to bytes, whatever the platform keeps them in.
 
-use crate::{bad, Result};
+use crate::{bad, Error, Result};
 use flate2::{Decompress, FlushDecompress};
 use miniz_oxide::{
     deflate::compress_to_vec,
@@ -89,6 +89,35 @@ impl ReadAt for std::fs::File {
     }
 }
 
+/// Something that is opened when it is read for the first time: on Android that takes long.
+pub struct Later<F> {
+    open: F,
+    there: OnceLock<Source>,
+}
+impl<F: Fn() -> Result<Source> + Send + Sync> Later<F> {
+    pub fn new(open: F) -> Self {
+        Later { open, there: OnceLock::new() }
+    }
+    fn there(&self) -> std::io::Result<&Source> {
+        if self.there.get().is_none() {
+            let _ = self.there.set((self.open)().map_err(|e| match e {
+                Error::Io(e) => e,
+                e => std::io::Error::other(e.to_string()),
+            })?);
+        }
+        Ok(self.there.get().unwrap())
+    }
+}
+impl<F: Fn() -> Result<Source> + Send + Sync> ReadAt for Later<F> {
+    /// Whoever goes on to read hears why there is nothing.
+    fn len(&self) -> u64 {
+        self.there().map_or(0, |s| s.len())
+    }
+    fn read_at(&self, pos: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        self.there()?.read_at(pos, buf)
+    }
+}
+
 /// A file and what is known about it.
 pub struct Known {
     pub file: Source,
@@ -132,9 +161,15 @@ pub fn open_gz(src: Source) -> Result<Source> {
     }
 }
 
+/// So much of a file holds the header of most gzips, and so much that of every sensible one.
+const HEAD: [u64; 2] = [4096, 80_000];
+
 /// Where the packed data begins in a gzip member that starts at `pos`.
 fn gz_body(src: &dyn ReadAt, pos: u64) -> Result<u64> {
-    let head = read_vec(src, pos, src.len().saturating_sub(pos).min(80_000))?;
+    let there = src.len().saturating_sub(pos);
+    gz_body_in(&read_vec(src, pos, there.min(HEAD[0]))?, pos).or_else(|_| gz_body_in(&read_vec(src, pos, there.min(HEAD[1]))?, pos))
+}
+fn gz_body_in(head: &[u8], pos: u64) -> Result<u64> {
     if head.len() < 18 || head[..3] != [0x1f, 0x8b, 8] {
         return bad("no gzip signature");
     }
@@ -482,13 +517,16 @@ impl DictZip {
         if size < 20 {
             return bad("gzip file is too short");
         }
-        let head = read_vec(&*src, 0, size.min(80_000))?;
+        let mut head = read_vec(&*src, 0, size.min(HEAD[0]))?;
         if head[..3] != [0x1f, 0x8b, 8] {
             return bad("no gzip signature");
         }
         let flags = head[3];
         if flags & 4 == 0 {
             return Ok(None);
+        }
+        if head.len() < 12 + u16::from_le_bytes([head[10], head[11]]) as usize {
+            head = read_vec(&*src, 0, size.min(HEAD[1]))?;
         }
         let u16_at = |p: usize| -> Result<usize> {
             match head.get(p..p + 2) {
@@ -514,7 +552,7 @@ impl DictZip {
         let Some((chunk_len, sizes)) = table.filter(|t| t.0 > 0) else {
             return Ok(None);
         };
-        let mut offsets = vec![gz_body(&*src, 0)?];
+        let mut offsets = vec![gz_body_in(&head, 0).or_else(|_| gz_body(&*src, 0))?];
         for s in sizes {
             offsets.push(offsets.last().unwrap() + s as u64);
         }

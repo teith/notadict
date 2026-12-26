@@ -28,7 +28,9 @@ impl Dsl {
         Ok(dsl)
     }
 
-    fn as_abbreviations(&self) -> Result<Abbreviations> {
+    fn as_abbreviations(mut self) -> Result<Abbreviations> {
+        // All of them are needed: one question to the system instead of hundreds.
+        self.src = std::sync::Arc::new(io::read_all(&*self.src)?);
         struct Cards(Vec<(String, (u64, u64))>);
         impl Sink for Cards {
             fn word(&mut self, word: &str, loc: (u64, u64)) {
@@ -121,6 +123,7 @@ pub(super) fn detect(head: &[u8]) -> (&'static Encoding, u64) {
 
 /// So much of a file is read at a time.
 const PIECE: usize = 1 << 18;
+const FIRST: usize = 1 << 13;
 
 /// Reads lines with their positions, in one- or two-byte encodings.
 pub(super) struct Lines<'a> {
@@ -174,7 +177,8 @@ impl<'a> Lines<'a> {
             self.buf.copy_within(from..self.have, 0);
             self.have -= from;
             self.buf_at = self.pos;
-            let more = left.min(PIECE as u64) as usize;
+            // Often it is only about the first lines, so it begins with little.
+            let more = left.min(PIECE.min(FIRST.max(2 * self.buf.len())) as u64) as usize;
             if self.buf.len() < self.have + more {
                 self.buf.resize(self.have + more, 0);
             }
