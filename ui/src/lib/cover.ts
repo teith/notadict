@@ -19,15 +19,18 @@ import type { Tab } from './tabs';
  * its baseline, and `width` is what the browser has made of it: a system with other letters shows no
  * cover. In `room` the text ends with an ellipsis; 0 when it fits, below it when it is just cut off.
  * A 'word' is where the word goes that the window is opened for: x is where it begins, and the room is
- * below 0 when it runs to the left. Its text is only there to know the letters by. What is 'pale' is
- * seen through as a whole. Sketch.kt knows this order too.
+ * below 0 when it runs to the left. Its text is only there to know the letters by. A 'hint' goes away
+ * with the first letter that is typed. What is 'pale' is seen through as a whole. Sketch.kt knows this
+ * order too.
  */
 type Box = [kind: 'box', x: number, y: number, w: number, h: number, round: number, fill: string, line: string, thick: number];
 type Fade = [kind: 'fade', x: number, y: number, w: number, h: number, from: number, first: string, to: number, last: string];
-type Label = [kind: 'text' | 'word', x: number, y: number, text: string, size: number, weight: number, color: string, width: number, room: number];
+type Label = [kind: 'text' | 'word' | 'hint', x: number, y: number, text: string, size: number, weight: number, color: string, width: number, room: number];
 type Picture = [kind: 'icon', x: number, y: number, size: number, path: string, color: string, mirrored: number];
 type Pale = [kind: 'pale', x: number, y: number, w: number, h: number, opacity: number, shapes: Shape[]];
 type Shape = Box | Fade | Label | Picture | Pale;
+/** Where one can type before the page is there: what `left` and `right` tell is free. */
+type Field = [x: number, y: number, w: number, h: number, left: number, right: number, color: string, rtl: number];
 
 /** Shapes that go up and down together. */
 interface Piece {
@@ -54,6 +57,9 @@ interface Plan {
   top: number;
   under: Shape[];
   head: Shape[];
+  field: Field;
+  /** What stands around the field while one types. */
+  ring: Box;
   /** Measured from the lower edge. */
   foot: Shape[];
   /** The button for words to repeat. Their number is its last text. */
@@ -65,7 +71,7 @@ interface Plan {
   empty?: Shape[];
 }
 /** Grows with every change of what is kept. */
-const FORMAT = 4;
+const FORMAT = 5;
 
 const px = (css: string) => parseFloat(css) || 0;
 const short = (n: number) => Math.round(n * 1e4) / 1e4;
@@ -190,6 +196,7 @@ function inside(el: Element, s: CSSStyleDeclaration, but: Element[], x: number, 
     // Here the end is simply not seen.
     if (text[7] > room) text[8] = -short(room);
     if (el.value) [text[0], text[1], text[8]] = language.rtl ? ['word', short(x + w - end), -short(room)] : ['word', short(x + start), short(room)];
+    else text[0] = 'hint';
     shapes.push(text);
   }
   for (const child of Array.from(el.childNodes)) {
@@ -235,6 +242,19 @@ function gauge() {
 /** Parts of the app, `up` from where they are. */
 const shapesOf = (what: string, up: number, draw = (el: Element) => trace(el)) =>
   Array.from(document.querySelectorAll(`.app > ${what}`)).reduce<Shape[]>((shapes, el) => shapes.concat(moved(draw(el), 0, -up)), []);
+/** The field as it is for somebody who types. The way back from there takes a bit more room than the lens. */
+function fieldOf(form: Element): Pick<Plan, 'field' | 'ring'> {
+  const input = form.querySelector('input')!, s = getComputedStyle(input), wide = (what: string) => form.querySelector(what)!.getBoundingClientRect().width;
+  const [a, b] = [input, form].map((el) => el.getBoundingClientRect()), more = wide('.icon') - wide('.lens'), thick = 2;
+  const pen = hidden();
+  pen.style.color = 'var(--m3-primary)';
+  const color = ink(getComputedStyle(pen).color);
+  pen.remove();
+  return {
+    field: [short(a.left + (language.rtl ? 0 : more)), short(a.top), short(a.width - more), short(a.height), px(s.paddingLeft), px(s.paddingRight), ink(s.color), language.rtl ? 1 : 0],
+    ring: ['box', short(b.left - thick), short(b.top - thick), short(b.width + 2 * thick), short(b.height + 2 * thick), px(getComputedStyle(form).borderTopLeftRadius) + thick, '', color, thick],
+  };
+}
 /** What stands at the lower edge, wherever that is. */
 const feet = (edge: number, draw?: (el: Element) => Shape[]) => ['.up', '.down', '.fade', 'footer'].reduce<Shape[]>((shapes, what) => shapes.concat(shapesOf(what, edge, draw)), []);
 
@@ -261,6 +281,7 @@ function look(of: string, place: string, before?: Plan): Plan {
     top: 0,
     under: shapesOf('.top > .fade', 0),
     head: shapesOf('.top header', 0),
+    ...fieldOf(app.querySelector('.top form')!),
     foot: feet(innerHeight),
   };
   const idea = list.querySelector('.ideas:not(.first)'), hint = list.querySelector('.hint');
@@ -344,7 +365,7 @@ function drawing(plan: Plan, recent: string[], tabs: string[], signs: object) {
   ];
   // The number of words to repeat grows with every day that nobody repeats them. The list stands lower when there are any.
   const days = ahead().slice(0, DAYS + 1).map(([day, count], i) => (i === DAYS || (count && !idea) ? [day] : count ? [day, idea!.height, moved(ideaOf(count, idea!), 0, from)] : [day, 0, []]));
-  return JSON.stringify({ ...signs, width: plan.width, height: plan.height, scale: plan.scale, step: plan.step, top: plan.edges[0], bottom: plan.edges[1], still: prefs.reader, list, bars, days });
+  return JSON.stringify({ ...signs, width: plan.width, height: plan.height, scale: plan.scale, step: plan.step, top: plan.edges[0], bottom: plan.edges[1], still: prefs.reader, field: plan.field, ring: plan.ring, list, bars, days });
 }
 
 /** What was written last. */
