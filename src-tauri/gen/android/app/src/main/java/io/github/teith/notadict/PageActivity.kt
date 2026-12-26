@@ -1,5 +1,6 @@
 package io.github.teith.notadict
 
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
@@ -8,6 +9,7 @@ import androidx.annotation.Keep
 import app.tauri.plugin.PluginManager
 import dict.host.Room
 import dict.host.arrived
+import dict.host.changed
 import dict.host.prepare
 import dict.host.turnPage
 
@@ -36,6 +38,11 @@ abstract class PageActivity : WryActivity() {
   override fun setContentView(view: View?) = room.take(view!!)
 
   override fun onWebViewHistoryChanged(webView: WebView) = arrived(this)
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    changed(this)
+  }
 
   override fun dispatchKeyEvent(event: KeyEvent) = turnPage(this, event) || super.dispatchKeyEvent(event)
 }
