@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.system.Os
 import android.util.Log
+import android.view.InputDevice
 import android.view.ViewConfiguration
 import android.webkit.WebSettings
 import androidx.profileinstaller.ProfileInstaller
@@ -152,8 +153,10 @@ private fun askAhead(app: Context) {
         // For its views.
         { app.getSystemService(Context.ACCESSIBILITY_SERVICE) },
         { app.getSystemService(Context.INPUT_METHOD_SERVICE) },
-        // For the browser.
+        // For the browser: it wants to know among other things whether there is a mouse, and asks about one device after another.
         { app.getSystemService(Context.CONNECTIVITY_SERVICE) },
+        { app.getSystemService(Context.BATTERY_SERVICE) },
+        { InputDevice.getDeviceIds().forEach(InputDevice::getDevice) },
     )
     // Not every version asks all of them, or lets an app do it.
     for (ask in questions) runCatching(ask)
