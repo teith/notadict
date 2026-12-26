@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Process
 import android.util.Log
 import android.webkit.WebSettings
+import androidx.profileinstaller.ProfileInstaller
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewStartUpConfig
 import app.tauri.plugin.PluginManager
@@ -134,7 +135,11 @@ internal fun drawn(activity: Activity, window: Int, first: Boolean) {
 /** The first page is on the screen, and nobody waits for anything. */
 internal fun settle() {
     // By then the browser has done what it had put off.
-    if (!settled.getAndSet(true)) main.postDelayed({ work { writeDown(Direct.context) } }, 3000)
+    if (!settled.getAndSet(true)) main.postDelayed({
+        work { writeDown(Direct.context) }
+        // Android compiles what a start goes through, sooner or later.
+        work { ProfileInstaller.writeProfile(Direct.context) }
+    }, 3000)
     if (warm.getAndSet(true)) return
     workWithRust {
         // Not as important as what the reader does now.
