@@ -150,7 +150,8 @@ struct Slot {
     live: Option<Arc<Live>>,
 }
 
-/// So much memory the words of all dictionaries take that are indexed at the same time, unless one alone needs more.
+/// So much memory the words of all dictionaries take that are indexed at the same time, unless one alone needs more
+/// or there is plenty, see `share`.
 const TOGETHER: usize = 64 << 20;
 /// Whenever a dictionary has taken so much more, the others hear of it.
 const PORTION: usize = 1 << 20;
@@ -180,7 +181,7 @@ struct Work<'a> {
 impl Work<'_> {
     /// When there is no room left, only the dictionary that began first goes on, and the others wait with what they
     /// have. How much that will be, no size of a file tells.
-    fn takes(&mut self, memory: usize) {
+    fn takes(&mut self, memory: usize, free: impl Fn() -> Option<u64>) {
         if memory.abs_diff(self.told) < PORTION {
             return;
         }
@@ -192,7 +193,8 @@ impl Work<'_> {
             // It has put its lists away, and there is room for others.
             self.all.over.notify_all();
         }
-        let _now = self.all.over.wait_while(now, |now| now[0].0 != self.id && now.iter().map(|w| w.1).sum::<usize>() > TOGETHER);
+        let full = |all: usize| all > TOGETHER && free().is_some_and(|free| all > share(all, free));
+        let _now = self.all.over.wait_while(now, |now| now[0].0 != self.id && full(now.iter().map(|w| w.1).sum()));
     }
 }
 impl Drop for Work<'_> {
@@ -215,7 +217,7 @@ fn dictionaries_indexed_together_share_the_memory() {
                 let id = i % 12;
                 let mut work = works.begin(&id.to_string());
                 for memory in (0..=size(id)).step_by(PORTION / 2) {
-                    work.takes(memory);
+                    work.takes(memory, || Some(0));
                     let now = works.now();
                     assert_eq!(now.iter().filter(|w| w.0 == work.id).count(), 1);
                     let others: usize = now[1..].iter().map(|w| w.1).sum();
@@ -231,10 +233,13 @@ fn dictionaries_indexed_together_share_the_memory() {
 
     // What the first one has put away is room for the next.
     let (mut first, mut next) = (works.begin("first"), works.begin("next"));
-    first.takes(TOGETHER);
-    first.takes(0);
-    next.takes(TOGETHER);
+    first.takes(TOGETHER, || Some(0));
+    first.takes(0, || Some(0));
+    next.takes(TOGETHER, || Some(0));
     assert_eq!(works.now().iter().map(|w| w.1).collect::<Vec<_>>(), [0, TOGETHER]);
+    // And where there is plenty, nobody waits at all.
+    next.takes(3 * TOGETHER, || Some(6 * TOGETHER as u64));
+    next.takes(30 * TOGETHER, || None);
 }
 
 /// A dictionary to search in. Words need only our own index of them. The rest is opened when it
@@ -309,6 +314,11 @@ const SHARE: u64 = 3;
 /// A process of 32 bits has no more than 2 to 4 GB of addresses, whatever the phone has.
 const MOST: u64 = if cfg!(target_pointer_width = "32") { 256 << 20 } else { u64::MAX };
 
+/// How much indexes may take that have taken so much already, when the system could give so much more.
+fn share(taken: usize, free: u64) -> usize {
+    ((free + taken as u64) / SHARE).min(MOST) as usize
+}
+
 /// The lists of a dictionary while it is scanned. On a phone with enough memory they stay there
 /// to the end; on another one they go to the disk in sorted parts.
 struct Builders {
@@ -333,7 +343,7 @@ impl Builders {
         }
         self.look = taken + self.least / 8;
         let Some(free) = self.store.free() else { return };
-        if taken as u64 <= ((free + taken as u64) / SHARE).min(MOST) {
+        if taken <= share(taken, free) {
             return;
         }
         let done = [&mut self.words, &mut self.inner, &mut self.resources].into_iter().try_for_each(|b| b.spill(|| self.store.scratch()));
@@ -368,7 +378,7 @@ struct Shared<'a, 'b> {
 impl Shared<'_, '_> {
     fn grown(&mut self) {
         let lists = &self.lists;
-        self.work.takes([&lists.words, &lists.inner, &lists.resources].iter().map(|l| l.taken()).sum());
+        self.work.takes([&lists.words, &lists.inner, &lists.resources].iter().map(|l| l.taken()).sum(), || lists.store.free());
     }
 }
 impl Sink for Shared<'_, '_> {

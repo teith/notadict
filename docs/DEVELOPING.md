@@ -80,7 +80,7 @@ cargo run --release --example related -p dict-core -- <folder> <cache> --new 300
 
 A dictionary of 12 million words needs several hundred megabytes while its words are sorted (`index.rs`). On a phone that has them, all of it stays in the memory. `Builders` in `engine.rs` asks the system every 4 MB how much is free (`Store::free`, `/proc/meminfo` on Android), and when the index has more than a third of that and of its own part together, the words so far are sorted and go to a file without a name (`Store::scratch`); at the end all parts are read side by side. 32 MB are always allowed, 256 MB are the most for a process of 32 bits, and when the disk is full everything stays in the memory. The files of the index are the same byte for byte in every case, so an index never has to be made anew because of this.
 
-Several dictionaries are indexed at a time. When their lists have more than 64 MB together, only the one that began first goes on (`Works` in `engine.rs`).
+Several dictionaries are indexed at a time. When their lists have more than 64 MB together, and more than a third of the memory that is free, only the one that began first goes on (`Works` in `engine.rs`).
 
 Formats read their lists of words in pieces (`in_pieces` in `io.rs`), not whole: such a list may have hundreds of megabytes too.
 
