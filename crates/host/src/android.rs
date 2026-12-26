@@ -150,12 +150,8 @@ impl Files {
             return real_path(&self.uri(path).ok()?);
         }
         // A folder is where its files are.
-        if self.uris.read().unwrap().is_empty() {
-            self.known();
-        }
-        let uris = self.uris.read().unwrap();
-        let (file, uri) = uris.iter().find(|f| f.0.starts_with(path))?;
-        Some(real_path(uri)?.strip_suffix(&file[path.len()..])?.into())
+        let (file, _) = self.known().into_iter().find(|f| f.0.starts_with(path))?;
+        Some(real_path(&self.uri(&file).ok()?)?.strip_suffix(&file[path.len()..])?.into())
     }
 
     pub fn delete(&self, path: &str) -> Result<(), String> {
