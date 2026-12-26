@@ -1,7 +1,8 @@
 //! Try the core from a terminal: `dictcli <folder> <cache folder> <method> [json]`.
-//! Indexes whatever is new first.
+//! Indexes whatever is new first. With `FREE=300` it does that like a phone with 300 MB of
+//! free memory.
 
-use dict_core::{Engine, Error, Look, Result, Source, Store, Vfs};
+use dict_core::{Draft, Engine, Error, Look, Result, Source, Store, Vfs};
 use serde_json::{json, Value};
 use std::{path::{Path, PathBuf}, sync::Arc, time::Instant};
 
@@ -32,6 +33,20 @@ impl Store for Dir {
     }
     fn put(&self, name: &str, data: &[u8]) -> Result<()> {
         Ok(std::fs::write(self.0.join(name), data)?)
+    }
+    fn write(&self, name: &str, fill: &mut dyn FnMut(&mut dyn Draft) -> Result<()>) -> Result<()> {
+        fill(&mut std::fs::File::create(self.0.join(name))?)
+    }
+    #[cfg(unix)]
+    fn free(&self) -> Option<u64> {
+        Some(std::env::var("FREE").ok()?.parse::<u64>().ok()? << 20)
+    }
+    #[cfg(unix)]
+    fn scratch(&self) -> std::io::Result<Arc<dyn dict_core::Scratch>> {
+        let path = self.0.join("sort.tmp");
+        let file = std::fs::File::options().read(true).write(true).create(true).truncate(true).open(&path)?;
+        std::fs::remove_file(path)?;
+        Ok(Arc::new(file))
     }
     fn remove(&self, name: &str) {
         let _ = std::fs::remove_file(self.0.join(name));
