@@ -149,7 +149,14 @@ impl Engine {
         self.warm();
     }
 
-    /// The same when the word is known: another app has sent it.
+    /// Makes the threads that help with many dictionaries. For hosts to call on one that nobody waits for.
+    pub fn gather(&self) {
+        if self.spellers.read().unwrap().len() + self.active().len() > 2 {
+            crate::crew::gather();
+        }
+    }
+
+    /// The same as `wake` when the word is known: another app has sent it.
     pub fn expect(&self, word: &str, origin: &str) {
         if !is_word(word) {
             return self.wake();

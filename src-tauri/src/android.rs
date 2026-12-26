@@ -197,6 +197,11 @@ extern "system" fn Java_dict_host_Native_begin(mut env: JNIEnv, _: JClass, direc
 }
 
 #[unsafe(no_mangle)]
+extern "system" fn Java_dict_host_Native_gather(_: JNIEnv, _: JClass) {
+    guard(|| ENGINE.wait().gather());
+}
+
+#[unsafe(no_mangle)]
 extern "system" fn Java_dict_host_Native_expect(mut env: JNIEnv, _: JClass, word: JString) {
     guard(|| {
         let word = text(&mut env, &word);

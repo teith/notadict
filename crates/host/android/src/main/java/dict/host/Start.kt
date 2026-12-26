@@ -34,6 +34,8 @@ internal object Native {
     @JvmStatic external fun windows()
     /** Opens what is known about the dictionaries. The class is Direct. */
     @JvmStatic external fun begin(direct: Class<*>, data: String, cache: String)
+    /** Makes the threads that look for a word in many dictionaries. */
+    @JvmStatic external fun gather()
     /** Another app has sent this text, and a window for it is on its way. */
     @JvmStatic external fun expect(text: String)
     /** Somebody has typed so much of a word. */
@@ -109,6 +111,7 @@ fun begin(context: Context, library: String) {
         work(Native::windows)
         Native.begin(Direct::class.java, app.applicationInfo.dataDir, app.cacheDir.path)
         synchronized(jobs) { early.also { early = null } }?.forEach(::work)
+        work(Native::gather)
     }
     // With the first of these comes the thread that draws. The system would make it in front of the first
     // window, and the main thread would stand still for that, see `work`. This one is for nothing else.
