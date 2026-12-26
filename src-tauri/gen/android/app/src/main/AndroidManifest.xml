@@ -34,12 +34,14 @@
         </activity>
 
         <!-- Words from other apps open here: "Look up" in the text selection menu, Share,
-             and readers that know the ColorDict or GoldenDict interface. -->
+             and readers that know the ColorDict or GoldenDict interface. One that is still there gets
+             the next word: with the usual launchMode Android would only show it again, with its old word. -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:excludeFromRecents="true"
             android:exported="true"
             android:label="@string/app_name"
+            android:launchMode="singleTop"
             android:name=".PopupActivity"
             android:taskAffinity=""
             android:theme="@style/Theme.dict_app.Popup">
