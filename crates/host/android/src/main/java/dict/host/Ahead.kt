@@ -4,12 +4,16 @@ import android.content.Context
 import android.system.Os
 import android.system.OsConstants
 import java.io.File
+import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
 // When other apps have pushed the browser out of memory, a start reads nearly its whole library again:
 // 80 MB in a thousand small pieces, and the main thread waits for most of them. So a thread reads
 // it from the beginning to the end while the main thread is still busy with the window, together
 // with the other files of the browser and of this app. Which those are, one start tells the next.
+//
+// After that it is the turn of the fonts. For its first letter the browser looks into every one that the
+// system has, some 250, and a slow phone needs a third of a second for that, most of it for the disk.
 
 /** A part of a file that a start uses, and the size that the file had then. */
 internal data class Piece(val path: String, val size: Long, val from: Long, val to: Long) {
@@ -39,25 +43,37 @@ internal fun readAhead(context: Context) {
     if (!record.exists()) return
     val room = ByteArray(STEP)
     var same = true
-    for (piece in record.readLines().map(Piece::of)) {
+    var there = true
+    record.forEachLine {
+        val piece = Piece.of(it)
         // An update puts the browser, or this app, into another folder.
-        if (File(piece.path).length() == piece.size) read(piece, room) else same = false
+        if (File(piece.path).length() == piece.size) there = read(piece, room, there) else same = false
     }
     unknown.set(!same)
 }
 
-private fun read(piece: Piece, room: ByteArray) {
+/** `there` tells whether what was read before was in memory, and the answer is the same about this piece. */
+private fun read(piece: Piece, room: ByteArray, there: Boolean): Boolean {
     val file = Os.open(piece.path, OsConstants.O_RDONLY, 0)
+    fun quick(at: Long, size: Int): Boolean {
+        val begun = System.nanoTime()
+        Os.pread(file, room, 0, size, at)
+        // Memory gives more than a byte in a nanosecond.
+        return System.nanoTime() - begun < SLOW + size
+    }
     try {
+        var here = there
         var at = piece.from
         while (at < piece.to) {
-            // One byte tells whether the rest is there too.
-            val begun = System.nanoTime()
-            Os.pread(file, room, 0, 1, at)
-            val there = System.nanoTime() - begun < SLOW
-            if (!there) Os.pread(file, room, 0, STEP, at)
-            at += if (there) NEAR else STEP
+            // One byte tells whether the rest is there too. After something that was not it is hardly worth the way.
+            here = here && quick(at, 1)
+            if (here) at += NEAR
+            else {
+                here = quick(at, minOf(STEP.toLong(), piece.to - at).toInt())
+                at += STEP
+            }
         }
+        return here
     } finally {
         Os.close(file)
     }
@@ -66,7 +82,8 @@ private fun read(piece: Piece, room: ByteArray) {
 /** Writes down for the next start what this one has used, unless that is known. */
 internal fun writeDown(context: Context) {
     if (!unknown.getAndSet(false)) return
-    val pieces = File("/proc/self/maps").useLines { piecesOf(it, context.packageName) }
+    val pieces = File("/proc/self/maps").useLines { piecesOf(it, context.packageName) } +
+        listOf("/system/fonts", "/product/fonts").flatMap { File(it).listFiles().orEmpty().toList() }.flatMap { runCatching { partsOf(it) }.getOrDefault(listOf()) }
     // Through a temporary file: the app may be killed at any moment.
     val file = record(context)
     val new = File("$file.tmp")
@@ -74,7 +91,14 @@ internal fun writeDown(context: Context) {
     new.renameTo(file)
 }
 
-/** The files of apps in memory, as /proc/self/maps has them. The system has its own always there. */
+/** Small gaps are read faster than left out. */
+private fun joined(pieces: List<Piece>) = pieces.sortedBy { it.from }.fold(mutableListOf<Piece>()) { all, next ->
+    val last = all.lastOrNull()
+    if (last != null && next.from <= last.to + NEAR) all[all.size - 1] = last.copy(to = maxOf(last.to, next.to)) else all += next
+    all
+}
+
+/** The files of apps in memory, as /proc/self/maps has them. What the system itself uses is always there. */
 internal fun piecesOf(maps: Sequence<String>, own: String): List<Piece> {
     val found = mutableMapOf<String, MutableList<Piece>>()
     for (line in maps) {
@@ -87,14 +111,28 @@ internal fun piecesOf(maps: Sequence<String>, own: String): List<Piece> {
         val from = start.toLong(16)
         if (from < size) found.getOrPut(path) { mutableListOf() } += Piece(path, size, from, minOf(size, from + end - begin))
     }
-    val whole = found.values.map { pieces ->
-        pieces.sortedBy { it.from }.fold(mutableListOf<Piece>()) { all, next ->
-            val last = all.lastOrNull()
-            // Small gaps are read faster than left out.
-            if (last != null && next.from <= last.to + NEAR) all[all.size - 1] = last.copy(to = maxOf(last.to, next.to)) else all += next
-            all
+    // First what is needed first, and the library of the browser, the biggest of all, at the end.
+    return found.values.map(::joined).sortedWith(compareBy({ own !in it[0].path }, { pieces -> pieces.sumOf { it.to - it.from } })).flatten()
+}
+
+/** What tells the browser which letters a font has and how it looks. The letters themselves, most of a large font, can wait. */
+internal fun partsOf(font: File): List<Piece> {
+    val size = font.length()
+    val head = ByteBuffer.wrap(ByteArray(minOf(size, NEAR.toLong()).toInt()))
+    font.inputStream().use { it.read(head.array()) }
+    // A collection begins with the places of its fonts, and a font with those of its tables.
+    val fonts = if (head.getInt(0) == 0x74746366) List(head.getInt(8)) { head.getInt(12 + 4 * it) } else listOf(0)
+    val spans = mutableListOf(0L to NEAR.toLong())
+    for (at in fonts) for (i in 0 until head.getShort(at + 4)) {
+        val table = at + 12 + 16 * i
+        val from = head.getInt(table + 8).toLong()
+        val to = from + head.getInt(table + 12)
+        when (String(head.array(), table, 4, Charsets.ISO_8859_1)) {
+            "glyf", "CFF2", "CBDT", "sbix", "SVG ", "GSUB", "GPOS" -> {}
+            // What it has besides the letters stands at both ends of it.
+            "CFF " -> spans += listOf(from to from + 3 * NEAR, to - 10 * NEAR to to)
+            else -> spans += from to to
         }
     }
-    // First what is needed first, and the library of the browser, the biggest of all, at the end.
-    return whole.sortedWith(compareBy({ own !in it[0].path }, { pieces -> pieces.sumOf { it.to - it.from } })).flatten()
+    return joined(spans.map { (from, to) -> Piece(font.path, size, maxOf(0, from), minOf(size, to)) })
 }

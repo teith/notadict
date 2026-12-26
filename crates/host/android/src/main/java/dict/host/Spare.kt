@@ -192,8 +192,9 @@ fun leave(activity: Activity): Boolean {
     val own = page.view.context === activity
     // A page that has never drawn itself may not do so the next time either.
     val drawn = coming.remove(page.name) == null
-    val memory = activity.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-    if (activity.isFinishing && drawn && spare == null && !memory.isLowRamDevice) {
+    // It is let go when the system runs short, see `trim`. A phone with little of it needs it most.
+    val memory = ActivityManager.MemoryInfo().also((activity.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)::getMemoryInfo)
+    if (activity.isFinishing && drawn && spare == null && !memory.lowMemory) {
         (page.view.context as Popup).heir = null
         spare = Spare(page.view, page.name, activity)
         return own

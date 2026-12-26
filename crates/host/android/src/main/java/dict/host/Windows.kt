@@ -105,13 +105,43 @@ fun cover(activity: Activity, id: (() -> Int)?): Boolean {
     return ColorUtils.calculateLuminance(paper) < 0.4
 }
 
+/**
+ * To be called from onNewIntent: another app has sent a word to a window that is there already. A popup that
+ * was left with the home button comes back for it, and nobody should see its old word again.
+ */
+fun renew(activity: Activity) {
+    expect(activity)
+    val page = pages[activity] ?: return
+    if (activity is Popup) {
+        if (page.name !in coming) {
+            cover(activity, null)
+            coming[page.name] = WeakReference(activity)
+            uncoverLater(activity, page.view)
+        }
+        // As in onCreate, after `cover`: its background would be seen in the corners.
+        shape(activity)
+    }
+    tellWord(activity)
+}
+
 /** The page has drawn itself. */
 internal fun uncover(name: String) {
-    val activity = coming.remove(name)?.get() ?: return
+    val activity = coming[name]?.get() ?: return
     // They may have come before the page could hear of them.
     tellEdges(activity)
     if (typing[activity] == true) tellKeyboard(activity, true)
+    if (textOf(activity.intent) != null) {
+        tellWord(activity)
+        // A popup draws itself once more for another word.
+        if (activity is Popup) return
+    }
+    coming.remove(name)
     pages[activity]?.let { uncover(activity, it.view) }
+}
+
+/** The page asks for a word whenever its window comes to the front, and sees no difference here. */
+private fun tellWord(activity: Activity) {
+    pages[activity]?.tell("dispatchEvent(new Event('focus'))")
 }
 
 private fun tellEdges(activity: Activity) {
