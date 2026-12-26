@@ -347,7 +347,7 @@ internal fun join(activity: Activity, webView: WebView, name: String) {
     coming[name] = WeakReference(activity)
     uncoverLater(activity, webView)
     touches(activity, webView)
-    takeBack(activity, webView)
+    takeBack(activity)
 }
 
 /**
@@ -355,13 +355,13 @@ internal fun join(activity: Activity, webView: WebView, name: String) {
  * WebView: that one skips pages opened without a touch. Tauri has a handler of
  * its own, for a single window; nobody tells it about the history, so it is off.
  */
-private fun takeBack(activity: Activity, webView: WebView) {
+private fun takeBack(activity: Activity) {
+    fun leave() {
+        if (activity is Popup) activity.finish() else activity.moveTaskToBack(true)
+    }
     (activity as ComponentActivity).onBackPressedDispatcher.addCallback(activity, object : OnBackPressedCallback(true) {
-        override fun handleOnBackPressed() = webView.evaluateJavascript("window.goBack ? goBack() : false") {
-            if (it != "true") {
-                if (activity is Popup) activity.finish() else activity.moveTaskToBack(true)
-            }
-        }
+        // Between two pages there is none, see `lost` in Spare.kt.
+        override fun handleOnBackPressed() = pages[activity]?.view?.evaluateJavascript("window.goBack ? goBack() : false") { if (it != "true") leave() } ?: leave()
     })
 }
 
