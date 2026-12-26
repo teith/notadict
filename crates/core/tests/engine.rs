@@ -95,7 +95,8 @@ fn styles_of_an_mdd_lead_to_its_files() {
     let id = &ids["mdx/plain.mdx"];
     let get = |path: &str| e.serve("http://x", path).map(|(mime, data)| (mime, String::from_utf8_lossy(&data).into_owned()));
     let page = get(&format!("/page/{id}/naive?")).unwrap().1;
-    assert!(page.contains(&format!("href=\"/file/{id}/n/s.css\"")), "{page}");
+    // Complete, for an article that comes together with its word has no address to begin from.
+    assert!(page.contains(&format!("href=\"http://x/file/{id}/n/s.css\"")) && !page.contains("\"/file/"), "{page}");
     for letter in ["n", "d", "l", "o"] {
         let picture = format!("/file/{id}/{letter}/img/dot.png");
         assert_eq!(get(&format!("/file/{id}/{letter}/s.css")).unwrap(), ("text/css", format!("b{{background:url({picture})}}")));
@@ -804,6 +805,7 @@ fn pictures_from_sites_are_kept() {
     assert!(html(&e, id, "cat").contains("<img src=\"data:image/png;base64,iVBORw0KGgo=\"><img src=\"data:image/svg+xml,"));
     let page = String::from_utf8(e.serve("http://x", &format!("/page/{id}/cat")).unwrap().1.to_vec()).unwrap();
     let address = page.split("<img src=\"").nth(1).unwrap().split('"').next().unwrap();
+    let address = address.strip_prefix("http://x").unwrap();
     assert!(address.starts_with("/picture/"), "{address}");
     assert_eq!(e.serve("http://x", address).unwrap().0, "image/png");
     assert!(e.serve("http://x", "/picture/n/../settings").is_none());

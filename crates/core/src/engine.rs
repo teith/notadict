@@ -1052,10 +1052,11 @@ impl Engine {
         let files = self.files.read().unwrap().clone();
         let resolve = |name: &str| live.resource(&files, name);
         let from = match origin {
-            Some(origin) => render::Files::Served(origin, format!("/file/{id}/{}/", letter(&look))),
+            // With the origin, for an article that comes together with its word is a page without an address.
+            Some(origin) => render::Files::Served(origin, format!("{origin}/file/{id}/{}/", letter(&look))),
             None => render::Files::Embedded(&resolve),
         };
-        let kept = |url: &str| self.kept_address(url, origin.is_some(), &look);
+        let kept = |url: &str| Some(format!("{}{}", origin.unwrap_or_default(), self.kept_address(url, origin.is_some(), &look)?));
         Ok(render::page(&info.meta.format, &articles, &look, from, &kept))
     }
 
