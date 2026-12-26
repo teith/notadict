@@ -81,7 +81,7 @@ internal fun piecesOf(maps: Sequence<String>, own: String): List<Piece> {
         // 7c1c000000-7c20eeb000 r-xp 00630000 fd:05 1234      /product/app/WebView/WebView.apk
         val path = line.indexOf('/').let { if (it < 0) "" else line.substring(it) }
         if ("/app/" !in path && !path.endsWith(".relro") && !("/dalvik-cache/" in path && '@' in path)) continue
-        val size = File(path).length()
+        val size = File(path).takeIf(File::canRead)?.length() ?: 0
         val (span, _, start) = line.split(' ', limit = 4)
         val (begin, end) = span.split('-').map { it.toLong(16) }
         val from = start.toLong(16)
