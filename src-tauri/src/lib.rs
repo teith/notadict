@@ -22,6 +22,9 @@ impl Vfs for Folders {
     fn open(&self, path: &str) -> Result<Source> {
         Ok(Arc::new(self.0.open(path).map_err(Error::Io)?))
     }
+    fn changed(&self, path: &str) -> Option<i64> {
+        self.0.changed(path)
+    }
 }
 
 struct Cache(PathBuf);
@@ -119,6 +122,11 @@ async fn forget_folder(window: WebviewWindow, id: String) -> Answer<()> {
 async fn delete_files(window: WebviewWindow, paths: Vec<String>) -> Answer<()> {
     on_host(window, move |h, _| paths.iter().try_for_each(|p| h.files().delete(p))).await
 }
+/// Where a dictionary is, as file managers show it.
+#[tauri::command]
+async fn place(window: WebviewWindow, path: String) -> Answer<Option<String>> {
+    on_host(window, move |h, _| Ok(h.files().place(&path))).await
+}
 #[tauri::command]
 async fn speak(window: WebviewWindow, text: String, lang: String) -> Answer<()> {
     on_host(window, move |h, _| h.speak(&text, &lang)).await
@@ -205,6 +213,11 @@ async fn popup_full(window: WebviewWindow, full: bool) -> Answer<()> {
 #[tauri::command]
 async fn dock(window: WebviewWindow, top: bool, smooth: bool) -> Answer<()> {
     on_host(window, move |h, w| h.dock(w, top, smooth)).await
+}
+/// The page has a field ready for typing.
+#[tauri::command]
+async fn keyboard(window: WebviewWindow) -> Answer<()> {
+    on_host(window, |h, w| h.keyboard(w)).await
 }
 #[tauri::command]
 async fn volume_keys(window: WebviewWindow, on: bool) -> Answer<()> {
@@ -358,8 +371,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            call, add_folder, folders, forget_folder, delete_files, speak, open_url, picture, paste, copy, share, language_names, save, take_query, shown, cover, theme, popup_full,
-            dock, volume_keys, open_main, close
+            call, add_folder, folders, forget_folder, delete_files, place, speak, open_url, picture, paste, copy, share, language_names, save, take_query, shown, cover, theme, popup_full,
+            dock, keyboard, volume_keys, open_main, close
         ])
         .build(context)
         .expect("the app could not start")

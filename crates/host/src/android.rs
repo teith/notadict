@@ -1,6 +1,6 @@
 //! Folders come from the system picker, so the app needs no storage permission.
 
-use crate::folders::{Entry, Folders, System};
+use crate::folders::{real_path, Entry, Folders, System};
 use jni::{
     objects::{GlobalRef, JClass, JString, JValue},
     JNIEnv, JavaVM,
@@ -142,6 +142,21 @@ impl Files {
         });
         // Java has let go of the descriptor, so it is ours to close.
         Ok(unsafe { File::from_raw_fd(fd.map_err(io::Error::other)?) })
+    }
+
+    /// When a file was changed the last time, in milliseconds, if the system knows.
+    pub fn changed(&self, path: &str) -> Option<i64> {
+        self.java.changed(&self.uri(path).ok()?).ok().filter(|t| *t > 0)
+    }
+
+    /// Where a file is on the phone, as file managers show it. None when it is not there, but, say, in a cloud.
+    pub fn place(&self, path: &str) -> Option<String> {
+        if !path.ends_with('/') {
+            return real_path(&self.uri(path).ok()?);
+        }
+        // A folder is where its files are.
+        let (file, _) = self.known().into_iter().find(|f| f.0.starts_with(path))?;
+        Some(real_path(&self.uri(&file).ok()?)?.strip_suffix(&file[path.len()..])?.into())
     }
 
     pub fn delete(&self, path: &str) -> Result<(), String> {
@@ -291,6 +306,11 @@ impl<R: Runtime> Host<R> {
     /// Moves the popup to the top or to the bottom of the screen.
     pub fn dock(&self, w: &WebviewWindow<R>, top: bool, smooth: bool) -> Result<(), String> {
         self.run_in::<Value>(w, "dock", json!({ "top": top, "smooth": smooth })).map(drop)
+    }
+
+    /// Brings the keyboard for the field that has the focus in the page.
+    pub fn keyboard(&self, w: &WebviewWindow<R>) -> Result<(), String> {
+        self.run_in::<Value>(w, "keyboard", json!({})).map(drop)
     }
 
     /// Whether the volume keys turn pages.

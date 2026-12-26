@@ -1,6 +1,6 @@
 //! dictd: `.index` with base-64 positions, `.dict[.dz]` with plain text.
 
-use super::{base_name, dsl::{escape, heads_html, url_encode}, Article, Dictionary, Meta, Sink};
+use super::{base_name, dsl::{escape, heads_html, url_encode}, told, Article, Dictionary, Meta, Sink};
 use crate::{bad, engine::Vfs, fold::fold, io, Result, Source};
 
 pub struct Dictd {
@@ -35,6 +35,20 @@ fn line(l: &str) -> Option<(&str, (u64, u64))> {
     Some((parts.next().filter(|w| !w.is_empty()).unwrap_or(word), (at, len)))
 }
 
+/// An entry about the dictionary itself, without its headword.
+fn service(index: &Source, dict: &Source, what: &str) -> Result<String> {
+    // They sort before everything else.
+    let head = io::read_vec(&**index, 0, index.len().min(64 * 1024))?;
+    let head = String::from_utf8_lossy(&head);
+    let mut all = head.lines().filter_map(line).filter(|(word, _)| is_service(word));
+    let Some((_, (at, len))) = all.find(|(word, _)| word.replace('-', "").strip_prefix("00database").is_some_and(|w| w.starts_with(what))) else {
+        return Ok(String::new());
+    };
+    let text = io::read_vec(&**dict, at, len)?;
+    let text = String::from_utf8_lossy(&text);
+    Ok(text.lines().filter(|l| !is_service(l.trim())).flat_map(|l| [l, "\n"]).collect())
+}
+
 impl Dictd {
     pub fn open(vfs: &dyn Vfs, path: &str) -> Result<Self> {
         let base = &path[..path.len() - ".index".len()];
@@ -43,17 +57,7 @@ impl Dictd {
             Err(_) => vfs.open(&format!("{base}.dict"))?,
         };
         let index = vfs.open(path)?;
-        let mut name = String::new();
-        // They sort before everything else.
-        let head = io::read_vec(&*index, 0, index.len().min(64 * 1024))?;
-        for (word, (at, len)) in String::from_utf8_lossy(&head).lines().filter_map(line) {
-            if is_service(word) && word.replace('-', "").starts_with("00databaseshort") {
-                let text = io::read_vec(&*dict, at, len)?;
-                let text = String::from_utf8_lossy(&text);
-                name = text.lines().map(str::trim).rfind(|l| !l.is_empty() && !is_service(l)).unwrap_or("").to_string();
-                break;
-            }
-        }
+        let mut name = service(&index, &dict, "short")?.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("").to_string();
         if name.is_empty() {
             name = base_name(path).into();
         }
@@ -64,6 +68,11 @@ impl Dictd {
 impl Dictionary for Dictd {
     fn meta(&self) -> &Meta {
         &self.meta
+    }
+
+    fn about(&self) -> Option<String> {
+        let part = |what| service(&self.index, &self.dict, what).unwrap_or_default();
+        told([&*part("info"), &*part("url")])
     }
 
     fn scan(&self, sink: &mut dyn Sink) -> Result<()> {

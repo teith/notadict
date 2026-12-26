@@ -20,15 +20,16 @@ import type { Tab } from './tabs';
  * cover. In `room` the text ends with an ellipsis; 0 when it fits, below it when it is just cut off.
  * A 'word' is where the word goes that the window is opened for: x is where it begins, and the room is
  * below 0 when it runs to the left. Its text is only there to know the letters by. A 'hint' goes away
- * with the first letter that is typed. What is 'pale' is seen through as a whole. Sketch.kt knows this
- * order too.
+ * with the first letter that is typed. What is 'pale' is seen through as a whole. An 'end' is a box that
+ * has its round corners at the left or at the right only. Sketch.kt knows this order too.
  */
 type Box = [kind: 'box', x: number, y: number, w: number, h: number, round: number, fill: string, line: string, thick: number];
+type End = [kind: 'end', x: number, y: number, w: number, h: number, round: number, fill: string, left: number];
 type Fade = [kind: 'fade', x: number, y: number, w: number, h: number, from: number, first: string, to: number, last: string];
 type Label = [kind: 'text' | 'word' | 'hint', x: number, y: number, text: string, size: number, weight: number, color: string, width: number, room: number];
 type Picture = [kind: 'icon', x: number, y: number, size: number, path: string, color: string, mirrored: number];
 type Pale = [kind: 'pale', x: number, y: number, w: number, h: number, opacity: number, shapes: Shape[]];
-type Shape = Box | Fade | Label | Picture | Pale;
+type Shape = Box | End | Fade | Label | Picture | Pale;
 /** Where one can type before the page is there: what `left` and `right` tell is free. */
 type Field = [x: number, y: number, w: number, h: number, left: number, right: number, color: string, rtl: number];
 
@@ -164,6 +165,13 @@ function trace(el: Element, but: Element[] = []): Shape[] {
   const [x, y, w, h] = [left, top, width, height].map(short), shapes = inside(el, s, but, x, y, w, h);
   return +s.opacity < 1 && shapes.length ? [['pale', x, y, w, h, +s.opacity, shapes]] : shapes;
 }
+/** Something with round ends cuts off what lies in one of them. */
+function endOf(el: Element, x: number, w: number) {
+  const around = el.parentElement!, s = getComputedStyle(around), line = px(s.borderTopWidth), round = px(s.borderTopLeftRadius) - line;
+  if (s.overflowX !== 'hidden' || round <= 0) return;
+  const { left, right } = around.getBoundingClientRect(), [a, b] = [x - left - line, right - line - x - w].map((gap) => gap < round / 2);
+  if (a !== b) return { round, left: a ? 1 : 0 };
+}
 function inside(el: Element, s: CSSStyleDeclaration, but: Element[], x: number, y: number, w: number, h: number): Shape[] {
   if (el instanceof SVGElement) {
     const path = el.firstElementChild!;
@@ -186,7 +194,14 @@ function inside(el: Element, s: CSSStyleDeclaration, but: Element[], x: number, 
       if (!color) throw new Error(shade);
       shapes.push(['box', short(x + dx - more), short(y + dy - more), short(w + 2 * more), short(h + 2 * more), Math.max(0, round + more), ink(color), '', 0]);
     }
-    if (fill || line) shapes.push(['box', x, y, w, h, round, fill, line, thick]);
+    const end = !round && !line && endOf(el, x, w);
+    if (end) shapes.push(['end', x, y, w, h, end.round, fill, end.left]);
+    else if (fill || line) shapes.push(['box', x, y, w, h, round, fill, line, thick]);
+  }
+  // Between two parts of something there is a line on one side only.
+  for (const [width, color, left] of thick ? [] : [[s.borderLeftWidth, s.borderLeftColor, true], [s.borderRightWidth, s.borderRightColor, false]] as const) {
+    const w1 = thickness(width);
+    if (w1) shapes.push(['box', left ? x : short(x + w - w1), y, w1, h, 0, ink(color), '', 0]);
   }
   if (s.backgroundImage !== 'none') shapes.push(...fades(s.backgroundImage, x, y, w, h));
   if (el instanceof HTMLInputElement) {
@@ -247,9 +262,9 @@ function gauge() {
 /** Parts of the app, `up` from where they are. */
 const shapesOf = (what: string, up: number, draw = (el: Element) => trace(el)) =>
   Array.from(document.querySelectorAll(`.app > ${what}`)).reduce<Shape[]>((shapes, el) => shapes.concat(moved(draw(el), 0, -up)), []);
-/** The field as it is for somebody who types. The way back from there takes a bit more room than the lens. */
+/** The field as it is for somebody who types. The way back from there takes a bit more room than the lens at home. */
 function fieldOf(form: Element): Pick<Plan, 'field' | 'ring'> {
-  const input = form.querySelector('input')!, s = getComputedStyle(input), wide = (what: string) => form.querySelector(what)!.getBoundingClientRect().width;
+  const input = form.querySelector('input')!, s = getComputedStyle(input), wide = (what: string) => (form.querySelector(what) ?? form.querySelector('.icon')!).getBoundingClientRect().width;
   const [a, b] = [input, form].map((el) => el.getBoundingClientRect()), more = wide('.icon') - wide('.lens'), thick = 2;
   return {
     field: [short(a.left + (language.rtl ? 0 : more)), short(a.top), short(a.width - more), short(a.height), px(s.paddingLeft), px(s.paddingRight), ink(s.color), language.rtl ? 1 : 0],
@@ -282,16 +297,16 @@ function look(of: string, place: string, before?: Plan): Plan {
     ...(before?.of === of && before.place === place ? before : {}),
     of, place,
     width: innerWidth,
-    height: innerHeight,
+    height: prefs.keyboard ? screen.height : innerHeight,
     scale: devicePixelRatio,
     step,
     edges: [edges.top, edges.bottom],
     top: 0,
     under: shapesOf('.top > .fade', 0),
-    head: shapesOf('.top header', 0),
+    head: shapesOf('.top header', 0).concat(shapesOf('.top .kinds', 0)),
     ...fieldOf(app.querySelector('.top form')!),
-    foot: feet(innerHeight),
-    low: short(innerHeight - box(app.querySelector('footer')!).top),
+    foot: prefs.keyboard ? [] : feet(innerHeight),
+    low: prefs.keyboard ? 0 : short(innerHeight - box(app.querySelector('footer')!).top),
     soft: tone('--soft'),
   };
   const idea = list.querySelector('.ideas:not(.first)'), hint = list.querySelector('.hint');
@@ -379,7 +394,7 @@ function drawing(plan: Plan, recent: string[], tabs: Tab[], signs: object) {
   ];
   // The number of words to repeat grows with every day that nobody repeats them. The list stands lower when there are any.
   const days = ahead().slice(0, DAYS + 1).map(([day, count], i) => (i === DAYS || (count && !idea) ? [day] : count ? [day, idea!.height, moved(ideaOf(count, idea!), 0, from)] : [day, 0, []]));
-  return JSON.stringify({ ...signs, width: plan.width, height: plan.height, scale: plan.scale, step: plan.step, top: plan.edges[0], bottom: plan.edges[1], still: prefs.reader, field: plan.field, ring: plan.ring, low: short(plan.height - plan.low), soft: plan.soft, choices, list, bars, days });
+  return JSON.stringify({ ...signs, width: plan.width, height: plan.height, scale: plan.scale, step: plan.step, top: plan.edges[0], bottom: plan.edges[1], still: prefs.reader, keyboard: prefs.keyboard, free: prefs.keyboard, field: plan.field, ring: plan.ring, low: short(plan.height - plan.low), soft: plan.soft, choices, list, bars, days });
 }
 
 /** What was written last. */
@@ -389,17 +404,18 @@ function put(name: CoverName, text: string) {
 }
 /**
  * Brings the covers up to date. `seen` is the theme on the screen, when the whole of it is there as
- * after a start: nothing is open, chosen or typed. Without dictionaries it is another screen.
+ * after a start: nothing is open, chosen or typed. Without dictionaries it is another screen, and with
+ * the keyboard right at the start too: the one for searching, as far as the keyboard, however high that is.
  */
 export function cover(recent: string[], tabs: Tab[], bare: boolean, seen?: 'light' | 'dark') {
   const plans = load<Partial<Record<string, Plan>>>('cover', {}), { mark } = backend.first!.start, main = bar('main');
-  const strip = prefs.tabs === 'strip' ? tabs : [];
-  const of = (dark: boolean) => JSON.stringify([FORMAT, tint(dark), language.code, systemFont, main, prefs.reader, prefs.captions, prefs.arrows, prefs.groups.length > 0, group()?.name, prefs.tabs,
+  const { keyboard } = prefs, strip = prefs.tabs === 'strip' && !keyboard ? tabs : [];
+  const of = (dark: boolean) => JSON.stringify([FORMAT, tint(dark), language.code, systemFont, main, prefs.reader, prefs.captions, prefs.arrows, prefs.groups.length > 0, group()?.name, prefs.tabs, keyboard,
     // Their number may be seen, and the help is offered until somebody has read it.
     (prefs.tabs !== 'strip' || main.includes('tabs')) && tabs.length, !recent.length && load('helped', false)]);
   // Another way round the app is rarely opened, and there is one cover only.
-  if (seen && !bare && innerHeight > innerWidth && document.fonts?.status !== 'loading') {
-    const plan = plans[seen], now = of(seen === 'dark'), place = JSON.stringify([innerWidth, innerHeight, devicePixelRatio, edges, mark]);
+  if (seen && !bare && (keyboard ? screen.height : innerHeight) > innerWidth && document.fonts?.status !== 'loading') {
+    const plan = plans[seen], now = of(seen === 'dark'), place = JSON.stringify([innerWidth, keyboard || innerHeight, devicePixelRatio, edges, mark]);
     if (plan?.of !== now || plan.place !== place || (strip.length && !plan.strip) || (ahead()[0][1] && !plan.idea) || !(recent.length ? plan.hint : plan.empty)) {
       try {
         plans[seen] = look(now, place, plan);

@@ -103,6 +103,44 @@ fn styles_of_an_mdd_lead_to_its_files() {
     }
 }
 
+/// Files in memory, with the times of their changes.
+struct Dated(Vec<(&'static str, Vec<u8>, Option<i64>)>);
+impl Vfs for Dated {
+    fn list(&self, _: Look) -> Vec<(String, u64)> {
+        self.0.iter().map(|f| (f.0.into(), f.1.len() as u64)).collect()
+    }
+    fn open(&self, path: &str) -> Result<Source> {
+        Ok(Arc::new(self.0.iter().find(|f| f.0 == path).ok_or(Error::Io(std::io::ErrorKind::NotFound.into()))?.1.clone()))
+    }
+    fn changed(&self, path: &str) -> Option<i64> {
+        self.0.iter().find(|f| f.0 == path)?.2
+    }
+}
+
+#[test]
+fn what_dictionaries_tell_about_themselves() {
+    let dsl = |name: &str| format!("#NAME \"{name}\"\n\nword\n text\n").into_bytes();
+    let files = vec![
+        ("d/a.dsl", dsl("A"), Some(5)),
+        ("d/a.ann", "#LANGUAGE \"English\"\nAbout A\n#LANGUAGE \"Russian\"\nОб A\n".into(), None),
+        ("d/b.dsl", dsl("B"), None),
+        ("d/c.lsd", b"broken".to_vec(), Some(7)),
+        ("d/e.gls", b"### Glossary title:E\n### Description:About E\n### Glossary section:\n\nword\ntext\n".to_vec(), Some(9)),
+    ];
+    let e = Engine::new(Arc::new(Dated(files)), Arc::new(Mem::default()));
+    let all = e.call("refresh", &Value::Null).unwrap();
+    let id = |path: &str| all.as_array().unwrap().iter().find(|d| d["path"] == path).unwrap()["id"].clone();
+    let about = |path: &str, lang: &str| e.call("about", &json!({ "id": id(path), "lang": lang })).unwrap();
+    // Nothing is indexed yet.
+    assert_eq!((about("d/a.dsl", "ru"), about("d/a.dsl", "zh-Hans")), (json!("Об A"), json!("About A")));
+    assert_eq!((about("d/b.dsl", "ru"), about("d/c.lsd", "ru")), (Value::Null, Value::Null));
+    assert_eq!(about("d/e.gls", "ru"), "About E");
+    e.call("index", &json!({ "id": id("d/e.gls") })).unwrap();
+    assert_eq!(about("d/e.gls", "ru"), "About E");
+    let dates = e.call("dates", &json!({ "ids": [id("d/a.dsl"), id("d/b.dsl"), id("d/c.lsd"), "gone"] })).unwrap();
+    assert_eq!(dates, json!({ id("d/a.dsl").as_str().unwrap(): 5, id("d/c.lsd").as_str().unwrap(): 7 }));
+}
+
 #[test]
 fn search_order_and_settings() {
     let store = Arc::new(Mem::default());
@@ -200,6 +238,10 @@ fn languages_phrases_typos_and_forms() {
     assert_eq!(within("собака", json!([one, two])), Vec::<Value>::new());
     assert_eq!(within("cats", json!([one, two])), [one.clone(), two.clone()]);
     assert_eq!(within("cats", json!([two, one, "gone"])), [two.clone(), one.clone()]);
+
+    // One more in front of them, whether it was chosen or not.
+    let r = call("lookup", json!({ "word": "cats", "dicts": [one], "first": two }));
+    assert_eq!(r["dicts"].as_array().unwrap().iter().map(|d| &d["id"]).collect::<Vec<_>>(), [two, one]);
 
     // A phrase falls into the longest pieces that are known.
     let r = call("lookup", json!({ "word": "Big cats, in the dog house!" }));
@@ -622,6 +664,9 @@ fn a_word_from_another_app_is_ready_when_asked_for() {
     e.expect("cats", "http://x");
     e.call("arrange", &json!({ "order": [], "off": [id] })).unwrap();
     assert_eq!(lookup(&e, "cats")["dicts"], json!([]));
+    // Unless the word comes from the list of that very dictionary.
+    let listed = e.call("lookup", &json!({ "word": "cats", "first": id })).unwrap();
+    assert_eq!(listed["dicts"][0]["id"], json!(id));
 }
 
 #[test]

@@ -34,6 +34,8 @@ export interface Suggestions {
 /** Which dictionaries to search in, in this order; all enabled ones by default. */
 export interface Within {
   dicts?: string[];
+  /** One more before them, even if it is off. */
+  first?: string;
 }
 export interface Folder {
   id: string;
@@ -101,6 +103,10 @@ interface Methods {
   morphology: [{}, { path: string; words: number }[]];
   languages: [{ id: string; from?: string; to?: string }, Dict[]];
   files: [{ id: string }, string[]];
+  /** What a dictionary tells about itself, as lines of text; `lang` is the language of the reader. */
+  about: [{ id: string; lang: string }, string | null];
+  /** When the files of these dictionaries were changed, in milliseconds. Those that nobody knows are missing. */
+  dates: [{ ids: string[] }, Record<string, number>];
   warm: [{}, null];
   forget: [{ id: string }, null];
   article: [{ id: string; word: string; look: Look }, { html: string }];
@@ -173,6 +179,8 @@ export interface Backend {
   icon?(id: string): Picture | undefined;
   /** Lets the user choose dictionaries. False when nothing was chosen. */
   add(files?: File[], progress?: (name: string, part: number) => void): Promise<boolean>;
+  /** Where a file of a dictionary is, as file managers show it; null when it is not a file of this device. */
+  place(path: string): Promise<string | null>;
   /** Deletes files for good. */
   remove(paths: string[]): Promise<void>;
   folders(): Promise<Folder[]>;
@@ -213,6 +221,8 @@ export interface Backend {
   popupFull(full: boolean): void;
   /** Moves the popup to the top or to the bottom of the screen. */
   dock(top: boolean, smooth: boolean): void;
+  /** Brings the keyboard for the field that has the focus. A page may not do that before it was touched. */
+  keyboard?(): void;
   /** Volume keys turn pages while it is on. */
   volumeKeys(on: boolean): void;
   /** From the popup to the app itself. */
@@ -270,9 +280,9 @@ const app: Backend = {
     };
     void invoke('shown');
   },
-  found: (word, { dicts }) => {
+  found: (word, { dicts, first }) => {
     const found = page.first?.found;
-    if (!fresh || found?.word !== word || String(found.dicts ?? '') !== String(dicts ?? '')) return;
+    if (!fresh || first || found?.word !== word || String(found.dicts ?? '') !== String(dicts ?? '')) return;
     fresh = false;
     return found;
   },
@@ -283,6 +293,7 @@ const app: Backend = {
   made: (id, word, look) => page.first?.found?.pages?.[[id, word, JSON.stringify(look)].join('\n')],
   icon: (id) => page.first?.found?.icons[id],
   add: () => invoke('add_folder'),
+  place: (path) => invoke('place', { path }),
   remove: (paths) => invoke('delete_files', { paths }),
   folders: () => invoke('folders'),
   forgetFolder: (id) => invoke('forget_folder', { id }),
@@ -310,6 +321,7 @@ const app: Backend = {
   cover: page.first?.start.mark ? (name, text) => void invoke('cover', { name, text }) : undefined,
   popupFull: (full) => void invoke('popup_full', { full }),
   dock: (top, smooth) => void invoke('dock', { top, smooth }),
+  keyboard: () => void invoke('keyboard'),
   volumeKeys: (on) => void invoke('volume_keys', { on }),
   openMain: (word) => void invoke('open_main', { word }),
   close: () => void invoke('close'),

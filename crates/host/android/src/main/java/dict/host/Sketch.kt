@@ -48,6 +48,8 @@ internal class Sketch private constructor(private val file: JSONObject, private 
     private val step = file.getDouble("step").toFloat()
     /** On electronic ink nothing fades. */
     val still = file.getBoolean("still")
+    /** Whether the app opens ready for typing. Then this is how it looks above the keyboard, with the ring. */
+    val keyboard = file.optBoolean("keyboard")
     /** The letters of the page for each weight, told by the width of its texts: the system may have been given others, which not every browser follows. */
     private val faces = texts().groupBy { it.getInt(5) }.mapValues { (weight, all) ->
         val some = all.sortedByDescending { it.getDouble(7) }.take(3)
@@ -57,7 +59,7 @@ internal class Sketch private constructor(private val file: JSONObject, private 
     /** Where one may type without waiting for the page. */
     val field = file.optJSONArray("field")?.let(::fieldOf)
     /** What is typed there, and null while nobody does. */
-    var typed: CharSequence? = null
+    var typed: CharSequence? = if (keyboard) "" else null
     private val choices: List<Choice>
     private val soft by lazy { paint(file.getString("soft"))!! }
     /** The one with a finger on it, or the last. */
@@ -101,7 +103,7 @@ internal class Sketch private constructor(private val file: JSONObject, private 
         canvas.translate(0f, low)
         look.feet.forEach { it(canvas) }
         canvas.restore()
-        if (typed != null) ring(canvas)
+        if (typed != null && !keyboard) ring(canvas)
     }
 
     /** Whether this is a place on the cross that closes a popup. */
@@ -156,6 +158,17 @@ internal class Sketch private constructor(private val file: JSONObject, private 
         if (kind == "icon") return icon(s, x, y, right - x)
         val area = RectF(x, y, right, snap(at(2) + down + at(4)))
         if (kind == "box") return box(s, area)
+        if (kind == "end") {
+            val round = at(5) * scale
+            val whole = RectF(area).apply { if (s.getInt(7) == 1) this.right += round else left -= round }
+            val fill = paint(s.getString(6)) ?: return {}
+            return { c ->
+                c.save()
+                c.clipRect(area)
+                c.drawRoundRect(whole, round, round, fill)
+                c.restore()
+            }
+        }
         if (kind == "pale") {
             val inside = parts(s.getJSONArray(6), down)
             val alpha = round(at(5) * 255).toInt()

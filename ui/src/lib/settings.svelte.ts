@@ -98,6 +98,8 @@ const defaults = {
   arrows: (eink ? 'pages' : '') as '' | 'dicts' | 'pages',
   /** For electronic ink: no animation, no swipes, plain black on white. */
   reader: eink,
+  /** The app opens ready for typing. */
+  keyboard: false,
   /** Volume keys turn pages. */
   volumeKeys: false,
   /** Keep count of words looked up. */
@@ -117,6 +119,8 @@ const defaults = {
   groups: [] as Group[],
   /** Id of the group in use; empty for all dictionaries. */
   group: '',
+  /** How the list of dictionaries is shown. The order of search is the reader's own in any case. */
+  dictsBy: '' as '' | 'name' | 'date',
   /** How open tabs are shown on a phone: a strip, or a number that leads to cards. */
   tabs: 'strip' as 'cards' | 'strip',
   /** Every word opens in a tab of its own, not in place of the one being read. */
@@ -165,6 +169,13 @@ if ((kept.version ?? 0) < 6) {
 if (kept.version === 7) delete kept.hideBars;
 
 export const prefs: Prefs & { version: number } = $state({ ...defaults, theme: load('theme', ''), ...kept, version: VERSION });
+/** Everything as it comes with the app, but for what belongs to the dictionaries and to the history. */
+export function resetPrefs() {
+  const { groups, group, picturesOffered, swipeTold, historySize } = prefs;
+  // A shorter history would lose words with the next one.
+  const kept = { groups, group, picturesOffered, swipeTold, historySize: Math.max(historySize, defaults.historySize) };
+  Object.assign(prefs, JSON.parse(JSON.stringify(defaults)), kept);
+}
 /** The palette of the system. The last one is kept, so that a start does not blink. */
 export const systemDynamic = $state<SystemDynamicColors>(load('systemColors', { supported: false }));
 export function setSystemDynamic(colors: SystemDynamicColors) {
