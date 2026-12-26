@@ -12,7 +12,7 @@ use crate::related::{
     family::{self, letters, Headwords, Learner, Words, SHORT},
     roots::{self, Filter, Habits, Mains, Roots},
     ties::{self, Space},
-    Facts, Kind, Manner, Pos,
+    Custom, Facts, Kind, Manner, Pos,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -119,7 +119,7 @@ impl Leads {
             for e in docs {
                 if let Ok(Article::Html(html)) = live.dict().and_then(|d| d.article(&e.word, e.loc)) {
                     read += html.len();
-                    let facts = rel::read_with_words(short(&html), &e.word, roots.habits.wrapped, LONGEST, &mut |w| roots.filter.maybe(&fold(w)));
+                    let facts = rel::read_with_words(short(&html), &e.word, roots.habits.custom(), LONGEST, &mut |w| roots.filter.maybe(&fold(w)));
                     self.pages.extend(Page::of(&e.word, &facts).map(|p| (e.fold, p)));
                 }
             }
@@ -334,7 +334,7 @@ impl Engine {
                                 *large = written_there(&html, &word).map_or(0, |there| capitals(&word, &there));
                             }
                             let words = if leads.is_some() { LONGEST } else { 0 };
-                            let facts = rel::read_with_words(short(&html), &word, roots.habits.wrapped, words, &mut |w| roots.filter.maybe(&fold(w)));
+                            let facts = rel::read_with_words(short(&html), &word, roots.habits.custom(), words, &mut |w| roots.filter.maybe(&fold(w)));
                             if let Some(leads) = leads.as_mut().filter(|l| l.forms.page(&word, &facts)) {
                                 card.iter().for_each(|d| leads.mains.remove(d.1));
                                 continue;
@@ -480,7 +480,7 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
                 Err(_) => continue,
             };
             lines.add(short(&html));
-            let facts = rel::read_with_words(short(&html), &e.word, false, LONGEST, &mut |w| filter.maybe(&fold(w)));
+            let facts = rel::read_with_words(short(&html), &e.word, Custom::default(), LONGEST, &mut |w| filter.maybe(&fold(w)));
             let mine = rel::writing(&e.word);
             said += !facts.pieces.is_empty() as u32;
             named += !facts.pos.is_empty() as u32;
@@ -1448,7 +1448,7 @@ impl Near<'_> {
     }
 
     fn read(&self, html: &str, word: &str) -> Facts {
-        rel::read(short(html), word, self.open.is_some_and(|o| o.roots.habits.wrapped), &mut |w| self.word(w).is_some())
+        rel::read(short(html), word, self.open.map_or_else(Custom::default, |o| o.roots.habits.custom()), &mut |w| self.word(w).is_some())
     }
 
     fn ties(&self) -> &[ties::Part] {
@@ -1477,7 +1477,7 @@ impl Near<'_> {
             while !html.is_char_boundary(end) {
                 end -= 1;
             }
-            all.push(rel::read(&html[..end], word, false, &mut |_| false));
+            all.push(rel::read(&html[..end], word, Custom::default(), &mut |_| false));
         }
         let its = classes(&all);
         Ok(its.is_empty() || !its.is_disjoint(of))
@@ -1665,7 +1665,7 @@ impl Near<'_> {
             let _ = self.live.follow(&e, &mut HashSet::new(), &mut found, 0);
             for html in found.iter().take(4) {
                 read += html.len();
-                let facts = rel::read(short(html), &words[i], false, &mut |_| false);
+                let facts = rel::read(short(html), &words[i], Custom::default(), &mut |_| false);
                 all[i].add(html, &facts, &words[i], usual);
             }
         }

@@ -5,7 +5,7 @@
   import { backend, type Related } from './backend';
   import { number, t } from './i18n';
   import Icon from './Icon.svelte';
-  import { groupNames, grown, leave, prepare, works } from './related.svelte.ts';
+  import { cut, cutParts, failed, FEW, groupNames, grow, grown, leave, PARTS, prepare, works, type Shown } from './related.svelte.ts';
   import { prefs } from './settings.svelte.ts';
 
   let { dict, word, onopen, onapart, onfail }: {
@@ -18,27 +18,31 @@
     onfail: (e: unknown) => void;
   } = $props();
 
-  /** So many words of a part are seen at first, and one or two more rather than a button for them. */
-  const FEW = 12;
-  /** So many parts of a group. */
-  const PARTS = 6;
+  /** Words of one root are found in a moment, and the list waits for them to come once: so long
+      with what is surely close to the word, and so long with the rest, in ms. */
+  const HOLD = 600, HOLD_REST = 3000;
+  /** The rest. It stands at the end of the list. */
+  const REST = ['phrase', 'card', 'see', 'link'];
 
   let box = $state<HTMLElement>()!;
   /** The word that the list belongs to. It stays while words of the list are read one by one. */
   let centre = $state('');
   let got = $state.raw<Related>();
+  let list = $state.raw<Shown[]>([]);
+  const wished = (g: Shown) => !prefs.relatedOff.includes(g.kind);
   /** Parts and groups shown whole. */
   let whole = $state<string[]>([]);
   /** What is seen of them: long ones are cut. */
-  let groups = $derived((got?.groups ?? []).filter((g) => !prefs.relatedOff.includes(g.kind)).map(({ kind, parts }) => {
-    const some = !whole.includes(kind) && parts.length > PARTS + 1 ? parts.slice(0, PARTS) : parts;
+  let groups = $derived(list.filter(wished).map(({ kind, parts, fresh, late }) => {
+    const some = cutParts(whole, kind, parts) ? parts.slice(0, PARTS) : parts;
     return {
       kind,
+      fresh,
+      late,
       more: parts.length - some.length,
       parts: some.map(({ by, words }) => {
-        const id = `${kind}\n${by}`;
-        const few = !whole.includes(id) && words.length > FEW + 2 ? words.slice(0, FEW) : words;
-        return { id, by, words: few, more: words.length - few.length };
+        const few = cut(whole, kind, by, words) ? words.slice(0, FEW) : words;
+        return { id: `${kind}\n${by}`, by, words: few, more: words.length - few.length };
       }),
     };
   }));
@@ -48,42 +52,55 @@
   /** How the list has the word being read. Some dictionaries write "haus" in the list of all
       words and "Haus" in the article, and here words are as their articles have them. */
   let read = $derived.by(() => {
-    const all = (got?.groups ?? []).flatMap((g) => g.parts.flatMap((p) => p.words));
+    const all = list.flatMap((g) => g.parts.flatMap((p) => p.words));
     return all.includes(word) ? word : (all.find((w) => w.toLowerCase() === word.toLowerCase()) ?? word);
   });
   let stands = '';
   const target = (w: string) => `${dict}\n${w.toLowerCase()}`;
   let asked = 0;
+  /** The word that was asked for last, and whether its list is still to come to the screen. */
+  let wanted = '';
+  let coming = false;
 
   async function show(to: string, anew: boolean) {
     const mine = ++asked;
+    [wanted, coming] = [to, anew];
     const r = await backend.call('related', { id: dict, word: to }).catch(onfail);
     if (mine !== asked || !r) return;
-    // More was found for the same word: what the reader looks at stays where it is.
-    const kept = anew ? undefined : anchor();
-    got = r;
-    centre = to;
-    if (anew) {
-      turn++;
-      whole = [];
-    }
-    await tick();
-    if (mine !== asked) return;
-    if (kept) kept();
-    else box.scrollTop = 0;
     if (!r.roots || !r.ties) prepare(dict);
+    if (anew && !r.roots && !failed.has(dict)) {
+      await wait(HOLD);
+      // The list with those words has come, or another word was tapped.
+      if (mine !== asked) return;
+      const sure = r.groups.filter((g) => !REST.includes(g.kind));
+      if (sure.length) put(to, { ...r, groups: sure }, true);
+      await wait(HOLD_REST - HOLD);
+      if (mine !== asked) return;
+    }
+    put(to, r, coming);
   }
-  /** Remembers the first word that is seen, and brings it back to the same height. */
-  function anchor() {
-    if (!box || box.scrollTop < 8) return;
-    const top = box.scrollTop;
-    const el = [...box.querySelectorAll<HTMLElement>('[data-word]')].find((x) => x.offsetTop >= top);
-    if (!el) return;
-    const by = el.offsetTop - top, name = el.dataset.word;
-    return () => {
-      const now = [...box.querySelectorAll<HTMLElement>('[data-word]')].find((x) => x.dataset.word === name);
-      if (now) box.scrollTop = now.offsetTop - by;
-    };
+  const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+  /** Brings a list to the screen, or what was found since for the one that stands there. */
+  function put(to: string, r: Related, anew: boolean) {
+    coming = false;
+    got = r;
+    if (!anew) {
+      // Below the edge of the screen all may be as it should be.
+      const edge = box.scrollTop + box.clientHeight;
+      const seen = [...box.querySelectorAll<HTMLElement>('section')].filter((s) => s.offsetTop < edge).map((s) => s.dataset.kind);
+      return void (list = grow(list.filter((g) => seen.includes(g.kind)), r.groups, whole));
+    }
+    list = r.groups;
+    centre = to;
+    whole = [];
+    turn++;
+    void tick().then(() => box && (box.scrollTop = 0));
+  }
+  /** Shows a group with what was found for it meanwhile. */
+  function fill(kind: string) {
+    const all = list.find((g) => g.kind === kind)?.all ?? [];
+    whole = [...whole, kind, ...all.map((p) => `${kind}\n${p.by}`)];
+    list = list.map((g) => (g.kind === kind ? { kind, parts: all } : g));
   }
 
   $effect(() => {
@@ -95,8 +112,14 @@
       if (word) void show(word, true);
     });
   });
+  /** What was found before the last list was asked for. */
+  let found = { dict: '', times: 0 };
   $effect(() => {
-    if (grown.get(dict)) untrack(() => centre && void show(centre, false));
+    const now = { dict, times: grown.get(dict) ?? 0 };
+    untrack(() => {
+      if (now.dict === found.dict && now.times > found.times && wanted) void show(wanted, coming);
+      found = now;
+    });
   });
   $effect(() => {
     const id = dict;
@@ -119,8 +142,8 @@
     <div class={['all', { still: prefs.reader }]}>
       {#if got && centre}
         {#each groups as g (g.kind)}
-          <section>
-            <h2>{t(groupNames[g.kind])}</h2>
+          <section class={{ late: g.late }} data-kind={g.kind}>
+            <h2>{t(groupNames[g.kind])}{#if g.fresh}<button class="fresh" aria-label={t('relMore', number(g.fresh))} onclick={() => fill(g.kind)}><i>+{number(g.fresh)}</i></button>{/if}</h2>
             {#each g.parts as p (p.id)}
               {#if p.by}<h3 dir="auto">{p.by}</h3>{/if}
               <div class="words">
@@ -146,7 +169,7 @@
 <style>
   .box {
     position: absolute;
-    top: 98px;
+    top: calc(var(--head) + 2px);
     right: 0;
     bottom: 0;
     left: 0;
@@ -163,7 +186,11 @@
   .all {
     animation: come 0.16s ease-out;
   }
-  .still {
+  .late {
+    animation: come 0.3s ease-out;
+  }
+  .still,
+  .still .late {
     animation: none;
   }
   @keyframes come {
@@ -175,6 +202,7 @@
     margin: 0 0 18px;
   }
   h2 {
+    position: relative;
     margin: 0 0 6px 4px;
     color: var(--accent);
     font-size: 13px;
@@ -238,6 +266,27 @@
     font-size: 14px;
     font-weight: 500;
   }
+  /* The line is as high as without it. */
+  .fresh {
+    position: absolute;
+    top: 50%;
+    right: -10px;
+    height: 34px;
+    margin-top: -17px;
+    padding: 0 0 0 6px;
+    animation: come 0.3s ease-out;
+  }
+  .fresh i {
+    display: block;
+    padding: 0 5px;
+    border-radius: 10px;
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 600;
+    line-height: 20px;
+  }
   p {
     margin: 8px 4px;
     color: var(--dim);
@@ -277,7 +326,7 @@
   /* Work goes on: a thin line under the switch, in nobody's way. */
   .line {
     position: absolute;
-    top: 95px;
+    top: calc(var(--head) - 1px);
     right: 14px;
     left: 14px;
     height: 2px;

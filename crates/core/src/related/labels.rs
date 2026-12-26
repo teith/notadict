@@ -73,6 +73,7 @@ const GROUPS: &[(Kind, &str)] = &[
     (
         Kind::Syn,
         "syn|syns|synon|synonym|synonyms|synonymous|synonymy|synonymous with|same as|also called|also known as|\
+         called also|known also as|it is also called|it is called also|also named|also termed|also written|written also|also spelled|also spelt|spelled also|spelt also|\
          synonyme|synonyma|sinonimo|sinonimos|sinonim|sin|sinonimi|sinonime|synonymes|synoniem|synoniemen|synonymer|synonymum|\
          alternative forms|alternative form|alternative spellings|alternative spelling|variants|variantes orthographiques|nebenformen|nebenform|alternative schreibweisen|\
          synonimy|synonim|sinonimai|sinonimas|sünonüüm|sünonüümid|szinonima|szinonimák|synonyymi|synonyymit|synonyymejä|\
@@ -83,7 +84,7 @@ const GROUPS: &[(Kind, &str)] = &[
     ),
     (
         Kind::Ant,
-        "ant|ants|antonym|antonyms|antonymous|opp|opposite|opposites|opposite of|contrary|contrasting words|\
+        "ant|ants|antonym|antonyms|antonymous|opp|oppose|opposite|opposites|opposite of|contrary|contrasting words|\
          antonyme|gegenwort|gegenwörter|gegenteil|gegensatz|gegensätze|antonymes|contraire|contraires|\
          antónimo|antónimos|contrario|contrarios|contrari|contrario|antonimi|antônimo|antônimos|antoniem|antoniemen|\
          tegenstelling|tegengestelde|motsats|motsatser|antonymer|motsetning|modsætning|vastakohta|vastakohdat|ellentéte|ellentétes|\
@@ -94,7 +95,7 @@ const GROUPS: &[(Kind, &str)] = &[
     ),
     (
         Kind::Near,
-        "related|related words|related word|related to|similar|similar to|similar words|near synonyms|near synonym|analogous|analogous words|\
+        "related|related words|related word|related to|similar|similar to|similar words|near synonyms|near synonym|analogous|analogous words|contrast|contrast with|\
          coordinate terms|coordinate term|attributes|attribute|verb group|pertains to|word finder|\
          sinnverwandte wörter|sinnverwandt|bedeutungsverwandt|sinnv|verwandte wörter|verwandte begriffe|\
          quasi synonymes|mots proches|vocabulaire apparenté par le sens|vocabulaire|voces afines|palabras relacionadas|relacionados|\
@@ -194,15 +195,17 @@ const MEANINGS: &str = "definition|definitions|meaning|meanings|sense|senses|bed
 
 /// How explanatory dictionaries begin a definition that is nothing but another word, a word
 /// of the same root or the same in meaning. The word stands right after.
-const FORMULAS: &[(Kind, &str)] = &[
+const FORMULAS: &[(u8, Kind, &str)] = &[
     (
+        FORM,
         Kind::Syn,
-        "same as|the same as|synonym of|alternative form of|alternative spelling of|obsolete form of|obsolete spelling of|archaic form of|archaic spelling of|\
+        "same as|the same as|synonym of|a synonym of|synonym for|a synonym for|variant form of|variant spelling of|short form of|shortened form of|alternative form of|alternative spelling of|obsolete form of|obsolete spelling of|archaic form of|archaic spelling of|\
          dated form of|dated spelling of|rare form of|rare spelling of|nonstandard form of|nonstandard spelling of|superseded spelling of|clipping of|ellipsis of|short for|\
          abbreviation of|initialism of|acronym of|contraction of|то же что|то же что и|то же самое что|те саме що|те ж що|същото като|dasselbe wie|même sens que|synonyme de|\
          lo mismo que|lo stesso che|o mesmo que|mesmo que|to samo co|totéž co|hetzelfde als|samma som|det samme som",
     ),
     (
+        FORM,
         Kind::Family,
         "прил к|прилаг к|нареч к|сущ к|уменьш к|увелич к|женск к|жен к|ласк к|уменьш ласк к|ласкат к|уничиж к|пренебр к|презр к|страд к|сов к|несов к|однокр к|многокр к|\
          возвр к|взаимн к|прич к|прич от|прич страд прош вр от|прич страд наст вр от|прич действ прош вр от|прич действ наст вр от|\
@@ -220,7 +223,45 @@ const FORMULAS: &[(Kind, &str)] = &[
          verkleinerungsform von|verkleinerungsform zu|weibliche form von|weibliche form zu|\
          zdr od|zgr od|forma żeńska od|zdrob od|zdrobnění od",
     ),
+    (FORM, Kind::Near, "variant of|a variant of"),
+    (
+        AFTER,
+        Kind::Syn,
+        "sometimes called|often called|usually called|commonly called|popularly called|otherwise called|better known as|now called|now usually called|formerly called|formerly called also|\
+         sometimes written|formerly written|formerly written also|abbreviated|abbreviated as|also abbreviated|also abbreviated as|commonly abbreviated|commonly abbreviated as|usually abbreviated as",
+    ),
+    (OWN, Kind::Syn, "another name for|another term for|another word for|alternative name for|alternative term for|autre nom de|autre nom du|autre nom de la|anderer name für|otro nombre de|altro nome di|outro nome de"),
+    (
+        OWN,
+        Kind::Broader,
+        "a kind of|kind of|a type of|type of|a species of|species of|a sort of|sort of|a variety of|variety of|a breed of|a style of|\
+         sorte de|une sorte de|espèce de|une espèce de|type de|variété de|eine art|art von|tipo de|un tipo de|especie de|una especie de|clase de|variedad de|\
+         tipo di|un tipo di|specie di|una specie di|sorta di|varietà di|espécie de|uma espécie de|variedade de|soort|een soort|en sorts|ett slags|en slags",
+    ),
+    (
+        OWN | INSIDE,
+        Kind::Ant,
+        "the opposite of|the exact opposite of|the direct opposite of|the contrary of|the reverse of|the antithesis of|\
+         contraire de|le contraire de|il est opposé à|das gegenteil von|gegenteil von|lo contrario de|il contrario di|o contrário de|przeciwieństwo",
+    ),
+    (
+        INSIDE,
+        Kind::Ant,
+        "opposed to|as opposed to|contrasted with|contrasted to|as contrasted with|in contrast to|in contrast with|in distinction from|in contradistinction to|in contradistinction from|\
+         противоп|par opposition à|se dit par opposition à|gegensatz|im gegensatz zu|por oposición a|in contrapposizione a|por oposição a|in tegenstelling tot|w przeciwieństwie do",
+    ),
+    (INSIDE, Kind::Near, "distinguished from|as distinguished from|as distinct from"),
 ];
+/// The word is one of the language of the headwords, in whatever language it is explained.
+pub const FORM: u8 = 1;
+/// It is of the language of the definition: "a kind of bread".
+pub const OWN: u8 = 2;
+/// The words stand after a meaning: "…; opposed to glad". A meaning that begins so may be
+/// something else: "Opposed to the office of a judge".
+pub const INSIDE: u8 = 4;
+/// They say it of the whole meaning after a full stop, a dash or a semicolon only: "a person,
+/// commonly called an end user, may…"
+pub const AFTER: u8 = 8;
 
 const POS: &[(Pos, &str)] = &[
     (
@@ -324,17 +365,18 @@ fn beginnings() -> &'static HashSet<String> {
 }
 
 /// Formulas and their first words.
-fn formulas() -> &'static (Names<Kind>, HashSet<String>) {
-    static MAP: OnceLock<(Names<Kind>, HashSet<String>)> = OnceLock::new();
+fn formulas() -> &'static (Names<(u8, Kind)>, HashSet<String>) {
+    static MAP: OnceLock<(Names<(u8, Kind)>, HashSet<String>)> = OnceLock::new();
     MAP.get_or_init(|| {
-        let map: HashMap<String, Kind> = FORMULAS.iter().flat_map(|(kind, names)| names.split('|').map(|s| (fold(s), *kind))).collect();
+        let map: HashMap<String, (u8, Kind)> = FORMULAS.iter().flat_map(|(way, kind, names)| names.split('|').map(|s| (fold(s), (*way, *kind)))).collect();
         let first = map.keys().map(|k| k.split(' ').next().unwrap_or("").to_string()).collect();
         (Names::new(map), first)
     })
 }
 
-/// The formula that a sentence begins with, and where it ends there.
-pub fn formula(text: &str) -> Option<(Kind, usize)> {
+/// The formula that a sentence or a part of it begins with: how it is used, what it says and
+/// where it ends there.
+pub fn formula(text: &str) -> Option<(u8, Kind, usize)> {
     let (map, first) = formulas();
     if !map.may(text) {
         return None;
@@ -353,8 +395,10 @@ pub fn formula(text: &str) -> Option<(Kind, usize)> {
             key.push(' ');
         }
         key.push_str(&word);
-        if let Some(kind) = map.get(&key) {
-            found = Some((*kind, to));
+        if let Some((way, kind)) = map.get(&key) {
+            // "The reverse of a coin" is a side of it.
+            let side = key.ends_with("reverse of") && text[to..].split_whitespace().next().is_some_and(article);
+            found = (!side).then_some((*way, *kind, to));
         }
         at = to;
     }
@@ -397,6 +441,16 @@ pub fn article(word: &str) -> bool {
     word.len() <= 12 && ALL.split('|').any(|a| a == word.to_lowercase())
 }
 
+/// "Cyganić (imperfective) ocyganić" are two verbs of one meaning.
+pub fn aspect(text: &str) -> bool {
+    matches!(&*fold(text.trim()), "imperfective" | "perfective" | "impf" | "imperf" | "ipf" | "pf" | "perf" | "ndk" | "dk" | "несов" | "сов" | "нсв" | "св")
+}
+
+/// "The opposite of something" names no word.
+pub fn anything(word: &str) -> bool {
+    matches!(&*fold(word), "something" | "someone" | "anything" | "etwas" | "jemand" | "quelque chose" | "quelqu'un" | "algo" | "alguien" | "qualcosa" | "qualcuno")
+}
+
 /// A caption with a word after it: "Synonyms of happy", "same as glad", "see joy".
 pub fn lead(text: &str) -> Option<(Mark, &str)> {
     let map = groups();
@@ -413,6 +467,11 @@ pub fn lead(text: &str) -> Option<(Mark, &str)> {
         return None;
     }
     let rest = text[at..].trim_start();
+    // "Contrary to nature" and "opposite in effect" name no opposite.
+    let adjective = matches!(&*fold(&text[..at]), "opposite" | "contrary" | "contraire" | "contrario");
+    if adjective && !["de ", "du ", "d'", "d’"].iter().any(|s| rest.starts_with(s)) {
+        return None;
+    }
     let small = ["of", "for", "to", "zu", "von", "de", "du", "di", "da", "del", "к", "для", "слова"];
     let rest = match rest.split_once(' ') {
         Some((first, tail)) if small.contains(&first) => tail,
@@ -530,7 +589,7 @@ mod tests {
 
     #[test]
     fn definitions_that_are_a_word() {
-        let of = |text: &'static str| formula(text).map(|(kind, at)| (kind, text[at..].trim_start_matches(|c: char| !c.is_alphanumeric())));
+        let of = |text: &'static str| formula(text).map(|(_, kind, at)| (kind, text[at..].trim_start_matches(|c: char| !c.is_alphanumeric())));
         assert_eq!(of("То же, что авиаматка (составлено"), Some((Kind::Syn, "авиаматка (составлено")));
         assert_eq!(of("Действие по глаг. бежать."), Some((Kind::Family, "бежать.")));
         assert_eq!(of("сов. (к покрываться)."), Some((Kind::Family, "покрываться).")));

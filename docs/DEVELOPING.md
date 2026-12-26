@@ -86,11 +86,17 @@ Wikis have a page for each form. What stands there before the link to the main w
 
 Wikis also link the words of a phrase one by one. Links side by side in a list are one item, "außer Haus" and not "außer" and "Haus" (`Reader::phrase`): the phrase is shown if it is a headword, otherwise nothing is.
 
+Definitions name words too: "called also glad", "opposed to sad", "a kind of bread", "то же, что". Such formulas are one table in `labels.rs` (`FORMULAS`), each with where it may stand. A word after one counts when it is a link, or when all of the piece is headwords: "a kind of bread" is told, "a breed of large and powerful dogs" is not. In a bilingual dictionary a word of the definition is of the other language, even if it looks like a headword ("city" in an Italian dictionary), so there only formulas about the form of the word are read (`Custom::foreign`).
+
+A link that leads nowhere and has a bracket in its text is one phrase or several words (`Reader::unfold`): "Zorn(es)ausbruch", but "cyganić (imperfective) ocyganić".
+
 Words that differ by marks or by a capital letter alone are different words: "schon" and "schön", "Mutter" and "mutter". `fold` makes them one, so each pair in `.ties` keeps how the text was written (`spelled`). Lists with small letters only have it from their articles (`capitals`). The number of a homonym is no part of the word (`bare`): "bank 1", "LIVRE.2" and "buy_1" are answered as "bank", "LIVRE" and "buy", but "March 17" is not "march".
 
 Files are made with little memory whatever the size of the dictionary, and nothing in an answer grows with it: every list that is read has a limit. Try a change on a dictionary with millions of entries too.
 
 Some articles have 400 KB. Nothing that is done for one piece of an article may go through all of the others: the test `long_articles` counts it.
+
+While a dictionary is read for the first time more words are found for the list on the screen. Nothing that is seen there may move (`grow` in `related.svelte.ts`): new words go to the unseen end of a long part or behind a number beside the name of their group, new groups come last.
 
 A word is shown only if it is a headword of the same dictionary. A group that is empty is better than a group with a wrong word in it: look at many random words of several dictionaries (the example `related`) after every change.
 

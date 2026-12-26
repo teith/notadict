@@ -119,6 +119,11 @@ pub struct Habits {
     pub forms: Vec<String>,
 }
 impl Habits {
+    pub fn custom(&self) -> super::Custom<'_> {
+        super::Custom { wrapped: self.wrapped, foreign: !self.own && !self.apart, usual: &self.usual }
+    }
+}
+impl Habits {
     fn bits(&self) -> u8 {
         [self.own, self.wrapped, self.apart, self.prose, self.heads, self.small, self.leads, self.capitals].iter().rev().fold(0, |bits, b| bits << 1 | *b as u8)
     }

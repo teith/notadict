@@ -234,6 +234,8 @@
 
 <style>
   nav {
+    /* The name and the switch. */
+    --head: 96px;
     position: relative;
     display: flex;
     flex-direction: column;
@@ -371,10 +373,27 @@
   }
   .track {
     position: absolute;
-    top: 100px;
+    top: calc(var(--head) + 4px);
     right: 0;
     bottom: calc(var(--below) + 8px);
     width: 0;
+  }
+  /* A phone that lies on its side has no room for two rows: the icon tells the dictionary. */
+  @media (max-height: 480px) {
+    nav {
+      --head: 52px;
+    }
+    .name {
+      position: absolute;
+      width: 60px;
+      margin-top: 3px;
+    }
+    .name b {
+      visibility: hidden;
+    }
+    .kinds {
+      margin: 8px 12px 8px 74px;
+    }
   }
   /* A finger needs more than what is seen. */
   .handle {
