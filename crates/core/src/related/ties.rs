@@ -33,7 +33,8 @@ pub enum Space {
 }
 
 pub fn key(space: Space, text: &str) -> u64 {
-    let h = text.bytes().fold(0xcbf2_9ce4_8422_2325u64 ^ space as u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+    let bytes = std::iter::once(space as u8).chain(text.bytes());
+    let h = bytes.fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
     let h = (h ^ (h >> 32)).wrapping_mul(0xd6e8_feb8_6659_fd93);
     h ^ (h >> 29)
 }
@@ -172,7 +173,15 @@ impl Part {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
+    use std::{collections::HashSet, sync::Arc};
+
+    /// "Each" as a translation was once taken for "Dach" as a synonym.
+    #[test]
+    fn a_text_is_not_the_same_everywhere() {
+        let words = ["each", "dach", "bach", "saving", "raving", "", "a"];
+        let keys: HashSet<u64> = [Space::Said, Space::Named, Space::Topic].iter().flat_map(|s| words.map(|w| key(*s, w))).collect();
+        assert_eq!(keys.len(), 3 * words.len());
+    }
 
     #[test]
     fn finds_what_was_added() {
