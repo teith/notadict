@@ -107,8 +107,8 @@ private fun used(begin: Long, end: Long): List<Pair<Long, Long>> = runCatching {
         it.seek(begin / page * 8)
         it.readFully(about)
     }
-    // Eight bytes about a page, and the highest bit of the last one says that it is there.
-    (0 until about.size / 8).filter { about[it * 8 + 7] < 0 }.map { begin + it * page to begin + (it + 1) * page }
+    // Eight bytes about a page, and the highest two bits of the last one say that it is there, or was and has been put aside.
+    (0 until about.size / 8).filter { about[it * 8 + 7].toInt() and 0xC0 != 0 }.map { begin + it * page to begin + (it + 1) * page }
 }.getOrDefault(listOf()).ifEmpty { listOf(begin to end) }
 
 /** The files of apps in memory, as /proc/self/maps has them. What the system itself uses is always there. */
