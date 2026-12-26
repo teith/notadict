@@ -227,11 +227,12 @@ impl Engine {
                 Ok(Value::Null)
             }
             "forget" => {
-                let slots = self.slots.read().unwrap();
-                if let Some(slot) = slots.iter().find(|x| x.info.id == s("id")) {
-                    ["words", "inner", "files"].iter().for_each(|k| self.store.remove(&Self::cache_name(&slot.info, k)));
-                    self.drop_texts(&slot.info);
-                    self.drop_related(&slot.info);
+                // Nobody waits for other work with the list of dictionaries in hand.
+                let info = self.slots.read().unwrap().iter().find(|x| x.info.id == s("id")).map(|x| x.info.clone());
+                if let Some(info) = info {
+                    ["words", "inner", "files"].iter().for_each(|k| self.store.remove(&Self::cache_name(&info, k)));
+                    self.drop_texts(&info);
+                    self.drop_related(&info);
                 }
                 self.drop_pictures(s("id"))
             }

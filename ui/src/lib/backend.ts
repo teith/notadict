@@ -57,6 +57,16 @@ export interface TextHit {
   text: string[];
 }
 
+export interface Related {
+  /** As the dictionary writes it; null when the word is not there. */
+  word: string | null;
+  /** `kind` as in the core, `by` is what the words of a part have in common: a translation, a subject. */
+  groups: { kind: string; parts: { by: string; words: string[] }[] }[];
+  /** Whether words of one root, and what other articles say, are among them already. */
+  roots: boolean;
+  ties: boolean;
+}
+
 interface Methods {
   /** Looks for dictionaries; `quick` trusts the last look at the folders. */
   refresh: [{ quick?: boolean }, Dict[]];
@@ -77,6 +87,10 @@ interface Methods {
   headwords: [{ id: string; filter?: string; from?: number; limit?: number }, { words: string[]; next: number | null }];
   /** Words around `word`, or from a number on. Each has its number; `at` is that of the word, or of what stands in its place when it is not `found`. */
   neighbours: [{ id: string; word?: string; from?: number; limit: number }, { words: [number, string][]; next: number | null; at: number | null; found: boolean; count: number }];
+  /** Words that belong together with a word, as one dictionary has them. */
+  related: [{ id: string; word: string }, Related];
+  /** One step of the work that `related` needs to know what other articles say. `done` is of the stage, 1 when all. */
+  relate: [{ id: string }, { stage: 'list' | 'read' | 'ready'; done: number }];
   codes: [{}, string[]];
   /** Hunspell dictionaries; one without words could not be read. */
   morphology: [{}, { path: string; words: number }[]];

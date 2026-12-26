@@ -31,7 +31,9 @@ const LONG: usize = 400_000;
 
 #[derive(Default)]
 pub(super) struct State {
-    job: Mutex<Option<Job>>,
+    /// Work that is under way, the one asked for last at the end. Two at most: each takes
+    /// some memory, but going to another dictionary and back should not begin it anew.
+    jobs: Mutex<Vec<Job>>,
     /// The dictionary that was asked last.
     open: Mutex<Option<(String, Arc<Open>)>>,
 }
@@ -69,7 +71,13 @@ impl Engine {
         Some(made)
     }
 
+    /// Forgets everything about a dictionary that changes or goes away.
     pub(super) fn drop_related(&self, info: &Info) {
+        self.related.jobs.lock().unwrap_or_else(|e| e.into_inner()).retain(|j| j.id != info.id);
+        self.remove_related(info);
+    }
+
+    fn remove_related(&self, info: &Info) {
         *self.related.open.lock().unwrap_or_else(|e| e.into_inner()) = None;
         ["kin", "ties"].iter().for_each(|k| self.store.remove(&Self::cache_name(info, k)));
         for name in (0..).map(|i| Self::cache_name(info, &format!("ties{i}"))) {
@@ -83,28 +91,39 @@ impl Engine {
     /// Goes on with the files of a dictionary: first the one that needs only its headwords,
     /// then the one that needs its articles. Answers how much of the stage is done.
     pub(super) fn relate(&self, id: &str) -> Result<Value> {
-        let mut job = self.related.job.lock().unwrap_or_else(|e| e.into_inner());
+        let mut jobs = self.related.jobs.lock().unwrap_or_else(|e| e.into_inner());
         let (info, live) = self.live(id)?;
         if live.words.count >= MOST {
             return Ok(json!({ "stage": "ready", "done": 1 }));
         }
-        if job.as_ref().is_none_or(|j| j.id != id) {
-            let open = self.open_related(&info, &live);
-            let stage = match open.as_ref() {
-                Some(o) if o.ties.is_some() => {
-                    *job = None;
-                    return Ok(json!({ "stage": "ready", "done": 1 }));
+        let mut j = match jobs.iter().position(|j| j.id == id) {
+            Some(i) => jobs.remove(i),
+            None => {
+                let open = self.open_related(&info, &live);
+                let stage = match open.as_ref() {
+                    Some(o) if o.ties.is_some() => return Ok(json!({ "stage": "ready", "done": 1 })),
+                    Some(_) => Self::reading(&live)?,
+                    None => {
+                        self.remove_related(&info);
+                        Stage::List { at: 0, words: Words::default(), filter: Filter::new(live.words.count as usize), cards: vec![] }
+                    }
+                };
+                if jobs.len() > 1 {
+                    jobs.remove(0);
                 }
-                Some(_) => Self::reading(&live)?,
-                None => {
-                    self.drop_related(&info);
-                    Stage::List { at: 0, words: Words::default(), filter: Filter::new(live.words.count as usize), cards: vec![] }
-                }
-            };
-            *job = Some(Job { id: id.into(), stage });
+                Job { id: id.into(), stage }
+            }
+        };
+        let answer = self.step(&info, &live, &mut j)?;
+        if answer.0 != "ready" {
+            jobs.push(j);
         }
-        let j = job.as_mut().unwrap();
-        let (name, done) = match &mut j.stage {
+        Ok(json!({ "stage": answer.0, "done": answer.1 }))
+    }
+
+    /// One step of the work: its stage, and how much of the stage is done.
+    fn step(&self, info: &Info, live: &Live, j: &mut Job) -> Result<(&'static str, f64)> {
+        Ok(match &mut j.stage {
             Stage::List { at, words, filter, cards } => {
                 let end = *at + LIST;
                 live.words.walk(*at, |n, e| {
@@ -140,18 +159,15 @@ impl Engine {
                 if done >= 1.0 {
                     let learner = std::mem::replace(&mut **learner, Learner::new(Words::default()));
                     let (words, rules, order) = learner.finish();
-                    let habits = habits(&info, &live, filter)?;
+                    let habits = habits(info, live, filter)?;
                     let file = roots::build(&words, &order, &rules, filter, &habits, live.words.count, std::mem::take(cards));
-                    self.store.put(&Self::cache_name(&info, "kin"), &file)?;
-                    j.stage = Self::reading(&live)?;
+                    self.store.put(&Self::cache_name(info, "kin"), &file)?;
+                    j.stage = Self::reading(live)?;
                 }
                 ("list", 0.5 + done / 2.0)
             }
             Stage::Read { docs, at, part, parts } => {
-                let Some(open) = self.open_related(&info, &live) else {
-                    *job = None;
-                    return bad("the file of roots is gone");
-                };
+                let Some(open) = self.open_related(info, live) else { return bad("the file of roots is gone") };
                 let roots = &open.roots;
                 let mut read = 0;
                 while *at < docs.len() && read < STEP && !part.full() {
@@ -174,19 +190,17 @@ impl Engine {
                 let end = *at == docs.len();
                 if (end || part.full()) && !part.is_empty() {
                     let file = std::mem::take(part).build(end && *parts == 0);
-                    self.store.put(&Self::cache_name(&info, &format!("ties{parts}")), &file)?;
+                    self.store.put(&Self::cache_name(info, &format!("ties{parts}")), &file)?;
                     *parts += 1;
                 }
                 if end {
-                    self.store.put(&Self::cache_name(&info, "ties"), parts.to_string().as_bytes())?;
+                    self.store.put(&Self::cache_name(info, "ties"), parts.to_string().as_bytes())?;
                     *self.related.open.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                    *job = None;
-                    return Ok(json!({ "stage": "ready", "done": 1 }));
+                    return Ok(("ready", 1.0));
                 }
                 ("read", *at as f64 / docs.len() as f64)
             }
-        };
-        Ok(json!({ "stage": name, "done": done }))
+        })
     }
 
     fn reading(live: &Live) -> Result<Stage> {

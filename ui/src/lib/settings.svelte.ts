@@ -80,6 +80,10 @@ const defaults = {
   swipeFar: 1,
   /** The reader was told once that this can be set. */
   swipeTold: false,
+  /** The side panel shows related words, not all words of the dictionary. */
+  panelRelated: false,
+  /** Kinds of related words that are not shown. */
+  relatedOff: [] as string[],
   /** Arrows at the sides of the screen: none, between dictionaries, or by a screen. */
   arrows: (eink ? 'pages' : '') as '' | 'dicts' | 'pages',
   /** For electronic ink: no animation, no swipes, plain black on white. */
