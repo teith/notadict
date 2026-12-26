@@ -156,26 +156,6 @@ impl Engine {
         }
     }
 
-    /// Makes files of ours that an older version did not have. For hosts to call when nobody waits for anything: it
-    /// may go through whole dictionaries, though only once.
-    pub fn tidy(&self) {
-        for (_, live) in self.active() {
-            let used = live.dict.get();
-            // Which others are packed as a whole nobody knows before they are opened, and those are rare.
-            let packed = used.map_or(live.path.to_lowercase().ends_with(".bgl"), |d| d.packed().is_some());
-            if !packed || live.places().is_some() {
-                continue;
-            }
-            // Opened once more, for otherwise a reader would have to wait for this.
-            let files = self.files.read().unwrap().clone();
-            let Ok(dict) = formats::open(&*files, &live.path) else { continue };
-            live.keep_places(&*dict);
-            if let Some(used) = used {
-                live.recall_places(&**used);
-            }
-        }
-    }
-
     /// The same as `wake` when the word is known: another app has sent it.
     pub fn expect(&self, word: &str, origin: &str) {
         if !is_word(word) {

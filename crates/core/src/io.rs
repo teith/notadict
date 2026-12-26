@@ -89,6 +89,21 @@ impl ReadAt for std::fs::File {
     }
 }
 
+/// Reads a range after checking it against the file size, so a damaged length
+/// field cannot make us allocate gigabytes.
+pub fn read_vec(src: &dyn ReadAt, pos: u64, len: u64) -> Result<Vec<u8>> {
+    if pos.checked_add(len).is_none_or(|end| end > src.len()) {
+        return bad("a block points outside the file");
+    }
+    let mut buf = vec![0; len as usize];
+    src.read_at(pos, &mut buf)?;
+    Ok(buf)
+}
+
+pub fn read_all(src: &dyn ReadAt) -> Result<Vec<u8>> {
+    read_vec(src, 0, src.len())
+}
+
 /// Something that is opened when it is read for the first time: on Android that takes long.
 pub struct Later<F> {
     open: F,
@@ -136,21 +151,6 @@ impl ReadAt for Known {
     fn places(&self) -> Option<Source> {
         Some(self.places.clone())
     }
-}
-
-/// Reads a range after checking it against the file size, so a damaged length
-/// field cannot make us allocate gigabytes.
-pub fn read_vec(src: &dyn ReadAt, pos: u64, len: u64) -> Result<Vec<u8>> {
-    if pos.checked_add(len).is_none_or(|end| end > src.len()) {
-        return bad("a block points outside the file");
-    }
-    let mut buf = vec![0; len as usize];
-    src.read_at(pos, &mut buf)?;
-    Ok(buf)
-}
-
-pub fn read_all(src: &dyn ReadAt) -> Result<Vec<u8>> {
-    read_vec(src, 0, src.len())
 }
 
 /// Opens `.dz`/`.gz` transparently.

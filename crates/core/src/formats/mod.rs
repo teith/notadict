@@ -14,7 +14,7 @@ mod stardict;
 mod xdxf;
 pub mod zip;
 
-use crate::{engine::Vfs, io::Gzip, Error, Result};
+use crate::{engine::Vfs, Error, Result};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -42,11 +42,11 @@ pub enum Article {
 pub trait Dictionary: Send + Sync {
     fn meta(&self) -> &Meta;
     fn scan(&self, sink: &mut dyn Sink) -> Result<()>;
-    fn article(&self, word: &str, loc: (u64, u64)) -> Result<Article>;
     /// What the articles are read from, when it is packed as a whole.
-    fn packed(&self) -> Option<&Gzip> {
+    fn packed(&self) -> Option<&crate::io::Gzip> {
         None
     }
+    fn article(&self, word: &str, loc: (u64, u64)) -> Result<Article>;
     /// Finds a picture, sound, style or script by the name articles use.
     fn resource(&self, _name: &str) -> Result<Option<Vec<u8>>> {
         Ok(None)

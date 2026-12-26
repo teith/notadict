@@ -21,6 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod packed;
 mod pictures;
 mod start;
 mod texts;
@@ -38,11 +39,11 @@ pub enum Look {
 /// The files the user gave us. Paths use `/` and are relative.
 pub trait Vfs: Send + Sync {
     fn list(&self, how: Look) -> Vec<(String, u64)>;
-    fn open(&self, path: &str) -> Result<Source>;
-    /// The same for what articles can do without: it may be opened when somebody reads it.
+    /// Like `open`, for what articles can do without: it may be opened when somebody reads it.
     fn later(&self, path: &str) -> Result<Source> {
         self.open(path)
     }
+    fn open(&self, path: &str) -> Result<Source>;
 }
 
 /// Our own files: indexes and settings.
@@ -86,28 +87,6 @@ impl Vfs for Files {
         let Some(f) = self.real().get(&path.to_lowercase()) else { return Err(Error::Io(std::io::ErrorKind::NotFound.into())) };
         let (vfs, path) = (self.vfs.clone(), f.0.clone());
         Ok(Arc::new(io::Later::new(move || vfs.open(&path))))
-    }
-}
-/// The files of a dictionary with what is known about them.
-struct Remembered<'a> {
-    files: &'a Files,
-    live: &'a Live,
-}
-impl Vfs for Remembered<'_> {
-    fn list(&self, how: Look) -> Vec<(String, u64)> {
-        self.files.list(how)
-    }
-    fn open(&self, path: &str) -> Result<Source> {
-        let file = self.files.open(path)?;
-        let end = path.to_lowercase();
-        let places = [".dz", ".gz", ".bgl"].iter().any(|e| end.ends_with(e)).then(|| self.live.places()).flatten();
-        Ok(match places {
-            Some(places) => Arc::new(io::Known { file, places }),
-            None => file,
-        })
-    }
-    fn later(&self, path: &str) -> Result<Source> {
-        self.files.later(path)
     }
 }
 
@@ -257,8 +236,6 @@ struct Live {
     /// Folders to look for loose files in, most specific first.
     dirs: Vec<String>,
 }
-/// The kind of our own file for [`Live::keep_places`].
-const PLACES: &str = "gzip";
 /// The files as they are now: every look at the folders puts a new list there.
 type Current = Arc<RwLock<Arc<Files>>>;
 
@@ -435,9 +412,10 @@ impl Engine {
             "forget" => {
                 let slots = self.slots.read().unwrap();
                 if let Some(slot) = slots.iter().find(|x| x.info.id == s("id")) {
-                    ["words", "inner", "files", "icon", PLACES].iter().for_each(|k| self.store.remove(&Self::cache_name(&slot.info, k)));
+                    ["words", "inner", "files", "icon"].iter().for_each(|k| self.store.remove(&Self::cache_name(&slot.info, k)));
                     self.drop_texts(&slot.info);
                 }
+                self.drop_places(s("id"));
                 self.drop_pictures(s("id"))
             }
             "files" => self.belongings(s("id")),
@@ -633,11 +611,7 @@ impl Engine {
         info.error.clear();
         info.failed.clear();
         info.texts = live.texts().is_some();
-        if dict.packed().is_some_and(io::Gzip::is_unpacked) {
-            live.keep_places(&*dict);
-        } else {
-            live.recall_places(&*dict);
-        }
+        live.opened(&*dict);
         let _ = live.dict.set(dict);
         Some(Arc::new(live))
     }
@@ -1321,29 +1295,11 @@ impl Live {
             if self.dict.get().is_none() {
                 let files = self.files.read().unwrap().clone();
                 // When it does not open, the next article tries again: a card may be back by then.
-                let dict = formats::open(&Remembered { files: &files, live: self }, &self.path)?;
+                let dict = formats::open(&packed::Remembered { files: &files, live: self }, &self.path)?;
                 let _ = self.dict.set(dict);
             }
         }
         Ok(&**self.dict.get().unwrap())
-    }
-
-    /// Where unpacking can start in a file that is packed as a whole. Without that an article
-    /// waits until everything before it is unpacked.
-    fn places(&self) -> Option<Source> {
-        self.store.get(&format!("{}{PLACES}", self.own))
-    }
-    fn recall_places(&self, dict: &dyn Dictionary) {
-        if let Some((gzip, file)) = dict.packed().and_then(|gzip| Some((gzip, self.places()?))) {
-            gzip.recall(file);
-        }
-    }
-    /// The same for the next time, and from now on they need not be in the memory.
-    fn keep_places(&self, dict: &dyn Dictionary) {
-        let Some(places) = dict.packed().and_then(io::Gzip::places) else { return };
-        if self.store.put(&format!("{}{PLACES}", self.own), &places).is_ok() {
-            self.recall_places(dict);
-        }
     }
 
     fn index<'a>(&self, cell: &'a OnceLock<Option<Index>>, kind: &str) -> Option<&'a Index> {
