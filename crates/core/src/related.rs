@@ -11,6 +11,8 @@
 
 pub mod family;
 mod labels;
+pub mod roots;
+pub mod ties;
 
 use crate::text::entity;
 pub use labels::{Kind, Mark, Pos};
