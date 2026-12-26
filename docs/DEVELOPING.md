@@ -60,7 +60,13 @@ cargo run --release --example related -p dict-core -- <folder> <cache> --new 300
 
 Some dictionaries list every form of every word. StarDict keeps forms in `.syn` (`Dictionary::mains`), in others entries that only lead to others are taken for forms when there are many of them (`Habits::leads`). Then only main words are learned from and shown, and a form is answered with what belongs to its main word.
 
+Wikis have a page for each form. What stands there before the link to the main word ("genitive singular of"), and what else such pages say, is learned from a thousand articles before all are read (`Forms`). Only a page that says next to nothing else is one: "Made from the verb to glad" stands in real articles as well.
+
+Words that differ by marks or by a capital letter alone are different words: "schon" and "schön", "Mutter" and "mutter". `fold` makes them one, so each pair in `.ties` keeps how the text was written (`spelled`). Lists with small letters only have it from their articles (`capitals`). The number of a homonym is no part of the word (`bare`): "bank 1", "LIVRE.2" and "buy_1" are answered as "bank", "LIVRE" and "buy", but "March 17" is not "march".
+
 Files are made with little memory whatever the size of the dictionary, and nothing in an answer grows with it: every list that is read has a limit. Try a change on a dictionary with millions of entries too.
+
+Some articles have 400 KB. Nothing that is done for one piece of an article may go through all of the others: the test `long_articles` counts it.
 
 A word is shown only if it is a headword of the same dictionary. A group that is empty is better than a group with a wrong word in it: look at many random words of several dictionaries (the example `related`) after every change.
 

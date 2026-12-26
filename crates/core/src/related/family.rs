@@ -74,7 +74,7 @@ pub struct Words {
 impl Words {
     /// Answers whether the word is not the one before it once more.
     pub fn push(&mut self, word: &[u16]) -> bool {
-        if self.len() > 0 && self.get(self.len() - 1) == word {
+        if !self.is_empty() && self.get(self.len() - 1) == word {
             return false;
         }
         self.at.push(self.text.len() as u32);
@@ -203,8 +203,8 @@ fn chance(n: u32, m: u32, total: &Total, level: usize) -> f32 {
 }
 /// Adds up, over words in their order, how many of them share each beginning.
 fn count(total: &mut Total, run: &mut [u32; LONG + 1], word: &[u16], next: usize) {
-    for p in SHORT.max(word.len().saturating_sub(END))..=word.len() {
-        run[p] += 1;
+    if word.len() >= SHORT {
+        run[SHORT.max(word.len().saturating_sub(END))..=word.len()].iter_mut().for_each(|n| *n += 1);
     }
     for (p, k) in run.iter_mut().enumerate().skip(SHORT.max(next + 1)) {
         let k = std::mem::take(k) as f64;

@@ -475,11 +475,7 @@ pub fn class(value: &str) -> Option<Class> {
             _ => continue,
         };
         // "xref synonyms", "xr syn": what is more exact wins.
-        let better = match (&found, &c) {
-            (None, _) => true,
-            (Some(Class::Group(Kind::See)), Class::Group(_)) => true,
-            _ => false,
-        };
+        let better = matches!((&found, &c), (None, _) | (Some(Class::Group(Kind::See)), Class::Group(_)));
         if better {
             found = Some(c);
         }

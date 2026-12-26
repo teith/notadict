@@ -997,7 +997,7 @@ impl Reader<'_> {
                     '/' if prev == ' ' && next == ' ' => Some(Sep::Item),
                     ':' | '：' if !next.is_ascii_digit() && next != '/' => Some(Sep::Colon),
                     '。' | '!' | '?' | '！' | '？' => Some(Sep::Stop),
-                    '.' if !is_word(next) && next != ',' && next != '.' => Some(Sep::Stop).filter(|_| !inside_phrase(&text[from..at], &text[end..])),
+                    '.' if !is_word(next) && next != ',' && next != '.' => (!inside_phrase(&text[from..at], &text[end..])).then_some(Sep::Stop),
                     '—' | '–' if prev == ' ' || next == ' ' => Some(Sep::Dash),
                     '-' if prev == ' ' && next == ' ' || prev == '-' || next == '-' => Some(Sep::Dash),
                     '(' | '[' | '（' | '【' | '〔' | '<' => Some(Sep::Bracket),
@@ -1471,7 +1471,7 @@ impl Reader<'_> {
 
     fn mark(&self, text: &str) -> Option<Mark> {
         if let Some(m) = mark(text) {
-            return Some(m).filter(|_| crate::fold(text) != self.own);
+            return (crate::fold(text) != self.own).then_some(m);
         }
         // "Synonyms of happy" over the article "happy".
         let (m, rest) = labels::lead(text)?;

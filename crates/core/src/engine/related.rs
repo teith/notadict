@@ -953,6 +953,7 @@ impl Groups {
         }
         let parts = &mut self.list[at].parts;
         match parts.iter_mut().find(|p| p.0 == by) {
+            Some(p) if p.1.len() == SHOWN => {}
             Some(p) => p.1.push(word),
             None => parts.push((by.into(), vec![word])),
         }
@@ -1060,8 +1061,13 @@ impl Near<'_> {
         // A beginning of words is not the word with the same letters.
         found.retain(|e| text.is_none_or(whole) || !whole(&e.1.word));
         // "Grave" is not "-grave".
-        let tests: [&dyn Fn(&(u32, Entry)) -> bool; 5] = [&|e| Some(&*e.1.word) == text, &|e| text.is_some_and(|t| e.1.word.eq_ignore_ascii_case(t)), &|e| self.main(e.0) && whole(&e.1.word), &|e| whole(&e.1.word), &|_| true];
-        let best = tests.iter().find_map(|t| found.iter().find(|e| t(e))).map(|e| (e.1.word.clone(), found.iter().any(|e| self.main(e.0))));
+        let rank = |(n, e): &&(u32, Entry)| match () {
+            _ if Some(&*e.word) == text => 0,
+            _ if text.is_some_and(|t| e.word.eq_ignore_ascii_case(t)) => 1,
+            _ if whole(&e.word) => 3 - self.main(*n) as u8,
+            _ => 4,
+        };
+        let best = found.iter().min_by_key(rank).map(|e| (e.1.word.clone(), found.iter().any(|e| self.main(e.0))));
         self.words.borrow_mut().insert(key.into(), best.clone());
         best
     }
@@ -1364,10 +1370,10 @@ impl Near<'_> {
         }
         let mark = a_mark(&named);
         let references = named.iter().filter(|n| n.1 == Kind::See as u8 || n.1 == FORM).count();
-        named.retain(|(_, note)| match note {
-            &note if near(note) => !mark && (note - NEAR < 3 || classes.is_empty() || classes.contains(&((note - NEAR) / 3))),
+        named.retain(|(_, note)| match *note {
+            note if near(note) => !mark && (note - NEAR < 3 || classes.is_empty() || classes.contains(&((note - NEAR) / 3))),
             // Hundreds of articles refer to it: it is not close to any of them.
-            &note => (note != Kind::See as u8 && note != FORM) || references <= COMMON,
+            note => (note != Kind::See as u8 && note != FORM) || references <= COMMON,
         });
         // Definitions that consist of this word alone say more.
         named.sort_by_key(|(n, note)| (if near(*note) { NEAR + 2 - stands(*note) } else { *note }, *n));
