@@ -30,7 +30,7 @@
     onmessage: (m: FrameMessage) => void;
     /** The page was scrolled, by so much. */
     onmove: (by: number) => void;
-    /** Every article that is on the screen has come. Missing when nobody waits for that. */
+    /** Every article that is on the screen has come. Missing when nobody waits for that, or when it would not be all. */
     onwhole?: () => void;
     onopen: (word: string, e?: Event) => void;
     /** Search in all dictionaries instead of the chosen ones. */
@@ -189,7 +189,7 @@
   const whole = () => onwhole && void tick().then(() => main && shown.every((d, i) => come.has(d.id) || !isOpen(d.id, i) || !onScreen(d.id)) && onwhole?.());
   $effect(() => {
     // There may be nothing to wait for.
-    if (found) untrack(whole);
+    if (found && onwhole) untrack(whole);
   });
   function onscroll() {
     if (!active) return;

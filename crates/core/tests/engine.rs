@@ -351,7 +351,7 @@ fn a_word_from_another_app_is_ready_when_asked_for() {
     let (found, article) = (lookup(&e, "cats"), page(&e));
     assert_eq!(found["dicts"][0]["words"], json!(["cat"]));
 
-    let e = Engine::new(Arc::new(files.clone()), store);
+    let e = Engine::new(Arc::new(files.clone()), store.clone());
     e.expect("cats", "http://x");
     assert_eq!(counted(&mut || assert_eq!((lookup(&e, "cats"), page(&e)), (found.clone(), article.clone()))), 0);
     // Such an answer is good for one time.
@@ -364,6 +364,14 @@ fn a_word_from_another_app_is_ready_when_asked_for() {
     let icons = json!({ id: null });
     assert_eq!(first["found"], json!({ "word": "cats", "dicts": [id], "answer": found, "icons": icons }));
     assert_eq!(counted(&mut || assert_eq!(page(&e), article)), 0);
+    // When there is no such word, those like it are ready instead.
+    let like = json!({ "query": "cst", "limit": 9, "deep": 1, "dicts": [id] });
+    let guess = e.call("suggest", &like).unwrap();
+    assert_eq!((&guess["similar"], &guess["words"][0]["word"]), (&json!(true), &json!("cat")));
+    e.expect("cst", "http://x");
+    let read = store.1.load(SeqCst);
+    assert_eq!(e.call("suggest", &like).unwrap(), guess);
+    assert_eq!(store.1.load(SeqCst), read);
     // Without a word, or with a text to be read, there is nothing to find.
     let read = "a long text ".repeat(9);
     e.expect(&read, "http://x");

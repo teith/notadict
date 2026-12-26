@@ -307,12 +307,7 @@ impl Engine {
             }
             "files" => self.belongings(s("id")),
             "languages" => self.languages(s("id"), args),
-            "suggest" => self.suggest(
-                s("query"),
-                args["limit"].as_u64().unwrap_or(50) as usize,
-                args["deep"].as_u64().unwrap_or(1),
-                &self.chosen(args),
-            ),
+            "suggest" => self.suggest_expected(s("query"), args),
             "lookup" => self.lookup_expected(s("word"), args),
             "texts" => self.texts(s("query"), &self.chosen(args), &args["from"], args["limit"].as_u64().unwrap_or(40) as usize),
             "index_text" => self.index_text(s("id"), args["again"].as_bool().unwrap_or(false)),
@@ -691,17 +686,22 @@ impl Engine {
             words.extend(found.into_iter().map(|((_, w), n)| (w, n)));
         }
 
+        // Words in the order of the forms, and how many dictionaries have them.
         let exact = |forms: Vec<String>| -> Result<Vec<(String, usize)>> {
-            let mut out: Vec<(String, usize)> = Vec::new();
-            for form in forms {
-                let mut found: BTreeMap<String, usize> = BTreeMap::new();
-                for d in dicts {
-                    let words: HashSet<String> = d.1.words.exact(&form)?.into_iter().map(|e| e.word).collect();
-                    words.into_iter().for_each(|w| *found.entry(w).or_default() += 1);
+            let one = |d: &(Info, Arc<Live>)| -> Result<HashSet<(usize, String)>> {
+                let mut mine = HashSet::new();
+                for (i, form) in forms.iter().enumerate() {
+                    mine.extend(d.1.words.exact(form)?.into_iter().map(|e| (i, e.word)));
                 }
-                out.extend(found);
+                Ok(mine)
+            };
+            // A few are found sooner than a thread begins.
+            let all: Vec<_> = if forms.len() < 100 { dicts.iter().map(one).collect() } else { each(dicts.iter().collect(), one) };
+            let mut found: BTreeMap<(usize, String), usize> = BTreeMap::new();
+            for mine in all {
+                mine?.into_iter().for_each(|w| *found.entry(w).or_default() += 1);
             }
-            Ok(out)
+            Ok(found.into_iter().map(|((_, w), n)| (w, n)).collect())
         };
         let mut forms: Vec<String> = self.stems(query).into_iter().map(|s| s.0).collect();
         forms.extend(base_forms(query));
@@ -1086,16 +1086,19 @@ fn collect_inner(dicts: &Dicts, key: &str, limit: usize, deep: u64) -> Result<Ve
 fn two_mistakes(dicts: &Dicts, key: &str) -> Result<Vec<(String, usize)>> {
     let want: Vec<char> = key.chars().collect();
     let start = want[0].to_string();
-    let mut found: BTreeMap<String, usize> = BTreeMap::new();
-    for (_, live) in dicts {
+    let all = each(dicts.iter().collect(), |(_, live)| {
         let mut mine = HashSet::new();
-        live.words.prefix(&start, |e| {
+        let read = live.words.prefix(&start, |e| {
             if e.fold.chars().count().abs_diff(want.len()) <= 2 && distance(&want, &e.fold) <= 2 {
                 mine.insert(e.word);
             }
             true
-        })?;
-        mine.into_iter().for_each(|w| *found.entry(w).or_default() += 1);
+        });
+        read.map(|_| mine)
+    });
+    let mut found: BTreeMap<String, usize> = BTreeMap::new();
+    for mine in all {
+        mine?.into_iter().for_each(|w| *found.entry(w).or_default() += 1);
     }
     let mut out: Vec<_> = found.into_iter().collect();
     out.sort_by_key(|w| std::cmp::Reverse(w.1));

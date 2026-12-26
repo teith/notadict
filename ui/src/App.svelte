@@ -69,7 +69,8 @@
   let under = $state.raw<{ screen: Screen; scroll: number }[]>([]);
   let overlay = $state<Overlay>('');
   let query = $state('');
-  let suggestions = $state.raw<Suggestions>({ words: [], similar: false });
+  /** Missing until they are known. */
+  let suggestions = $state.raw<Suggestions & { query: string }>();
   let dicts = $state<Dict[]>([]);
   let loaded = $state(false);
   /** Id of the dictionary being indexed. */
@@ -267,7 +268,7 @@
         });
       }
     } else {
-      suggestions = { words: [], similar: false };
+      if (suggestions?.query !== p.word) suggestions = undefined;
       void suggest();
     }
     sought = undefined;
@@ -413,8 +414,11 @@
   let asking = 0;
   async function suggest() {
     const mine = ++asking;
+    const about = query;
     const r = await backend.call('suggest', { query, limit: prefs.matches, deep: prefs.deep, ...within(dicts) }).catch(fail);
-    if (r && mine === asking) suggestions = r;
+    if (mine !== asking) return;
+    if (r) suggestions = { ...r, query: about };
+    else suggestions ??= { words: [], similar: false, query: about };
   }
   /** From words to the text of articles. The same query, and no step of its own on the way back. */
   function inTexts() {
@@ -491,7 +495,7 @@
       return input?.blur();
     }
     // A pattern is not a word: its matches are in the list.
-    if (suggestions.mask) return input?.blur();
+    if (suggestions?.mask) return input?.blur();
     // Exactly what was typed. When there is no such word, its page offers similar ones.
     open(query);
   }
@@ -1132,13 +1136,14 @@
 {#snippet words()}
   {#if query.trim()}
     {#each noted(query) as n (n.word)}{@render item(n.word, n.mine || t('noteText'))}{/each}
-    {#if suggestions.similar && suggestions.words.length}<p class="hint">{t('similar')}</p>{/if}
-    {#if !suggestions.words.length}<p class="hint">{t('nothing')}</p>{/if}
-    {#each suggestions.words as s, i (s.word)}
-      {#if s.inner && !suggestions.words[i - 1]?.inner}<p class="hint">{t('inPhrases')}</p>{/if}
-      {@render item(s.word, s.dicts > 1 ? String(s.dicts) : '')}
-    {/each}
-    <button class="word deeper" onclick={inTexts}><Icon name="search" /><span>{t('textsFind', query.trim())}</span></button>
+    {#if suggestions}
+      {#if !suggestions.words.length}<p class="hint">{t('nothing')}</p>{:else if suggestions.similar}<p class="hint">{t('similar')}</p>{/if}
+      {#each suggestions.words as s, i (s.word)}
+        {#if s.inner && !suggestions.words[i - 1]?.inner}<p class="hint">{t('inPhrases')}</p>{/if}
+        {@render item(s.word, s.dicts > 1 ? String(s.dicts) : '')}
+      {/each}
+      <button class="word deeper" onclick={inTexts}><Icon name="search" /><span>{t('textsFind', query.trim())}</span></button>
+    {/if}
   {:else}
     <!-- Nothing here waits for the dictionaries, or it would jump in a moment after the start. -->
     {#if waiting && !popup && !bare}
@@ -1259,7 +1264,7 @@
     <div class={['stage', { gone: showList && !wide, moving }]} bind:this={stage} style:transform={moving ? across(pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
       {#each pages as p (p.key)}
         <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
-          onmessage={(m) => onmessage(p, m)} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onwhole={seen ? undefined : whole} onopen={open}
+          onmessage={(m) => onmessage(p, m)} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onwhole={seen || (found && !found.dicts.length && !suggestions) ? undefined : whole} onopen={open}
           onall={() => { muted.ids = []; choose(''); }} onnote={() => note(found?.word ?? p.word)}
           onmenu={(id) => { menuOf = id; raise('article'); }} similar={wide ? undefined : words} />
       {/each}

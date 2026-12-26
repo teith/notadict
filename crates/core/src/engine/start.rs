@@ -23,6 +23,9 @@ struct Habits {
     dicts: Value,
     /// What articles should look like, the last one first, and which dictionaries it was for.
     looks: Vec<(String, Vec<String>)>,
+    /// `limit` and `deep` of a search for words.
+    #[serde(default)]
+    guesses: Option<(usize, u64)>,
 }
 const HABITS: &str = "habits.json";
 /// Dictionaries may have looks of their own, and there are two themes.
@@ -47,6 +50,8 @@ struct Expected {
     word: String,
     dicts: Value,
     found: Option<Found>,
+    /// Similar words when there is no such word, and how many of them.
+    guess: Option<((usize, u64), Found)>,
     /// By dictionary, word and look.
     pages: Vec<([String; 3], Answer<Page>)>,
 }
@@ -97,10 +102,20 @@ impl Engine {
         }
         let habits = self.habits();
         let found = Answer::default();
-        *self.start.expected() = Some(Expected { since: Instant::now(), word: word.into(), dicts: habits.dicts.clone(), found: Some(found.clone()), pages: vec![] });
+        *self.start.expected() = Some(Expected { since: Instant::now(), word: word.into(), dicts: habits.dicts.clone(), found: Some(found.clone()), guess: None, pages: vec![] });
         self.wake();
-        let args = json!({ "dicts": habits.dicts });
-        let Ok(found) = found.get_or_init(|| self.lookup(word, &self.chosen(&args)).map_err(|e| e.to_string())) else { return };
+        let dicts = self.chosen(&json!({ "dicts": habits.dicts }));
+        let Ok(found) = found.get_or_init(|| self.lookup(word, &dicts).map_err(|e| e.to_string())) else { return };
+        if found["dicts"].as_array().is_some_and(Vec::is_empty) {
+            let Some(how) = habits.guesses else { return };
+            let guess = Answer::default();
+            match &mut *self.start.expected() {
+                Some(e) if e.word == word => e.guess = Some((how, guess.clone())),
+                _ => return,
+            }
+            _ = guess.get_or_init(|| self.suggest(word, how.0, how.1, &dicts).map_err(|e| e.to_string()));
+            return;
+        }
         let text = |v: &Value| v.as_str().unwrap_or("").to_string();
         let mut pages = Vec::new();
         for d in found["dicts"].as_array().into_iter().flatten().take(FIRST) {
@@ -224,6 +239,20 @@ impl Engine {
         match ready {
             Some(found) => found.get_or_init(|| self.lookup(word, &self.chosen(args)).map_err(|e| e.to_string())).clone().or_else(bad),
             None => self.lookup(word, &self.chosen(args)),
+        }
+    }
+
+    pub(super) fn suggest_expected(&self, query: &str, args: &Value) -> Result<Value> {
+        let how = (args["limit"].as_u64().unwrap_or(50) as usize, args["deep"].as_u64().unwrap_or(1));
+        self.learn(|h| h.guesses != Some(how) && { h.guesses = Some(how); true });
+        let ready = match &*self.start.expected() {
+            Some(e) if e.word == query && e.dicts == args["dicts"] => e.guess.clone().filter(|g| g.0 == how),
+            _ => None,
+        };
+        let make = || self.suggest(query, how.0, how.1, &self.chosen(args));
+        match ready {
+            Some((_, guess)) => guess.get_or_init(|| make().map_err(|e| e.to_string())).clone().or_else(bad),
+            None => make(),
         }
     }
 
