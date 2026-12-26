@@ -121,7 +121,7 @@ impl Part {
             if term.open {
                 let mut entries = Vec::new();
                 self.words.prefix(&term.word, |e| {
-                    entries.push(e);
+                    entries.push(e.own());
                     entries.len() < 2000
                 })?;
                 for e in entries {

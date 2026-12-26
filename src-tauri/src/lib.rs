@@ -330,7 +330,7 @@ pub fn run() {
                 // The popup, or the app itself after the popup: each has a window of its own.
                 tauri::RunEvent::ActivityRequested { activity_id, .. } if activity_id != android::GUEST => {
                     let app = _app.clone();
-                    std::thread::spawn(move || {
+                    spawn_blocking(move || {
                         android::drawn(Some(activity_id));
                         let label = format!("activity{activity_id}");
                         let builder = WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::default()).activity_id(activity_id);

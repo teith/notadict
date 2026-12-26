@@ -24,6 +24,9 @@ base64 = "0.22"
 lzma-rs = "0.3"
 bzip2 = "0.6"
 
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tempfile = "3"
 

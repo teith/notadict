@@ -29,6 +29,9 @@ internal class Ask(val word: String, val top: Boolean?)
 
 private typealias Part = (Canvas) -> Unit
 
+/** The place for a word to look up, and how its letters stand there: where in it they begin, on which line, and from which side. */
+internal class Field(val area: RectF, val left: Float, val right: Float, val line: Float, val pen: TextPaint, val rtl: Boolean)
+
 /**
  * The first screen as the page has described it for the time before there is a browser. What the
  * numbers mean is in cover.ts. Whatever is not as it was then, there is no sketch: an empty screen
@@ -45,6 +48,10 @@ internal class Sketch private constructor(private val file: JSONObject, private 
         candidates(weight).first { face -> some.all { abs(widthOf(it.getString(3), paint(it, face)) / scale - it.getDouble(7)) < max(0.2, it.getDouble(7) * 0.003) } }
     }
     private val usual: Look
+    /** Where one may type without waiting for the page. */
+    val field = file.optJSONArray("field")?.let(::fieldOf)
+    /** What is typed there, and null while nobody does. */
+    var typed: CharSequence? = null
     /** For a word that no dictionary has. That is rare, and mostly known by the time this is made. */
     private val missing by lazy { look(file.getJSONObject("missing")) }
     /** Where the lower edge is, in pixels of the screen. */
@@ -80,6 +87,7 @@ internal class Sketch private constructor(private val file: JSONObject, private 
         canvas.translate(0f, low)
         look.feet.forEach { it(canvas) }
         canvas.restore()
+        if (typed != null) ring(canvas)
     }
 
     /** Whether this is a place on the cross that closes a popup. */
@@ -104,6 +112,14 @@ internal class Sketch private constructor(private val file: JSONObject, private 
     /** The browser puts boxes and lines of text on whole pixels, and so does this, or they would jump. */
     private fun snap(v: Float) = floor(v / step + 0.501f) * step * scale
 
+    private val ring by lazy { part(file.getJSONArray("ring")) }
+    private fun fieldOf(f: JSONArray): Field? {
+        fun at(i: Int) = f.getDouble(i).toFloat() * scale
+        val hint = texts().find { it.getString(0) == "hint" } ?: return null
+        val pen = paint(hint, faces[hint.getInt(5)]).apply { color = Color.parseColor(f.getString(6)) }
+        return Field(RectF(at(0), at(1), at(0) + at(2), at(1) + at(3)), at(4), at(5), snap(hint.getDouble(2).toFloat()), pen, f.getInt(7) == 1)
+    }
+
     private fun parts(shapes: JSONArray, down: Float = 0f) = shapes.arrays().map { part(it, down) }
 
     private fun part(s: JSONArray, down: Float = 0f): Part {
@@ -112,6 +128,7 @@ internal class Sketch private constructor(private val file: JSONObject, private 
         val y = snap(at(2) + down)
         val kind = s.getString(0)
         if (kind == "text") return text(s, y)
+        if (kind == "hint") return text(s, y).let { hint -> { c -> if (typed.isNullOrEmpty()) hint(c) } }
         if (kind == "word") return word(s, y)
         val right = snap(at(1) + at(3))
         if (kind == "icon") return icon(s, x, y, right - x)
@@ -203,7 +220,7 @@ internal class Sketch private constructor(private val file: JSONObject, private 
     private fun texts() = listOf("list", "bars", "head", "foot").mapNotNull(file::optJSONArray).flatMap(::texts)
     private fun texts(shapes: JSONArray): List<JSONArray> = shapes.arrays().flatMap {
         when (it.getString(0)) {
-            "text", "word" -> listOf(it)
+            "text", "word", "hint" -> listOf(it)
             "pale" -> texts(it.getJSONArray(6))
             else -> emptyList()
         }

@@ -2,21 +2,33 @@ package dict.host
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
 import android.graphics.Canvas
 import android.graphics.PointF
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
+import android.widget.EditText
+import android.widget.FrameLayout
 import androidx.core.view.ViewCompat
+import androidx.core.widget.doAfterTextChanged
+import org.json.JSONObject
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import kotlin.math.ceil
 import kotlin.math.hypot
 
 internal val main = Handler(Looper.getMainLooper())
@@ -41,6 +53,7 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
     private val sketch by lazy { runCatching { sketch?.get(100, TimeUnit.MILLISECONDS) }.getOrNull() }
     /** The same when it is on the screen. */
     private var seen: Sketch? = null
+    private val before by lazy { previewOf(activity, paper) }
     private val slop = ViewConfiguration.get(activity).scaledTouchSlop
     private val first = cold
     private var frames = 0
@@ -50,6 +63,11 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
     private var page: WebView? = null
     /** Touches are for the page now. */
     private var gone = false
+    /** Where somebody types who does not wait for the page, and whether they have sent it off with the key for that. */
+    private var field: EditText? = null
+    private var sent = false
+    /** What the page has been told about it. */
+    private var given: String? = null
     /** Who waits for the first frame has been told about it. */
     private var told = false
     private val tell = Runnable {
@@ -76,8 +94,13 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(paper)
-        seen = sketch?.takeIf { it.fits(width, height, edgesOf(ViewCompat.getRootWindowInsets(this))) }
-        seen?.draw(canvas)
+        val edges = edgesOf(ViewCompat.getRootWindowInsets(this))
+        seen = sketch?.takeIf { it.fits(width, height, edges) }
+        if (seen != null) seen?.draw(canvas)
+        else before?.run {
+            setBounds(0, edges?.top ?: 0, width, height - (edges?.bottom ?: 0))
+            draw(canvas)
+        }
         frames++
         if (first && !told) when {
             frames > 1 -> main.post(tell)
@@ -99,13 +122,83 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
             MotionEvent.ACTION_MOVE -> if (from != null && hypot(e.x - from.x, e.y - from.y) > slop) finger = null
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (from != null && e.actionMasked == MotionEvent.ACTION_UP) {
-                    // For this nobody has to wait for the page.
-                    if (seen?.closes(from.x, from.y) == true) activity.finish() else tap = from
+                    // For these nobody has to wait for the page.
+                    val place = seen?.field?.takeIf { it.area.contains(from.x, from.y) }
+                    if (seen?.closes(from.x, from.y) == true) activity.finish()
+                    else if (place != null) type(place)
+                    // The page is not at its first screen any more.
+                    else if (given == null) {
+                        stopTyping()
+                        tap = from
+                    }
                 }
                 finger = null
                 page?.let(::leave)
             }
         }
+        return true
+    }
+
+    private val keyboard get() = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+
+    /** The keyboard comes at once, and the letters stand where the page will have them. */
+    @SuppressLint("RtlHardcoded")
+    private fun type(at: Field) {
+        val edit = EditText(activity)
+        // The keyboard hears the same from the browser.
+        edit.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        edit.imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_FULLSCREEN
+        if (Build.VERSION.SDK_INT >= 26) edit.importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
+        edit.background = null
+        edit.typeface = at.pen.typeface
+        edit.paintFlags = at.pen.flags
+        edit.setTextSize(TypedValue.COMPLEX_UNIT_PX, at.pen.textSize)
+        edit.setTextColor(at.pen.color)
+        if (Build.VERSION.SDK_INT >= 29) edit.textCursorDrawable?.mutate()?.setTint(at.pen.color)
+        edit.includeFontPadding = false
+        edit.gravity = Gravity.TOP or if (at.rtl) Gravity.RIGHT else Gravity.LEFT
+        // It has whole pixels inside, so what is left of them moves it as a whole.
+        val rise = edit.paint.fontMetricsInt.ascent
+        val (left, down) = listOf(at.left, at.line - at.area.top + rise).map { ceil(it).toInt() }
+        edit.setPadding(left, down, at.right.toInt(), 0)
+        edit.x = at.area.left + at.left - left
+        edit.y = at.line + rise - down
+        edit.doAfterTextChanged { typed() }
+        edit.setOnEditorActionListener { _, _, _ ->
+            sent = true
+            keyboard.hideSoftInputFromWindow(windowToken, 0)
+        }
+        field = edit
+        val place = FrameLayout.LayoutParams(at.area.width().toInt(), at.area.height().toInt(), Gravity.TOP or Gravity.LEFT)
+        (parent as ViewGroup).addView(edit, place)
+        edit.requestFocus()
+        keyboard.showSoftInput(edit, 0)
+        typed()
+    }
+
+    private fun typed() {
+        seen?.typed = field?.text
+        invalidate()
+    }
+
+    private fun stopTyping() {
+        val edit = field ?: return
+        field = null
+        keyboard.hideSoftInputFromWindow(windowToken, 0)
+        (parent as ViewGroup).removeView(edit)
+        typed()
+    }
+
+    /**
+     * Whoever has begun to type goes on in the page. True when it did not know all of that yet: once it has drawn itself
+     * with it, it says so again. The letters come here until then, or nobody would see them.
+     */
+    fun give(page: WebView): Boolean {
+        val edit = field ?: return false
+        val now = "${JSONObject.quote(edit.text.toString())}, ${edit.selectionStart}, ${edit.selectionEnd}, $sent"
+        if (now == given) return false.also { page.requestFocus() }
+        given = now
+        page.evaluateJavascript("window.typed && typed($now)", null)
         return true
     }
 
@@ -116,9 +209,12 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
         if (finger != null || gone) return
         gone = true
         page.setWillNotDraw(false)
-        val remove = Runnable { (parent as? ViewGroup)?.removeView(this) }
+        // Unless it has never heard of that.
+        if (give(page)) page.requestFocus()
+        val all = listOfNotNull(field, this)
+        val remove = Runnable { all.forEach { (it.parent as? ViewGroup)?.removeView(it) } }
         // The system makes a layer of it on its own. With withLayer the main thread would wait for that.
-        if (sketch?.still == false) animate().alpha(0f).setDuration(FADE).withEndAction(remove) else remove.run()
+        if (sketch?.still == false) all.forEach { it.animate().alpha(0f).setDuration(FADE).withEndAction(remove) } else remove.run()
         val at = tap ?: return
         tap = null
         val now = SystemClock.uptimeMillis()
@@ -131,16 +227,29 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
     }
 }
 
+/**
+ * What the system has shown before there was a process of the app, if it has: without a sketch it stays, or it would go
+ * and come back with the page. Null when the page has other colours than the system.
+ */
+@Suppress("DEPRECATION")
+private fun previewOf(activity: Activity, paper: Int): Drawable? {
+    if (Build.VERSION.SDK_INT < 26 || activity is Popup) return null
+    val theme = activity.obtainStyledAttributes(intArrayOf(android.R.attr.windowBackground, android.R.attr.windowDisablePreview, android.R.attr.windowSplashscreenContent))
+    val shown = !theme.getBoolean(1, false) && theme.getColor(0, 0) == paper
+    return (if (shown) theme.getDrawable(2) else null).also { theme.recycle() }
+}
+
 /** Stands over whatever the window will have in it. */
 internal fun coverWith(activity: Activity, paper: Int, sketch: Future<Sketch?>?, id: (() -> Int)?) {
     val cover = Cover(activity, paper, sketch, id)
     (activity.window.decorView as ViewGroup).addView(cover, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 }
 
+internal fun coverOf(activity: Activity) = (activity.window.decorView as ViewGroup).run { (0 until childCount).firstNotNullOfOrNull { getChildAt(it) as? Cover } }
+
 /** The page is as it should be, but what it has drawn is still on its way through the browser. */
 internal fun uncover(activity: Activity, page: WebView) {
-    val decor = activity.window.decorView as ViewGroup
-    val cover = (0 until decor.childCount).firstNotNullOfOrNull { decor.getChildAt(it) as? Cover } ?: return
+    val cover = coverOf(activity) ?: return
     val leave = {
         cover.leave(page)
         // For the log of the system and whoever measures the start.

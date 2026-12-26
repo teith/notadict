@@ -5,6 +5,7 @@
 //! ([`Store`]).
 
 mod adapt;
+mod crew;
 mod engine;
 mod fold;
 pub mod formats;

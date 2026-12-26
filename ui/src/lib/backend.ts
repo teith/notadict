@@ -195,8 +195,8 @@ export interface Backend {
   shown?(): void;
   /** Keeps what a start shows until the browser is there, see cover.ts. Where it starts at once nobody needs that. */
   cover?(name: CoverName, text: string): void;
-  /** Words sent while the window is already there. */
-  onQuery(f: (text: string) => void): void;
+  /** Another app has sent a word while the window is already there. */
+  onQuery(f: (start: Start) => void): void;
   /** Whether the system is dark, for browsers that do not know. Called each time the window comes back. */
   onNight(f: (night: boolean) => void): void;
   /** Live Android 12+ Material You dynamic color palette when available. */
@@ -295,7 +295,7 @@ const app: Backend = {
   theme: (dark, color) => void invoke('theme', { dark, color }),
   onQuery: (f) => {
     // The command hands a word over once, so asking too often is harmless.
-    const take = () => app.start().then((s) => s.query && f(s.query));
+    const take = () => app.start().then((s) => s.query && f(s));
     addEventListener('focus', take);
     document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && take());
   },

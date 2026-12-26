@@ -3,11 +3,14 @@
     <style name="Theme.dict_app" parent="android:Theme.Material.NoActionBar">
         <!-- What is seen before the page is drawn. -->
         <item name="android:windowBackground">@color/paper</item>
-        <!-- The system would draw it before the app can tell its own colour: white before a dark app. -->
-        <item name="android:windowDisablePreview">true</item>
+        <!-- And before there is a process of the app, unless it is better to wait, see bools.xml. -->
+        <item name="android:windowSplashscreenContent">@drawable/start</item>
+        <item name="android:windowDisablePreview">@bool/quiet</item>
         <!-- The page goes behind them. From the theme it costs nothing, while a window asks the system for every colour that it sets. -->
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
         <item name="android:colorPrimary">#7FD1C8</item>
         <item name="android:colorAccent">#7FD1C8</item>
     </style>

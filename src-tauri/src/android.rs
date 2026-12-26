@@ -10,8 +10,7 @@ use jni::{
 use std::{
     ffi::c_void,
     panic::{catch_unwind, AssertUnwindSafe},
-    sync::{Condvar, Mutex, OnceLock},
-    thread::JoinHandle,
+    sync::{Barrier, Condvar, Mutex, OnceLock},
 };
 use tauri::wry::prelude::{
     dispatch, find_class,
@@ -110,18 +109,19 @@ extern "system" fn later(_: JNIEnv, _: JClass) {}
 /// a frame to draw and then a browser to start, which takes a slow phone a second, and only after that the
 /// window could be prepared. The plugins do not mind who makes them, so meanwhile another thread answers.
 pub struct Deputy {
-    thread: JoinHandle<()>,
     looper: ForeignLooper,
     over: Arc<AtomicBool>,
+    left: mpsc::Receiver<()>,
 }
 impl Deputy {
     /// Comes back when there is an activity, for the plugins belong to one.
     pub fn new() -> Option<Self> {
         let deputy = JAVA.get().map(|java| {
             let (tx, rx) = mpsc::channel();
+            let (leaves, left) = mpsc::channel();
             let over = Arc::new(AtomicBool::new(false));
             let is_over = over.clone();
-            let thread = std::thread::spawn(move || {
+            std::thread::spawn(move || {
                 let env = java.attach_current_thread().unwrap();
                 let looper = ThreadLooper::prepare();
                 unsafe { Java_io_github_teith_notadict_Rust_onFirstActivityCreateWry(env.unsafe_clone(), JClass::default()) };
@@ -129,8 +129,9 @@ impl Deputy {
                 while !is_over.load(Ordering::Acquire) {
                     let _ = looper.poll_once();
                 }
+                let _ = leaves.send(());
             });
-            Self { thread, looper: rx.recv().unwrap(), over }
+            Self { looper: rx.recv().unwrap(), over, left }
         });
         // The process may have been started for something else, and then there will be no window.
         drop(ACTIVITY.1.wait_while(ACTIVITY.0.lock().unwrap(), |there| *there == Some(false)).unwrap());
@@ -148,7 +149,8 @@ impl Deputy {
     pub fn leave(self, host: &Host<Wry>) {
         self.over.store(true, Ordering::Release);
         self.looper.wake();
-        let _ = self.thread.join();
+        // Its thread may take longer to end, for that is like making one, see Start.kt.
+        let _ = self.left.recv();
         let _ = host.answer();
     }
 }
@@ -163,6 +165,12 @@ extern "system" fn Java_dict_host_Native_answer(env: JNIEnv, class: JClass) {
 pub fn threads() {
     let threads = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_keep_alive(Duration::from_secs(24 * 60 * 60)).enable_all().build();
     if let Ok(threads) = threads {
+        // The first two for slow work: each of these tasks waits for the other one.
+        let both = Arc::new(Barrier::new(2));
+        for _ in 0..2 {
+            let both = both.clone();
+            threads.spawn_blocking(move || both.wait());
+        }
         tauri::async_runtime::set(threads.handle().clone());
         std::mem::forget(threads);
     }

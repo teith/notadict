@@ -106,13 +106,45 @@ fun cover(activity: Activity, id: (() -> Int)?): Boolean {
     return ColorUtils.calculateLuminance(paper) < 0.4
 }
 
+/**
+ * To be called from onNewIntent: another app has sent a word to a window that is there already. A popup that
+ * was left with the home button comes back for it, and nobody should see its old word again.
+ */
+fun renew(activity: Activity) {
+    expect(activity)
+    val page = pages[activity] ?: return
+    if (activity is Popup) {
+        if (page.name !in coming) {
+            cover(activity, null)
+            coming[page.name] = WeakReference(activity)
+            uncoverLater(activity, page.view)
+        }
+        // As in onCreate, after `cover`: its background would be seen in the corners.
+        shape(activity)
+    }
+    tellWord(activity)
+}
+
 /** The page has drawn itself. */
 internal fun uncover(name: String) {
-    val activity = coming.remove(name)?.get() ?: return
+    val activity = coming[name]?.get() ?: return
     // They may have come before the page could hear of them.
     tellEdges(activity)
     if (typing[activity] == true) tellKeyboard(activity, true)
-    pages[activity]?.let { uncover(activity, it.view) }
+    if (textOf(activity.intent) != null) {
+        tellWord(activity)
+        // A popup draws itself once more for another word.
+        if (activity is Popup) return
+    }
+    val page = pages[activity]?.view
+    if (page != null && coverOf(activity)?.give(page) == true) return
+    coming.remove(name)
+    page?.let { uncover(activity, it) }
+}
+
+/** The page asks for a word whenever its window comes to the front, and sees no difference here. */
+private fun tellWord(activity: Activity) {
+    pages[activity]?.tell("dispatchEvent(new Event('focus'))")
 }
 
 private fun tellEdges(activity: Activity) {
@@ -190,6 +222,7 @@ private fun place(activity: Activity, content: View, insets: WindowInsetsCompat)
         // What the page leaves for the bar at the bottom stays behind the keyboard.
         val covered = maxOf(0, bottomOf(insets, keyboard) - b.bottom)
         content.setPadding(b.left, 0, b.right, covered)
+        typing[activity] = covered > 0
         tellKeyboard(activity, covered > 0)
         edges[activity] = edgesOf(insets)!!
     } else {
@@ -200,14 +233,13 @@ private fun place(activity: Activity, content: View, insets: WindowInsetsCompat)
 
 /**
  * Lets the page go behind the bars of the system. enableEdgeToEdge does the same, but it also sets the colours of
- * the bars, and Android tells its own process about every one while the main thread waits. Ours are in the theme.
+ * the bars, and Android tells its own process about every one while the main thread waits. Ours are in the theme, and
+ * so is it that they get no shade.
  */
 @RequiresApi(29)
 fun edges(activity: Activity, dark: Boolean) {
     val window = activity.window
     WindowCompat.setDecorFitsSystemWindows(window, false)
-    window.isStatusBarContrastEnforced = false
-    window.isNavigationBarContrastEnforced = false
     WindowCompat.getInsetsController(window, window.decorView).apply {
         isAppearanceLightStatusBars = !dark
         isAppearanceLightNavigationBars = !dark
@@ -370,7 +402,7 @@ private const val SIDE = "side"
 /** The largest part of the screen that a popup takes at a reader's request. */
 private const val MOST = 0.7
 
-/** Popups that stand by the keyboard: while it is there, they take all the room above it. */
+/** Windows with the keyboard in them. Popups take all the room above it then. */
 private val typing = WeakHashMap<Activity, Boolean>()
 
 /** Whether the user or the reader wants words from other apps on the whole screen. */

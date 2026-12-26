@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        Whether nothing is seen until the app has drawn itself. Before Android 12 the system knows only its own
+        theme and not the one chosen in the app, so what it draws in advance may have the wrong colour. A fast
+        phone does without it. A cheap one needs a second to begin the app, and nothing would answer the tap
+        for so long. Cheap phones have few points on their screens, and that is all that can be asked about here.
+    -->
+    <bool name="quiet">true</bool>
+</resources>

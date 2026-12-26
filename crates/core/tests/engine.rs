@@ -362,10 +362,57 @@ fn a_start_leaves_dictionaries_alone() {
     store.0.lock().unwrap().retain(|name, _| !name.starts_with(gone));
     let e = start();
     let states = |v: Value| v.as_array().unwrap().iter().map(|d| d["state"].clone()).collect::<Vec<_>>();
-    assert_eq!(states(ask(&e, "refresh", json!({ "quick": true })).0), ["ready", "new"]);
+    // That is not known before the first look, and until then the others are searched.
+    assert_eq!(states(ask(&e, "refresh", json!({ "quick": true })).0), ["ready", "ready"]);
+    assert_eq!(ask(&e, "lookup", json!({ "word": "cat" })).0["dicts"].as_array().unwrap().len(), 1);
     assert_eq!(states(ask(&e, "refresh", json!({})).0), ["ready", "new"]);
     ask(&e, "index", json!({ "id": gone }));
     assert_eq!(ask(&start(), "refresh", json!({ "quick": true })), (dicts, 0));
+}
+
+#[test]
+fn a_start_reads_the_outlines_of_all_indexes_at_once() {
+    let (files, store, dicts) = watched();
+    let start = || Engine::new(Arc::new(files.clone()), store.clone());
+    // What a new process finds, and how much it reads for that.
+    let ask = |e: Engine| {
+        let before = store.1.load(SeqCst);
+        e.wake();
+        let found = ["lookup", "suggest"].map(|m| e.call(m, &json!({ "word": "cats", "query": "ca", "limit": 9, "deep": 1 })).unwrap());
+        (found, store.1.load(SeqCst) - before)
+    };
+    let kinds = ["outlines.words", "outlines.inner"];
+    let saved = || kinds.map(|name| store.0.lock().unwrap().get(name).cloned().unwrap_or_default());
+    // They are not there until somebody has looked at the folders.
+    assert!(saved().iter().all(Vec::is_empty));
+    let (found, reads) = ask(start());
+    start().call("refresh", &json!({})).unwrap();
+    let outlines = saved();
+    let (again, fewer) = ask(start());
+    assert_eq!(again, found);
+    assert!(fewer < reads, "{fewer} {reads}");
+    // It can do without them.
+    let put = |files: &[Vec<u8>]| kinds.iter().zip(files).for_each(|(name, data)| store.put(name, data).unwrap());
+    let [words, inner] = &outlines;
+    for bad in [[words[..words.len() / 2].to_vec(), inner[..inner.len() - 1].to_vec()], [inner.clone(), words.clone()], [b"nonsense".to_vec(), vec![]]] {
+        put(&bad);
+        assert_eq!(ask(start()).0, found);
+    }
+    // Another index under the same name.
+    put(&outlines);
+    let mut texts = files.0 .0.clone();
+    texts[0].1 = "#NAME \"A (En-Ru)\"\n\ncow\n\t[p]n[/p] кошка\n";
+    let files = Arc::new(Texts(texts));
+    let e = Engine::new(files.clone(), store.clone());
+    e.call("refresh", &json!({})).unwrap();
+    e.call("index", &json!({ "id": dicts[0]["id"], "again": true })).unwrap();
+    assert!(saved().iter().all(Vec::is_empty));
+    e.call("refresh", &json!({})).unwrap();
+    assert_ne!(saved(), outlines);
+    let e = Engine::new(files, store.clone());
+    e.wake();
+    let has = |word: &str| e.call("lookup", &json!({ "word": word })).unwrap()["dicts"].as_array().unwrap().iter().any(|d| d["id"] == dicts[0]["id"]);
+    assert!(has("cow") && !has("cat"));
 }
 
 /// Takes a while to read what was found the last time.

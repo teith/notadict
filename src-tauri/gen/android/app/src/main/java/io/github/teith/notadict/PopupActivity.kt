@@ -11,6 +11,7 @@ import dict.host.begin
 import dict.host.cover
 import dict.host.expect
 import dict.host.leave
+import dict.host.renew
 import dict.host.shape
 
 /** Words from other apps, in a window over them. */
@@ -27,6 +28,12 @@ class PopupActivity : PageActivity(), Popup {
     super.onCreate(savedInstanceState)
     shape(this)
     spare?.moveIn(this)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    setIntent(intent)
+    super.onNewIntent(intent)
+    renew(this)
   }
 
   override fun onConfigurationChanged(newConfig: Configuration) {

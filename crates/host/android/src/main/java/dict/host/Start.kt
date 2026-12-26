@@ -8,15 +8,16 @@ import android.graphics.HardwareRenderer
 import android.net.Uri
 import android.os.Build
 import android.os.Process
+import android.system.Os
 import android.util.Log
 import android.webkit.WebSettings
-import android.webkit.WebView
 import androidx.profileinstaller.ProfileInstaller
 import androidx.webkit.Profile
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewStartUpConfig
 import androidx.webkit.internal.WebViewGlueCommunicator
 import org.chromium.support_lib_boundary.util.BoundaryInterfaceReflectionUtil
+import java.io.FileDescriptor
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -50,8 +51,8 @@ private val started = AtomicBoolean()
 private val warm = AtomicBoolean()
 private val settled = AtomicBoolean()
 
-/** As many as are busy at a time: with the library, the disk, the browser, the looks of Android 12 and a sketch. */
-private const val HANDS = 5
+/** As many as are busy at a time: with the library, the disk, the browser, the looks of Android 12, a sketch and the table of files. */
+private const val HANDS = 6
 private val hands = AtomicBoolean()
 private val jobs = LinkedBlockingQueue<() -> Unit>()
 /** Those that need Rust, until it is there. */
@@ -96,6 +97,10 @@ fun begin(context: Context, library: String) {
     if (started.getAndSet(true)) return
     val app = context.applicationContext ?: context
     Direct.context = app
+    // The table of open files grows at the 64th, the 128th, the 256th, and whoever opens that one, the main thread
+    // too, stands still for 20 ms: Linux waits until nobody can be looking into the old table. So a thread that
+    // nobody waits for makes it large enough at once. Others go on meanwhile, as long as the old one has room.
+    work { Os.close(Os.dup2(FileDescriptor.`in`, 1023)) }
     work {
         System.loadLibrary(library)
         work(Native::windows)
@@ -135,35 +140,27 @@ internal fun drawn(activity: Activity, window: Int, first: Boolean) {
     if (!first) return
     // Starts the browser, which takes long, while Rust prepares the window. That is the way of WebViewCompat too.
     runCatching { WebSettings.getDefaultUserAgent(activity.applicationContext) }
-    runCatching { beginPages(activity) }
+    runCatching(::beginPages)
 }
 
 /**
  * Pages live in a process of their own. The browser begins it together with the address of the first page, which then
- * waits for it. Asked at once it is up by the time that the window is ready for its page.
+ * waits for it. Since version 139 or so it can be asked for at once. In older ones an empty page would do the same,
+ * but making that takes the main thread as long as is won.
  */
-private fun beginPages(activity: Activity) {
+private fun beginPages() {
     val browser = WebViewGlueCommunicator.getFactory()
-    if (BoundaryInterfaceReflectionUtil.containsFeature(browser.webViewFeatures, "WARM_UP_RENDERER_PROCESS")) {
-        // This is Profile.warmUpRendererProcess of the library, which it has since a version that is not for Android 5 any more.
-        val profile = browser.profileStore.getOrCreateProfile(Profile.DEFAULT_PROFILE_NAME)
-        val face = Class.forName("org.chromium.support_lib_boundary.ProfileBoundaryInterface", false, profile.javaClass.classLoader)
-        profile.invoke(profile, face.getMethod("warmUpRendererProcess"), null)
-    } else if (Build.VERSION.SDK_INT >= 26) {
-        // Before that, version 139 or so, an empty page has to do. Before Android 8 there is no such process.
-        empty = WebView(activity.applicationContext).apply { loadUrl("about:blank") }
-    }
+    if (!BoundaryInterfaceReflectionUtil.containsFeature(browser.webViewFeatures, "WARM_UP_RENDERER_PROCESS")) return
+    // This is Profile.warmUpRendererProcess of the library, which it has since a version that is not for Android 5 any more.
+    val profile = browser.profileStore.getOrCreateProfile(Profile.DEFAULT_PROFILE_NAME)
+    val face = Class.forName("org.chromium.support_lib_boundary.ProfileBoundaryInterface", false, profile.javaClass.classLoader)
+    profile.invoke(profile, face.getMethod("warmUpRendererProcess"), null)
 }
-
-/** See beginPages. */
-private var empty: WebView? = null
 
 /** The first page is on the screen, and nobody waits for anything. */
 internal fun settle() {
     // By then the browser has done what it had put off.
     if (!settled.getAndSet(true)) main.postDelayed({
-        empty?.destroy()
-        empty = null
         work { writeDown(Direct.context) }
         // Android compiles what a start goes through, sooner or later.
         work { ProfileInstaller.writeProfile(Direct.context) }
