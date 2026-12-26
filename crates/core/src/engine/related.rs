@@ -893,7 +893,28 @@ fn beginning(html: &str, most: usize) -> (String, bool) {
     // Not in the middle of a tag.
     let part = &html[..end];
     let part = part.rfind('<').filter(|at| !part[*at..].contains('>')).map_or(part, |at| &part[..at]);
-    (text::plain(part), end == html.len())
+    let all = end == html.len();
+    (unsaid(&text::plain(part), all), all)
+}
+/// A text without the transcriptions between slashes: some files have one for every way to
+/// write a word, and each is longer than the word.
+fn unsaid(text: &str, all: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('/') {
+        out.push_str(before);
+        // Not in "sold by/at auction" and "ways / modes / kinds of".
+        let begins = out.ends_with(char::is_whitespace) && !after.starts_with(' ');
+        rest = match after.split_once('/') {
+            Some((_, next)) if begins && !next.starts_with(is_word) => next,
+            None if begins && !all => "",
+            _ => {
+                out.push('/');
+                after
+            }
+        };
+    }
+    out + rest
 }
 /// Pages may have a lot of markup before the first word.
 const FIRST: [usize; 3] = [160, 700, 6000];
@@ -914,9 +935,21 @@ impl Begins {
     }
     /// Whether a folded headword comes first.
     fn first(&self, fold: &str) -> bool {
-        let mut rest = &self.0[1..];
-        let mut words = fold.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).peekable();
-        words.peek().is_some() && words.all(|w| rest.strip_prefix(w).and_then(|r| r.strip_prefix(' ')).map(|r| rest = r).is_some())
+        spelt(self.0.split(' '), fold)
+    }
+}
+/// Whether the first of these words are a folded headword. Some lists have "yellowbellied" for
+/// "yellow-bellied".
+fn spelt<'a>(mut words: impl Iterator<Item = &'a str>, fold: &str) -> bool {
+    let mut letters = fold.chars().filter(|c| is_word(*c)).peekable();
+    letters.peek().is_some() && loop {
+        let Some(word) = words.next() else { break false };
+        if word.chars().any(|c| letters.next() != Some(c)) {
+            break false;
+        }
+        if letters.peek().is_none() {
+            break true;
+        }
     }
 }
 /// How an article that begins with its word writes it: "Haus" and "Mary's hand", where the
@@ -955,20 +988,15 @@ fn with_capitals(word: &str, bits: u8) -> String {
 /// "Somber, sombre", "destroy, destroyed": the article is about both, but not about a phrase
 /// further on. Most articles begin with their word, so that a few letters are enough to tell.
 fn about(html: &str, fold: &str) -> bool {
-    let word = format!(" {} ", spaced(fold));
+    // In languages without spaces every sign is a word.
+    let many = if fold.starts_with(|c| c >= '\u{e00}') { 60 } else { 20 };
     for most in FIRST {
         let (text, all) = beginning(html, most);
-        let mut begins = String::from(" ");
-        let mut count = 0;
-        for (w, _) in fulltext::words(&text).take(20) {
-            begins.push_str(&w);
-            begins.push(' ');
-            count += 1;
-            if begins.ends_with(&word) {
-                return true;
-            }
+        let words: Vec<String> = fulltext::words(&text).map(|w| w.0).take(many).collect();
+        if (0..words.len()).any(|i| spelt(words[i..].iter().map(String::as_str), fold)) {
+            return true;
         }
-        if all || count > 12 {
+        if all || words.len() * 5 > many * 3 {
             break;
         }
     }
@@ -1144,10 +1172,6 @@ fn bare(fold: &str) -> &str {
 /// What the filter has for a word that is in the list with numbers.
 fn numbered(bare: &str) -> String {
     format!("{bare}#")
-}
-/// A folded text without signs, its words parted by single spaces.
-fn spaced(fold: &str) -> String {
-    fold.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 /// What a word is for the one that names it so.
@@ -1560,15 +1584,18 @@ impl Near<'_> {
 
         let articles = &own.html;
         let mut all: Vec<Facts> = articles.iter().map(|html| self.read(html, &shown)).collect();
+        // "Cliché, ée" is "cliché" once more.
+        let again = |long: &str, fold: &str| long.split_once(',').is_some_and(|(first, _)| self::fold(first) == fold);
         // Phrases lead to the article of their main word, and what it says is about that one.
         let heads = self.open.is_some_and(|o| o.roots.habits.heads);
         let mut first = Vec::new();
         for (html, facts) in articles.iter().zip(&mut all).filter(|_| !told && (heads || card.len() > 1)) {
             let begins = Begins::of(html);
             let main = card.iter().filter(|w| begins.first(&fold(w))).max_by_key(|w| w.len()).cloned();
-            // Some files have a copy of the article for each of its words.
-            let main = main.or_else(|| self.word(begins.0.split(' ').nth(1)?).filter(|_| heads));
-            if let Some(main) = main.filter(|w| bare(&fold(w)) != key) {
+            // Some files have a copy of the article for each of its words. One that begins with
+            // "launch sites" is not about "launch".
+            let main = main.or_else(|| self.word(begins.0.split(' ').nth(1)?).filter(|_| heads && !begins.first(&key)));
+            if let Some(main) = main.filter(|w| bare(&fold(w)) != key && !again(&shown, &fold(w))) {
                 first.push(main);
                 if !about(html, &key) {
                     *facts = Facts::default();
@@ -1656,7 +1683,7 @@ impl Near<'_> {
             }
         }
         if !own_language {
-            self.same(&all, &key)?;
+            self.same(&all, &key, &own.places)?;
         }
 
         if alone {
@@ -1678,6 +1705,7 @@ impl Near<'_> {
         }
         // In a list of all forms they are its forms, and no words close to it.
         let few = card.len() <= CARD && !self.open.is_some_and(|o| o.forms());
+        card.retain(|w| !again(w, &key));
         for w in first.into_iter().chain(own.under).chain(card.into_iter().filter(|_| few)).chain(less).filter(|w| w != word && !own.of.contains(w)) {
             self.show("card", "", w);
         }
@@ -1768,7 +1796,7 @@ impl Near<'_> {
     }
 
     /// Words with the same translations.
-    fn same(&mut self, all: &[Facts], own: &str) -> Result<()> {
+    fn same(&mut self, all: &[Facts], own: &str, places: &[Place]) -> Result<()> {
         let Some(open) = self.open else { return Ok(()) };
         let mut pieces: Vec<rel::Meaning> = Vec::new();
         for m in all.iter().flat_map(|f| f.meanings(own, &open.roots)) {
@@ -1815,7 +1843,7 @@ impl Near<'_> {
             if shown == 24 {
                 continue;
             }
-            if let Some(e) = self.live.words().get(n)?.filter(|e| e.fold != own && (sound || !phrase(&e.fold))) {
+            if let Some(e) = self.live.words().get(n)?.filter(|e| e.fold != own && !places.contains(&e.loc) && (sound || !phrase(&e.fold))) {
                 shown += 1;
                 self.hint(&e.word, || Hint::Entry(n));
                 self.show("same", &pieces[i].text, e.word);

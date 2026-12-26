@@ -258,6 +258,17 @@ impl Facts {
     }
 }
 
+/// Whether a name goes on after its comma: "Adobe Systems, Inc.", "Guy Steele, Jr."
+fn after_name(rest: &str) -> bool {
+    let word = rest.trim_start().split(|c: char| !is_letter(c)).next().unwrap_or("");
+    matches!(word, "Inc" | "Ltd" | "LLC" | "Jr" | "Sr")
+}
+
+/// Whether the last word begins with a capital letter.
+fn begins_big(text: &str) -> bool {
+    text.trim_end().chars().rev().take(40).take_while(|c| *c != ' ').last().is_some_and(char::is_uppercase)
+}
+
 /// Abbreviations of "somebody" and "something" that some lists of headwords have too.
 pub fn is_object(fold: &str) -> bool {
     matches!(fold, "sb" | "sth" | "smb" | "smth" | "jd" | "jdn" | "jdm" | "jds" | "jmd" | "jmdn" | "jmdm" | "jmds" | "etw" | "qn" | "qc" | "qqn" | "qqc" | "qch" | "qqch" | "alg" | "algn")
@@ -1009,6 +1020,7 @@ impl Reader<'_> {
     fn split(&mut self) {
         let text = self.text.as_str();
         let atoms = &mut self.atoms;
+        let known = &mut self.known;
         let (mut from, mut depth) = (0, 0u8);
         let mut before = Sep::End;
         let mut start = 0;
@@ -1038,6 +1050,14 @@ impl Reader<'_> {
             let first = closes(inner).and_then(|n| inner[..n].split_once(". ").or(inner[..n].split_once(": ")));
             first.is_some_and(|(first, rest)| first.len() < 20 && rest.contains(is_word) && mark(first).is_some())
         };
+        // "{Guy Steele, Jr.}" and "{Canton, or China, matting}" are names, "{red, reddish}" and
+        // "{trap, snare, or gin}" are lists.
+        let mut is_name = |inner: &str| {
+            let parts = || inner.split(',').map(str::trim);
+            let joined = |p: &str| p.starts_with("and ") || p.starts_with("& ");
+            inner.contains(',') && known(inner) && (parts().any(joined) || parts().rev().skip(1).any(|p| p.starts_with("or ")) || !parts().any(&mut *known))
+        };
+        let mut name = 0;
         // Inside a letter that some files write so: "cro[^u]te", "[=a]ge".
         let mut letter = false;
         for (i, run) in self.runs.iter().enumerate() {
@@ -1058,10 +1078,15 @@ impl Reader<'_> {
                         letter = c != ']';
                         None
                     }
+                    _ if at < name => None,
+                    // "Adobe Systems, Inc."
+                    ',' if after_name(&text[end..]) && begins_big(&text[from..at]) => None,
                     // A digit on both sides is a number, not a list.
                     ',' if prev.is_ascii_digit() && next.is_ascii_digit() => None,
                     ',' | ';' | '、' | '，' | '；' | '،' | '؛' | '|' | '¦' | '•' | '■' | '♦' | '◆' | '▪' | '∙' | '●' | '‖' | '¶' | '□' | '·' if c != '·' || prev == ' ' => Some(Sep::Item),
                     '/' if prev == ' ' && next == ' ' => Some(Sep::Item),
+                    // "{news:comp.lang.c}"
+                    ':' if braces && next != ' ' => None,
                     ':' | '：' if !next.is_ascii_digit() && next != '/' => Some(Sep::Colon),
                     // "{A. absinthium}"
                     '.' if braces && next != '}' => None,
@@ -1082,7 +1107,9 @@ impl Reader<'_> {
                 if sep.is_none() && (c == '{' || (c == '}' && braces)) {
                     push(from, at, braced, &mut before, Sep::Look, depth);
                     from = end;
-                    braces = c == '{' && run.look.link == 0 && closes(&text[end..]).is_some();
+                    let inner = closes(&text[end..]).filter(|_| c == '{' && run.look.link == 0).map(|n| &text[end..end + n]);
+                    braces = inner.is_some();
+                    name = inner.filter(|t| is_name(t)).map_or(0, |t| end + t.len());
                     prev = c;
                     continue;
                 }
@@ -1479,7 +1506,11 @@ impl Reader<'_> {
                         words
                     }
                     None if !self.stands_alone(text, atoms, n) => vec![],
-                    None => self.target(&target, part).into_iter().collect(),
+                    // "{merry, or glad}"
+                    None => {
+                        let last = part.split_once(' ').filter(|p| a.before == Sep::Item && conjunction(p.0)).map(|p| p.1);
+                        self.target(&target, last.unwrap_or(part)).into_iter().collect()
+                    }
                 };
                 // Where a reference leads to no headword it may be a translation.
                 let told = kind.is_some_and(|k| k != Kind::See || !words.is_empty());
@@ -2918,7 +2949,8 @@ mod tests {
     /// Webster and WordNet have links in braces, and letters in brackets.
     #[test]
     fn links_in_braces() {
-        let words = "ant see bush george_w._bush george_w a._absinthium absinthium 2 n c h[ae]mal ae mal glad merry sad";
+        let words = "ant see bush george_w._bush george_w a._absinthium absinthium 2 n c h[ae]mal ae mal glad merry sad inc news \
+            glad_systems,_inc. canton china canton_or_china_matting glad,_merry merry,_sad_or_glad here_goes,_nowhere";
         let known: Vec<String> = words.split(' ').map(|w| crate::fold(&w.replace('_', " "))).collect();
         for (html, rels, links) in [
             ("a man {George W. Bush} and {A. absinthium}, {C}", "", "George W. Bush, A. absinthium, C"),
@@ -2926,6 +2958,11 @@ mod tests {
             ("10^{2} = 100, x^{n}; {H[ae]mal}, {glad, merry}", "", "H[ae]mal, glad, merry"),
             ("The {Ant.} See {See}", "See:See", "Ant"),
             ("sadness _n. and so on {cf. sad 1}; {glad}", "See:sad", "glad"),
+            // Commas in names and in lists.
+            ("made by {Glad Systems, Inc.}, {Sad Systems, Inc.} and {Bush}", "", "Glad Systems, Inc, Bush"),
+            ("{Canton, or China, matting}; {glad, merry}; {merry, sad, or glad}", "", "Canton, or China, matting, glad, merry, merry, sad, glad"),
+            ("{Here goes, nowhere}, {glad, nowhere}", "", "Here goes, nowhere, glad"),
+            ("told in {news:comp.lang.c} and {news}", "", "news"),
         ] {
             let facts = read(html, "word", Custom::default(), &mut |w| known.contains(&crate::fold(w)));
             let got: Vec<_> = facts.rels.iter().map(|r| format!("{:?}:{}", r.kind, r.word)).collect();
