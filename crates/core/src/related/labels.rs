@@ -181,6 +181,29 @@ const OTHERS: &str = "translation|translations|etymology|origin|word origin|word
      перевод|переводы|этимология|этим|произношение|примеры|пример|значение|значения|морфологические и синтаксические свойства|семантические свойства|библиография|\
      paronyms|homophones|homonyms|омонимы|паронимы|омофоны";
 
+/// How explanatory dictionaries begin a definition that is nothing but another word, a word
+/// of the same root or the same in meaning. The word stands right after.
+const FORMULAS: &[(Kind, &str)] = &[
+    (
+        Kind::Syn,
+        "same as|the same as|то же что|то же что и|то же самое что|те саме що|те ж що|същото като|dasselbe wie|même sens que|synonyme de|\
+         lo mismo que|lo stesso che|o mesmo que|mesmo que|to samo co|totéž co|hetzelfde als|samma som|det samme som",
+    ),
+    (
+        Kind::Family,
+        "прил к|прилаг к|нареч к|сущ к|уменьш к|увелич к|женск к|жен к|ласк к|уменьш ласк к|ласкат к|уничиж к|пренебр к|презр к|страд к|сов к|несов к|однокр к|многокр к|\
+         возвр к|взаимн к|прич к|прич от|прич страд прош вр от|прич страд наст вр от|прич действ прош вр от|прич действ наст вр от|\
+         прич прош вр страд от|деепр от|сравн к|сравн ст к|превосх к|превосх ст к|мн к|безл к|действие по глаг|действие по гл|действие по глаголу|состояние по глаг|состояние по гл|действие и состояние по глаг|действие и состояние по гл|\
+         отвлеч сущ к|зменш до|збільш до|прикм до|присл до|жін до|пестл до|дія за знач|\
+         diminutive of|dim of|feminine of|fem of|plural of|past participle of|\
+         diminutif de|dimin de|féminin de|fém de|action de|part passé de|participe passé de|part prés de|participe présent de|\
+         diminutivo de|dim de|aument de|aum de|femenino de|participio de|acción de|acción y efecto de|accion y efecto de|\
+         diminutivo di|accrescitivo di|femminile di|participio passato di|\
+         verkleinerungsform von|verkleinerungsform zu|weibliche form von|weibliche form zu|\
+         zdr od|zgr od|forma żeńska od|zdrob od|zdrobnění od",
+    ),
+];
+
 const POS: &[(Pos, &str)] = &[
     (
         Pos::Noun,
@@ -232,6 +255,41 @@ fn groups() -> &'static HashMap<String, Mark> {
 fn beginnings() -> &'static HashSet<String> {
     static SET: OnceLock<HashSet<String>> = OnceLock::new();
     SET.get_or_init(|| groups().keys().map(|k| k.split(' ').next().unwrap_or("").to_string()).collect())
+}
+
+/// Formulas and their first words.
+fn formulas() -> &'static (HashMap<String, Kind>, HashSet<String>) {
+    static MAP: OnceLock<(HashMap<String, Kind>, HashSet<String>)> = OnceLock::new();
+    MAP.get_or_init(|| {
+        let map: HashMap<String, Kind> = FORMULAS.iter().flat_map(|(kind, names)| names.split('|').map(|s| (fold(s), *kind))).collect();
+        let first = map.keys().map(|k| k.split(' ').next().unwrap_or("").to_string()).collect();
+        (map, first)
+    })
+}
+
+/// The formula that a sentence begins with, and where it ends there.
+pub fn formula(text: &str) -> Option<(Kind, usize)> {
+    let (map, first) = formulas();
+    let (mut key, mut found, mut at) = (String::new(), None, 0);
+    for _ in 0..6 {
+        // Words of one formula stand close to each other.
+        let Some(from) = text[at..].find(char::is_alphanumeric).filter(|n| *n <= 4).map(|n| at + n) else { break };
+        let to = from + text[from..].find(|c: char| !c.is_alphanumeric()).unwrap_or(text.len() - from);
+        let word = fold(&text[from..to]);
+        if key.is_empty() {
+            if !first.contains(&word) {
+                return None;
+            }
+        } else {
+            key.push(' ');
+        }
+        key.push_str(&word);
+        if let Some(kind) = map.get(&key) {
+            found = Some((*kind, to));
+        }
+        at = to;
+    }
+    found
 }
 
 fn poses() -> &'static HashMap<String, Pos> {
@@ -381,6 +439,17 @@ mod tests {
         assert_eq!(lead("Synonyms of happy"), Some((Mark::Group(Kind::Syn), "happy")));
         assert_eq!(lead("see also joy"), Some((Mark::Group(Kind::See), "joy")));
         assert_eq!(mark("happy"), None);
+    }
+
+    #[test]
+    fn definitions_that_are_a_word() {
+        let of = |text: &'static str| formula(text).map(|(kind, at)| (kind, text[at..].trim_start_matches(|c: char| !c.is_alphanumeric())));
+        assert_eq!(of("То же, что авиаматка (составлено"), Some((Kind::Syn, "авиаматка (составлено")));
+        assert_eq!(of("Действие по глаг. бежать."), Some((Kind::Family, "бежать.")));
+        assert_eq!(of("сов. (к покрываться)."), Some((Kind::Family, "покрываться).")));
+        assert_eq!(of("part. passé de simuler"), Some((Kind::Family, "simuler")));
+        assert_eq!(of("То самое место"), None);
+        assert_eq!(of("glad"), None);
     }
 
     #[test]

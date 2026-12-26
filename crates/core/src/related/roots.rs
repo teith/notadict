@@ -3,14 +3,17 @@
 //! made once from the headwords alone.
 //!
 //! ```text
-//! magic | u32 entries | u32 words | u8 own language
+//! magic | u32 entries | u32 words | u8 own language, lines are cut
 //! | u32 usual | u32 rules | u32 filter | u32 firsts | u32 blocks | u32 cards     lengths of what follows
 //! usual words | rules | filter | (u32 first, u32 block)* | first word of each block* | blocks | cards
 //! ```
 //! Words in blocks are written from their ends, each without the letters it shares
 //! with the word before it.
 
-use super::family::{Rules, Words};
+use super::{
+    family::{Rules, Words},
+    Known,
+};
 use crate::{bad, io::read_vec, Result, Source};
 
 const MAGIC: &[u8; 8] = b"DICTKN01";
@@ -56,6 +59,8 @@ pub struct Habits {
     /// Words are explained in their own language: then short explanations are words of the
     /// same dictionary.
     pub own: bool,
+    /// Lines of plain text are cut at some width.
+    pub wrapped: bool,
     /// Folded words that stand in many articles. They say nothing about any of them.
     pub usual: Vec<String>,
 }
@@ -99,7 +104,7 @@ pub fn build(words: &Words, order: &[u32], rules: &Rules, filter: &Filter, habit
     let mut out = MAGIC.to_vec();
     out.extend(entries.to_le_bytes());
     out.extend((words.len() as u32).to_le_bytes());
-    out.push(habits.own as u8);
+    out.push(habits.own as u8 | (habits.wrapped as u8) << 1);
     for n in [usual.len(), rules.len(), filter.0.len() * 8, firsts.len(), blocks.len(), cards.len() * 8] {
         out.extend((n as u32).to_le_bytes());
     }
@@ -151,7 +156,7 @@ impl Roots {
         let table = table.chunks_exact(8).map(|c| (u32::from_le_bytes(c[..4].try_into().unwrap()), u32::from_le_bytes(c[4..].try_into().unwrap()))).collect();
         let firsts = read(next(firsts))?;
         let (blocks, cards) = (next(blocks), next(cards));
-        Ok(Roots { rules, habits: Habits { own: head[16] != 0, usual }, entries, words, filter, table, firsts, blocks, cards, src })
+        Ok(Roots { rules, habits: Habits { own: head[16] & 1 != 0, wrapped: head[16] & 2 != 0, usual }, entries, words, filter, table, firsts, blocks, cards, src })
     }
 
     fn first(&self, block: usize) -> &[u8] {
@@ -238,9 +243,13 @@ impl Roots {
         Ok(out)
     }
 
-    /// Whether a folded text may be a headword that says something.
-    pub fn known(&self, fold: &str) -> bool {
-        self.filter.maybe(fold) && !self.habits.usual.iter().any(|u| u == fold)
+    /// What a folded text may be. "Headword" is not sure, see [`Filter`].
+    pub fn known(&self, fold: &str) -> Known {
+        match () {
+            _ if self.habits.usual.iter().any(|u| u == fold) => Known::Usual,
+            _ if self.filter.maybe(fold) => Known::Headword,
+            _ => Known::No,
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -279,10 +288,10 @@ mod tests {
         while learner.step() < 1.0 {}
         let (words, rules, order) = learner.finish();
         let cards = vec![card((5, 1), 7), card((5, 1), 9), card((6, 1), 8)];
-        let habits = Habits { own: true, usual: vec!["of".into(), "и".into()] };
+        let habits = Habits { own: true, wrapped: true, usual: vec!["of".into(), "и".into()] };
         let file = build(&words, &order, &rules, &filter, &habits, 3000, cards);
         let roots = Roots::open(Arc::new(file)).unwrap();
-        assert!(roots.habits.own && roots.habits.usual == habits.usual && roots.entries == 3000 && roots.len() == 3000);
+        assert!(roots.habits.own && roots.habits.wrapped && roots.habits.usual == habits.usual && roots.entries == 3000 && roots.len() == 3000);
         assert!(all.iter().all(|x| roots.filter.maybe(&String::from_utf16_lossy(x))));
         let wrong = (0..10_000).filter(|i| roots.filter.maybe(&format!("no {i}"))).count();
         assert!(wrong < 200, "{wrong}");

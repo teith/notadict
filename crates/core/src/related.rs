@@ -48,10 +48,14 @@ pub struct Piece {
     pub place: Place,
     /// It has no look of its own.
     pub plain: bool,
+    /// Nothing but short pieces is in its sentence.
+    pub whole: bool,
     /// How far the line is from the edge of the page.
     pub indent: u16,
     /// Pieces between the same two semicolons or full stops have one number.
     pub part: u32,
+    /// So have those of one sentence.
+    pub sentence: u32,
 }
 
 /// Definitions stand first, examples and notes come after them.
@@ -76,12 +80,16 @@ pub struct Facts {
     pub numbered: bool,
     /// How many words have no look of their own.
     pub plain: u32,
+    /// How many words there are outside of brackets, without marks and the word itself.
+    pub count: u32,
     /// How the text begins, without examples and marks: folded words. Only [`opening`] gathers them.
     pub words: Vec<String>,
     /// Lines of text, to tell a page that is a list of links from one that is an article.
     pub lines: u32,
     /// Lines that consist of a link and little else.
     pub link_lines: u32,
+    /// The last line has nothing but something in brackets and one piece without a full stop.
+    tail: bool,
 }
 
 /// A translation or a short explanation, folded, to be compared with those of other words.
@@ -90,26 +98,73 @@ pub struct Meaning {
     pub text: String,
     pub key: String,
     pub pos: Option<Pos>,
+    pub stands: Stands,
+}
+
+/// What is around a definition of one word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stands {
+    /// Other definitions are in the same sentence: "dull; dusky; gloomy".
+    Among,
+    /// It is a sentence by itself, and the article goes on. So do marks: "Familiarly."
+    Alone,
+    /// The article says nothing more.
+    Only,
+}
+
+/// What a dictionary that explains words in their own language knows of a text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Known {
+    Headword,
+    /// A word that stands in many articles and says nothing about any: "hence", "as".
+    Usual,
+    No,
 }
 
 /// Pieces of one article that are kept: later ones are far from the word.
 const MEANINGS: usize = 24;
 
 impl Facts {
-    /// What the pieces mean the word is. `own`: the dictionary explains words in their own
-    /// language; then only pieces that are headwords themselves are of use.
-    pub fn meanings(&self, word: &str, own: bool, known: impl Fn(&str) -> bool) -> Vec<Meaning> {
+    /// Files made from texts of dictionaries often have the next headword at the end of an
+    /// article, after the mark of the source: "[1913 Webster] Happily".
+    fn cut_tail(&mut self) {
+        if self.tail && self.lines > 1 {
+            self.pieces.pop();
+        }
+    }
+
+    /// What the pieces mean the word is. `known` is there when the dictionary explains words
+    /// in their own language: then only pieces that are headwords themselves are of use.
+    pub fn meanings(&self, word: &str, known: Option<&dyn Fn(&str) -> Known>) -> Vec<Meaning> {
         let mine = writing(word);
+        let own = known.is_some();
+        // "In general", "of course", "or else" join sentences; "to pass away" is a verb.
+        let is = |p: &Piece| {
+            known.map_or(Known::Headword, |k| {
+                let key = crate::fold(&p.text);
+                let joins = p.pos != Some(Pos::Verb) && key.split_once(' ').is_some_and(|(first, _)| k(first) == Known::Usual);
+                if joins { Known::Usual } else { k(&key) }
+            })
+        };
         // Examples are in the language of the word: "to be happy" is not a translation.
         let foreign = !own && self.pieces.iter().filter(|p| writing(&p.text) != mine).count() * 2 >= self.pieces.len();
         let word = crate::fold(word);
         // Quotations are often in a colour of their own, or further from the edge.
         let edge = self.pieces.iter().map(|p| p.indent).min().unwrap_or(0);
         let defines = |p: &Piece| p.alone && p.place <= (if self.numbered { Place::Sense } else { Place::Line }) && (p.plain || self.plain < 4) && p.indent < edge + 2;
-        // "An event, a thing that brings joy": a clause at the end belongs to all before it.
+        // "An event, a thing that brings joy", "said of steam, air, water": a clause at the end
+        // belongs to all before it, and one at the beginning to all after it. After a usual
+        // word come examples: "as, affirmative, active".
         let clause = |part: u32| {
-            let all = || self.pieces.iter().filter(|p| p.part == part);
-            all().last().is_some_and(|p| p.text.contains(' ') && !known(&crate::fold(&p.text))) && all().filter(|p| known(&crate::fold(&p.text))).count() < 4
+            let fits = |p: &Piece| !p.text.contains(' ') || is(p) == Known::Headword;
+            let mut all = self.pieces.iter().filter(|p| p.part == part);
+            let (first, count) = (all.clone().next(), all.clone().filter(|p| fits(p)).count());
+            first.is_some_and(|p| !fits(p) || is(p) == Known::Usual) || all.clone().last().is_some_and(|p| !fits(p)) || (count < 4 && !all.all(fits))
+        };
+        let stands = |p: &Piece| match () {
+            _ if self.count <= p.text.split_whitespace().count() as u32 + 2 => Stands::Only,
+            _ if p.whole && self.pieces.iter().filter(|o| o.sentence == p.sentence).nth(1).is_none() => Stands::Alone,
+            _ => Stands::Among,
         };
         let mut out: Vec<Meaning> = Vec::new();
         for p in &self.pieces {
@@ -121,10 +176,10 @@ impl Facts {
             }
             let key = crate::fold(&p.text);
             let names_it = key == word || key.strip_prefix(&word).is_some_and(|t| t.starts_with(' ')) || key.strip_suffix(&word).is_some_and(|t| t.ends_with(' '));
-            if names_it || (own && !known(&key)) || out.iter().any(|m| m.key == key) {
+            if names_it || is(p) != Known::Headword || out.iter().any(|m| m.key == key) {
                 continue;
             }
-            out.push(Meaning { text: p.text.clone(), key, pos: p.pos });
+            out.push(Meaning { text: p.text.clone(), key, pos: p.pos, stands: stands(p) });
         }
         out
     }
@@ -257,23 +312,25 @@ struct Reader<'k> {
     deep: u8,
     pos: Option<Pos>,
     part: u32,
+    sentence: u32,
     /// Words are wanted, not relations.
     gather: bool,
 }
 
 /// Everything the article of a word says about other words. `known` tells whether a text
-/// is a headword of the dictionary.
-pub fn read(html: &str, word: &str, known: &mut dyn FnMut(&str) -> bool) -> Facts {
-    go(html, word, known, false)
+/// is a headword of the dictionary, `wrapped` that lines of plain text are cut at some
+/// width all over it (see [`Lines`]).
+pub fn read(html: &str, word: &str, wrapped: bool, known: &mut dyn FnMut(&str) -> bool) -> Facts {
+    go(html, word, wrapped, known, false)
 }
 
 /// The first words of an article, folded, without its marks and examples.
 pub fn opening(html: &str, word: &str) -> Vec<String> {
-    go(html, word, &mut |_| false, true).words
+    go(html, word, false, &mut |_| false, true).words
 }
 
-fn go(html: &str, word: &str, known: &mut dyn FnMut(&str) -> bool, gather: bool) -> Facts {
-    let mut r = Reader { known, own: crate::fold(word), facts: Facts::default(), text: String::new(), runs: vec![], links: vec![], atoms: vec![], section: None, carry: None, sense: 0, line: 0, deep: 0, pos: None, part: 0, gather };
+fn go(html: &str, word: &str, wrapped: bool, known: &mut dyn FnMut(&str) -> bool, gather: bool) -> Facts {
+    let mut r = Reader { known, own: crate::fold(word), facts: Facts::default(), text: String::new(), runs: vec![], links: vec![], atoms: vec![], section: None, carry: None, sense: 0, line: 0, deep: 0, pos: None, part: 0, sentence: 0, gather };
     let mut stack: Vec<Open> = Vec::new();
     let mut look = Look::default();
     let mut indent = 0u16;
@@ -282,13 +339,15 @@ fn go(html: &str, word: &str, known: &mut dyn FnMut(&str) -> bool, gather: bool)
     let (mut pre, mut wide) = (false, 0);
     // The text was cut into lines of one width.
     let mut pre_wide = false;
+    // The last line has spaces at its end.
+    let mut blank = false;
     let mut rest = html;
     while !rest.is_empty() && !(gather && r.facts.words.len() >= WORDS) {
         let at = rest.find(['<', '&']).unwrap_or(rest.len());
         if pre {
             for (i, line) in rest[..at].split('\n').enumerate() {
                 if i > 0 {
-                    if (pre_wide && goes_on(&r.text, line)) || no_room(wide, line) {
+                    if if wrapped { !ends(&r.text, blank, line) } else { (pre_wide && goes_on(&r.text, line)) || no_room(wide, line) } {
                         r.put(" ", look);
                     } else {
                         r.end_line(head, indent);
@@ -297,6 +356,7 @@ fn go(html: &str, word: &str, known: &mut dyn FnMut(&str) -> bool, gather: bool)
                 }
                 r.put(line, look);
                 wide += line.chars().count();
+                blank = line.ends_with("  ");
             }
         } else {
             r.put(&rest[..at], look);
@@ -400,6 +460,7 @@ fn go(html: &str, word: &str, known: &mut dyn FnMut(&str) -> bool, gather: bool)
         apply(name, attrs, &mut look, &mut indent, &mut r.links);
     }
     r.end_line(head, indent);
+    r.facts.cut_tail();
     r.facts
 }
 
@@ -423,6 +484,57 @@ fn goes_on(line: &str, next: &str) -> bool {
     let next = next.trim_start();
     !line.trim_end().ends_with(['.', ';', ':', '!', '?', '|']) && next.starts_with(|c: char| c.is_lowercase() || matches!(c, '(' | '{' | '.' | ','))
 }
+/// Whether a line of a wrapped text is the last one of its paragraph. Two spaces at the end
+/// say so in some files, in others only the next line tells.
+fn ends(line: &str, blank: bool, next: &str) -> bool {
+    let next = next.trim_start();
+    let bare = next.trim_start_matches(|c: char| c.is_ascii_digit());
+    // "1.\nGlad"
+    let number = !line.contains(char::is_alphabetic) && !line.trim().is_empty();
+    next.is_empty() || (!number && (blank || next.starts_with(['•', '♦', '◊', '■', '▪', '●']) || bare.len() < next.len() && bare.starts_with(['.', ')', '°'])))
+}
+
+/// Tells whether a dictionary has texts with lines cut at some width, by some of its articles.
+/// One article is often too short to show it.
+#[derive(Default, Debug)]
+pub struct Lines {
+    /// Lines that break off in the middle of a sentence, and lines wider than any page.
+    broken: u32,
+    wide: u32,
+}
+impl Lines {
+    pub fn add(&mut self, html: &str) {
+        for block in html.split("class=\"pre\"").skip(1) {
+            let (mut width, mut last, mut tag) = (0, ' ', true);
+            // After a line of the usual width that broke off.
+            let mut broke = false;
+            for c in block.split("</div").next().unwrap_or("").chars() {
+                match c {
+                    '<' => tag = true,
+                    '>' if tag => tag = false,
+                    _ if tag => {}
+                    '\n' => {
+                        self.wide += (width > 90) as u32;
+                        broke = (45..=90).contains(&width) && (last.is_alphabetic() || last == ',');
+                        width = 0;
+                    }
+                    _ => {
+                        if broke && !c.is_whitespace() {
+                            self.broken += c.is_lowercase() as u32;
+                            broke = false;
+                        }
+                        width += 1;
+                        last = c;
+                    }
+                }
+            }
+        }
+    }
+    pub fn wrapped(&self) -> bool {
+        self.broken >= 8 && self.wide * 10 <= self.broken
+    }
+}
+
 /// Whether the text up to the end of the block has long lines.
 fn long_lines(html: &str) -> bool {
     let (mut wide, mut tag) = (0, false);
@@ -561,7 +673,8 @@ fn apply(name: &str, attrs: &str, look: &mut Look, indent: &mut u16, links: &mut
                     continue;
                 }
             }
-            if !anchor || !key.eq_ignore_ascii_case("class") {
+            // "pre" is our own class for articles of plain text.
+            if (!anchor || !key.eq_ignore_ascii_case("class")) && value != "pre" {
                 look.style = mix(look.style, value);
             }
         } else if key.eq_ignore_ascii_case("style") {
@@ -641,6 +754,7 @@ impl Reader<'_> {
         }
         self.line += 1;
         self.facts.lines += 1;
+        self.facts.tail = false;
         self.split();
         let atoms = std::mem::take(&mut self.atoms);
         if !atoms.is_empty() {
@@ -854,6 +968,17 @@ impl Reader<'_> {
             let next_link = a.after == Sep::Look && next.is_some_and(|n| n.look.link > 0);
 
             if a.look.link == 0 {
+                // "The same as glad", "dim. of house": a definition that is another word.
+                if let Some((kind, words, to)) = self.formula(text, atoms, i - 1) {
+                    self.tag(part);
+                    self.sense += 1;
+                    let sense = self.sense;
+                    self.facts.rels.extend(words.into_iter().map(|word| Rel { kind, word, sense }));
+                    taken[i - 1..to].iter_mut().for_each(|t| *t = true);
+                    i = to;
+                    found_here = self.facts.rels.len();
+                    continue;
+                }
                 // A caption inside the line.
                 if let Some(kind) = self.caption(text, atoms, i - 1, next_link) {
                     if kind.is_none() && base.is_some() && a.after == Sep::Colon {
@@ -1046,6 +1171,49 @@ impl Reader<'_> {
         Some((kind, self.item_of(rest, kind != Kind::See)?))
     }
 
+    /// A sentence that says nothing but how another word is related to this one: its kind,
+    /// the words and the number of the piece after them.
+    fn formula(&mut self, text: &str, atoms: &[Atom], n: usize) -> Option<(Kind, Vec<String>, usize)> {
+        let a = &atoms[n];
+        if n > 0 && matches!(a.before, Sep::Look | Sep::Item) || a.look.kind.is_some() {
+            return None;
+        }
+        let (kind, len) = labels::formula(&text[a.from..])?;
+        let from = a.from + len;
+        let at = n + atoms[n..].iter().position(|a| a.to > from)?;
+        let b = &atoms[at];
+        let part = text[from.max(b.from)..b.to].trim();
+        if b.look.link > 0 {
+            let address = if b.look.link == BRACES { part.to_string() } else { self.links[b.look.link as usize - 1].clone() };
+            return Some((kind, vec![self.target(&address, part)?], at + 1));
+        }
+        let digit = |s: &str| s.contains(|c: char| c.is_ascii_digit());
+        let mut words = self.items(kind, part);
+        if words.is_empty() {
+            // "house in its 2nd sense", "to go-to walk"
+            let (head, tail) = part.split_once(' ').unwrap_or((part, "1"));
+            words = self.items(kind, head);
+            if words.is_empty() {
+                words = head.split(['-', '–']).filter_map(|w| self.item(w)).collect();
+            }
+            if words.is_empty() || !digit(tail) {
+                return None;
+            }
+        }
+        // "to go in the 1st, 3rd and 4th senses - to walk"
+        let mut to = at + 1;
+        while let Some(b) = atoms.get(to).filter(|b| b.look.link == 0 && b.depth == a.depth) {
+            let part = &text[b.from..b.to];
+            if b.before == Sep::Dash && !part.contains(' ') {
+                words.extend(self.item(part));
+            } else if !digit(part) || matches!(b.before, Sep::Stop | Sep::End) {
+                break;
+            }
+            to += 1;
+        }
+        Some((kind, words, to))
+    }
+
     /// The next piece is a headword.
     fn follows(&mut self, text: &str, atoms: &[Atom], n: usize) -> bool {
         match atoms.get(n + 1) {
@@ -1129,8 +1297,21 @@ impl Reader<'_> {
     /// Short pieces of a line that is not a list of a group: translations and one-word
     /// definitions. What captions and marks have `taken` is none of them.
     fn pieces(&mut self, text: &str, atoms: &[Atom], taken: &[bool], indent: u16) {
+        let had = self.facts.pieces.len();
         let plain = |i: usize| atoms[i].look.role == Role::Text && !taken[i] && atoms[i].look.link == 0 || atoms[i].look.link > 0 && atoms[i].look.role == Role::Text;
         let (mut i, mut from, mut alone, mut place) = (0, self.facts.pieces.len(), true, Place::Line);
+        // Where the sentence begins, and whether it has only short pieces so far.
+        let (mut start, mut whole) = (from, true);
+        // The sentence before was one word.
+        let mut one_word = false;
+        // Something was said in the line before.
+        let mut said = false;
+        // "--J. Fletcher": whose words were before.
+        let mut cited = false;
+        // The last piece ended where a bracket opened.
+        let mut open = false;
+        // "HAPPY, happier, happiest, adj.": forms of the word, up to the first full stop.
+        let mut head = atoms.iter().find(|a| a.look.role == Role::Text).is_some_and(|a| crate::fold(&text[a.from..a.to]) == self.own);
         // "1", "II", "1°"
         let counts = |s: &str| s.len() <= 4 && s.chars().all(|c| c.is_ascii_digit() || matches!(c, 'I' | 'V' | 'X' | '°'));
         while i < atoms.len() {
@@ -1146,36 +1327,66 @@ impl Reader<'_> {
             let letter = part.chars().count() == 1;
             // A full stop in the middle of a sentence: "книжн. радостный".
             let short_form = text[last.to..].starts_with('.') && text[last.to + 1..].trim_start_matches(|c: char| !c.is_alphanumeric()).starts_with(char::is_lowercase);
+            if atoms[i].depth == 0 {
+                if atoms[i].before == Sep::Dash && (said || from < self.facts.pieces.len()) {
+                    self.facts.pieces[from..].iter_mut().for_each(|p| p.alone = alone);
+                    self.facts.pieces[start..].iter_mut().for_each(|p| p.whole = whole);
+                    from = self.facts.pieces.len();
+                    (start, cited) = (from, true);
+                    self.part += 1;
+                    self.sentence += 1;
+                }
+                // "To make (somebody) glad" is longer than "to make" and "glad".
+                alone &= !cited && !head && !(open && atoms[i].before == Sep::Bracket);
+                open = last.after == Sep::Bracket && plain(i) && !number && !letter;
+            }
             if atoms[i].depth == 0 && plain(i) && !number && !letter {
                 let count = part.split_whitespace().count();
                 let short = (1..=3).contains(&count) && part.chars().count() > 1 && part.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '\'' | '’') || unicode_normalization::char::is_combining_mark(c)) && pos(part).is_none();
                 // A colon after it makes it a mark, not a meaning.
-                let mark = last.after == Sep::Colon || short_form;
+                let mark = last.after == Sep::Colon || (short_form && count < 3);
                 let look = atoms[i..j].iter().any(|a| a.look.style != 0);
                 self.facts.plain += if look { 0 } else { count as u32 };
+                self.facts.count += if head || cited { 0 } else { count as u32 };
                 if short && !mark {
-                    self.facts.pieces.push(Piece { text: part.to_string(), pos: self.pos, alone: true, place, plain: !look, indent, part: self.part });
+                    self.facts.pieces.push(Piece { text: part.to_string(), pos: self.pos, alone: true, place, plain: !look, whole: true, indent, part: self.part, sentence: self.sentence });
                 } else if !mark && part.chars().any(char::is_alphabetic) {
-                    alone = false;
+                    (alone, whole) = (false, false);
                 }
             }
             i = j;
             let between = &text[last.to..atoms.get(i).map_or(text.len(), |a| a.from)];
             let part_ends = between.contains(['|', '‖', '¦', '•', '■', '♦', '◆', '▪', '●']);
-            if i >= atoms.len() || part_ends || matches!(last.after, Sep::Stop | Sep::Colon | Sep::Dash) || between.contains([';', '；', '؛']) {
+            // "a prefix of adverbs, e. g. at once, from afar": the sentence goes on.
+            let inside = short_form && (from < self.facts.pieces.len() || !alone);
+            let stops = i >= atoms.len() || part_ends || matches!(last.after, Sep::Stop | Sep::Colon | Sep::Dash) && !inside;
+            if stops || between.contains([';', '；', '؛']) {
+                said |= from < self.facts.pieces.len() || !alone;
                 self.facts.pieces[from..].iter_mut().for_each(|p| p.alone = alone);
                 (from, alone) = (self.facts.pieces.len(), true);
                 self.part += 1;
             }
-            if number || (letter && marked) {
+            // "Of somebody. To cover; to hide": after one word the definition may still come.
+            let short = !one_word && whole && start + 1 == from && !part.contains(' ');
+            if stops {
+                self.facts.pieces[start..].iter_mut().for_each(|p| p.whole = whole);
+                one_word = short;
+                (start, whole, head) = (from, true, false);
+                self.sentence += 1;
+            }
+            if number || (letter && marked && !cited) {
                 self.facts.numbered |= number;
+                (head, cited) = (false, false);
                 place = Place::Sense;
             } else if part_ends {
                 place = Place::Line;
-            } else if last.after == Sep::Stop && !short_form {
+                cited = false;
+            } else if last.after == Sep::Stop && !short_form && !(stops && short) {
                 place = Place::Later;
             }
         }
+        let one = atoms.iter().filter(|a| a.depth == 0).count() == 1 && self.facts.pieces.len() == had + 1;
+        self.facts.tail = one && atoms.last().is_some_and(|a| a.before == Sep::Bracket && a.after == Sep::End);
     }
 }
 
@@ -1223,13 +1434,13 @@ mod tests {
     fn rels(html: &str, words: &str) -> String {
         let words: Vec<String> = words.split(' ').map(|w| w.replace('_', " ")).collect();
         let mut known = |w: &str| words.iter().any(|x| crate::fold(x) == crate::fold(w));
-        let facts = read(html, "word", &mut known);
+        let facts = read(html, "word", false, &mut known);
         facts.rels.iter().map(|r| format!("{:?}:{}", r.kind, r.word)).collect::<Vec<_>>().join(" ")
     }
 
     #[test]
     fn pieces_between_commas() {
-        let facts = read("<i>adj</i> счастливый; довольный, весёлый; очень рад видеть вас, рад<br>2) <i>n</i> радость", "word", &mut |_| false);
+        let facts = read("<i>adj</i> счастливый; довольный, весёлый; очень рад видеть вас, рад<br>2) <i>n</i> радость", "word", false, &mut |_| false);
         let said: Vec<_> = facts.pieces.iter().map(|p| (p.text.as_str(), p.pos, p.alone)).collect();
         let (a, n) = (Some(Pos::Adjective), Some(Pos::Noun));
         assert_eq!(said, [("счастливый", a, true), ("довольный", a, true), ("весёлый", a, true), ("рад", a, false), ("радость", n, true)]);
@@ -1238,18 +1449,25 @@ mod tests {
     #[test]
     fn meanings_of_a_word() {
         let of = |html: &str, word: &str, own: bool| {
-            let known = ["glad", "merry", "wood", "metal"];
-            let facts = read(html, word, &mut |_| false);
-            facts.meanings(word, own, |k| known.contains(&k)).into_iter().map(|m| m.text).collect::<Vec<_>>().join("|")
+            let known = |w: &str| match w {
+                "glad" | "merry" | "wood" | "metal" => Known::Headword,
+                "as" => Known::Usual,
+                _ => Known::No,
+            };
+            let facts = read(html, word, false, &mut |_| false);
+            facts.meanings(word, own.then_some(&known)).into_iter().map(|m| m.text).collect::<Vec<_>>().join("|")
         };
         assert_eq!(of("счастливый; happy man; ради кого-л.; что-л., книжн. удачный", "happy", false), "счастливый|удачный");
         assert_eq!(of("heureux, content; happy birthday", "happy", false), "heureux|content");
         assert_eq!(of("vlk, krk; jmd", "Wolf", false), "vlk|krk");
         assert_eq!(of("heureux<br>Note: content", "happy", false), "heureux");
         assert_eq!(of("glad, merry; a thing of wood, metal", "happy", true), "glad|merry");
+        assert_eq!(of("of the kind of; as, glad, merry", "happy", true), "");
+        assert_eq!(of("a thing, e. g. wood, metal; glad", "happy", true), "glad");
+        assert_eq!(of("wood (kept) metal; glad (old); merry", "happy", true), "glad|merry");
         assert_eq!(of("wood, metal, taken from somewhere; merry", "happy", true), "merry");
-        assert_eq!(of("1. Glad. Merry. 2. Metal.<br>wood", "happy", true), "Glad|Metal");
-        assert_eq!(of("<b>1°</b> glad. Wood<br>Metal. Merry", "happy", true), "glad");
+        assert_eq!(of("1. Glad. Merry. Wood. 2. Metal.<br>wood", "happy", true), "Glad|Merry|Metal");
+        assert_eq!(of("<b>1°</b> glad. Wood<br>Metal. Merry", "happy", true), "glad|Wood");
         assert_eq!(of("glad and no word more<br><font color=red>metal</font><div class=\"m3\">wood</div>merry", "happy", true), "merry");
         let line = "<div class=\"pre\">A word that is long enough to be cut in two at the very end of some line,\nglad, merry\nto see.\nmerry</div>";
         assert_eq!(of(line, "happy", true), "merry");
