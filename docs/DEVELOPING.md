@@ -27,7 +27,8 @@ The browser inside the app takes a second or so of the main thread on a slow pho
 - from the first moment of the process other threads load the library, open the dictionaries (`engine/start.rs`) and read the code of the browser;
 - the window draws its first frame without a page, and only then the browser gets the main thread and Tauri its plugins, see `PageActivity.kt`;
 - what the page would ask for before its own first frame comes inside it, as `window.first`;
-- whatever the first frame can do without waits in `later()`.
+- whatever the first frame can do without waits in `later()`;
+- screens and sheets are not even read before that: they are in `more.ts`, which is a script of its own. One `import` of such a part from what the first frame needs would bring it back into the first script.
 
 Until the page is there, the window shows the first screen as `cover.ts` has described it the last time and `Sketch.kt` draws it. A popup shows its word and all that is around the article. The description is taken from the screen itself, so changes of styles need nothing. Two things do: a kind of drawing that `trace` does not know, such as a picture or a second shadow, for then there is no cover and the console tells why, and another part of the screen that depends on something new, which has to be added to `of` in `cover()` or `coverWord()`.
 
@@ -73,7 +74,7 @@ cargo run --release --example dictcli -p dict-core -- <folder> <cache> suggest '
 
 The app has to work in WebView 52, which came with Android 7.
 
-- JavaScript is compiled for Chrome 51 into one plain script. What is missing at run time comes from `ui/old.js`, which newer WebViews do not load.
+- JavaScript is compiled for Chrome 51 into plain scripts, put together in `vite.config.ts`: one that the app begins with, and one for each `import()`. What is missing at run time comes from `ui/old.js`, which newer WebViews do not load.
 - CSS is not compiled. `gap` in flex rows does nothing before Chrome 84: rows that need it have margins under `.nogap` in `app.css`. `inset`, `:is()` and `aspect-ratio` are missing too.
 - Files in `crates/core/assets` go into articles as they are, without any compilation.
 - WebView 83 and older do not tell the page about the theme of the system, so the app asks Android.

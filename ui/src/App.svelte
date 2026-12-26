@@ -2,54 +2,35 @@
   import { flushSync, tick, untrack } from 'svelte';
   import { backend, native, type Dict, type Found, type Start, type Suggestions, type TextHit } from './lib/backend';
   import { readable, textOf, type Article } from './lib/article';
-  import ArticleMenu from './lib/ArticleMenu.svelte';
-  import ArticlePick from './lib/ArticlePick.svelte';
   import type { FrameMessage } from './lib/Card.svelte';
   import { bar, buttons, places, type ButtonId, type Place } from './lib/bars.svelte';
-  import BarsEdit from './lib/BarsEdit.svelte';
-  import { cover as drawCover, coverWord } from './lib/cover';
   import DictIcon from './lib/DictIcon.svelte';
-  import DictInfo from './lib/DictInfo.svelte';
-  import Dicts from './lib/Dicts.svelte';
   import { drop, favorites, keep, kept } from './lib/favorites.svelte.ts';
-  import Favorites from './lib/Favorites.svelte';
   import { fit } from './lib/fit';
   import Grip from './lib/Grip.svelte';
-  import GroupPick from './lib/GroupPick.svelte';
   import { group, muted, within } from './lib/groups.svelte';
-  import Headwords from './lib/Headwords.svelte';
   import { count, t } from './lib/i18n';
   import { language } from './lib/language.svelte';
-  import Help from './lib/Help.svelte';
   import Icon from './lib/Icon.svelte';
   import { learnNames } from './lib/lang';
   import { later } from './lib/later';
-  import NoteEdit from './lib/NoteEdit.svelte';
   import { loadPictures } from './lib/pictures';
   import { noted, noteOf } from './lib/notes.svelte';
-  import { asked, parts, type PartId } from './lib/options/options.svelte.ts';
+  import { asked, parts, type PartId } from './lib/options/parts.svelte.ts';
   import Page from './lib/Page.svelte';
   import { SEATS, WordPage } from './lib/page.svelte.ts';
-  import Progress from './lib/Progress.svelte';
-  import Reading from './lib/Reading.svelte';
-  import Review from './lib/Review.svelte';
   import Rows from './lib/Rows.svelte';
   import { due } from './lib/learn.svelte';
-  import Settings from './lib/Settings.svelte';
   import SideArrows from './lib/SideArrows.svelte';
-  import Sheet from './lib/Sheet.svelte';
   import { opened } from './lib/opened';
   import { cache, load, look, paint, painted, prefs, setSystemDynamic, setSystemFont, store } from './lib/settings.svelte.ts';
   import { play } from './lib/sound';
   import { countDict, countWord } from './lib/stats.svelte';
-  import TabCards from './lib/TabCards.svelte';
   import { reopen, step, turn, type Tab } from './lib/tabs';
   import TabStrip from './lib/TabStrip.svelte';
   import { edges, keyboard, setEdges } from './lib/edges.svelte.ts';
   import { tall } from './lib/tall';
   import { sideways, type Rules, type Swipe } from './lib/swipe';
-  import Texts from './lib/Texts.svelte';
-  import WordPanel from './lib/WordPanel.svelte';
 
   type Section = 'home' | 'favorites' | 'progress' | 'dicts' | 'settings';
   type Screen =
@@ -60,6 +41,15 @@
     | { at: 'texts'; query: string }
     | { at: 'reading'; text: string };
   type Overlay = '' | 'menu' | 'toc' | 'find' | 'groups' | 'dict' | 'folders' | 'note' | 'help' | 'article' | 'copy' | 'share';
+
+  /**
+   * All that the first frame does without. The browser reads it after that, or when somebody is
+   * quicker; until then nothing is where these belong.
+   */
+  let more = $state.raw<Partial<typeof import('./lib/more')>>({});
+  let { ArticleMenu, ArticlePick, BarsEdit, DictInfo, Dicts, Favorites, GroupPick, Headwords, Help, NoteEdit,
+    Progress, Reading, Review, Settings, Sheet, TabCards, Texts, WordPanel } = $derived(more);
+  const read = () => void import('./lib/more').then((all) => (more = all), () => {});
 
   /** What has come with the page; for one that waits for its word, see Spare.kt, once more with that. */
   let first = $state.raw(backend.first);
@@ -942,6 +932,8 @@
   /** Words to repeat today. */
   let waiting = $derived(due().length);
   let showList = $derived((screen.at === 'search' || screen.at === 'home' || (wide && !full)) && !bare);
+  /** Something is asked for that has not been read yet. */
+  let lacking = $derived(!Sheet && (full || bare || leafing || moving || !!overlay));
   /** Sections have their own names on them, and nothing of theirs to look up above. */
   let head = $derived<'' | 'title' | 'search'>(
     popup ? (screen.at === 'reading' ? 'title' : 'search')
@@ -1134,8 +1126,12 @@
   });
   // At once, or together with the articles that it was opened for, so that nothing appears bit by bit.
   $effect(() => {
-    if (!waits && (!first?.start.query || !['home', 'word'].includes(screen.at))) untrack(whole);
+    if (!waits && !lacking && (!first?.start.query || !['home', 'word'].includes(screen.at))) untrack(whole);
   });
+  $effect(() => {
+    if (lacking) read();
+  });
+  later(read);
   later(() => void learnNames().catch(() => {}));
   later(() => void $effect.root(() => {
     $effect(() => backend.popupFull(prefs.popupFull));
@@ -1147,7 +1143,8 @@
 
   /** What the next start shows before there is a page, see cover.ts. */
   function foresee() {
-    if (waits) return;
+    const { coverHome, coverWord } = more;
+    if (waits || !coverHome || !coverWord) return;
     const plain = loaded && !overlay && !notice && !typing && !wide && !muted.ids.length;
     const home = plain && screen.at === 'home' && !query && !popup;
     const word = plain && popup && reading && bars && !under.length && !now?.back?.length && !now?.next?.length && !focused && !selection;
@@ -1155,7 +1152,7 @@
     let done = false;
     const draw = () => {
       done = true;
-      drawCover(recent, popup ? load('tabs', []) : tabs, bare, home && !opened.length ? painted.theme : undefined);
+      coverHome(recent, popup ? load('tabs', []) : tabs, bare, home && !opened.length ? painted.theme : undefined);
       coverWord(bare, (id) => !!act(id, true).off, word && !opened.length ? painted.theme : undefined);
     };
     const wait = setTimeout(draw, 700);
