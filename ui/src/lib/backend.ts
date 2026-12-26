@@ -59,7 +59,8 @@ export interface TextHit {
 
 interface Methods {
   /** Looks for dictionaries; `quick` trusts the last look at the folders. */
-  refresh: [{ quick?: boolean }, Dict[]];
+  /** `quick`: as they were the last time. `again`: also those that could not be read. */
+  refresh: [{ quick?: boolean; again?: boolean }, Dict[]];
   dicts: [{}, Dict[]];
   index: [{ id: string; again?: boolean }, Dict];
   arrange: [{ order: string[]; off: string[] }, Dict[]];

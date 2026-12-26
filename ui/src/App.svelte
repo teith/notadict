@@ -325,7 +325,11 @@
   }
   /** From the bar at the bottom: "back" leads to the first screen from there. */
   function section(at: Section) {
-    if (at === 'dicts') managed = '';
+    if (at === 'dicts') {
+      managed = '';
+      // The page itself offers that.
+      if (notice?.action?.label === t('index')) notice = undefined;
+    }
     // Pressed where it leads, it means a new word.
     if (at === 'home' && (screen.at === 'home' || screen.at === 'search')) return type();
     if (at === 'settings') asked.query = '';
@@ -837,25 +841,55 @@
     say(String(e) === 'busy' ? t('busy') : t('error', String(e)));
   }
 
-  async function refresh(quick = false) {
-    const next = await backend.call('refresh', { quick }).catch(fail);
+  const isNew = (d: Dict) => d.state === 'new' && d.enabled;
+  /** What there is in the folders. */
+  async function scan(how: { quick?: boolean; again?: boolean } = {}) {
+    const next = await backend.call('refresh', how).catch(fail);
     loaded = true;
-    if (!next) return;
-    dicts = next;
-    // The popup leaves indexing to the app, unless there is nothing to show yet.
-    if (popup && next.some((d) => d.state === 'ready')) return;
-    // One by one, so that finished dictionaries can be used right away.
-    for (const d of next.filter((d) => d.state === 'new')) {
-      if (!dicts.find((x) => x.id === d.id)?.enabled) continue;
-      working = d.id;
-      const done = await backend.call('index', { id: d.id }).catch(fail);
-      const i = dicts.findIndex((x) => x.id === d.id);
+    // The same list must not disturb the reader.
+    if (next && JSON.stringify(next) !== JSON.stringify(dicts)) dicts = next;
+    return next;
+  }
+  /** One by one, so that finished dictionaries can be used right away. */
+  async function index() {
+    // It takes along those that have come meanwhile.
+    if (working) return;
+    const tried: string[] = [];
+    // Whatever is left when the app is closed in the middle has to be offered again.
+    store('offered', '');
+    for (let d; (d = dicts.find((d) => isNew(d) && !tried.includes(d.id))); ) {
+      tried.push((working = d.id));
+      const done = await backend.call('index', { id: working }).catch(fail);
+      const i = dicts.findIndex((x) => x.id === working);
       if (done && i >= 0) dicts[i] = { ...done, enabled: dicts[i].enabled };
+      if (page?.answer && !page.answer.dicts.length) void renew(page);
     }
     working = '';
-    if (page) void renew(page);
+    again();
     void backend.call('warm', {}).catch(fail);
+  }
+  async function refresh() {
+    const next = await scan({ again: true });
+    if (next) await index();
     return next;
+  }
+  /**
+   * Somebody may have put new dictionaries into the folders. Two hundred of them keep a phone busy
+   * for minutes, so when to begin is for the reader to say, who is asked once.
+   */
+  async function check() {
+    if (!(await scan()) || working) return;
+    again();
+    void backend.call('warm', {}).catch(fail);
+    const fresh = dicts.filter(isNew).map((d) => d.id);
+    const offered = [...fresh].sort().join();
+    if (!fresh.length || screen.at === 'dicts' || offered === load('offered', '')) return;
+    store('offered', offered);
+    const run = () => {
+      section('dicts');
+      void index();
+    };
+    say(count('unindexed', fresh.length), { label: t('index'), run }, 10000);
   }
   /** Asked for by the reader, who is told what came of it. */
   async function update() {
@@ -1091,15 +1125,17 @@
       const start = first?.start ?? (await backend.start().catch(() => ({}) as Start));
       if (!first) begin(start);
       // What was known last time is enough to begin with.
-      await refresh(true);
+      await scan({ quick: true });
       bring(start.query);
+      // The popup leaves indexing to the app, unless there is nothing to show without it.
+      if (popup && !dicts.some((d) => d.state === 'ready')) void index();
     }
     backend.onQuery((word) => {
       if (!popup) tab = 0;
       take(word);
     });
-    // Somebody may have put new dictionaries into the folders.
-    if (!popup) later(() => void refresh());
+    // The system goes through every file for that, so whatever the reader has come for is first.
+    if (!popup) setTimeout(() => later(() => void check()), 2500);
   }
   /** The window has shown itself. In a browser nothing hides it. */
   let seen = $state(!backend.shown);
@@ -1330,7 +1366,7 @@
           {:else if screen.at === 'texts'}
             <Texts query={screen.query} {dicts} within={here} {building} onopen={openHit} onbuild={build} ontry={(q) => { query = q; seekTexts(); }} />
           {:else}
-            <Dicts bind:dicts bind:chosen={managed} {dark} {working} {busy} building={!!building} onadd={add} onrefresh={update} onbuild={build} onfolders={() => refresh()} onsay={say} oninfo={(d) => { about = d.id; raise('dict'); }} />
+            <Dicts bind:dicts bind:chosen={managed} {dark} {working} {busy} building={!!building} onadd={add} onrefresh={update} onbuild={build} onfolders={() => refresh()} onindex={index} onsay={say} oninfo={(d) => { about = d.id; raise('dict'); }} />
           {/if}
         </main>
       {/if}

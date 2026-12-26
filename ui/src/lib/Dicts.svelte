@@ -11,7 +11,7 @@
   import Pull from './Pull.svelte';
   import Sortable from './Sortable.svelte';
 
-  let { dicts = $bindable(), chosen = $bindable(), dark, working, busy, building, onadd, oninfo, onfolders, onrefresh, onbuild, onsay }: {
+  let { dicts = $bindable(), chosen = $bindable(), dark, working, busy, building, onadd, oninfo, onfolders, onrefresh, onindex, onbuild, onsay }: {
     dicts: Dict[];
     /** Id of the group on the screen; empty for all dictionaries. */
     chosen: string;
@@ -27,6 +27,8 @@
     onfolders: () => void;
     /** Looks for new and changed dictionaries. */
     onrefresh: () => Promise<void>;
+    /** Indexes new dictionaries. */
+    onindex: () => void;
     /** Indexes the text of articles; `again` also where it is indexed. */
     onbuild: (ids: string[], again: boolean) => void;
     onsay: (text: string) => void;
@@ -134,7 +136,8 @@
     input.value = '';
   };
   const status = (d: Dict) =>
-    d.id === working ? t('indexing') : d.state === 'new' ? t('waiting') : d.state === 'error' ? d.error : count('words', d.words);
+    d.id === working ? t('indexing') : d.state === 'new' ? t(working ? 'waiting' : 'notIndexed') : d.state === 'error' ? d.error : count('words', d.words);
+  let fresh = $derived(dicts.filter((d) => d.state === 'new' && d.enabled).length);
 </script>
 
 {#snippet line(d: Dict, on: boolean)}
@@ -182,6 +185,12 @@
         </select>
       {/if}
       <button class="do bad" onclick={() => remove(group!)}><Icon name="trash" />{t('remove')}</button>
+    </div>
+  {/if}
+  {#if fresh}
+    <div class="fresh">
+      <span>{count('unindexed', fresh)}</span>
+      {#if working}<span class="bar"></span>{:else}<button class="primary" onclick={onindex}>{t('index')}</button>{/if}
     </div>
   {/if}
   {#if dicts.length > 9}
@@ -418,6 +427,30 @@
   }
   input[role='switch'] {
     margin: 0 12px 0 4px;
+  }
+  .fresh {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-height: 60px;
+    margin: 0 12px 10px;
+    padding: 0 8px 0 18px;
+    border-radius: var(--group-outer);
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
+    font-size: 15px;
+  }
+  .fresh span:first-child {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 10px 8px 0;
+  }
+  .fresh button {
+    min-height: 44px;
+  }
+  .fresh .bar {
+    left: 18px;
+    right: 18px;
   }
   .bar {
     position: absolute;

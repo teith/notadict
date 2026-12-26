@@ -98,7 +98,7 @@ impl Engine {
     /// interface is still loading.
     pub fn wake(&self) {
         if self.slots.read().unwrap().is_empty() {
-            let _ = self.refresh(true);
+            let _ = self.refresh(true, false);
         }
         self.warm();
     }
@@ -159,7 +159,7 @@ impl Engine {
     /// word, with the rest of as many articles as will be seen. To ask for them takes longer than to
     /// make them.
     pub fn first(&self, word: Option<&str>, origin: &str) -> Value {
-        let Ok(dicts) = self.refresh(true) else { return json!({}) };
+        let Ok(dicts) = self.refresh(true, false) else { return json!({}) };
         let blank = render::blank(origin);
         let mut first = json!({ "dicts": dicts, "blank": blank });
         let Some(word) = word.filter(|w| is_word(w)) else { return first };
