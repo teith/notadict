@@ -1111,12 +1111,13 @@ impl Near<'_> {
     }
 
     /// Articles of a word, those about the word itself before those it is only a form for.
+    /// This is for other words than the one somebody asks about: what cannot be read is not there.
     fn articles(&self, word: &str, most: usize) -> Result<Vec<String>> {
         let mut entries = self.live.words.some(&fold(word), SAME)?;
         entries.sort_by_key(|(n, e)| (!self.main(*n), e.word != word));
         let (mut out, mut seen) = (Vec::new(), HashSet::new());
         for (_, e) in entries.iter().take(most) {
-            self.live.follow(e, &mut seen, &mut out, 0)?;
+            let _ = self.live.follow(e, &mut seen, &mut out, 0);
         }
         Ok(out)
     }
@@ -1159,6 +1160,7 @@ impl Near<'_> {
         let (mains, others): (Vec<_>, Vec<_>) = entries.into_iter().partition(|e| self.main(e.0));
         let few = if others.len() <= COMMON { ARTICLES } else { 0 };
         let mut left = LONG * 2;
+        let mut failed = None;
         for (main, (_, e)) in mains.into_iter().take(ARTICLES).map(|e| (true, e)).chain(others.into_iter().take(few).map(|e| (false, e))) {
             if !main {
                 if let Some((main, _)) = self.card(e.loc)?.into_iter().find(|w| w.1) {
@@ -1166,7 +1168,14 @@ impl Near<'_> {
                     continue;
                 }
             }
-            match self.live.dict.article(&e.word, e.loc)? {
+            let article = match self.live.dict.article(&e.word, e.loc) {
+                Ok(article) => article,
+                Err(error) => {
+                    failed = Some(error);
+                    continue;
+                }
+            };
+            match article {
                 Article::Html(html) if main => {
                     if (own.html.is_empty() || html.len() <= left) && !own.places.contains(&e.loc) {
                         left = left.saturating_sub(html.len());
@@ -1188,7 +1197,7 @@ impl Near<'_> {
                 }
             }
         }
-        Ok(())
+        failed.filter(|_| own.html.is_empty() && own.of.is_empty()).map_or(Ok(()), Err)
     }
 
     /// Headwords of an article, and whether each is the main one.
@@ -1652,7 +1661,7 @@ impl Near<'_> {
                 break;
             }
             let mut found = Vec::new();
-            self.live.follow(&e, &mut HashSet::new(), &mut found, 0)?;
+            let _ = self.live.follow(&e, &mut HashSet::new(), &mut found, 0);
             for html in found.iter().take(4) {
                 read += html.len();
                 let facts = rel::read(short(html), &words[i], false, &mut |_| false);
@@ -1679,7 +1688,7 @@ impl Near<'_> {
             let mut only = false;
             if let (Some((_, e)), false, true) = (entries.iter().find(|e| self.main(e.0)), whose.is_empty(), asked < ASKED) {
                 asked += 1;
-                if let Article::Html(html) = self.live.dict.article(&e.word, e.loc)? {
+                if let Ok(Article::Html(html)) = self.live.dict.article(&e.word, e.loc) {
                     only = rel::opening(short(&html), key, FIRST).iter().take(FIRST).any(|w| whose.contains(&w.as_str()));
                 }
             }

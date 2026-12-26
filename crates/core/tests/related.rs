@@ -199,9 +199,24 @@ fn stardict(name: &str, words: &[(String, String, Vec<&str>)]) -> Book {
         forms.iter().for_each(|f| line(&mut syn, f, &[n]));
         dict.extend(text.bytes());
     }
+    // A file that was not copied to its end.
+    dict.truncate(dict.len() - if name.starts_with("Cut") { 5 } else { 0 });
     let ifo = format!("StarDict's dict ifo file\nversion=2.4.2\nbookname={name}\nsametypesequence=h\n");
     let files: [(&str, &[u8]); 4] = [("d.ifo", ifo.as_bytes()), ("d.idx", &idx), ("d.dict", &dict), ("d.syn", &syn)];
     Book::of_files(&files[..if syn.is_empty() { 3 } else { 4 }])
+}
+
+/// An article that cannot be read takes nothing from the others.
+#[test]
+fn a_damaged_article() {
+    let mut words: Vec<(String, String, Vec<&str>)> = (0..300).map(|i| (format!("word{i}"), format!("<i>n</i> A thing with the number {i}."), vec![])).collect();
+    let text = |s: &str| s.to_string();
+    words.push((text("glad"), text("<i>adj</i> Feeling joy.<br><b>Syn:</b> merry, joyful"), vec![]));
+    words.push((text("merry"), text("<i>adj</i> In good spirits."), vec![]));
+    words.push((text("gladden"), text("<i>v</i> To make somebody glad."), vec![]));
+    let book = stardict("Cut", &words).ready();
+    assert_eq!((book.of("glad").as_str(), book.of("merry").as_str()), ("syn: merry", "syn: glad"));
+    assert!(book.engine.call("related", &json!({ "id": book.id, "word": "gladden" })).is_err());
 }
 
 /// A page with words on one subject, in groups, and links to it from their articles.
