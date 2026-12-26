@@ -64,13 +64,6 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
             val window = activity.window
             window.decorView.setBackgroundColor(bg)
             settings(context).edit().putInt(paperKey(activity), bg).apply()
-            // Before Android 8 the buttons on it are always white.
-            if (Build.VERSION.SDK_INT >= 26 && activity !is Popup) {
-                @Suppress("DEPRECATION")
-                window.navigationBarColor = Color.TRANSPARENT
-                @Suppress("DEPRECATION")
-                window.statusBarColor = Color.TRANSPARENT
-            }
             // What the system shows before the app is there.
             if (Build.VERSION.SDK_INT >= 31 && activity !is Popup) runCatching {
                 activity.splashScreen.setSplashScreenTheme(when {

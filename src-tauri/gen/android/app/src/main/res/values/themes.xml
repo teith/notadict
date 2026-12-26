@@ -5,6 +5,9 @@
         <item name="android:windowBackground">@color/paper</item>
         <!-- The system would draw it before the app can tell its own colour: white before a dark app. -->
         <item name="android:windowDisablePreview">true</item>
+        <!-- The page goes behind them. From the theme it costs nothing, while a window asks the system for every colour that it sets. -->
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <!-- For the system's own dialogs, menus and marks of selected text. -->
         <item name="android:colorPrimary">#12655F</item>
         <item name="android:colorAccent">#12655F</item>
@@ -13,8 +16,6 @@
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:backgroundDimEnabled">true</item>
-        <item name="android:statusBarColor">@android:color/transparent</item>
-        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowAnimationStyle">@style/Animation.dict_app.Popup</item>
     </style>
     <!-- Whether the popup is in the task of the reader or in one of its own, that depends on the reader. What is behind stays as it is. -->

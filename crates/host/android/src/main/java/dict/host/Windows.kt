@@ -25,6 +25,7 @@ import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.annotation.RequiresApi
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -176,6 +177,27 @@ private fun place(activity: Activity, content: View, insets: WindowInsetsCompat)
     } else {
         content.setPadding(b.left, b.top, b.right, maxOf(b.bottom, keyboard))
         edges[activity] = Edges(0, 0, false)
+    }
+}
+
+/**
+ * Lets the page go behind the bars of the system. enableEdgeToEdge does the same, but it also sets the colours of
+ * the bars, and Android tells its own process about every one while the main thread waits. Ours are in the theme.
+ */
+@RequiresApi(29)
+fun edges(activity: Activity, dark: Boolean) {
+    val window = activity.window
+    WindowCompat.setDecorFitsSystemWindows(window, false)
+    window.isStatusBarContrastEnforced = false
+    window.isNavigationBarContrastEnforced = false
+    WindowCompat.getInsetsController(window, window.decorView).apply {
+        isAppearanceLightStatusBars = !dark
+        isAppearanceLightNavigationBars = !dark
+    }
+    window.attributes.layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) {
+        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+    } else {
+        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
     }
 }
 
