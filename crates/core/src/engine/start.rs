@@ -157,18 +157,19 @@ impl Engine {
         let habits = self.habits();
         let found = Answer::default();
         *self.start.missing.lock().unwrap() = None;
-        *self.start.expected() = Some(Expected { since: Instant::now(), word: word.into(), dicts: habits.dicts.clone(), found: Some(found.clone()), guess: None, pages: None, whole: Answer::default() });
+        // Whoever has typed the word may still ask for similar ones.
+        let guess = self.start.expected().take().filter(|e| e.word == word).and_then(|e| e.guess);
+        *self.start.expected() = Some(Expected { since: Instant::now(), word: word.into(), dicts: habits.dicts.clone(), found: Some(found.clone()), guess, pages: None, whole: Answer::default() });
         self.wake();
         let dicts = self.chosen(&json!({ "dicts": habits.dicts }));
         let Ok(found) = found.get_or_init(|| self.lookup(word, &dicts).map_err(|e| e.to_string())) else { return };
         if found["dicts"].as_array().is_some_and(Vec::is_empty) {
             *self.start.missing.lock().unwrap() = Some(word.into());
             let Some(how) = habits.guesses else { return };
-            let guess = Answer::default();
-            match &mut *self.start.expected() {
-                Some(e) if e.word == word => e.guess = Some((how, guess.clone())),
+            let guess = match &mut *self.start.expected() {
+                Some(e) if e.word == word => e.guess.get_or_insert_with(|| (how, Answer::default())).1.clone(),
                 _ => return,
-            }
+            };
             _ = guess.get_or_init(|| self.suggest(word, how.0, how.1, &dicts).map_err(|e| e.to_string()));
             return;
         }
@@ -177,6 +178,19 @@ impl Engine {
             page.get_or_init(|| self.served_page(&id, &word, &look, origin));
         }
         self.whole(word, origin);
+    }
+
+    /// The same for a word that somebody is typing, as far as it has come.
+    pub fn guess(&self, query: &str) {
+        let habits = self.habits();
+        let guess = habits.guesses.map(|how| (how, Answer::default()));
+        *self.start.expected() = Some(Expected { since: Instant::now(), word: query.into(), dicts: habits.dicts.clone(), found: None, guess: guess.clone(), pages: None, whole: Answer::default() });
+        self.wake();
+        let Some((how, guess)) = guess else { return };
+        // Letters come faster than a slow phone finds the first ones.
+        if self.start.expected().as_ref().is_some_and(|e| e.word == query) {
+            _ = guess.get_or_init(|| self.suggest(query, how.0, how.1, &self.chosen(&json!({ "dicts": habits.dicts }))).map_err(|e| e.to_string()));
+        }
     }
 
     /// Whether it is known by now that no dictionary has the word that was expected. For hosts that
