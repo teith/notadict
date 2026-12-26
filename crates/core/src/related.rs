@@ -126,8 +126,9 @@ pub struct Facts {
     pub topics: Vec<String>,
     pub pos: Vec<Pos>,
     pub pieces: Vec<Piece>,
-    /// Lines where pieces stand among longer phrases, by their numbers.
-    pub mixed: Vec<(u32, String)>,
+    /// Lines that may be in the language of the headword: those where pieces stand among longer
+    /// phrases, and all of them where the dictionary is [`Custom::told`].
+    pub mixed: Vec<Line>,
     /// Senses have numbers.
     pub numbered: bool,
     /// How many words have no look of their own.
@@ -143,6 +144,22 @@ pub struct Facts {
     pub link_lines: u32,
     /// The last line has nothing but something in brackets and one piece without a full stop.
     tail: bool,
+}
+
+/// A line of text that has something to say.
+#[derive(Debug, Clone)]
+pub struct Line {
+    pub number: u32,
+    /// Another one of the same sense stands above it.
+    pub under: bool,
+    pub text: String,
+}
+impl Line {
+    /// How many of its words are headwords and how many there are, but for the folded word itself.
+    pub fn headwords(&self, word: &str, known: impl Fn(&str) -> bool) -> (usize, usize) {
+        let words = || crate::fulltext::words(&self.text).map(|w| w.0).filter(|w| w.chars().count() > 1 && *w != word);
+        (words().filter(|w| known(w)).count(), words().count())
+    }
 }
 
 /// How much there was of the facts before a line.
@@ -258,8 +275,15 @@ impl Facts {
 
     /// What the pieces mean the word is.
     pub fn meanings(&self, word: &str, of: &dyn Manner) -> Vec<Meaning> {
+        self.said(word, of, false)
+    }
+    /// What the lines under the translations say in the language of the word, see [`Custom::told`].
+    pub fn explained(&self, word: &str, of: &dyn Manner) -> Vec<Meaning> {
+        self.said(word, of, true)
+    }
+    fn said(&self, word: &str, of: &dyn Manner, explained: bool) -> Vec<Meaning> {
         let mine = writing(word);
-        let own = of.own();
+        let own = of.own() || explained;
         // In long texts most of what stands between two commas is a part of a sentence.
         let strict = own || of.prose();
         if own && of.prose() && self.count > 12 {
@@ -280,16 +304,16 @@ impl Facts {
         // "Człowiek, który pracuje w piekarni": the meaning is told in the language of the word.
         let word = crate::fold(word);
         let mut native: Vec<u32> = Vec::new();
-        for (line, text) in self.mixed.iter().filter(|_| !own && !foreign) {
-            let words = || crate::fulltext::words(text).map(|w| w.0).filter(|w| w.chars().count() > 1 && *w != word);
-            let known = words().filter(|w| of.known(w) != Known::No).count();
-            if known >= 2 && known * 100 >= words().count() * 35 {
-                native.push(*line);
+        for line in self.mixed.iter().filter(|l| !own && !foreign && !l.under) {
+            let (known, all) = line.headwords(&word, |w| of.known(w) != Known::No);
+            if known >= 2 && known * 100 >= all * 35 {
+                native.push(line.number);
             }
         }
+        let under = |p: &Piece| self.mixed.binary_search_by_key(&p.line, |l| l.number).is_ok_and(|n| self.mixed[n].under);
         // Quotations are often in a colour of their own, or further from the edge.
         let edge = self.pieces.iter().map(|p| p.indent).min().unwrap_or(0);
-        let defines = |p: &Piece| p.alone && p.place <= (if self.numbered { Place::Sense } else { Place::Line }) && (p.plain || self.plain < 4) && p.indent < edge + 2;
+        let defines = |p: &Piece| p.alone && p.place <= (if self.numbered && !explained { Place::Sense } else { Place::Line }) && (p.plain || self.plain < 4) && p.indent < edge + 2;
         // "An event, a thing that brings joy", "said of steam, air, water": a clause at the end
         // belongs to all before it, and one at the beginning to all after it. After a usual
         // word come examples: "as, affirmative, active".
@@ -318,7 +342,7 @@ impl Facts {
                 break;
             }
             // "Grandis, ...; lastly, amplus" is no list of translations.
-            if (strict && !(defines(p) && !clause(p.part))) || (!own && of.prose() && !p.whole) || (writing(&p.text) != mine) != foreign || (!p.text.contains(' ') && object(&p.text)) || (!p.alone && native.binary_search(&p.line).is_ok()) {
+            if under(p) != explained || (strict && !(defines(p) && !clause(p.part))) || (!own && of.prose() && !p.whole) || (writing(&p.text) != mine) != foreign || (!p.text.contains(' ') && object(&p.text)) || (!p.alone && native.binary_search(&p.line).is_ok()) {
                 continue;
             }
             let key = crate::fold(&p.text);
@@ -398,6 +422,8 @@ const ITEM: usize = 4;
 
 /// Longest list that is looked through to its end before its words are taken.
 const LISTED: usize = 12;
+/// For each longer piece a list of words has so many short ones.
+const LIST: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 enum Role {
@@ -498,6 +524,9 @@ pub struct Custom<'a> {
     /// Words are explained in another language of the same writing: in an Italian dictionary
     /// "as opposed to city" says nothing about the Italian word "city".
     pub foreign: bool,
+    /// Under the translations of a sense its meaning is told in the language of the headword:
+    /// "chanteur", and below it "jemand, der singt".
+    pub told: bool,
     /// Folded words that many articles have: "of", "with", "used".
     pub usual: &'a [String],
 }
@@ -550,6 +579,10 @@ struct Reader<'k> {
     number: bool,
     /// The number of the last sense.
     counted: u32,
+    /// The number of the last sense that has translations, and how many words were there before
+    /// it, see [`Facts::count`]. Whether another explanation comes in the next line.
+    translated: (u32, u32),
+    next: bool,
     /// The word has been named, with something about it.
     headed: bool,
     /// The element with a kind that has come to sentences: in a box with synonyms, notes and
@@ -581,7 +614,7 @@ pub fn opening(html: &str, word: &str, most: usize) -> Vec<String> {
 /// `gather`: how many of the first words are wanted. `only`: nothing after them is of interest.
 fn go(html: &str, word: &str, custom: Custom, known: &mut dyn FnMut(&str) -> bool, gather: usize, only: bool) -> Facts {
     let affix = word.starts_with(['-', '‑', '–']) || word.ends_with(['-', '‑', '–']);
-    let mut r = Reader { known, custom, own: crate::fold(word), affix, facts: Facts::default(), text: String::new(), runs: vec![], links: vec![], atoms: vec![], section: None, carry: None, entry: None, title: None, above: true, other: false, sense: 0, line: 0, deep: 0, pos: None, part: 0, sentence: 0, number: false, counted: 0, headed: false, shut: 0, synonyms: 0, gather: if only { usize::MAX } else { gather } };
+    let mut r = Reader { known, custom, own: crate::fold(word), affix, facts: Facts::default(), text: String::new(), runs: vec![], links: vec![], atoms: vec![], section: None, carry: None, entry: None, title: None, above: true, other: false, sense: 0, line: 0, deep: 0, pos: None, part: 0, sentence: 0, number: false, counted: 0, translated: (0, 0), next: false, headed: false, shut: 0, synonyms: 0, gather: if only { usize::MAX } else { gather } };
     let mut stack: Vec<Open> = Vec::new();
     let mut look = Look::default();
     let mut elements = 0;
@@ -723,6 +756,7 @@ fn go(html: &str, word: &str, custom: Custom, known: &mut dyn FnMut(&str) -> boo
         // Senses are items of a list with numbers, and what is no item tells of something else.
         if is(name, &["li"]) && innermost(&stack, |o| is(o.name, &["ul", "ol"])).is_some_and(|i| is(stack[i].name, &["ol"])) {
             (r.number, r.facts.numbered) = (true, true);
+            r.translated.1 = r.facts.count;
         }
         // A table with names of its rows and columns shows forms and data.
         if is(name, &["th"]) {
@@ -849,7 +883,9 @@ fn ends(line: &str, blank: bool, next: &str) -> bool {
     let bare = next.trim_start_matches(|c: char| c.is_ascii_digit());
     // "1.\nGlad"
     let number = !line.contains(is_letter) && !line.trim().is_empty();
-    next.is_empty() || (!number && (blank || next.starts_with(['•', '♦', '◊', '■', '▪', '●']) || bare.len() < next.len() && bare.starts_with(['.', ')', '°'])))
+    // "2) Glad", and "2: glad", but not "12:30".
+    let counted = bare.len() < next.len() && (bare.starts_with(['.', ')', '°']) || bare.starts_with(": "));
+    next.is_empty() || (!number && (blank || counted || next.starts_with(['•', '♦', '◊', '■', '▪', '●'])))
 }
 
 /// Where the next entries begin in a line, if the file has them at the end of an article: after
@@ -1539,11 +1575,16 @@ impl Reader<'_> {
         if whole.len() < 90 && (!linked || head > 0) && head != ABOVE {
             // "Nothing found? Similar words:"
             let said = self.mark(whole).or_else(|| self.mark(whole.rsplit_once("? ")?.1));
-            let captive = head > 0 || colon || (one_look && first.look.style != 0) || matches!(said, Some(Mark::Group(k)) if k != Kind::See && whole.chars().count() >= 5);
+            // Where nothing marks it, "opposite" is a translation, and "Synonyms" a caption.
+            let titled = |k: Kind| k != Kind::See && whole.chars().count() >= 5 && !whole.starts_with(char::is_lowercase);
+            let captive = head > 0 || colon || (one_look && first.look.style != 0) || matches!(said, Some(Mark::Group(k)) if titled(k));
             if captive {
                 match said {
-                    // "noun" and "phrase" under a word are its part of speech.
-                    Some(Mark::Group(Kind::Phrase)) if !colon && head == 0 && pos(whole).is_some() && !whole.ends_with('s') => {}
+                    // "noun" and "phrase" under a word are its part of speech, and so is
+                    // "(expressions (phrases, clauses, etc.))".
+                    Some(Mark::Group(Kind::Phrase)) if !colon && head == 0 && (first.depth > 0 || (pos(whole).is_some() && !whole.ends_with('s'))) => {}
+                    // So are "v:" and "ср." above the meanings, though "v. dom" and "ср.:" lead on.
+                    Some(Mark::Group(Kind::See)) if head == 0 && !(colon && whole.len() > 1) && pos(whole).is_some() => {}
                     Some(Mark::Group(kind)) => {
                         self.section = Some(Section { kind: Some(kind), level: head, style: first.look.style, indent, lines: 0, numbered: false, inner: false });
                         self.carry = None;
@@ -2801,7 +2842,8 @@ impl Reader<'_> {
             mark = last.or_else(word).filter(|m| pos(m).is_some()).unwrap_or(mark);
         }
         let long = mark.chars().filter(|c| is_letter(*c)).count();
-        let ends = dotted(a) || (n == 0 && text[a.to..].trim_start().starts_with(':')) || (a.after == Sep::End && long > 2);
+        // "Part" is a translation where nothing else is in a line.
+        let ends = dotted(a) || (n == 0 && text[a.to..].trim_start().starts_with(':')) || (a.after == Sep::End && long > 2 && !(self.translates(mark) && labels::is_everyday(mark)));
         if !ends || long > 8 || !mark.trim_start_matches('_').starts_with(char::is_lowercase) || pos(mark).is_none() {
             return None;
         }
@@ -2814,12 +2856,37 @@ impl Reader<'_> {
         (first && (mark != "a" || n > 0 || self.line <= 2) || head).then_some(mark)
     }
 
+    /// Whether a word of the text is sure to be in another language than the headwords are.
+    fn translates(&self, word: &str) -> bool {
+        self.custom.foreign || writing(word) != writing(&self.own)
+    }
+
     /// "\"mit jdm. Mitleid haben\" - have pity on sb.": what stands in quotes at the beginning
     /// of a line has its translation behind a dash, and neither is a meaning of the word.
     fn is_example(&self, text: &str) -> bool {
         let Some(quoted) = text.trim_start().strip_prefix(['"', '“', '„', '«']) else { return false };
         let rest = quoted.split_once(['"', '”', '“', '»']).filter(|(inner, _)| !self.is_own(inner)).map(|t| t.1.trim_start());
         rest.is_some_and(|r| r.starts_with("- ") || r.starts_with("– ") || r.starts_with("— "))
+    }
+
+    /// Whether a line stands under the translations of a sense. They are told by their numbers, if
+    /// there are more senses than one. So are explanations: "1. tomber", "1. ramla omkull", "2.
+    /// rouler", "2. rulla". And where translations have more of them the numbers of the next ones
+    /// stand alone or end a line: "1. anatomie 2.", "die Lehre vom Körperbau", "3.", "der Körperbau".
+    fn is_under(&mut self, text: &str) -> bool {
+        let number = |w: Option<&str>| w?.strip_suffix(['.', ')']).filter(|w| w.len() < 3)?.parse::<u32>().ok();
+        let mut words = text.split_whitespace();
+        let (first, last) = (number(words.next()), number(words.next_back()));
+        let only = text.split_whitespace().nth(1).is_none();
+        let next = std::mem::replace(&mut self.next, last.is_some() || (only && first.is_some()));
+        let begins = first == Some(self.translated.0 + 1) && !next && !only;
+        if begins {
+            self.translated = (self.translated.0 + 1, self.facts.count);
+        } else if self.translated.0 == 0 && self.facts.count > self.translated.1 {
+            // The first one had no number, so there are no others.
+            self.translated.0 = u32::MAX - 1;
+        }
+        self.facts.count > self.translated.1
     }
 
     /// Short pieces of a line that is not a list of a group: translations and one-word
@@ -2834,6 +2901,7 @@ impl Reader<'_> {
         let mut one_word = false;
         // Something was said in the line before.
         let mut said = false;
+        let under = self.custom.told && self.is_under(text);
         // "--J. Fletcher": whose words were before.
         let mut cited = false;
         // The last piece ended where a bracket opened.
@@ -2849,20 +2917,42 @@ impl Reader<'_> {
         let entry = self.other && self.own.contains(' ') && atoms.first().is_some_and(|a| a.look.link > 0 || a.look.style != 0);
         let mut head = !self.headed && !entry && atoms.iter().find(|a| a.look.role == Role::Text).is_some_and(|a| self.is_own(&text[a.from..a.to]));
         // A translation may be the same word: "cadence: cadence, rhythm".
-        self.headed |= self.line <= 2 && !self.is_own(text) && crate::fold(text).strip_prefix(self.own.as_str()).is_some_and(|t| t.is_empty() || t.starts_with(' '));
+        let mut heading = !self.headed && self.line <= 2 && !self.is_own(text) && crate::fold(text).strip_prefix(self.own.as_str()).is_some_and(|t| t.is_empty() || t.starts_with(' '));
+        self.headed |= heading;
         // Pieces that stand right before this one, and which are names cut short: "Plaut. Mil. ii. 3".
         let mut near: Vec<bool> = Vec::new();
         // The number of the piece after the last of them.
         let mut beside = usize::MAX;
         // "1", "II", "1°"
         let counts = |s: &str| s.len() <= 4 && s.chars().all(|c| c.is_ascii_digit() || matches!(c, 'I' | 'V' | 'X' | '°'));
+        // How many pieces of the group are too long for a word or a translation.
+        let mut longer = 0;
+        let is_list = |short: usize, longer: usize| longer == 0 || short >= LIST * longer;
+        // Where the text goes on behind the last mark in a phrase.
+        let mut whole_from = 0;
         while i < atoms.len() {
             let mut j = i + 1;
-            while atoms[j - 1].after == Sep::Look && j < atoms.len() && plain(j - 1) && plain(j) && !counts(&text[atoms[j - 1].from..atoms[j - 1].to]) {
-                j += 1;
+            // "Operador <i>m</i> del sistema": such a mark stands in a phrase and is no part of it.
+            let mut whole_phrase = String::new();
+            while j < atoms.len() {
+                if behind_gender(text, atoms, j) && plain(j - 1) && plain(j + 1) && !(whole_phrase.is_empty() && self.is_own(&text[atoms[i].from..atoms[j - 1].to])) {
+                    let before = if whole_phrase.is_empty() { atoms[i].from } else { whole_from };
+                    whole_phrase += &text[before..atoms[j - 1].to];
+                    whole_phrase.push(' ');
+                    whole_from = atoms[j + 1].from;
+                    j += 2;
+                } else if atoms[j - 1].after == Sep::Look && plain(j - 1) && plain(j) && !counts(&text[atoms[j - 1].from..atoms[j - 1].to]) {
+                    j += 1;
+                } else {
+                    break;
+                }
             }
             let last = &atoms[j - 1];
-            let part = text[atoms[i].from..last.to].trim_matches(|c: char| !is_word(c));
+            if !whole_phrase.is_empty() {
+                whole_phrase += &text[whole_from..last.to];
+            }
+            let part = if whole_phrase.is_empty() { &text[atoms[i].from..last.to] } else { &whole_phrase };
+            let part = bare(part.trim_matches(|c: char| !is_word(c)), j == atoms.len() && text[last.to..].starts_with('.'));
             // "1.", "a)", "II.", "1°" or a number in bold.
             let marked = matches!(last.after, Sep::Stop | Sep::Bracket | Sep::Colon) || last.look.style != 0 || text[..last.to].ends_with('°');
             // "Suet. Aug. 36" is no sense of the word: they are counted from one.
@@ -2873,12 +2963,19 @@ impl Reader<'_> {
                 self.counted = n;
             }
             let letter = part.chars().count() == 1;
-            // "/kˈɒp/", or its end: a file has "/atˈe<sup>j</sup>ista/" with tags as text.
-            let sound = part.contains(['ˈ', 'ˌ', 'ː']) || text[..last.to].ends_with('/');
+            // "/kˈɒp/", or its end: a file has "/atˈe<sup>j</sup>ista/" with tags as text. And the
+            // beginning of "tschüs /tʃy(ː)s/".
+            let begun = || text[atoms[i].from..last.to].rsplit_once('/').is_some_and(|(before, t)| before.is_empty() || (before.ends_with(' ') && !t.starts_with(' ')));
+            let sound = part.contains(['ˈ', 'ˌ', 'ː']) || text[..last.to].ends_with('/') || begun();
+            // Lists of some files leave out the hyphens of "je-m’en-foutisme /ʒ(ə.)mɑ̃.fu.tism/".
+            heading |= sound && self.line == 1;
             // A full stop in the middle of a sentence: "книжн. радостный".
             let short_form = text[last.to..].starts_with('.') && text[last.to + 1..].trim_start_matches(|c: char| !is_word(c)).starts_with(char::is_lowercase);
             // So it is before a comma: "чешск., польск. dom".
             let short_form = short_form || (text[..last.to].ends_with('.') && text[last.to..].starts_with([',', ';']));
+            // "Part, share" are words.
+            let everyday = || atoms[i].look.style == 0 && !text[..last.to].ends_with('.') && !text[last.to..].starts_with('.') && labels::is_everyday(part) && (atoms.len() > 1 || self.translates(part));
+            let named = pos(part).is_some() && !everyday();
             // "<i>L. Girard</i>"
             let name = i > 0 && atoms[i].look.style != 0 && atoms[i].look.style == atoms[i - 1].look.style && atoms[i - 1].after == Sep::Stop && is_initial(&text[atoms[i - 1].from..atoms[i - 1].to]);
             if atoms[i].depth == 0 && i > 0 {
@@ -2892,6 +2989,8 @@ impl Reader<'_> {
             }
             if atoms[i].depth == 0 {
                 if atoms[i].before == Sep::Dash && (said || from < self.facts.pieces.len()) {
+                    alone &= is_list(self.facts.pieces.len() - from, longer);
+                    longer = 0;
                     self.facts.pieces[from..].iter_mut().for_each(|p| p.alone = alone);
                     self.facts.pieces[start..].iter_mut().for_each(|p| p.whole = whole);
                     from = self.facts.pieces.len();
@@ -2903,7 +3002,7 @@ impl Reader<'_> {
                 // "To make (somebody) glad" is longer than "to make" and "glad".
                 goes_on = open && atoms[i].before == Sep::Bracket && text[atoms[i - 1].to..atoms[i].from].rsplit([')', ']']).next().is_some_and(joined);
                 alone &= !cited && !head && !goes_on;
-                goes_on &= plain(i) && !number && !letter && pos(part).is_none();
+                goes_on &= plain(i) && !number && !letter && !named;
                 if let Some(first) = held.take().filter(|_| goes_on) {
                     self.facts.pieces.truncate(first);
                     (from, start, beside) = (from.min(first), start.min(first), usize::MAX);
@@ -2927,13 +3026,17 @@ impl Reader<'_> {
                 let count = part.split_whitespace().count();
                 // "Give sth. to sb." has two words of its own.
                 let objects = if count > 1 { part.split_whitespace().filter(|w| object(w)).count() } else { 0 };
-                let sign = |(i, c): (usize, char)| matches!(c, ' ' | '-' | '\'' | '’') || (c == '.' && part[i + 1..].starts_with(' ')) || unicode_normalization::char::is_combining_mark(c);
+                let sign = |(i, c): (usize, char)| matches!(c, ' ' | '-' | '‐' | '‑' | '\'' | '’' | '/') || (c == '.' && part[i + 1..].starts_with(' ')) || unicode_normalization::char::is_combining_mark(c);
                 // "Рукопашная, ой, ж.": an ending after a form of the word, with its gender.
                 let ending = i > 0 && atoms[i].before == Sep::Item && part.chars().count() <= 3 && {
                     let gender = |b: &Atom| text[b.to..].starts_with('.') && pos(&text[b.from..b.to]).is_some();
                     atoms.get(j).is_some_and(gender) && is_form(&crate::fold(&text[atoms[i - 1].from..atoms[i - 1].to]), &self.own)
                 };
-                let short = !ending && !goes_on && (1..=3).contains(&(count - objects)) && part.chars().count() > 1 && part.char_indices().all(|c| is_letter(c.1) || sign(c)) && pos(part).is_none();
+                // "The kingdom of God" has three words, but in "a village in Iclod, Romania" it goes on.
+                let comma = |gap: &str| gap.contains([',', '，', '،']);
+                let only = || (i == 0 || !comma(&text[atoms[i - 1].to..atoms[i].from])) && atoms.get(j).is_none_or(|b| !comma(&text[last.to..b.from]));
+                let small = (count == 4 && only() && part.split(' ').next().is_some_and(labels::article)) as usize;
+                let short = !ending && !goes_on && (1..=3).contains(&(count - objects - small)) && part.chars().count() > 1 && part.char_indices().all(|c| is_letter(c.1) || sign(c)) && !named;
                 // A colon after it makes it a mark, not a meaning.
                 let mark = last.after == Sep::Colon || (short_form && count < 3) || name || labels::formula(part).is_some_and(|f| f.0 & labels::FORM > 0);
                 // "See --Matt. xxiii. 27"
@@ -2942,6 +3045,21 @@ impl Reader<'_> {
                 let refers = |n: usize| i >= n && taken[i - n] && atoms[i - n].look.link > 0;
                 let follows = refers(1) || (refers(2) && counts(&text[atoms[i - 1].from..atoms[i - 1].to]));
                 let mark = mark || (follows && count == 1 && labels::elsewhere(part, &text[last.to..]));
+                // "Обмаслить что; -ся, быть обмасливаему": an ending is no word, though "-heit" is "-ness".
+                let ends_another = || {
+                    let begins = atoms[i].from + text[atoms[i].from..].find(is_word).unwrap_or(0);
+                    text[..begins].ends_with('-') && !text[..begins].ends_with("--")
+                };
+                let mark = mark || (i > 0 && count == 1 && !self.affix && part.chars().count() <= 4 && ends_another());
+                // "То, что пролито; тот, кто поёт": what the clause belongs to means nothing alone.
+                let clause = short && !mark && atoms[i].before == Sep::Item && labels::clause(part);
+                if clause && beside == i {
+                    let left = self.facts.pieces.len() - 1;
+                    self.facts.pieces.truncate(left);
+                    (from, start, beside, held) = (from.min(left), start.min(left), usize::MAX, None);
+                    near.clear();
+                }
+                let mark = mark || clause;
                 let look = atoms[i..j].iter().any(|a| a.look.style != 0);
                 self.facts.plain += if look { 0 } else { count as u32 };
                 self.facts.count += if head || cited { 0 } else { count as u32 };
@@ -2950,9 +3068,16 @@ impl Reader<'_> {
                     held = Some(self.facts.pieces.len());
                     near.push(count <= 2 && part.rsplit(' ').next().is_some_and(|w| w.starts_with(char::is_uppercase)) && text[last.to..].starts_with('.'));
                     let cut = objects > 0 && text[last.to..].starts_with('.') && object(part);
-                    self.facts.pieces.push(Piece { text: if cut { format!("{part}.") } else { part.to_string() }, pos: self.pos, alone: true, place, plain: !look, whole: true, indent, line: self.line, part: self.part, sentence: self.sentence });
+                    // "Honour/honor" are two, "km/h" and "I/O-bound" are not.
+                    let both = part.split_once('/').filter(|(a, b)| !part.contains([' ', '-']) && !b.contains('/') && a.chars().count().min(b.chars().count()) > 2);
+                    let (one, other) = both.map_or((part, None), |(a, b)| (a, Some(b)));
+                    for word in std::iter::once(one).chain(other) {
+                        self.facts.pieces.push(Piece { text: if cut { format!("{word}.") } else { word.to_string() }, pos: self.pos, alone: true, place, plain: !look, whole: true, indent, line: self.line, part: self.part, sentence: self.sentence });
+                    }
                 } else if !mark && part.chars().any(is_letter) {
-                    (alone, whole) = (false, false);
+                    alone &= count <= 5 && self.facts.pieces.len() - from >= 2 && !part.split(' ').next().is_some_and(conjunction);
+                    longer += 1;
+                    whole = false;
                     near.clear();
                 }
             }
@@ -2961,8 +3086,26 @@ impl Reader<'_> {
             let part_ends = between.contains(['|', '‖', '¦', '•', '■', '♦', '◆', '▪', '●']);
             // "a prefix of adverbs, e. g. at once, from afar": the sentence goes on.
             let inside = short_form && (from < self.facts.pieces.len() || !alone);
+            // "Of wine, cider, etc.: sparkling" has come to an end there.
+            let inside = inside && !(last.after == Sep::Colon && labels::ends(part));
             let stops = i >= atoms.len() || part_ends || matches!(last.after, Sep::Stop | Sep::Colon | Sep::Dash) && !inside;
+            if last.after == Sep::Colon && last.depth == 0 && plain(j - 1) && !number && !letter && from < self.facts.pieces.len() {
+                // "Physik, Medizin: Methode, die...": all that stands there may be marks. "To crown,
+                // to coronate: to declare king" is the same in another dictionary, so they are not
+                // sure. "Praise, glorify: "extol the virtues"" are, and so are "обходный, окольный,
+                // преимущ. в выражении: кружным путём".
+                let example = atoms.get(i).is_some_and(|a| a.look.role == Role::Example) || text[last.to..].trim_start_matches([':', ' ', '\n']).starts_with(['"', '“', '„', '«', '‘']);
+                if !example && !labels::of_phrases(part) {
+                    self.facts.pieces[from..].iter_mut().for_each(|p| p.alone = false);
+                    from = self.facts.pieces.len();
+                    said = true;
+                }
+            }
             if stops || between.contains([';', '；', '؛']) {
+                // "Record, state, note, register, make a memorandum of" is a list of words, "legs,
+                // arms, or wings of unusual size" and "glad, a thing that brings joy" are not.
+                alone &= is_list(self.facts.pieces.len() - from, longer);
+                longer = 0;
                 said |= from < self.facts.pieces.len() || !alone;
                 self.facts.pieces[from..].iter_mut().for_each(|p| p.alone = alone);
                 (from, alone) = (self.facts.pieces.len(), true);
@@ -2993,12 +3136,50 @@ impl Reader<'_> {
             }
         }
         self.number = place == Place::Sense && from == had && !said;
-        if self.facts.pieces[had..].iter().any(|p| !p.alone) {
-            self.facts.mixed.push((self.line, text.to_string()));
+        if heading {
+            self.translated.1 = self.facts.count;
+        }
+        if self.custom.told || self.facts.pieces[had..].iter().any(|p| !p.alone) {
+            self.facts.mixed.push(Line { number: self.line, under, text: text.to_string() });
         }
         let one = atoms.iter().filter(|a| a.depth == 0).count() == 1 && self.facts.pieces.len() == had + 1;
-        self.facts.tail = one && atoms.last().is_some_and(|a| a.before == Sep::Bracket && a.after == Sep::End);
+        self.facts.tail = one && atoms.last().is_some_and(|a| a.depth == 0 && a.before == Sep::Bracket && a.after == Sep::End);
     }
+}
+
+/// A piece without marks and numbers that are no part of it: "*ANAT* сустав", "клевок _II". A
+/// number at the very end of a line, "souffle 2.", belongs to the next one.
+fn bare(mut part: &str, ends: bool) -> &str {
+    let mark = |w: &str| w.contains(is_letter) && !w.contains(char::is_lowercase);
+    while let Some((_, rest)) = part.split_once(' ').filter(|(first, _)| first.ends_with('*') && mark(first)) {
+        part = rest.trim_start_matches(|c: char| !is_word(c));
+    }
+    while let Some((rest, last)) = part.rsplit_once(' ') {
+        let roman = || last.strip_prefix('_').is_some_and(|n| !n.is_empty() && n.chars().all(|c| matches!(c, 'I' | 'V' | 'X')));
+        let next = || ends && last.len() <= 2 && last.chars().all(|c| c.is_ascii_digit()) && last != "1" && rest.contains(is_letter);
+        if !(last.starts_with('*') && mark(last) || roman() || next()) {
+            break;
+        }
+        part = rest.trim_end_matches(|c: char| !is_word(c));
+    }
+    part
+}
+
+/// Whether the piece `n` is a mark of gender and the phrase goes on behind it: "casa <i>f</i> de
+/// campo". In "casa <i>f</i> hogar <i>m</i>" each word has its own.
+fn behind_gender(text: &str, atoms: &[Atom], n: usize) -> bool {
+    let (Some(before), Some(a), Some(after)) = (n.checked_sub(1).map(|n| &atoms[n]), atoms.get(n), atoms.get(n + 1)) else { return false };
+    if !labels::gender(&text[a.from..a.to]) {
+        return false;
+    }
+    // Nothing but a space and brackets of its own.
+    let left = |gap: &str| gap.starts_with(char::is_whitespace) && gap.trim_start().len() <= 1 && !gap.contains(is_word) && gap.trim_start().chars().all(|c| "([<{".contains(c));
+    let right = |gap: &str| gap.ends_with(char::is_whitespace) && matches!(gap.trim_end().trim_start_matches('.'), "" | ")" | "]" | ">" | "}");
+    let word = |c: char| is_letter(c) || matches!(c, ' ' | '-' | '\'' | '’');
+    let (open, close) = (&text[before.to..a.from], &text[a.to..after.from]);
+    let marked = before.depth == after.depth && (a.look.role == Role::Label || a.look.style != before.look.style || open.trim_start() != "");
+    let own = atoms.get(n + 2).is_some_and(|b| labels::gender(&text[b.from..b.to]) && left(&text[after.to..b.from]));
+    marked && !own && left(open) && right(close) && text[before.from..before.to].chars().all(word) && text[after.from..].starts_with(char::is_lowercase)
 }
 
 /// "From Proto-Slavic *voda, see water": what follows a form that nobody has written down is
@@ -3250,6 +3431,112 @@ mod tests {
         assert_eq!(texts("Cave, den, grot.", "cavern"), ["Cave", "den", "grot"]);
         assert_eq!(texts("Glad. Mirth (or) Plaut. ii. 3, 24", "word"), ["Glad"]);
         assert_eq!(texts("/ata/ /atˈe&lt;sup&gt;j&lt;/sup&gt;ista/ &lt;n&gt;<br>atheist", "ateista"), ["atheist"]);
+        // The end of an article may be its only translation, or the next headword.
+        assert_eq!(texts("Trenner /tʁɛnɐ/ &lt;n, masc&gt;<br>separator &lt;n&gt;", "trenner"), ["separator"]);
+        assert_eq!(texts("Glad. [1913 Webster]<br>[1913 Webster] Happily", "word"), ["Glad"]);
+        // A mark of gender inside of a phrase, or behind each of two words.
+        assert_eq!(texts("operador <i>m</i> del sistema, técnico <i>m</i>; casa (f) de campo", "word"), ["operador del sistema", "técnico", "casa de campo"]);
+        assert_eq!(texts("casa <i>f</i> hogar <i>m</i> (pl. casas); fiesta (f), feria", "word"), ["casa", "hogar", "fiesta", "feria"]);
+    }
+
+    /// A list before a colon tells what the text after it is about, but not always.
+    #[test]
+    fn pieces_before_a_colon() {
+        let texts = |html: &str| read(html, "word", Custom::default(), &mut |_| false).pieces.into_iter().map(|p| format!("{}{}", p.text, if p.alone { "" } else { "?" })).collect::<Vec<_>>().join(", ");
+        assert_eq!(texts("Physik, Medizin: Methode"), "Physik?, Methode");
+        assert_eq!(texts("of wine, cider, etc.: sparkling, fizzy"), "of wine?, cider?, sparkling, fizzy");
+        assert_eq!(texts("то же, рука в знач.: власть, влияние"), "то же?, власть, влияние");
+        // An example, an expression, and a colon that is not about the list.
+        assert_eq!(texts("praise, glorify, or honor: \"extol the virtues\""), "praise, glorify, extol the virtues");
+        assert_eq!(texts("обходный, окольный, преимущ. в выражении: кружным путём"), "обходный, окольный, кружным путём");
+        assert_eq!(texts("красноречивый, сладкоречивый (собственно: источающий мёд)"), "красноречивый, сладкоречивый");
+        // What a clause belongs to means nothing without it.
+        assert_eq!(texts("то, что пролито; избыток, излишек, который остался"), "избыток");
+        assert_eq!(texts("taki, który cieszy się; radosny"), "radosny");
+    }
+
+    /// "A" may be an adjective, "part" a participle, "с" a noun and "opposite" a caption, but
+    /// among translations they are words.
+    #[test]
+    fn marks_that_are_words() {
+        let texts = |html: &str| read(html, "word", Custom { foreign: true, ..Custom::default() }, &mut |_| false).pieces.into_iter().filter(|p| p.alone).map(|p| p.text).collect::<Vec<_>>().join(", ");
+        assert_eq!(texts("a spiderweb, serial number; с двойным дном"), "a spiderweb, serial number, с двойным дном");
+        assert_eq!(texts("Part, share<br>part"), "Part, share, part");
+        assert_eq!(texts("A, n. glad<br>noun<br>merry, adj.; <b>part</b> gone"), "glad, merry, gone");
+        // "V:" is "see" before a word, and a verb where it stands above the translations.
+        assert_eq!(texts("v:<br>glad, merry"), "glad, merry");
+        assert_eq!(rels("v:<br>glad, merry<br>ср.<br>joy<br>ср.: day", "glad merry joy day"), "See:day");
+        assert_eq!(rels("opposite<br>glad, merry", "glad merry"), "");
+        assert_eq!(rels("Synonyms<br>glad, merry", "glad merry"), "Syn:glad Syn:merry");
+    }
+
+    /// What dictionaries write into a piece that is no part of it, and what makes one word.
+    #[test]
+    fn signs_in_pieces() {
+        let of = |html: &str, word: &str| read(html, word, Custom::default(), &mut |_| false).pieces.into_iter().filter(|p| p.alone).map(|p| p.text).collect::<Vec<_>>().join(", ");
+        let texts = |html: &str| of(html, "word");
+        assert_eq!(texts("*ANAT* сустав, *PL* дни; клевок _II"), "сустав, дни, клевок");
+        assert_eq!(texts("1. souffle 2.<br>2. bruit, vent"), "souffle, bruit, vent");
+        assert_eq!(texts("apple‐tree, non‑stop; honour/honor; km/h, I/O‐bound, a glad/merry day"), "apple‐tree, non‑stop, honour, honor, km/h, I/O‐bound, a glad/merry day");
+        // An ending is no word, but in the article of an affix.
+        assert_eq!(texts("трясти, -ся; glad, -ness"), "трясти, glad");
+        assert_eq!(of("-er, -or; -ness", "-dor"), "er, or, ness");
+    }
+
+    /// One long expression does not spoil a list of words, but words before the end of a sentence
+    /// are no list.
+    #[test]
+    fn long_pieces_in_lists() {
+        let texts = |html: &str| read(html, "word", Custom::default(), &mut |_| false).pieces.into_iter().filter(|p| p.alone).map(|p| p.text).collect::<Vec<_>>().join(", ");
+        assert_eq!(texts("Record, state, note, register, make a memorandum of"), "Record, state, note, register");
+        assert_eq!(texts("Glad, merry, on top of the world, gay, happy"), "Glad, merry, gay, happy");
+        assert_eq!(texts("legs, arms, or wings of unusual size"), "");
+        assert_eq!(texts("Record, state, note, register, and all that is told"), "");
+        assert_eq!(texts("Record, state, and that is all of it, note, register"), "");
+        // An article is not counted, unless the sentence goes on.
+        assert_eq!(texts("a source of income; glad"), "a source of income, glad");
+        assert_eq!(texts("a village in Iclod, Cluj County, Romania; glad"), "glad");
+    }
+
+    /// "Chanteur", and below it "jemand, der singt".
+    #[test]
+    fn explanations_under_translations() {
+        struct German;
+        impl Manner for German {
+            fn own(&self) -> bool {
+                false
+            }
+            fn apart(&self) -> bool {
+                false
+            }
+            fn prose(&self) -> bool {
+                false
+            }
+            fn known(&self, w: &str) -> Known {
+                match w {
+                    "laufen" | "rennen" | "jemand" | "mut" | "person" => Known::Headword,
+                    "der" => Known::Usual,
+                    _ => Known::No,
+                }
+            }
+        }
+        let of = |html: &str, told: bool| {
+            let facts = read(html, "Wort", Custom { told, foreign: true, ..Custom::default() }, &mut |_| false);
+            [facts.meanings("Wort", &German), facts.explained("Wort", &German)].map(|m| m.into_iter().map(|m| m.text).collect::<Vec<_>>().join(", ")).join(" | ")
+        };
+        let run = "Wort /vɔʁ(ə)t/ /vɔːt/ &lt;n&gt;<br>courir, galoper<br>laufen, rennen, eilen";
+        assert_eq!(of(run, true), "courir, galoper | laufen, rennen");
+        assert_eq!(of(run, false), "courir, galoper, laufen, rennen, eilen | ");
+        assert_eq!(of("chanteur<br>jemand, der singt; Person, die singt", true), "chanteur | ");
+        // A translation may be a word of both languages.
+        assert_eq!(of("1. courage<br>Mut<br>2. confiance, person<br>Mut, Person", true), "courage, confiance, person | Mut, Person");
+        // One translation for two meanings.
+        assert_eq!(of("1. anatomie 2.<br>Mut<br>3.<br>Lehre, Person<br>2. corps", true), "anatomie, corps | Mut, Person");
+        // Explanations with numbers of their own.
+        assert_eq!(of("1. tomber<br>1. rennen<br>2. rouler<br>2. laufen<br>3. aller 2.<br>4. Person", true), "tomber, rouler, aller | rennen, laufen, Person");
+        assert_eq!(of("tomber<br>2. rennen", true), "tomber | rennen");
+        assert_eq!(of("Wor-t /vɔʁ(ə)t/ &lt;n&gt;<br>tomber<br>rennen", true), "tomber | rennen");
+        assert_eq!(of("<ol><li>tomber<br>rennen</li><li>rouler<br>laufen</li></ol>", true), "tomber, rouler | rennen, laufen");
     }
 
     #[test]
@@ -3445,7 +3732,7 @@ mod tests {
             assert!(counts.0.get() <= facts.pieces.len() * 8, "{what}: {} for {}", counts.0.get(), facts.pieces.len());
         }
         // Looking through all of the line for each piece of it would take ten seconds here.
-        for one in ["ant. _; ", "Syn. _; ant. _. ", "= _; ", "(_ ", "[_ ", "{_ ", "{cf. _ ", "n. {word_}, ", "of {_} (syn. {_}) ", "Note: {_}. ", "_) ", "_ (_) ", "word_, _, n. ", "\"_\" ", "_   "] {
+        for one in ["ant. _; ", "Syn. _; ant. _. ", "= _; ", "(_ ", "[_ ", "{_ ", "{cf. _ ", "n. {word_}, ", "of {_} (syn. {_}) ", "Note: {_}. ", "_) ", "_ (_) ", "_ (f) ", "_ <i>m</i> ", "word (f) ", "a _ of _, ", "_/_, ", "_-_, -_; ", "word_, _, n. ", "\"_\" ", "_   "] {
             let html: String = (0..).map(|i| one.replace('_', &word(i))).scan(0, |size, s| { *size += s.len(); (*size < 200_000).then_some(s) }).collect();
             let begun = std::time::Instant::now();
             read(&format!("<div class=\"pre\">{html}</div>"), "word", Custom { wrapped: true, cut: true, stuck: true, ..Custom::default() }, &mut |_| true);
@@ -3579,7 +3866,7 @@ mod tests {
         // So it is in a copy of the article that the file has for the phrase.
         assert!(of("marsh hawk", marsh).ends_with("; marsh hawk = Syn:hen harrier, Syn:mouse hawk"));
         // An article that begins with its word is about nothing else.
-        assert_eq!(of("marsh hawk", "Marsh hawk, a bird that lives there.\n{Marsh hawk}, a hawk; -- called also {mouse hawk}."), "Syn:mouse hawk");
+        assert_eq!(of("marsh hawk", "Marsh hawk, a bird that lives there.\n{Marsh hawk}, a hawk; -- called also {mouse hawk}."), "Syn:mouse hawk, a hawk");
 
         for (own, lines, want) in [
             // Meanings may stand below the phrase. Alone in an article it is a reference.
@@ -3753,6 +4040,10 @@ mod tests {
         let text = |cut| read(html, "backup file", Custom { wrapped: true, cut, ..Custom::default() }, &mut |_| false).pieces.iter().map(|p| p.text.clone()).collect::<Vec<_>>();
         assert_eq!(text(true), ["резервный файл", "резервная копия файла", "запасной вариант", "север", "Юг"]);
         assert_eq!(text(false)[1..3], ["резервная копия фа- йла", "запасной ва- риант"]);
+        // Each number begins a line, "12:30" does not.
+        let html = "<div class=\"pre\">hoar\n   1. _n.\n      1: иней, изморозь\n      2: густой туман в\n      12:30 утра\n      3: седина</div>";
+        let facts = read(html, "hoar", Custom { wrapped: true, ..Custom::default() }, &mut |_| false);
+        assert_eq!(facts.pieces.iter().filter(|p| p.alone).map(|p| p.text.as_str()).collect::<Vec<_>>(), ["иней", "изморозь", "седина"]);
         let lines = |end: &str, others: usize| {
             let mut lines = Lines::default();
             for i in 0..10 {

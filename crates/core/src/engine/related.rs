@@ -727,6 +727,9 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
     let mut leads = 0;
     // Verbs, adjectives and adverbs, and those of them that begin with a capital.
     let (mut plain, mut capital) = (0, 0);
+    // Lines that stand under the first one of a sense, and those that have far more headwords in
+    // them than it has.
+    let (mut under, mut told) = (0, 0);
     // Short articles with a link, which may be pages of forms.
     let mut pages: Vec<(String, Page)> = Vec::new();
     let mut spots = Spots::new(live.words().count, 12, 10);
@@ -741,8 +744,13 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
                 Err(_) => continue,
             };
             lines.add(short(&html), &e.word);
-            let facts = rel::read_with_words(short(&html), &e.word, Custom::default(), LONGEST, &mut |w| filter.maybe(&fold(w)));
+            let facts = rel::read_with_words(short(&html), &e.word, Custom { told: true, ..Custom::default() }, LONGEST, &mut |w| filter.maybe(&fold(w)));
             let mine = rel::writing(&e.word);
+            for lines in facts.mixed.windows(2).filter(|l| !l[0].under && l[1].under) {
+                let [(first, of), (known, all)] = [&lines[0], &lines[1]].map(|l| l.headwords(&e.fold, |w| filter.maybe(w)));
+                under += (all > 0 && of > 0) as u32;
+                told += (known * 100 >= all * 35 && known * of >= first * all * 2 && known > 0 && of > 0) as u32;
+            }
             said += !facts.pieces.is_empty() as u32;
             named += !facts.pos.is_empty() as u32;
             counts.push(facts.count);
@@ -795,6 +803,7 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
         wrapped: lines.wrapped(),
         cut: lines.cuts(),
         stuck: lines.stuck(),
+        told: !own && under >= 10 && told * 2 >= under,
         apart: !own && said >= 10 && apart * 10 >= said * 6,
         prose: counts.get(counts.len() / 2).is_some_and(|n| *n > 20) && named * 5 < read,
         heads: heads * 10 >= read * 3,
@@ -1089,14 +1098,21 @@ fn note(notes: &mut ties::Notes, roots: &Roots, n: u32, word: &str, facts: &Fact
     for t in &facts.topics {
         notes.add(Space::Topic, &fold(t), n, 0);
     }
-    if roots.habits.own {
-        for m in facts.meanings(word, roots) {
-            notes.add(Space::Named, &m.key, n, spelled(NEAR + class(m.pos) * 3 + m.stands as u8, &m.text));
-        }
-    } else {
+    for m in explained(facts, word, roots) {
+        notes.add(Space::Named, &m.key, n, spelled(NEAR + class(m.pos) * 3 + m.stands as u8, &m.text));
+    }
+    if !roots.habits.own {
         for (i, m) in facts.meanings(word, roots).into_iter().enumerate() {
             notes.add(Space::Said, &m.key, n, spelled(class(m.pos) << 2 | turn(i, m.weak), &m.text));
         }
+    }
+}
+/// Short explanations in the language of the word, if the dictionary has them.
+fn explained(facts: &Facts, word: &str, roots: &Roots) -> Vec<rel::Meaning> {
+    match &roots.habits {
+        h if h.own => facts.meanings(word, roots),
+        h if h.told => facts.explained(word, roots),
+        _ => vec![],
     }
 }
 
@@ -1649,8 +1665,8 @@ impl Near<'_> {
                     kind => self.show(name(kind), "", w),
                 }
             }
-            if let Some(open) = self.open.filter(|_| own_language) {
-                for m in facts.meanings(word, &open.roots) {
+            if let Some(open) = self.open {
+                for m in explained(facts, word, &open.roots) {
                     if let Some(w) = self.word(&m.text).filter(|w| whole(w) && whole(&shown)) {
                         if !a_mark(&self.named(&m.key, |_| true)?) && self.fits(&w, &classes)? {
                             self.show("near", "", w);
