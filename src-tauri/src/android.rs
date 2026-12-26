@@ -205,6 +205,14 @@ extern "system" fn Java_dict_host_Native_expect(mut env: JNIEnv, _: JClass, word
 }
 
 #[unsafe(no_mangle)]
+extern "system" fn Java_dict_host_Native_guess(mut env: JNIEnv, _: JClass, letters: JString) {
+    guard(|| {
+        let letters = text(&mut env, &letters);
+        ENGINE.wait().guess(&letters);
+    });
+}
+
+#[unsafe(no_mangle)]
 extern "system" fn Java_dict_host_Native_missing(mut env: JNIEnv, _: JClass, word: JString) -> jboolean {
     let mut missing = false;
     guard(|| {

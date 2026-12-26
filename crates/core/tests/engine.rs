@@ -488,6 +488,19 @@ fn a_word_from_another_app_is_ready_when_asked_for() {
     let read = store.1.load(SeqCst);
     assert_eq!(e.call("suggest", &like).unwrap(), guess);
     assert_eq!(store.1.load(SeqCst), read);
+    // So they are while somebody types, and still when that is sent off.
+    let reads = |ready: bool| {
+        let before = store.1.load(SeqCst);
+        assert_eq!(e.call("suggest", &like).unwrap(), guess);
+        assert_eq!(store.1.load(SeqCst) == before, ready);
+    };
+    e.expect("cats", "http://x");
+    reads(false);
+    e.guess("cs");
+    e.guess("cst");
+    reads(true);
+    e.expect("cst", "http://x");
+    reads(true);
     // Without a word, or with a text to be read, there is nothing to find.
     let read = "a long text ".repeat(9);
     e.expect(&read, "http://x");

@@ -116,6 +116,8 @@ interface Methods {
 
 export interface Start {
   query?: string;
+  /** That word was chosen on the first screen before the page was there: in the tab of this number, or, with 0, among recent words. */
+  tab?: number;
   popup?: boolean;
   /** Where the popup stands; missing when it takes the whole screen. */
   side?: 'top' | 'bottom';
