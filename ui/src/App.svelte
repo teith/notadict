@@ -67,7 +67,7 @@
   let suggestions = $state.raw<Suggestions & { query: string }>();
   let dicts = $state<Dict[]>([]);
   let loaded = $state(false);
-  /** Id of the dictionary being indexed. */
+  /** Ids of the dictionaries being indexed, with commas between them. */
   let working = $state('');
   let busy = $state('');
   interface Action { label: string; run: () => void }
@@ -881,11 +881,13 @@
     if (next && JSON.stringify(next) !== JSON.stringify(dicts)) dicts = next;
     return next;
   }
-  /** One by one, so that finished dictionaries can be used right away. */
+  /** So many dictionaries are indexed at the same time. A browser has one thread for all of them, and a phone needs one for the reader. */
+  const hands = backend.copies ? 1 : Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
+  /** Finished dictionaries can be used right away. */
   async function index(look = false) {
     // It takes along those that have come meanwhile.
     if (working) return;
-    const tried: string[] = [];
+    const tried = new Set<string>();
     // Whatever is left when the app is closed in the middle has to be offered again.
     store('offered', '');
     if (look) {
@@ -893,13 +895,34 @@
       working = dicts.find(isNew)?.id ?? '';
       await scan();
     }
-    for (let d; (d = dicts.find((d) => isNew(d) && !tried.includes(d.id))); ) {
-      tried.push((working = d.id));
-      const done = await backend.call('index', { id: working }).catch(fail);
-      const i = dicts.findIndex((x) => x.id === working);
-      if (done && i >= 0) dicts[i] = { ...done, enabled: dicts[i].enabled };
-      if (page?.answer && !page.answer.dicts.length) void renew(page);
-    }
+    /** Small ones together, for the list is drawn anew whenever some are ready. */
+    const next = () => {
+      const ids: string[] = [];
+      let size = 0;
+      for (const d of dicts) {
+        if (!isNew(d) || tried.has(d.id)) continue;
+        if ((size += d.size) > 4e6 && ids.length) break;
+        ids.push(d.id);
+        tried.add(d.id);
+      }
+      return ids;
+    };
+    const now = new Set<string>();
+    const work = async () => {
+      for (let ids; (ids = next()).length; ) {
+        ids.forEach((id) => now.add(id));
+        working = [...now].join();
+        const done = await backend.call('index_all', { ids }).catch(fail);
+        ids.forEach((id) => now.delete(id));
+        for (const d of done ?? []) {
+          const i = dicts.findIndex((x) => x.id === d.id);
+          if (i >= 0) dicts[i] = { ...d, enabled: dicts[i].enabled };
+        }
+        if (page?.answer && !page.answer.dicts.length) void renew(page);
+      }
+      working = [...now].join();
+    };
+    await Promise.all(Array.from({ length: hands }, work));
     working = '';
     again();
     void backend.call('warm', {}).catch(fail);
@@ -1440,7 +1463,7 @@
     <p class="notice" role="status">{t('textsBuilding', dicts.find((d) => d.id === building?.id)?.name)} {Math.round(building.part * 100)}%</p>
   {/if}
   {#if working && screen.at !== 'dicts'}
-    <button class="notice" onclick={() => section('dicts')}>{t('indexing')} {dicts.find((d) => d.id === working)?.name}</button>
+    <button class="notice" onclick={() => section('dicts')}>{t('indexing')} {dicts.find((d) => d.id === working.split(',', 1)[0])?.name}</button>
   {/if}
 
   {#if edges.buttons}<div class="fade buttons"></div>{/if}

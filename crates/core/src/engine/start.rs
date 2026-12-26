@@ -323,10 +323,11 @@ impl Engine {
     }
 
     pub(super) fn save_catalogue(&self) {
+        // Two dictionaries may be ready at once, and whoever comes last has to know of both.
+        let mut written = self.start.written.lock().unwrap_or_else(|e| e.into_inner());
         let dicts = self.slots.read().unwrap().iter().map(|s| s.info.clone()).collect();
         let spellers = self.spellers.read().unwrap().iter().map(|s| (s.path.clone(), s.sizes)).collect();
         let data = serde_json::to_vec(&Catalogue { version: VERSION.into(), dicts, spellers }).unwrap();
-        let mut written = self.start.written.lock().unwrap_or_else(|e| e.into_inner());
         if *written != data && self.store.put(CATALOGUE, &data).is_ok() {
             *written = data;
         }
@@ -335,7 +336,10 @@ impl Engine {
     /// For the next start. Nobody waits for it.
     pub(super) fn save_outlines(&self) {
         // Whoever makes an index calls `drop_outlines` and has not come to the end yet.
-        let Ok(_one) = self.indexing.try_lock() else { return };
+        let now = self.works.now();
+        if !now.is_empty() {
+            return;
+        }
         let lives: Vec<_> = self.slots.read().unwrap().iter().filter_map(|s| s.live.clone()).collect();
         let saved = self.start.outlines.lock().unwrap().clone();
         for kind in KINDS {

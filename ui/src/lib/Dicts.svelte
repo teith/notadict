@@ -16,7 +16,7 @@
     /** Id of the group on the screen; empty for all dictionaries. */
     chosen: string;
     dark: boolean;
-    /** Id of the dictionary being indexed. */
+    /** Ids of the dictionaries being indexed, with commas between them. */
     working: string;
     busy: string;
     /** The text of articles is being indexed. */
@@ -135,8 +135,9 @@
     onadd([...(input.files ?? [])]);
     input.value = '';
   };
+  let atWork = $derived(new Set(working.split(',')));
   const status = (d: Dict) =>
-    d.id === working ? t('indexing') : d.state === 'new' ? t(working ? 'waiting' : 'notIndexed') : d.state === 'error' ? d.error : count('words', d.words);
+    atWork.has(d.id) ? t('indexing') : d.state === 'new' ? t(working ? 'waiting' : 'notIndexed') : d.state === 'error' ? d.error : count('words', d.words);
   let fresh = $derived(dicts.filter((d) => d.state === 'new' && d.enabled).length);
 </script>
 
@@ -145,7 +146,7 @@
     <DictIcon id={d.id} name={d.name} {dark} ready={d.state === 'ready'} size={26} />
     <span><b dir="auto">{d.name}</b><small class={{ bad: d.state === 'error' }}>{formatName(d.format)}{#if d.from || d.to}&ensp;{pairName(d.from, d.to, '?')}{/if}&ensp;{status(d)}</small></span>
   </button>
-  {#if d.id === working}<span class="bar"></span>{/if}
+  {#if atWork.has(d.id)}<span class="bar"></span>{/if}
   <input type="checkbox" role="switch" aria-label={d.name} checked={on} onchange={(e) => toggle(d, e.currentTarget.checked)} />
 {/snippet}
 

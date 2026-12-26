@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    sync::{Arc, Mutex, OnceLock, RwLock},
+    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, RwLock},
     time::{Duration, Instant},
 };
 
@@ -117,6 +117,61 @@ struct Slot {
     live: Option<Arc<Live>>,
 }
 
+/// So many bytes of dictionaries are indexed together, or one that is larger than that: their words are in the
+/// memory meanwhile.
+const TOGETHER: u64 = 32 << 20;
+
+/// Dictionaries whose indexes are being made, with the sizes of their files.
+#[derive(Default)]
+struct Works {
+    now: Mutex<HashMap<String, u64>>,
+    over: Condvar,
+}
+impl Works {
+    fn now(&self) -> MutexGuard<'_, HashMap<String, u64>> {
+        self.now.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    /// Several windows may want the same index, and then the second one finds it ready.
+    fn wait(&self, id: &str, size: u64) -> Work<'_> {
+        let full = |now: &mut HashMap<String, u64>| now.contains_key(id) || !now.is_empty() && now.values().sum::<u64>() + size > TOGETHER;
+        let mut now = self.over.wait_while(self.now(), full).unwrap_or_else(PoisonError::into_inner);
+        now.insert(id.into(), size);
+        Work { all: self, id: id.into() }
+    }
+}
+struct Work<'a> {
+    all: &'a Works,
+    id: String,
+}
+impl Drop for Work<'_> {
+    fn drop(&mut self) {
+        self.all.now().remove(&self.id);
+        self.all.over.notify_all();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_large_dictionary_is_indexed_alone() {
+    let (works, now) = (Works::default(), Mutex::new(Vec::new()));
+    std::thread::scope(|s| {
+        for i in 0..24 {
+            let (works, now) = (&works, &now);
+            s.spawn(move || {
+                let (id, size) = (i % 9, if i % 9 == 0 { TOGETHER + 1 } else { TOGETHER / 3 });
+                let _turn = works.wait(&id.to_string(), size);
+                now.lock().unwrap().push((id, size));
+                std::thread::sleep(Duration::from_millis(2));
+                let mut all = now.lock().unwrap();
+                assert!(all.len() == 1 || all.iter().map(|x| x.1).sum::<u64>() <= TOGETHER, "{all:?}");
+                assert_eq!(all.iter().filter(|x| x.0 == id).count(), 1);
+                all.retain(|x| x.0 != id);
+            });
+        }
+    });
+    assert!(works.now().is_empty());
+}
+
 /// A dictionary to search in. Words need only our own index of them. The rest is opened when it
 /// is asked for: the files of the user are behind a slow door on Android, and there may be a
 /// hundred of them, while a reader who has just come needs none.
@@ -169,8 +224,7 @@ pub struct Engine {
     start: start::Start,
     /// Several windows may look for dictionaries at once.
     looking: Mutex<()>,
-    /// Several windows may want the same index.
-    indexing: Mutex<()>,
+    works: Works,
     job: Mutex<Option<texts::Job>>,
     /// Files that `serve` gave last.
     served: Mutex<Vec<(String, Arc<Vec<u8>>)>>,
@@ -267,7 +321,7 @@ impl Engine {
             spellers: RwLock::default(),
             start: start::Start::default(),
             looking: Mutex::default(),
-            indexing: Mutex::default(),
+            works: Works::default(),
             job: Mutex::default(),
             served: Mutex::default(),
             pictures,
@@ -281,6 +335,8 @@ impl Engine {
             "refresh" => self.refresh(args["quick"].as_bool().unwrap_or(false), args["again"].as_bool().unwrap_or(false)),
             "dicts" => Ok(self.dicts()),
             "index" => self.index(s("id"), args["again"].as_bool().unwrap_or(false)),
+            // Those that have gone meanwhile are left out.
+            "index_all" => Ok(args["ids"].as_array().into_iter().flatten().filter_map(|id| self.index(id.as_str()?, false).ok()).collect()),
             "arrange" => self.arrange(args),
             "codes" => Ok(json!(lang::codes().collect::<Vec<_>>())),
             "morphology" => Ok(self.morphology()),
@@ -516,7 +572,8 @@ impl Engine {
 
     /// Builds the index of one dictionary. Long: up to a minute on a phone.
     fn index(&self, id: &str, again: bool) -> Result<Value> {
-        let _one = self.indexing.lock().unwrap_or_else(|e| e.into_inner());
+        let size = self.slots.read().unwrap().iter().find(|s| s.info.id == id).map_or(0, |s| s.info.size);
+        let _turn = self.works.wait(id, size);
         let Some(mut info) = self.slots.read().unwrap().iter().find(|s| s.info.id == id).map(|s| s.info.clone()) else {
             return bad("no such dictionary");
         };
