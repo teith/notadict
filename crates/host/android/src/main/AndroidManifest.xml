@@ -2,4 +2,10 @@
     <queries>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
     </queries>
+    <application>
+        <!-- After an update of the app, see Start.kt. -->
+        <receiver android:name="dict.host.Updated" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
+        </receiver>
+    </application>
 </manifest>

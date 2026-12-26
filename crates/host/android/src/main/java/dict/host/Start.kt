@@ -2,6 +2,7 @@ package dict.host
 
 import android.app.Activity
 import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.graphics.HardwareRenderer
@@ -46,6 +47,8 @@ internal object Native {
     @JvmStatic external fun first(start: String): String?
     /** Reads what the first search would otherwise wait for. */
     @JvmStatic external fun warm()
+    /** Opens all dictionaries for a new version of the app. */
+    @JvmStatic external fun renew()
     /** The first frame of a window is on the screen, so its page may be made. `first` is the window that the process began with. */
     @JvmStatic external fun drawn(window: Int, first: Boolean)
     /** From now on the main thread does what Rust asks it for. */
@@ -194,6 +197,31 @@ internal fun warmUp() {
         } finally {
             Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
         }
+    }
+}
+
+/** Whoever has updated the app to open it at once does so within this time, in milliseconds. */
+private const val AT_ONCE = 5_000L
+/** The system waits a minute for the end of this. What is not done sooner goes on without that. */
+private const val LONG = 30_000L
+
+/**
+ * There is a new version of the app. It opens every dictionary once, for it may read their names in another way, and
+ * with hundreds of them that takes seconds. So it is done before somebody waits for it. When the app is open already,
+ * its page does that as soon as nothing else is to be done.
+ */
+class Updated : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val broadcast = AtomicReference(goAsync())
+        val end = { broadcast.getAndSet(null)?.finish() ?: Unit }
+        main.postDelayed(end, LONG)
+        main.postDelayed({
+            if (cold) workWithRust {
+                Native.renew()
+                end()
+            } else end()
+        }, AT_ONCE)
     }
 }
 

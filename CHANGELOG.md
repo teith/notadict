@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- The app opens faster, most of all on slow phones. Android draws the first screen itself, before the browser inside the app has started, and a word can be typed or tapped there at once. Dictionaries are made ready meanwhile, each opened only when it is needed, and the first search does not wait for them.
+- The app opens faster, most of all on slow phones. Android draws the first screen itself, before the browser inside the app has started, and a word can be typed or tapped there at once. Dictionaries are made ready meanwhile, each opened only when it is needed, and the first search does not wait for them. After an update they are looked through anew, and that happens as soon as the update is there, not when the app is opened.
 - A word from another app is looked up while its window is still opening. The window shows the word and its buttons at once instead of riding in from the edge of the screen, and all articles together a moment later. The words after it open faster still: a window that was closed leaves its page ready for the next one.
 - When Android takes memory back from the app in the background, the app is no longer closed for that. Coming back shows the first screen at once, and only the page is made anew.
 - When a word is in no dictionary, those like it come together with the page, without "Nothing found" before them, and are found faster.

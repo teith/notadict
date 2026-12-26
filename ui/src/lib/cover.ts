@@ -75,8 +75,8 @@ interface Plan {
 }
 /** What a tap opens before the page is there: a tab, or, with 0, a recent word. */
 type Choice = [x: number, y: number, w: number, h: number, word: string, tab: number];
-/** Grows with every change of what is kept. */
-const FORMAT = 6;
+/** Grows with every change of what is kept. Sketch.kt reads the same one only. */
+const FORMAT = 7;
 
 const px = (css: string) => parseFloat(css) || 0;
 const short = (n: number) => Math.round(n * 1e4) / 1e4;
@@ -412,7 +412,7 @@ export function cover(recent: string[], tabs: Tab[], bare: boolean, seen?: 'ligh
   }
   for (const night of [false, true]) {
     const theme = prefs.theme || (night ? 'dark' : 'light'), plan = plans[theme];
-    put(night ? 'night' : 'day', !bare && plan?.of === of(theme === 'dark') ? drawing(plan, recent, strip, { mark, paper: load<Record<string, string>>('paper', {})[theme] }) : '');
+    put(night ? 'night' : 'day', !bare && plan?.of === of(theme === 'dark') ? drawing(plan, recent, strip, { format: FORMAT, mark, paper: load<Record<string, string>>('paper', {})[theme] }) : '');
   }
 }
 
@@ -491,6 +491,6 @@ export function coverWord(bare: boolean, idle: (id: ButtonId) => boolean, seen?:
   const kept = Array.from(new Set(favorites.folders.flatMap((f) => f.words))).slice(0, KEPT);
   for (const night of [false, true]) {
     const theme = prefs.theme || (night ? 'dark' : 'light'), plan = plans[theme];
-    put(night ? 'word-night' : 'word-day', !bare && plan?.of === of(theme === 'dark') ? JSON.stringify({ mark, paper: load<Record<string, string>>('paper', {})[theme], ...plan.sketch, kept }) : '');
+    put(night ? 'word-night' : 'word-day', !bare && plan?.of === of(theme === 'dark') ? JSON.stringify({ format: FORMAT, mark, paper: load<Record<string, string>>('paper', {})[theme], ...plan.sketch, kept }) : '');
   }
 }

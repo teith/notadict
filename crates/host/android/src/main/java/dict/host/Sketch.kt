@@ -35,6 +35,9 @@ internal class Choice(val area: RectF, val word: String, val tab: Int)
 /** The place for a word to look up, and how its letters stand there: where in it they begin, on which line, and from which side. */
 internal class Field(val area: RectF, val left: Float, val right: Float, val line: Float, val pen: TextPaint, val rtl: Boolean)
 
+/** Which numbers can be read here. The same is in cover.ts. */
+private const val FORMAT = 7
+
 /**
  * The first screen as the page has described it for the time before there is a browser. What the
  * numbers mean is in cover.ts. Whatever is not as it was then, there is no sketch: an empty screen
@@ -265,12 +268,17 @@ internal class Sketch private constructor(private val file: JSONObject, private 
         /** Takes a few milliseconds, which the main thread does not have. */
         fun of(activity: Activity, paper: Int, ask: Ask?) = FutureTask {
             val file = JSONObject(file(activity, ask != null).readText())
-            if (file.getString("mark") == mark(activity) && Color.parseColor(file.getString("paper")) == paper) Sketch(file, ask) else null
+            // After an update it is that of the version before. Most of it is still the same, and the rest melts into the page.
+            val same = file.optInt("format") == FORMAT && looksOf(file.getString("mark")) == looksOf(mark(activity))
+            if (same && Color.parseColor(file.getString("paper")) == paper) Sketch(file, ask) else null
         }.also { work(it::run) }
     }
 }
 
 private fun JSONArray.arrays() = List(length()) { getJSONArray(it) }
+
+/** Without the version of the app. */
+private fun looksOf(mark: String) = mark.substringAfter(' ')
 
 /** Whatever changes the look of the page behind its back: another version of it, and what the system does to its texts. */
 internal fun mark(context: Context): String {

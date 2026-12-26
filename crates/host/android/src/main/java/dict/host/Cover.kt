@@ -34,7 +34,8 @@ import kotlin.math.hypot
 internal val main = Handler(Looper.getMainLooper())
 
 /** No window has been there yet, and the browser has not been started. */
-private var cold = true
+internal var cold = true
+    private set
 
 /** Whatever happens to a page, in the end one has to see what there is. */
 private const val PATIENCE = 6000L

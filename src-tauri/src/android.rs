@@ -244,6 +244,16 @@ extern "system" fn Java_dict_host_Native_warm(_: JNIEnv, _: JClass) {
 }
 
 #[unsafe(no_mangle)]
+extern "system" fn Java_dict_host_Native_renew(_: JNIEnv, _: JClass) {
+    guard(|| {
+        let engine = ENGINE.wait();
+        // That is how the page asks for it.
+        let _ = engine.call("refresh", &json!({}));
+        engine.wake();
+    });
+}
+
+#[unsafe(no_mangle)]
 extern "system" fn Java_dict_host_Native_drawn(_: JNIEnv, _: JClass, window: jint, first: jboolean) {
     guard(|| {
         DRAWN.0.lock().unwrap().push((window, first != 0));
