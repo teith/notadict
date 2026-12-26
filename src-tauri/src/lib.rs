@@ -1,7 +1,7 @@
-use dict_core::{Engine, Error, Result, Source, Store, Vfs};
+use dict_core::{Engine, Error, Look, Result, Source, Store, Vfs};
 use dict_host::{Files, Host, HostExt};
 use serde_json::{json, Value};
-use std::{path::PathBuf, sync::{mpsc, Arc}, time::Duration};
+use std::{path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc}, time::Duration};
 use tauri::{async_runtime::spawn_blocking, http, AppHandle, Manager, State, WebviewWindow, WebviewWindowBuilder, Wry};
 
 #[cfg(target_os = "android")]
@@ -9,8 +9,12 @@ mod android;
 
 struct Folders(Arc<Files>);
 impl Vfs for Folders {
-    fn list(&self, quick: bool) -> Vec<(String, u64)> {
-        self.0.list(quick)
+    fn list(&self, how: Look) -> Vec<(String, u64)> {
+        match how {
+            Look::Known => self.0.known(),
+            Look::Changed => self.0.look(false),
+            Look::All => self.0.look(true),
+        }
     }
     fn open(&self, path: &str) -> Result<Source> {
         Ok(Arc::new(self.0.open(path).map_err(Error::Io)?))
@@ -221,6 +225,13 @@ fn find(f: impl FnOnce() + Send + 'static) {
     spawn_blocking(f);
 }
 
+/// A program of the graphics chip takes several milliseconds to build, and a new process has none.
+/// So its first page begins with one of each thing that the first screens consist of, and the
+/// programs are built while the page still reads its script. Nobody sees that behind the cover
+/// that Android draws, see Cover.kt.
+const SAMPLE: &str = include_str!("sample.html");
+static NEW: AtomicBool = AtomicBool::new(cfg!(target_os = "android"));
+
 /// Every window is made here.
 fn open(app: &AppHandle, window: &str, builder: WebviewWindowBuilder<'_, Wry, AppHandle>) {
     let (handle, label) = (app.clone(), window.to_string());
@@ -229,10 +240,13 @@ fn open(app: &AppHandle, window: &str, builder: WebviewWindowBuilder<'_, Wry, Ap
             return;
         }
         let page = String::from_utf8_lossy(response.body());
-        let Some(at) = page.find("<script") else { return };
+        let Some((head, body)) = page.find("<script").map(|at| page.split_at(at)) else { return };
         let Some(start) = handle.host().start(&label) else { return };
         let first = first(handle.state::<Arc<Engine>>().inner().clone(), start);
-        *response.body_mut() = [&page[..at], "<script>window.first=", &first, "</script>", &page[at..]].concat().into_bytes().into();
+        let sample = if NEW.swap(false, Ordering::Relaxed) { SAMPLE } else { "" };
+        let app = "<div id=\"app\"></div>";
+        let body = body.replacen(app, &[app, sample].concat(), 1);
+        *response.body_mut() = [head, "<script>window.first=", &first, "</script>", &body].concat().into_bytes().into();
     });
     // The user may have closed it meanwhile.
     if let Err(e) = builder.build() {

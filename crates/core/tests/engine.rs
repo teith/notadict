@@ -1,6 +1,6 @@
 //! Whole path from files to a page, the way the app uses it.
 
-use dict_core::{Engine, Error, ReadAt, Result, Source, Store, Vfs};
+use dict_core::{Engine, Error, Look, ReadAt, Result, Source, Store, Vfs};
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::PathBuf, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Arc, Mutex}};
 
@@ -9,7 +9,7 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
 impl Vfs for Fixtures {
-    fn list(&self, _: bool) -> Vec<(String, u64)> {
+    fn list(&self, _: Look) -> Vec<(String, u64)> {
         let mut out = vec![];
         for dir in ["lsd", "mdx"] {
             for e in std::fs::read_dir(root().join(dir)).unwrap().flatten() {
@@ -143,7 +143,7 @@ fn a_lingvo_dictionary_from_file_to_page() {
 
 struct Texts(Vec<(&'static str, &'static str)>);
 impl Vfs for Texts {
-    fn list(&self, _: bool) -> Vec<(String, u64)> {
+    fn list(&self, _: Look) -> Vec<(String, u64)> {
         self.0.iter().map(|f| (f.0.into(), f.1.len() as u64)).collect()
     }
     fn open(&self, path: &str) -> Result<Source> {
@@ -300,9 +300,9 @@ fn a_broken_dictionary_is_not_indexed_at_every_start() {
 #[derive(Clone)]
 struct Watched(Arc<Texts>, Arc<AtomicUsize>);
 impl Vfs for Watched {
-    fn list(&self, quick: bool) -> Vec<(String, u64)> {
+    fn list(&self, how: Look) -> Vec<(String, u64)> {
         self.1.fetch_add(1, SeqCst);
-        self.0.list(quick)
+        self.0.list(how)
     }
     fn open(&self, path: &str) -> Result<Source> {
         self.1.fetch_add(1, SeqCst);
@@ -477,7 +477,7 @@ fn icons_sounds_and_stray_indexes() {
     let spx = std::fs::read(root().join("sound/tone.spx")).unwrap();
     struct Raw(HashMap<&'static str, Vec<u8>>);
     impl Vfs for Raw {
-        fn list(&self, _: bool) -> Vec<(String, u64)> {
+        fn list(&self, _: Look) -> Vec<(String, u64)> {
             self.0.iter().map(|(n, d)| (n.to_string(), d.len() as u64)).collect()
         }
         fn open(&self, path: &str) -> Result<Source> {
@@ -527,7 +527,7 @@ fn slob(word: &str, html: &str) -> Vec<u8> {
 fn pictures_from_sites_are_kept() {
     struct One(Vec<u8>);
     impl Vfs for One {
-        fn list(&self, _: bool) -> Vec<(String, u64)> {
+        fn list(&self, _: Look) -> Vec<(String, u64)> {
             vec![("wiki.slob".into(), self.0.len() as u64)]
         }
         fn open(&self, _: &str) -> Result<Source> {

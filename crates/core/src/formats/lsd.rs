@@ -429,7 +429,7 @@ mod tests {
             }
             struct One(Vec<u8>);
             impl Vfs for One {
-                fn list(&self, _: bool) -> Vec<(String, u64)> { vec![] }
+                fn list(&self, _: crate::engine::Look) -> Vec<(String, u64)> { vec![] }
                 fn open(&self, _: &str) -> Result<Source> { Ok(std::sync::Arc::new(self.0.clone())) }
             }
             let Ok(d) = Lsd::open(&One(data), "x.lsd") else { continue };

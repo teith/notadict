@@ -40,9 +40,10 @@ internal object Native {
 
 private val started = AtomicBoolean()
 private val warm = AtomicBoolean()
+private val settled = AtomicBoolean()
 
-/** As many as are busy at a time: with the library, the browser, the looks of Android 12 and a sketch. */
-private const val HANDS = 4
+/** As many as are busy at a time: with the library, the disk, the browser, the looks of Android 12 and a sketch. */
+private const val HANDS = 5
 private val hands = AtomicBoolean()
 private val jobs = LinkedBlockingQueue<() -> Unit>()
 /** Those that need Rust, until it is there. */
@@ -95,6 +96,7 @@ fun begin(context: Context, library: String) {
     }
     // The first window asks for them at once.
     work { settings(app) }
+    work { readAhead(app) }
 }
 
 /** To be called from onCreate of the application: the system lets nobody load the browser before. */
@@ -131,6 +133,8 @@ internal fun drawn(activity: Activity, window: Int, first: Boolean) {
 
 /** The first page is on the screen, and nobody waits for anything. */
 internal fun settle() {
+    // By then the browser has done what it had put off.
+    if (!settled.getAndSet(true)) main.postDelayed({ work { writeDown(Direct.context) } }, 3000)
     if (warm.getAndSet(true)) return
     workWithRust {
         // Not as important as what the reader does now.

@@ -29,6 +29,7 @@ The browser inside the app takes a second or so of the main thread on a slow pho
 - what the page would ask for before its own first frame comes inside it, as `window.first`;
 - whatever the first frame can do without waits in `later()`;
 - screens and sheets are not even read before that: they are in `more.ts`, which is a script of its own. One `import` of such a part from what the first frame needs would bring it back into the first script.
+- no file of a dictionary is opened: the list of them comes from the last time, in `catalogue.json`. Some seconds later the folders that have changed since are looked into (`folders.rs` in `crates/host`), and new dictionaries are offered for indexing.
 
 Until the page is there, the window shows the first screen as `cover.ts` has described it the last time and `Sketch.kt` draws it. A popup shows its word and all that is around the article. The description is taken from the screen itself, so changes of styles need nothing. Two things do: a kind of drawing that `trace` does not know, such as a picture or a second shadow, for then there is no cover and the console tells why, and another part of the screen that depends on something new, which has to be added to `of` in `cover()` or `coverWord()`.
 

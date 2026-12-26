@@ -25,10 +25,19 @@ mod related;
 mod start;
 mod texts;
 
+/// How much a list of files may cost.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Look {
+    /// What was found the last time will do.
+    Known,
+    /// Folders that seem to be the same are not looked into.
+    Changed,
+    All,
+}
+
 /// The files the user gave us. Paths use `/` and are relative.
 pub trait Vfs: Send + Sync {
-    /// With `quick` a remembered list will do, when looking again takes long.
-    fn list(&self, quick: bool) -> Vec<(String, u64)>;
+    fn list(&self, how: Look) -> Vec<(String, u64)>;
     fn open(&self, path: &str) -> Result<Source>;
 }
 
@@ -56,11 +65,11 @@ impl Files {
         list.into_iter().map(|f| (f.0.to_lowercase(), f)).collect()
     }
     fn real(&self) -> &HashMap<String, (String, u64)> {
-        self.real.get_or_init(|| Self::by_name(self.vfs.list(true)))
+        self.real.get_or_init(|| Self::by_name(self.vfs.list(Look::Known)))
     }
 }
 impl Vfs for Files {
-    fn list(&self, _: bool) -> Vec<(String, u64)> {
+    fn list(&self, _: Look) -> Vec<(String, u64)> {
         self.real().values().cloned().collect()
     }
     fn open(&self, path: &str) -> Result<Source> {
@@ -357,8 +366,8 @@ impl Engine {
     }
 
     /// Looks at the files again. With `quick` what is known is enough: from another window, or
-    /// from the last time. Files that are the same are not opened, but with `again` those that could
-    /// not be read are tried once more: the reader has asked for it.
+    /// from the last time. Files that are the same are not opened. With `again` the reader has asked
+    /// for it: nothing is left out, and what could not be read is tried once more.
     fn refresh(&self, quick: bool, again: bool) -> Result<Value> {
         if quick && !self.slots.read().unwrap().is_empty() {
             return Ok(self.dicts());
@@ -367,7 +376,11 @@ impl Engine {
         if self.slots.read().unwrap().is_empty() && self.recall() && quick {
             return Ok(self.dicts());
         }
-        let list = self.vfs.list(quick);
+        let list = self.vfs.list(match (quick, again) {
+            (true, _) => Look::Known,
+            (_, true) => Look::All,
+            _ => Look::Changed,
+        });
         let mut paths: Vec<_> = list.iter().filter(|f| formats::is_main_file(&f.0)).cloned().collect();
         paths.sort();
         let sizes: HashMap<String, u64> = list.iter().map(|f| (f.0.to_lowercase(), f.1)).collect();
@@ -588,7 +601,7 @@ impl Engine {
         let Some(slot) = slots.iter().find(|s| s.info.id == id) else { return bad("no such dictionary") };
         let main = &slot.info.path;
         if main.ends_with('/') {
-            let mut all = self.files.read().unwrap().list(true);
+            let mut all = self.files.read().unwrap().list(Look::Known);
             all.retain(|f| f.0.starts_with(main.as_str()));
             return Ok(json!(all.into_iter().map(|f| f.0).collect::<Vec<_>>()));
         }
@@ -1278,7 +1291,7 @@ pub(crate) mod testing {
         }
     }
     impl Vfs for DirVfs {
-        fn list(&self, _: bool) -> Vec<(String, u64)> {
+        fn list(&self, _: Look) -> Vec<(String, u64)> {
             vec![]
         }
         fn open(&self, path: &str) -> Result<Source> {

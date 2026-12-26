@@ -868,8 +868,8 @@
     again();
     void backend.call('warm', {}).catch(fail);
   }
-  async function refresh() {
-    const next = await scan({ again: true });
+  async function refresh(how?: { again: boolean }) {
+    const next = await scan(how);
     if (next) await index();
     return next;
   }
@@ -897,7 +897,7 @@
     if (working) return;
     const files = (all: Dict[]) => all.map((d) => `${d.id} ${d.size}`).sort().join();
     const before = files(dicts);
-    const next = await refresh();
+    const next = await refresh({ again: true });
     if (next) say(t(files(next) === before ? 'refreshedSame' : 'refreshed'));
   }
   async function add(files?: File[]) {
