@@ -2,7 +2,7 @@
 
 use dict_core::{Engine, Error, Look, ReadAt, Result, Source, Store, Vfs};
 use serde_json::{json, Value};
-use std::{collections::HashMap, path::PathBuf, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Arc, Mutex}};
+use std::{collections::HashMap, path::PathBuf, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Arc, Barrier, Mutex}};
 
 struct Fixtures;
 fn root() -> PathBuf {
@@ -441,6 +441,47 @@ fn two_who_ask_at_the_start_leave_dictionaries_alone() {
         both.into_iter().for_each(|one| assert_eq!(one.join().unwrap(), dicts));
     });
     assert_eq!(files.1.load(SeqCst), before);
+}
+
+/// One more file comes, and whoever opens it has to wait for something.
+struct Late(AtomicUsize, Barrier);
+impl Late {
+    const NAME: &str = "mdx/utf16.mdx";
+}
+impl Vfs for Late {
+    fn list(&self, how: Look) -> Vec<(String, u64)> {
+        Fixtures.list(how).into_iter().filter(|f| self.0.load(SeqCst) > 0 || f.0 != Self::NAME).collect()
+    }
+    fn open(&self, path: &str) -> Result<Source> {
+        if path == Self::NAME && self.0.swap(2, SeqCst) == 1 {
+            self.1.wait();
+            self.1.wait();
+        }
+        Fixtures.open(path)
+    }
+}
+#[test]
+fn a_look_at_the_files_knows_of_indexes_made_meanwhile() {
+    let files = Arc::new(Late(AtomicUsize::new(0), Barrier::new(2)));
+    let e = Engine::new(files.clone(), Arc::new(Mem::default()));
+    let ids: Vec<Value> = e.call("refresh", &Value::Null).unwrap().as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+    files.0.store(1, SeqCst);
+    std::thread::scope(|s| {
+        s.spawn(|| e.call("refresh", &Value::Null).unwrap());
+        files.1.wait();
+        let one = s.spawn(|| e.call("index", &json!({ "id": ids[0] })).unwrap());
+        // It may be over by now, or wait for the other one.
+        for _ in 0..10 {
+            if one.is_finished() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        files.1.wait();
+    });
+    let states: Vec<_> = e.call("dicts", &Value::Null).unwrap().as_array().unwrap().iter().map(|d| (d["id"] == ids[0], d["state"] == "ready")).collect();
+    assert_eq!(states.len(), ids.len() + 1);
+    assert!(states.iter().all(|(indexed, ready)| indexed == ready));
 }
 
 #[test]

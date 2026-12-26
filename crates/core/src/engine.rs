@@ -148,12 +148,17 @@ impl Work<'_> {
     /// When there is no room left, only the dictionary that began first goes on, and the others wait with what they
     /// have. How much that will be, no size of a file tells.
     fn takes(&mut self, memory: usize) {
-        if memory < self.told + PORTION {
+        if memory.abs_diff(self.told) < PORTION {
             return;
         }
+        let less = memory < self.told;
         self.told = memory;
         let mut now = self.all.now();
         now.iter_mut().filter(|w| w.0 == self.id).for_each(|w| w.1 = memory);
+        if less {
+            // It has put its lists away, and there is room for others.
+            self.all.over.notify_all();
+        }
         let _now = self.all.over.wait_while(now, |now| now[0].0 != self.id && now.iter().map(|w| w.1).sum::<usize>() > TOGETHER);
     }
 }
@@ -190,6 +195,13 @@ fn dictionaries_indexed_together_share_the_memory() {
     assert!(works.now().is_empty());
     // Each may take one portion more than there is room for.
     assert!(most.into_inner().unwrap() <= TOGETHER + 24 * PORTION);
+
+    // What the first one has put away is room for the next.
+    let (mut first, mut next) = (works.begin("first"), works.begin("next"));
+    first.takes(TOGETHER);
+    first.takes(0);
+    next.takes(TOGETHER);
+    assert_eq!(works.now().iter().map(|w| w.1).collect::<Vec<_>>(), [0, TOGETHER]);
 }
 
 /// A dictionary to search in. Words need only our own index of them. The rest is opened when it
@@ -650,12 +662,14 @@ impl Engine {
         if let Some(chosen) = chosen {
             (info.meta.from, info.meta.to) = chosen;
         }
+        // Whoever looks at the files now puts back what was there when that began.
+        let look = self.looking.lock().unwrap_or_else(|e| e.into_inner());
         let mut slots = self.slots.write().unwrap();
         if let Some(slot) = slots.iter_mut().find(|s| s.info.id == id) {
             info.enabled = slot.info.enabled;
             *slot = Slot { info: info.clone(), live };
         }
-        drop(slots);
+        drop((slots, look));
         self.save_catalogue();
         Ok(json!(info))
     }

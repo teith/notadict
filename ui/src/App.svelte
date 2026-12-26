@@ -923,6 +923,8 @@
       working = [...now].join();
     };
     await Promise.all(Array.from({ length: hands }, work));
+    // A look at the folders meanwhile may have answered later than some of them, though it knows less.
+    await scan({ quick: true });
     working = '';
     again();
     void backend.call('warm', {}).catch(fail);

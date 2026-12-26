@@ -6,6 +6,7 @@
 - A word from another app is looked up while its window is still opening. The window shows the word and its buttons at once instead of riding in from the edge of the screen, and all articles together a moment later. The words after it open faster still: a window that was closed leaves its page ready for the next one.
 - When Android takes memory back from the app in the background, the app is no longer closed for that. Coming back shows the first screen at once, and only the page is made anew.
 - New dictionaries are indexed several at a time, on as many cores of the phone. When they need much memory, they take turns. Those of Lingvo (DSL) take less of the processor too.
+- A dictionary whose index was ready just when the app looked through the folders is no longer offered for indexing again.
 - When a word is in no dictionary, those like it come together with the page, without "Nothing found" before them, and are found faster.
 - The browser inside the app no longer checks the addresses of pages with the services of Google. They are all the app's own, and on phones with these services every page and every article waited for the answer.
 - The search field no longer reads all words of all dictionaries when it is tapped.
