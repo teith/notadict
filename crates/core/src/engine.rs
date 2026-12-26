@@ -2,7 +2,7 @@ use crate::{
     adapt::Adapt,
     bad,
     fold::{base_forms, fold},
-    formats::{self, resource_key, Article, Dictionary, Meta, Sink},
+    formats::{self, resource_key, zip::Zip, Article, Dictionary, Meta, Sink},
     fulltext,
     guess::{distance, edits, readings},
     index::{Entry, Index, IndexBuilder},
@@ -20,6 +20,7 @@ use std::{
 };
 
 mod pictures;
+mod start;
 mod texts;
 
 /// The files the user gave us. Paths use `/` and are relative.
@@ -39,21 +40,36 @@ pub trait Store: Send + Sync {
 /// Lets formats find companions whatever the letter case of their names.
 struct Files {
     vfs: Arc<dyn Vfs>,
-    real: HashMap<String, (String, u64)>,
+    /// Asked for when the first file is opened: a start can do without.
+    real: OnceLock<HashMap<String, (String, u64)>>,
+}
+impl Files {
+    fn new(vfs: Arc<dyn Vfs>) -> Self {
+        Files { vfs, real: OnceLock::new() }
+    }
+    fn known(vfs: Arc<dyn Vfs>, list: Vec<(String, u64)>) -> Self {
+        Files { vfs, real: OnceLock::from(Self::by_name(list)) }
+    }
+    fn by_name(list: Vec<(String, u64)>) -> HashMap<String, (String, u64)> {
+        list.into_iter().map(|f| (f.0.to_lowercase(), f)).collect()
+    }
+    fn real(&self) -> &HashMap<String, (String, u64)> {
+        self.real.get_or_init(|| Self::by_name(self.vfs.list(true)))
+    }
 }
 impl Vfs for Files {
     fn list(&self, _: bool) -> Vec<(String, u64)> {
-        self.real.values().cloned().collect()
+        self.real().values().cloned().collect()
     }
     fn open(&self, path: &str) -> Result<Source> {
-        match self.real.get(&path.to_lowercase()) {
+        match self.real().get(&path.to_lowercase()) {
             Some(f) => self.vfs.open(&f.0),
             None => Err(Error::Io(std::io::ErrorKind::NotFound.into())),
         }
     }
 }
 
-#[derive(Serialize, Clone, Copy, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "lowercase")]
 enum State {
     /// Needs indexing.
@@ -62,7 +78,7 @@ enum State {
     Error,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 struct Info {
     id: String,
     path: String,
@@ -77,6 +93,8 @@ struct Info {
     error: String,
     /// The text of its articles can be searched.
     texts: bool,
+    /// A file next to it that serves as its icon, and the size of that.
+    picture: Option<(String, u64)>,
 }
 
 #[derive(Clone)]
@@ -85,17 +103,28 @@ struct Slot {
     live: Option<Arc<Live>>,
 }
 
+/// A dictionary to search in. Words need only our own index of them. The rest is opened when it
+/// is asked for: the files of the user are behind a slow door on Android, and there may be a
+/// hundred of them, while a reader who has just come needs none.
 struct Live {
-    dict: Box<dyn Dictionary>,
+    path: String,
+    /// How our own files for it begin, see `cache_name`.
+    own: String,
+    store: Arc<dyn Store>,
+    files: Current,
+    dict: OnceLock<Box<dyn Dictionary>>,
+    opening: Mutex<()>,
     words: Index,
-    /// Phrases by their second, third and further words.
-    inner: Option<Index>,
-    resources: Option<Index>,
-    /// Words of articles, when the user asked for that.
-    texts: Option<Vec<fulltext::Part>>,
+    inner: OnceLock<Option<Index>>,
+    resources: OnceLock<Option<Index>>,
+    texts: OnceLock<Option<Vec<fulltext::Part>>>,
+    /// `name.dsl.files.zip` next to `name.dsl` or `name.dsl.dz`.
+    zip: OnceLock<Option<Zip>>,
     /// Folders to look for loose files in, most specific first.
     dirs: Vec<String>,
 }
+/// The files as they are now: every look at the folders puts a new list there.
+type Current = Arc<RwLock<Arc<Files>>>;
 
 #[derive(Serialize, Deserialize, Default)]
 struct Settings {
@@ -106,17 +135,24 @@ struct Settings {
     langs: HashMap<String, (String, String)>,
 }
 
-/// Hunspell dictionaries among the user's files, opened when first needed.
-#[derive(Default)]
-struct Morphs(Vec<(String, OnceLock<Option<Morph>>)>);
+/// A Hunspell dictionary among the user's files, read when first needed.
+struct Speller {
+    path: String,
+    /// Of the rules and of the words. With others these are other files.
+    sizes: (u64, u64),
+    morph: OnceLock<Option<Morph>>,
+}
 
 pub struct Engine {
     vfs: Arc<dyn Vfs>,
     store: Arc<dyn Store>,
-    files: RwLock<Arc<Files>>,
+    files: Current,
     slots: RwLock<Vec<Slot>>,
     settings: Mutex<Settings>,
-    morphs: RwLock<Arc<Morphs>>,
+    spellers: RwLock<Vec<Arc<Speller>>>,
+    start: start::Start,
+    /// Several windows may look for dictionaries at once.
+    looking: Mutex<()>,
     /// Several windows may want the same index.
     indexing: Mutex<()>,
     job: Mutex<Option<texts::Job>>,
@@ -155,6 +191,30 @@ impl Sink for Builders {
 /// A base form, folded, and the name of the Hunspell dictionary that knows it.
 type Stem = (String, String);
 
+/// Does the same with every item, several at a time where there are threads.
+fn each<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R> {
+    let cores = if cfg!(target_family = "wasm") { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()) };
+    let many = items.len().min(cores).min(4);
+    if many < 2 {
+        return items.into_iter().map(f).collect();
+    }
+    let queue = Mutex::new(items.into_iter().enumerate());
+    let done = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..many {
+            s.spawn(|| loop {
+                let next = queue.lock().unwrap().next();
+                let Some((i, item)) = next else { break };
+                let r = f(item);
+                done.lock().unwrap().push((i, r));
+            });
+        }
+    });
+    let mut done = done.into_inner().unwrap();
+    done.sort_by_key(|x| x.0);
+    done.into_iter().map(|x| x.1).collect()
+}
+
 /// The words of a text without the punctuation around them.
 fn pieces(text: &str) -> Vec<&str> {
     text.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).filter(|w| !w.is_empty()).collect()
@@ -186,12 +246,12 @@ fn phrase_stems(words: &[(String, Vec<Stem>)], limit: usize) -> Vec<Stem> {
     out
 }
 
-/// FNV-1a. Ids must stay the same between runs and platforms.
 /// Recordings of words without articles.
 fn is_bank(info: &Info) -> bool {
     formats::sounds::BANKS.contains(&info.meta.format.as_str())
 }
 
+/// FNV-1a. Ids must stay the same between runs and platforms.
 fn hash(s: &str) -> String {
     let h = s.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
     format!("{h:016x}")
@@ -205,8 +265,21 @@ impl Engine {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         let pictures = Mutex::new(pictures::list(&*store));
-        let files = Files { vfs: vfs.clone(), real: HashMap::new() };
-        Engine { vfs, store, files: RwLock::new(Arc::new(files)), slots: RwLock::default(), settings: Mutex::new(settings), morphs: RwLock::default(), indexing: Mutex::default(), job: Mutex::default(), served: Mutex::default(), pictures }
+        let files = Arc::new(RwLock::new(Arc::new(Files::new(vfs.clone()))));
+        Engine {
+            vfs,
+            store,
+            files,
+            slots: RwLock::default(),
+            settings: Mutex::new(settings),
+            spellers: RwLock::default(),
+            start: start::Start::default(),
+            looking: Mutex::default(),
+            indexing: Mutex::default(),
+            job: Mutex::default(),
+            served: Mutex::default(),
+            pictures,
+        }
     }
 
     /// One entry point for every host. Errors come back as text for the user.
@@ -221,13 +294,13 @@ impl Engine {
             "morphology" => Ok(self.morphology()),
             // Loads what the first search would otherwise wait for.
             "warm" => {
-                self.stems("");
+                self.warm();
                 Ok(Value::Null)
             }
             "forget" => {
                 let slots = self.slots.read().unwrap();
                 if let Some(slot) = slots.iter().find(|x| x.info.id == s("id")) {
-                    ["words", "inner", "files"].iter().for_each(|k| self.store.remove(&Self::cache_name(&slot.info, k)));
+                    ["words", "inner", "files", "icon"].iter().for_each(|k| self.store.remove(&Self::cache_name(&slot.info, k)));
                     self.drop_texts(&slot.info);
                 }
                 self.drop_pictures(s("id"))
@@ -240,7 +313,7 @@ impl Engine {
                 args["deep"].as_u64().unwrap_or(1),
                 &self.chosen(args),
             ),
-            "lookup" => self.lookup(s("word"), &self.chosen(args)),
+            "lookup" => self.lookup_expected(s("word"), args),
             "texts" => self.texts(s("query"), &self.chosen(args), &args["from"], args["limit"].as_u64().unwrap_or(40) as usize),
             "index_text" => self.index_text(s("id"), args["again"].as_bool().unwrap_or(false)),
             "forget_text" => self.forget_text(s("id")),
@@ -267,34 +340,39 @@ impl Engine {
         json!(self.slots.read().unwrap().iter().map(|s| &s.info).collect::<Vec<_>>())
     }
 
-    /// Looks at the files again and opens every dictionary that has an index.
+    /// Looks at the files again. With `quick` what is known is enough: from another window, or
+    /// from the last time.
     fn refresh(&self, quick: bool) -> Result<Value> {
+        if quick && !self.slots.read().unwrap().is_empty() {
+            return Ok(self.dicts());
+        }
+        let _one = self.looking.lock().unwrap_or_else(|e| e.into_inner());
+        if self.slots.read().unwrap().is_empty() && self.recall() && quick {
+            return Ok(self.dicts());
+        }
         let list = self.vfs.list(quick);
         let mut paths: Vec<_> = list.iter().filter(|f| formats::is_main_file(&f.0)).cloned().collect();
         paths.sort();
-        let names: HashSet<String> = list.iter().map(|f| f.0.to_lowercase()).collect();
+        let sizes: HashMap<String, u64> = list.iter().map(|f| (f.0.to_lowercase(), f.1)).collect();
         // Many programs have files called `.index`.
         paths.retain(|f| match f.0.to_lowercase().strip_suffix(".index") {
-            Some(base) => [".dict", ".dict.dz"].iter().any(|e| names.contains(&format!("{base}{e}"))),
+            Some(base) => [".dict", ".dict.dz"].iter().any(|e| sizes.contains_key(&format!("{base}{e}"))),
             None => true,
         });
         paths.extend(formats::sounds::folders(&list, &paths));
-        let mut affs: Vec<_> = list.iter().filter(|f| f.0.to_lowercase().ends_with(".aff")).map(|f| (f.0.clone(), OnceLock::new())).collect();
-        affs.sort_by(|a, b| a.0.cmp(&b.0));
-        *self.morphs.write().unwrap() = Arc::new(Morphs(affs));
-        let real = list.into_iter().map(|f| (f.0.to_lowercase(), f)).collect();
-        let files = Arc::new(Files { vfs: self.vfs.clone(), real });
+        self.meet_spellers(&list, &sizes);
+        let files = Arc::new(Files::known(self.vfs.clone(), list));
         *self.files.write().unwrap() = files.clone();
 
-        let mut old: HashMap<String, Slot> =
+        let old: HashMap<String, Slot> =
             // Copies: other windows go on searching meanwhile.
-            self.slots.read().unwrap().iter().map(|s| (s.info.id.clone(), s.clone())).collect();
-        let mut slots: Vec<Slot> = Vec::new();
-        for (path, size) in paths {
+            if self.outdated() { HashMap::new() } else { self.slots.read().unwrap().iter().map(|s| (s.info.id.clone(), s.clone())).collect() };
+        let slots = each(paths, |(path, size)| {
             let id = hash(&path);
-            if let Some(slot) = old.remove(&id).filter(|s| s.info.size == size && s.live.is_some()) {
-                slots.push(slot);
-                continue;
+            let stem = formats::stem(&path).to_lowercase();
+            let picture = formats::ICONS.iter().find_map(|e| files.real().get(&format!("{stem}{e}"))).cloned();
+            if let Some(slot) = old.get(&id).filter(|s| s.info.size == size && s.live.is_some()) {
+                return Slot { info: Info { picture, ..slot.info.clone() }, live: slot.live.clone() };
             }
             let mut info = Info {
                 id,
@@ -306,29 +384,62 @@ impl Engine {
                 state: State::New,
                 error: String::new(),
                 texts: false,
+                picture,
                 path,
             };
-            let live = match self.open_indexed(&files, &mut info) {
-                Ok(live) => live,
+            let live = match self.open_dict(&files, &mut info) {
+                Ok(dict) => self.open_indexed(&mut info, Some(dict)),
                 Err(e) => {
                     info.state = State::Error;
                     info.error = e.to_string();
                     None
                 }
             };
-            slots.push(Slot { info, live });
-        }
+            Slot { info, live }
+        });
         *self.slots.write().unwrap() = slots;
         self.served.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.start.forget();
         self.apply_settings();
+        self.save_catalogue();
         Ok(self.dicts())
+    }
+
+    /// Hunspell dictionaries among the files. Those that are the same stay open.
+    fn meet_spellers(&self, list: &[(String, u64)], sizes: &HashMap<String, u64>) {
+        let words = |rules: &str| sizes.get(&(rules[..rules.len() - 4].to_lowercase() + ".dic")).copied().unwrap_or(0);
+        let mut found: Vec<_> = list.iter().filter(|f| f.0.to_lowercase().ends_with(".aff")).map(|f| (f.0.clone(), (f.1, words(&f.0)))).collect();
+        found.sort();
+        let mut spellers = self.spellers.write().unwrap();
+        let mut old = std::mem::take(&mut *spellers);
+        for (path, sizes) in found {
+            let same = old.iter().position(|s| s.path == path && s.sizes == sizes).map(|i| old.remove(i));
+            spellers.push(same.unwrap_or_else(|| Speller::new(path, sizes)));
+        }
+        old.iter().for_each(|s| self.store.remove(&s.saved()));
+    }
+
+    fn morph<'a>(&self, speller: &'a Speller) -> Option<&'a Morph> {
+        let open = || {
+            let name = speller.saved();
+            if let Some(m) = self.store.get(&name).and_then(|s| Morph::load(&io::read_all(&*s).ok()?).ok()) {
+                return Some(m);
+            }
+            let files = self.files.read().unwrap().clone();
+            let m = Morph::open(&*files, &speller.path).ok()?;
+            // Without it the next start is slower, and that is all.
+            let _ = self.store.put(&name, &m.save());
+            Some(m)
+        };
+        speller.morph.get_or_init(open).as_ref()
     }
 
     fn cache_name(info: &Info, kind: &str) -> String {
         format!("{}-{:x}.{kind}", info.id, info.size)
     }
 
-    fn open_indexed(&self, files: &Files, info: &mut Info) -> Result<Option<Arc<Live>>> {
+    /// Opens the files of a dictionary and learns its name and languages.
+    fn open_dict(&self, files: &Files, info: &mut Info) -> Result<Box<dyn Dictionary>> {
         let dict = match formats::open(files, &info.path) {
             Ok(d) => d,
             Err(e) => {
@@ -345,20 +456,38 @@ impl Engine {
                 (info.meta.from, info.meta.to) = (from.into(), to.into());
             }
         }
-        let Some(words) = self.store.get(&Self::cache_name(info, "words")).and_then(|s| Index::open(s).ok()) else {
-            return Ok(None);
-        };
-        let more = |kind| self.store.get(&Self::cache_name(info, kind)).and_then(|s| Index::open(s).ok());
-        let (inner, resources) = (more("inner"), more("files"));
+        Ok(dict)
+    }
+
+    /// Opens the index of a dictionary when there is one. Its own files can wait, unless they
+    /// are open already.
+    fn open_indexed(&self, info: &mut Info, dict: Option<Box<dyn Dictionary>>) -> Option<Arc<Live>> {
+        let new = dict.is_some();
+        info.state = State::New;
+        let words = self.store.get(&Self::cache_name(info, "words")).and_then(|s| Index::open(s).ok())?;
         info.words = words.count;
         info.state = State::Ready;
         info.error.clear();
-        let texts = self.open_texts(info);
-        info.texts = texts.is_some();
         let dir = info.path.rsplit_once('/').map_or(String::new(), |d| format!("{}/", d.0));
-        let stem = info.path.strip_suffix(".dz").unwrap_or(&info.path);
-        let dirs = vec![format!("{stem}.files/"), format!("{dir}res/"), dir];
-        Ok(Some(Arc::new(Live { dict, words, inner, resources, texts, dirs })))
+        let stem = formats::unpacked(&info.path);
+        let live = Live {
+            path: info.path.clone(),
+            own: Self::cache_name(info, ""),
+            store: self.store.clone(),
+            files: self.files.clone(),
+            dict: dict.map_or_else(OnceLock::new, OnceLock::from),
+            opening: Mutex::default(),
+            words,
+            inner: OnceLock::new(),
+            resources: OnceLock::new(),
+            texts: OnceLock::new(),
+            zip: OnceLock::new(),
+            dirs: vec![format!("{stem}.files/"), format!("{dir}res/"), dir],
+        };
+        if new {
+            info.texts = live.texts().is_some();
+        }
+        Some(Arc::new(live))
     }
 
     /// Builds the index of one dictionary. Long: up to a minute on a phone.
@@ -372,7 +501,7 @@ impl Engine {
         }
         let files = self.files.read().unwrap().clone();
         let mut run = || -> Result<Option<Arc<Live>>> {
-            let dict = formats::open(&*files, &info.path)?;
+            let dict = self.open_dict(&files, &mut info)?;
             let mut b = Builders { words: Default::default(), inner: Default::default(), resources: Default::default(), has_resources: false };
             dict.scan(&mut b)?;
             // It refers to entries by their numbers.
@@ -383,7 +512,7 @@ impl Engine {
             self.store.put(&Self::cache_name(&info, "inner"), &b.inner.build())?;
             // Written last: its presence means the index is complete.
             self.store.put(&Self::cache_name(&info, "words"), &b.words.build())?;
-            self.open_indexed(&files, &mut info)
+            Ok(self.open_indexed(&mut info, Some(dict)))
         };
         let live = match run() {
             Ok(Some(l)) => Some(l),
@@ -393,15 +522,18 @@ impl Engine {
                 None
             }
         };
+        let chosen = self.settings.lock().unwrap().langs.get(id).cloned();
+        info.own = chosen.is_some().then(|| (info.meta.from.clone(), info.meta.to.clone()));
+        if let Some(chosen) = chosen {
+            (info.meta.from, info.meta.to) = chosen;
+        }
         let mut slots = self.slots.write().unwrap();
         if let Some(slot) = slots.iter_mut().find(|s| s.info.id == id) {
             info.enabled = slot.info.enabled;
-            if let Some(chosen) = self.settings.lock().unwrap().langs.get(id) {
-                info.own = Some((info.meta.from.clone(), info.meta.to.clone()));
-                (info.meta.from, info.meta.to) = chosen.clone();
-            }
             *slot = Slot { info: info.clone(), live };
         }
+        drop(slots);
+        self.save_catalogue();
         Ok(json!(info))
     }
 
@@ -417,7 +549,7 @@ impl Engine {
         }
         let stem = formats::stem(main).to_lowercase();
         let mut out = vec![main.clone()];
-        let mut rest: Vec<_> = self.files.read().unwrap().real.values().map(|f| f.0.clone()).collect();
+        let mut rest: Vec<_> = self.files.read().unwrap().real().values().map(|f| f.0.clone()).collect();
         rest.retain(|p| p != main && p.to_lowercase().strip_prefix(&stem).is_some_and(|tail| formats::is_companion(main, tail)));
         rest.sort();
         out.extend(rest);
@@ -434,6 +566,7 @@ impl Engine {
             };
             self.store.put("settings.json", &serde_json::to_vec(&*s).unwrap())?;
         }
+        self.start.forget();
         self.apply_settings();
         Ok(self.dicts())
     }
@@ -445,6 +578,7 @@ impl Engine {
             s.off = serde_json::from_value(args["off"].clone()).or_else(|_| bad("off"))?;
             self.store.put("settings.json", &serde_json::to_vec(&*s).unwrap())?;
         }
+        self.start.forget();
         self.apply_settings();
         Ok(self.dicts())
     }
@@ -485,13 +619,8 @@ impl Engine {
 
     /// Hunspell dictionaries and how many words each has: none when it cannot be read.
     fn morphology(&self) -> Value {
-        let morphs = self.morphs.read().unwrap().clone();
-        let files = self.files.read().unwrap().clone();
-        let row = |(path, cell): &(String, OnceLock<Option<Morph>>)| {
-            let words = cell.get_or_init(|| Morph::open(&*files, path).ok()).as_ref().map_or(0, Morph::len);
-            json!({ "path": path, "words": words })
-        };
-        json!(morphs.0.iter().map(row).collect::<Vec<_>>())
+        let spellers = self.spellers.read().unwrap().clone();
+        json!(spellers.iter().map(|s| json!({ "path": s.path, "words": self.morph(s).map_or(0, Morph::len) })).collect::<Vec<_>>())
     }
 
     /// Words or phrases this one is a form of, folded, each with the Hunspell dictionary that says so.
@@ -508,14 +637,13 @@ impl Engine {
     }
 
     fn word_stems(&self, word: &str) -> Vec<Stem> {
-        let morphs = self.morphs.read().unwrap().clone();
-        let files = self.files.read().unwrap().clone();
+        let spellers = self.spellers.read().unwrap().clone();
         let mut out: Vec<Stem> = Vec::new();
-        for (path, cell) in &morphs.0 {
-            let Some(m) = cell.get_or_init(|| Morph::open(&*files, path).ok()) else { continue };
+        for speller in &spellers {
+            let Some(m) = self.morph(speller) else { continue };
             for s in m.stems(word).iter().map(|s| fold(s)) {
                 if !out.iter().any(|o| o.0 == s) {
-                    out.push((s, formats::stem(path).rsplit('/').next().unwrap_or("").to_string()));
+                    out.push((s, formats::stem(&speller.path).rsplit('/').next().unwrap_or("").to_string()));
                 }
             }
         }
@@ -786,10 +914,7 @@ impl Engine {
         let (kind, id, rest) = (parts.next()?, parts.next()?, parts.next()?);
         if kind == "page" {
             let (word, look) = rest.split_once('?').unwrap_or((rest, ""));
-            let look = serde_json::from_str(&render::url_decode(look)).unwrap_or_default();
-            let page = self.page(id, &render::url_decode(word), look, Some(origin));
-            let html = page.unwrap_or_else(|e| format!("<!doctype html><script>parent.postMessage({{type:'failed',text:{}}},'*')</script>", json!(e.to_string())));
-            return Some(("text/html", Arc::new(html.into_bytes())));
+            return Some(("text/html", self.page_expected(id, &render::url_decode(word), &render::url_decode(look), origin)));
         }
         let (letter, name) = rest.split_once('/').filter(|_| kind == "file")?;
         let name = render::url_decode(name.split(['?', '#']).next()?);
@@ -819,6 +944,13 @@ impl Engine {
         Some((render::mime(&name), data))
     }
 
+    /// What `serve` gives for an article. `look` is JSON.
+    fn served_page(&self, id: &str, word: &str, look: &str, origin: &str) -> Arc<Vec<u8>> {
+        let page = self.page(id, word, serde_json::from_str(look).unwrap_or_default(), Some(origin));
+        let html = page.unwrap_or_else(|e| format!("<!doctype html><script>parent.postMessage({{type:'failed',text:{}}},'*')</script>", json!(e.to_string())));
+        Arc::new(html.into_bytes())
+    }
+
     fn media(&self, id: &str, name: &str) -> Result<Value> {
         let (_, live) = self.live(id)?;
         let name = render::local_name(name).unwrap_or_default();
@@ -838,13 +970,27 @@ impl Engine {
         Ok(packed(mime, &data))
     }
 
-    /// The picture of a dictionary: from a file next to it or from inside.
+    /// The picture of a dictionary: from a file next to it or from inside. It is kept, because
+    /// a list of dictionaries should not open them all.
     fn icon(&self, id: &str) -> Result<Value> {
         let (info, live) = self.live(id)?;
-        let files = self.files.read().unwrap().clone();
-        let stem = formats::stem(&info.path);
-        let near = formats::ICONS.iter().find_map(|e| io::read_all(&*files.open(&format!("{stem}{e}")).ok()?).ok());
-        let Some(data) = near.or_else(|| live.dict.icon()) else { return Ok(Value::Null) };
+        // Another picture has another name or size.
+        let from = info.picture.as_ref().map_or("inside\n".into(), |p| format!("{} {}\n", p.1, p.0));
+        let name = Self::cache_name(&info, "icon");
+        let kept = self.store.get(&name).and_then(|s| io::read_all(&*s).ok()).and_then(|d| Some(d.strip_prefix(from.as_bytes())?.to_vec()));
+        let data = match kept {
+            Some(data) => data,
+            None => {
+                let files = self.files.read().unwrap().clone();
+                let near = info.picture.and_then(|p| io::read_all(&*files.open(&p.0).ok()?).ok());
+                let data = match near {
+                    Some(data) => data,
+                    None => live.dict()?.icon().unwrap_or_default(),
+                };
+                let _ = self.store.put(&name, &[from.as_bytes(), &data].concat());
+                data
+            }
+        };
         let mime = match &data[..] {
             [0x89, b'P', b'N', b'G', ..] => "image/png",
             [b'B', b'M', ..] => "image/bmp",
@@ -910,7 +1056,7 @@ fn collect_inner(dicts: &Dicts, key: &str, limit: usize, deep: u64) -> Result<Ve
     // By word: how well it fits (whole words first, then closer to the start), dictionaries.
     let mut out: BTreeMap<String, ((bool, u64), usize)> = BTreeMap::new();
     for (_, live) in dicts {
-        let Some(inner) = &live.inner else { continue };
+        let Some(inner) = live.inner() else { continue };
         let mut mine: BTreeMap<String, (bool, u64)> = BTreeMap::new();
         let mut looked = 0;
         inner.prefix(key, |e| {
@@ -952,7 +1098,44 @@ fn two_mistakes(dicts: &Dicts, key: &str) -> Result<Vec<(String, usize)>> {
     Ok(out)
 }
 
+impl Speller {
+    fn new(path: String, sizes: (u64, u64)) -> Arc<Self> {
+        Arc::new(Speller { path, sizes, morph: OnceLock::new() })
+    }
+    /// The name of our own copy.
+    fn saved(&self) -> String {
+        format!("{}-{:x}-{:x}.morph", hash(&self.path), self.sizes.0, self.sizes.1)
+    }
+}
+
 impl Live {
+    fn dict(&self) -> Result<&dyn Dictionary> {
+        if self.dict.get().is_none() {
+            let _one = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+            if self.dict.get().is_none() {
+                let files = self.files.read().unwrap().clone();
+                // When it does not open, the next article tries again: a card may be back by then.
+                let _ = self.dict.set(formats::open(&*files, &self.path)?);
+            }
+        }
+        Ok(&**self.dict.get().unwrap())
+    }
+
+    fn index<'a>(&self, cell: &'a OnceLock<Option<Index>>, kind: &str) -> Option<&'a Index> {
+        cell.get_or_init(|| Index::open(self.store.get(&format!("{}{kind}", self.own))?).ok()).as_ref()
+    }
+    /// Phrases by their second, third and further words.
+    fn inner(&self) -> Option<&Index> {
+        self.index(&self.inner, "inner")
+    }
+    fn resources(&self) -> Option<&Index> {
+        self.index(&self.resources, "files")
+    }
+    /// Words of articles, when the user asked for that.
+    fn texts(&self) -> Option<&Vec<fulltext::Part>> {
+        self.texts.get_or_init(|| texts::open(&*self.store, &self.own)).as_ref()
+    }
+
     fn collect(
         &self,
         word: &str,
@@ -971,7 +1154,7 @@ impl Live {
             if !seen.insert(e.loc) {
                 continue;
             }
-            match self.dict.article(&e.word, e.loc)? {
+            match self.dict()?.article(&e.word, e.loc)? {
                 Article::Html(h) => out.push(h),
                 Article::Redirect(target) if depth < 8 => {
                     let before = out.len();
@@ -1012,13 +1195,18 @@ impl Live {
                 return io::read_all(&*f).ok();
             }
         }
-        if let Ok(Some(data)) = self.dict.resource(name) {
+        let zip = || Zip::open(files.open(&format!("{}.files.zip", formats::unpacked(&self.path))).ok()?).ok();
+        if let Some(Ok(Some(data))) = self.zip.get_or_init(zip).as_ref().map(|z| z.read(&key)) {
             return Some(data);
         }
-        let e = self.resources.as_ref()?.exact(&key).ok()?.into_iter().next()?;
-        match (self.dict.path_of(e.loc), self.dirs.last()) {
+        let dict = self.dict().ok()?;
+        if let Ok(Some(data)) = dict.resource(name) {
+            return Some(data);
+        }
+        let e = self.resources()?.exact(&key).ok()?.into_iter().next()?;
+        match (dict.path_of(e.loc), self.dirs.last()) {
             (Some(path), Some(dir)) => io::read_all(&*files.open(&format!("{dir}{path}")).ok()?).ok(),
-            _ => self.dict.resource_at(e.loc).ok(),
+            _ => dict.resource_at(e.loc).ok(),
         }
     }
 }

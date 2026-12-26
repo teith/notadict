@@ -2,7 +2,7 @@
 //! separated by blank lines. The first line of an article lists its words, the
 //! rest is HTML. Files are kept like those of DSL.
 
-use super::{base_name, dsl::{detect, heads_html, Lines}, resource_key, zip::Zip, Article, Dictionary, Meta, Sink};
+use super::{base_name, dsl::{detect, heads_html, Lines}, Article, Dictionary, Meta, Sink};
 use crate::{bad, engine::Vfs, io, text, Result, Source};
 use encoding_rs::Encoding;
 
@@ -12,7 +12,6 @@ pub struct Gls {
     /// Where the first article starts.
     body: u64,
     meta: Meta,
-    zip: Option<Zip>,
 }
 
 impl Gls {
@@ -46,7 +45,7 @@ impl Gls {
             }
         }
         let body = lines.pos;
-        Ok(Gls { src, enc, body, meta, zip: Zip::beside(vfs, path)? })
+        Ok(Gls { src, enc, body, meta })
     }
 
     fn decode(&self, raw: &[u8]) -> String {
@@ -101,10 +100,6 @@ impl Dictionary for Gls {
             html.push('\n');
         }
         Ok(Article::Html(html))
-    }
-
-    fn resource(&self, name: &str) -> Result<Option<Vec<u8>>> {
-        self.zip.as_ref().map_or(Ok(None), |z| z.read(&resource_key(name)))
     }
 }
 

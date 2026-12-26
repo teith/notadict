@@ -2,7 +2,8 @@
 //!
 //! Entries are stored in blocks of [`BLOCK`]. Only the first key of each block
 //! is kept in memory, so a lookup costs one small read however large the
-//! dictionary is.
+//! dictionary is. Even that is read with the first lookup and not before: an app
+//! that starts opens the indexes of all dictionaries at once.
 //!
 //! ```text
 //! magic | u32 count | u32 blocks | u64 table position
@@ -11,7 +12,7 @@
 //! ```
 
 use crate::{bad, fold, io::read_vec, Result, Source};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 const MAGIC: &[u8; 8] = b"DICTIX02";
 const HEAD: usize = 24;
@@ -87,11 +88,52 @@ impl IndexBuilder {
 pub struct Index {
     src: Source,
     pub count: u32,
-    /// Position and first key of each block.
-    blocks: Vec<(u64, Box<str>)>,
+    /// How many blocks there are, and where they end and their table begins.
+    n: u32,
     end: u64,
+    table: OnceLock<Table>,
     /// The block read last: neighbours are often asked for one by one.
     last: Mutex<(usize, Arc<Vec<u8>>)>,
+}
+
+/// Position and first key of each block, as they are in the file: a string for each would take
+/// far longer to make than all the reading.
+struct Table {
+    data: Vec<u8>,
+    /// Where the row of each block begins.
+    rows: Vec<u32>,
+}
+impl Table {
+    fn read(data: Vec<u8>, n: u32) -> Result<Self> {
+        let mut rows = Vec::with_capacity((n as usize).min(data.len()));
+        let mut p = Parser(&data);
+        for _ in 0..n {
+            rows.push((data.len() - p.0.len()) as u32);
+            p.var()?;
+            let len = p.var()? as usize;
+            match p.0.get(len..) {
+                Some(rest) => p.0 = rest,
+                None => return bad("index is cut"),
+            }
+        }
+        Ok(Table { data, rows })
+    }
+    fn row(&self, i: usize) -> Parser<'_> {
+        Parser(&self.data[self.rows[i] as usize..])
+    }
+    fn position(&self, i: usize) -> u64 {
+        self.row(i).var().unwrap_or(0)
+    }
+    /// The block where entries with this key, or the first ones after it, begin.
+    fn find(&self, key: &str) -> usize {
+        let before = |row: &u32| {
+            let mut p = Parser(&self.data[*row as usize..]);
+            let _ = p.var();
+            p.bytes().is_ok_and(|first| first < key.as_bytes())
+        };
+        // Equal keys may begin in the block before the first one that matches.
+        self.rows.partition_point(before).saturating_sub(1)
+    }
 }
 
 impl Index {
@@ -103,18 +145,29 @@ impl Index {
         let count = u32::from_le_bytes(head[8..12].try_into().unwrap());
         let n = u32::from_le_bytes(head[12..16].try_into().unwrap());
         let end = u64::from_le_bytes(head[16..24].try_into().unwrap());
-        let table = read_vec(&*src, end, src.len().saturating_sub(end))?;
-        let mut p = Parser(&table);
-        let mut blocks = Vec::new();
-        for _ in 0..n {
-            blocks.push((p.var()?, p.str()?.into()));
+        if end > src.len() {
+            return bad("index is cut");
         }
-        Ok(Index { src, count, blocks, end, last: Default::default() })
+        Ok(Index { src, count, n, end, table: OnceLock::new(), last: Default::default() })
+    }
+
+    /// Reads what the first lookup would otherwise wait for.
+    pub fn warm(&self) -> Result<()> {
+        self.table().map(drop)
+    }
+
+    fn table(&self) -> Result<&Table> {
+        if let Some(t) = self.table.get() {
+            return Ok(t);
+        }
+        let data = read_vec(&*self.src, self.end, self.src.len().saturating_sub(self.end))?;
+        let t = Table::read(data, self.n)?;
+        Ok(self.table.get_or_init(|| t))
     }
 
     /// Visits entries from the given number on, in order, until `f` returns false.
     pub fn walk(&self, from: u32, mut f: impl FnMut(u32, Entry) -> bool) -> Result<()> {
-        for i in from as usize / BLOCK..self.blocks.len() {
+        for i in from as usize / BLOCK..self.n as usize {
             let data = self.block(i)?;
             let mut p = Parser(&data);
             let mut n = (i * BLOCK) as u32;
@@ -131,8 +184,7 @@ impl Index {
 
     /// The number of the first entry whose key is not before `key`; `count` when all are.
     pub fn position(&self, key: &str) -> Result<u32> {
-        // Equal keys may begin in the block before the first one that matches.
-        let i = self.blocks.partition_point(|b| &*b.1 < key).saturating_sub(1);
+        let i = self.table()?.find(key);
         let mut at = self.count;
         self.walk((i * BLOCK) as u32, |n, e| {
             let before = e.fold.as_str() < key;
@@ -155,12 +207,13 @@ impl Index {
     }
 
     fn block(&self, i: usize) -> Result<Arc<Vec<u8>>> {
+        let table = self.table()?;
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
         if last.0 == i && !last.1.is_empty() {
             return Ok(last.1.clone());
         }
-        let from = self.blocks[i].0;
-        let to = self.blocks.get(i + 1).map_or(self.end, |b| b.0);
+        let from = table.position(i);
+        let to = if i + 1 < table.rows.len() { table.position(i + 1) } else { self.end };
         *last = (i, Arc::new(read_vec(&*self.src, from, to.saturating_sub(from))?));
         Ok(last.1.clone())
     }
@@ -168,9 +221,7 @@ impl Index {
     /// Visits entries whose key starts with `prefix`, in order, until `f`
     /// returns false.
     pub fn prefix(&self, prefix: &str, mut f: impl FnMut(Entry) -> bool) -> Result<()> {
-        // Equal keys may begin in the block before the first one that matches.
-        let first = self.blocks.partition_point(|b| &*b.1 < prefix).saturating_sub(1);
-        for i in first..self.blocks.len() {
+        for i in self.table()?.find(prefix)..self.n as usize {
             let data = self.block(i)?;
             let mut p = Parser(&data);
             while !p.0.is_empty() {
@@ -208,7 +259,7 @@ pub fn put_var(out: &mut Vec<u8>, mut v: u64) {
     }
     out.push(v as u8);
 }
-fn put_str(out: &mut Vec<u8>, s: &str) {
+pub fn put_str(out: &mut Vec<u8>, s: &str) {
     put_var(out, s.len() as u64);
     out.extend(s.as_bytes());
 }
@@ -225,12 +276,13 @@ impl Raw<'_> {
     }
 }
 
-struct Parser<'a>(&'a [u8]);
+/// Reads what `put_var` and `put_str` have written.
+pub struct Parser<'a>(pub &'a [u8]);
 impl<'a> Parser<'a> {
     fn entry(&mut self) -> Result<Raw<'a>> {
         Ok(Raw { key: self.str()?, word: self.str()?, loc: (self.var()?, self.var()?) })
     }
-    fn var(&mut self) -> Result<u64> {
+    pub fn var(&mut self) -> Result<u64> {
         let mut v = 0;
         for shift in (0..64).step_by(7) {
             let Some((&b, rest)) = self.0.split_first() else { break };
@@ -242,14 +294,17 @@ impl<'a> Parser<'a> {
         }
         bad("index is cut")
     }
-    fn str(&mut self) -> Result<&'a str> {
+    fn bytes(&mut self) -> Result<&'a [u8]> {
         let n = self.var()? as usize;
         if n > self.0.len() {
             return bad("index is cut");
         }
         let (s, rest) = self.0.split_at(n);
         self.0 = rest;
-        std::str::from_utf8(s).or_else(|_| bad("index is not UTF-8"))
+        Ok(s)
+    }
+    pub fn str(&mut self) -> Result<&'a str> {
+        std::str::from_utf8(self.bytes()?).or_else(|_| bad("index is not UTF-8"))
     }
 }
 

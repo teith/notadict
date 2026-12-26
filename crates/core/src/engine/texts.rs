@@ -17,18 +17,15 @@ pub(super) struct Job {
     size: usize,
 }
 
-impl Engine {
-    pub(super) fn open_texts(&self, info: &Info) -> Option<Vec<Part>> {
-        let done = self.store.get(&Self::cache_name(info, "texts"))?;
-        let n: usize = String::from_utf8(io::read_all(&*done).ok()?).ok()?.parse().ok()?;
-        (0..n)
-            .map(|i| {
-                let words = Index::open(self.store.get(&Self::cache_name(info, &format!("text{i}")))?).ok()?;
-                Some(Part { words, lists: self.store.get(&Self::cache_name(info, &format!("list{i}")))? })
-            })
-            .collect()
-    }
+/// All parts of the index, when it is complete. `own` is how the names of the files begin.
+pub(super) fn open(store: &dyn Store, own: &str) -> Option<Vec<Part>> {
+    let done = store.get(&format!("{own}texts"))?;
+    let n: usize = String::from_utf8(io::read_all(&*done).ok()?).ok()?.parse().ok()?;
+    let part = |i| Some(Part { words: Index::open(store.get(&format!("{own}text{i}"))?).ok()?, lists: store.get(&format!("{own}list{i}"))? });
+    (0..n).map(part).collect()
+}
 
+impl Engine {
     pub(super) fn drop_texts(&self, info: &Info) {
         self.store.remove(&Self::cache_name(info, "texts"));
         // Parts of an unfinished index have no list of their own.
@@ -46,7 +43,7 @@ impl Engine {
         let mut job = self.job.lock().unwrap_or_else(|e| e.into_inner());
         let (info, live) = self.live(id)?;
         if again || job.as_ref().is_none_or(|j| j.id != id) {
-            if live.texts.is_some() && !again {
+            if live.texts().is_some() && !again {
                 return Ok(json!({ "done": 1 }));
             }
             self.drop_texts(&info);
@@ -66,7 +63,7 @@ impl Engine {
             j.at += 1;
             // One damaged article should not leave the others unfound.
             let Some(e) = live.words.get(n)? else { continue };
-            if let Ok(Article::Html(html)) = live.dict.article(&e.word, loc) {
+            if let Ok(Article::Html(html)) = live.dict()?.article(&e.word, loc) {
                 read += html.len() + 200;
                 j.part.add(n, &text::plain(&html));
             }
@@ -98,14 +95,12 @@ impl Engine {
     /// Opens a dictionary anew after its files of ours have changed.
     fn reopen(&self, id: &str) -> Result<()> {
         let (mut info, _) = self.live(id)?;
-        let files = self.files.read().unwrap().clone();
-        let own = info.meta.clone();
-        let live = self.open_indexed(&files, &mut info)?;
-        // Languages may have been chosen by the user.
-        info.meta = own;
+        let live = self.open_indexed(&mut info, None);
+        info.texts = live.as_ref().is_some_and(|l| l.texts().is_some());
         if let Some(slot) = self.slots.write().unwrap().iter_mut().find(|s| s.info.id == id) {
             *slot = Slot { info: Info { enabled: slot.info.enabled, ..info }, live };
         }
+        self.save_catalogue();
         Ok(())
     }
 
@@ -118,7 +113,7 @@ impl Engine {
         // Quoted words may be scattered in most articles: reading has to stop somewhere.
         let mut left = 2000;
         'all: for (i, (info, live)) in dicts.iter().enumerate().skip(first) {
-            let Some(parts) = &live.texts else { continue };
+            let Some(parts) = live.texts() else { continue };
             if query.is_empty() {
                 break;
             }
@@ -134,13 +129,13 @@ impl Engine {
                 }
                 left -= 1;
                 let Some(e) = live.words.get(n)? else { continue };
-                let Ok(Article::Html(html)) = live.dict.article(&e.word, e.loc) else { continue };
+                let Ok(Article::Html(html)) = live.dict()?.article(&e.word, e.loc) else { continue };
                 if let Some(s) = query.snippet(&text::plain(&html)) {
                     hits.push(json!({ "id": info.id, "name": info.meta.name, "word": e.word, "text": s }));
                 }
             }
         }
-        let missing: Vec<_> = dicts.iter().filter(|d| d.1.texts.is_none()).map(|d| &d.0.id).collect();
+        let missing: Vec<_> = dicts.iter().filter(|d| d.1.texts().is_none()).map(|d| &d.0.id).collect();
         Ok(json!({ "hits": hits, "next": next, "missing": missing }))
     }
 }
