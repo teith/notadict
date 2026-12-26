@@ -207,10 +207,14 @@ fn answer_sysfont(host: &Host<Wry>, key: &str) -> http::Response<Vec<u8>> {
 /// about the window.
 fn first(engine: Arc<Engine>, start: Value) -> String {
     let word = start["query"].as_str().map(str::to_string);
-    let (tx, rx) = mpsc::channel();
-    spawn_blocking(move || tx.send(engine.first(word.as_deref(), ORIGIN)));
-    // After an update it may take long. Then the page draws itself without that and asks.
-    let mut first = rx.recv_timeout(Duration::from_millis(150)).unwrap_or_else(|_| json!({}));
+    let mut first = if engine.prompt(word.as_deref()) {
+        engine.first(word.as_deref(), ORIGIN)
+    } else {
+        let (tx, rx) = mpsc::channel();
+        spawn_blocking(move || tx.send(engine.first(word.as_deref(), ORIGIN)));
+        // After an update it may take long. Then the page draws itself without that and asks.
+        rx.recv_timeout(Duration::from_millis(150)).unwrap_or_else(|_| json!({}))
+    };
     first["start"] = start;
     // Neither a tag nor what older browsers take for the end of a line.
     first.to_string().replace('<', "\\u003c").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
