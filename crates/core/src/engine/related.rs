@@ -109,6 +109,8 @@ struct Reading {
     leads: Option<Leads>,
     /// See [`Open`], for a list with small letters only.
     large: Vec<u8>,
+    /// Whether something was read that is not kept in a file yet.
+    fresh: bool,
 }
 
 /// What some articles have told.
@@ -178,9 +180,6 @@ impl Leads {
         }
         Ok(true)
     }
-    fn learned(&self) -> bool {
-        self.spots.at == self.spots.runs
-    }
 }
 
 impl Reading {
@@ -201,7 +200,7 @@ impl Reading {
         }
         let leads = habits.leads.then(|| Leads::new(live.words.count));
         let large = if habits.small { vec![0; live.words.count as usize] } else { vec![] };
-        Ok(Reading { open, turns, turn: 0, docs: vec![], at: 0, part: Default::default(), parts: 0, leads, large })
+        Ok(Reading { open, turns, turn: 0, docs: vec![], at: 0, part: Default::default(), parts: 0, leads, large, fresh: false })
     }
 
     /// Goes to the beginning of the next turn.
@@ -241,6 +240,7 @@ impl Reading {
         // One that could not go on leaves all to be read again.
         let all = all.into_iter().collect::<Result<Vec<Told>>>()?;
         self.at = next.into_inner().unwrap();
+        self.fresh = true;
         for told in all {
             self.part.take(told.notes);
             told.large.into_iter().for_each(|(n, x)| self.large[n as usize] = x);
@@ -302,7 +302,8 @@ impl Reading {
         }
     }
 
-    /// Where the reading is, for the time when the app is closed: a line of JSON and tables.
+    /// Where the reading is and what it has for the next file, for the time when the app is
+    /// closed: a line of JSON and tables.
     fn save(&self) -> Vec<u8> {
         let (before, usual) = self.leads.as_ref().map(|l| (&l.forms.before, &l.forms.usual)).unzip();
         let head = json!({ "version": ties::VERSION, "parts": self.parts, "turn": self.turn, "at": self.at, "before": before, "usual": usual });
@@ -310,6 +311,7 @@ impl Reading {
         out.push(b'\n');
         out.extend(self.leads.as_ref().map(|l| l.mains.save()).unwrap_or_default());
         out.extend(&self.large);
+        self.part.save(&mut out);
         out
     }
     /// Goes there. Answers `None` when this cannot be done, and all has to be read anew.
@@ -317,11 +319,12 @@ impl Reading {
         let line = file.iter().position(|b| *b == b'\n')?;
         let head: Value = serde_json::from_slice(&file[..line]).ok()?;
         let mains = file.get(line + 1..line + 1 + self.leads.as_ref().map_or(0, |l| l.mains.save().len()))?;
-        let large = &file[line + 1 + mains.len()..];
+        let (large, part) = file[line + 1 + mains.len()..].split_at_checked(self.large.len())?;
         let turn = head["turn"].as_u64()? as usize;
-        if head["version"] != ties::VERSION || large.len() != self.large.len() || !(1..=self.turns.len()).contains(&turn) {
+        if head["version"] != ties::VERSION || !(1..=self.turns.len()).contains(&turn) {
             return None;
         }
+        self.part = ties::Builder::load(part)?;
         if let Some(leads) = &mut self.leads {
             leads.forms = Forms { before: serde_json::from_value(head["before"].clone()).ok()?, usual: serde_json::from_value(head["usual"].clone()).ok()? };
             (leads.mains, leads.spots.at) = (Mains::load(mains), leads.spots.runs);
@@ -635,18 +638,18 @@ impl Engine {
         self.store.put(&Self::cache_name(info, &format!("ties{}", r.parts)), &file)?;
         r.parts += 1;
         self.got_on(info);
-        if end && r.leads.is_none() {
-            return Ok(());
-        }
-        self.store.put(&Self::cache_name(info, "tiesat"), &r.save())
+        if end && r.leads.is_none() { Ok(()) } else { self.save(info, r) }
     }
-    /// The same before the app is closed. Every question looks into every file, so there
-    /// should be few of them.
+    fn save(&self, info: &Info, r: &mut Reading) -> Result<()> {
+        self.store.put(&Self::cache_name(info, "tiesat"), &r.save())?;
+        r.fresh = false;
+        self.got_on(info);
+        Ok(())
+    }
+    /// Before the app is closed: the file is not full yet, but nothing should be read twice.
     fn keep(&self, j: &mut Job) -> Result<()> {
-        const LITTLE: usize = 10_000;
-        const FILES: usize = 12;
         match &mut j.stage {
-            Stage::Read(r) if r.part.len() >= LITTLE && r.parts < FILES && r.leads.as_ref().is_none_or(Leads::learned) => self.put_part(&j.info, r, false),
+            Stage::Read(r) if r.fresh => self.save(&j.info, r),
             _ => Ok(()),
         }
     }

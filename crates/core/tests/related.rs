@@ -212,12 +212,13 @@ fn long() -> (Vec<String>, String) {
     (words, dsl("English", "Russian", &text))
 }
 
-/// Closed in the middle of its work, the app goes on from there.
+/// Closed again and again in the middle of its work, the app goes on from there each time,
+/// and the files are the same as after one go.
 #[test]
 fn reading_goes_on_after_a_stop() {
     let (words, text) = long();
     let mut b = Book::new("en-ru.dsl", &text);
-    let (mut last, mut stops) = (0.0, vec![0.8, 0.4]);
+    let (mut last, mut stops) = (0.0, 0);
     loop {
         let r = b.engine.call("relate", &json!({ "id": b.id })).unwrap();
         if r["stage"] == "ready" {
@@ -227,15 +228,16 @@ fn reading_goes_on_after_a_stop() {
         if r["stage"] == "read" {
             assert!(done > last || last == 0.0, "{done} after {last}");
             last = done;
-            if stops.last().is_some_and(|s| done >= *s) {
-                stops.pop();
-                b.engine.call("relate", &json!({ "keep": true })).unwrap();
-                b = b.again();
-            }
+            b.engine.call("relate", &json!({ "keep": true })).unwrap();
+            b = b.again();
+            stops += 1;
         }
     }
-    let files: Vec<String> = b.store.0.lock().unwrap().keys().filter_map(|k| k.split_once(".ties").map(|k| k.1.to_string())).collect();
-    assert_eq!((stops.len(), files.len()), (0, 4), "{files:?}");
+    let files = |b: &Book| b.store.0.lock().unwrap().iter().filter_map(|(k, v)| Some((k.split_once(".ties")?.1.to_string(), v.to_vec()))).collect::<Vec<_>>();
+    let (mut these, mut others) = (files(&b), files(&Book::new("en-ru.dsl", &text).ready()));
+    these.sort();
+    others.sort();
+    assert!(stops > 3 && these == others, "{stops} stops, files {:?}", these.iter().map(|f| &f.0).collect::<Vec<_>>());
     for i in (0..1500).step_by(3 * 37) {
         let answer = b.ask(&words[i + 1]);
         let mut near: Vec<&str> = answer["groups"].as_array().unwrap().iter().filter(|g| g["kind"] == "same").flat_map(|g| g["parts"].as_array().unwrap()).flat_map(|p| p["words"].as_array().unwrap()).map(|w| w.as_str().unwrap()).collect();

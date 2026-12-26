@@ -79,12 +79,29 @@ impl Builder {
     pub fn full(&self) -> bool {
         self.len >= PART
     }
-    pub fn len(&self) -> usize {
-        self.len
-    }
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
+
+    /// All of it as it is, to go on with it another time.
+    pub fn save(&self, out: &mut Vec<u8>) {
+        for pairs in self.loose.iter().chain(&self.firm) {
+            out.extend((pairs.len() as u32).to_le_bytes());
+            pairs.iter().for_each(|p| out.extend(p.to_le_bytes()));
+        }
+    }
+    pub fn load(mut file: &[u8]) -> Option<Builder> {
+        let mut b = Builder::default();
+        for pairs in b.loose.iter_mut().chain(&mut b.firm) {
+            let (count, rest) = file.split_first_chunk()?;
+            let (these, rest) = rest.split_at_checked(u32::from_le_bytes(*count) as usize * 8)?;
+            pairs.extend(these.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())));
+            b.len += pairs.len();
+            file = rest;
+        }
+        file.is_empty().then_some(b)
+    }
+
     /// `whole`: there are no other parts where a text may be met once more.
     pub fn build(self, whole: bool) -> Vec<u8> {
         let mut all: Vec<Vec<u64>> = Vec::new();
