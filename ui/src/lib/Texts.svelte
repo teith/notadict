@@ -44,7 +44,7 @@
   });
   $effect(() => {
     if (!end || !next) return;
-    const seen = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && void more(), { rootMargin: '500px' });
+    const seen = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && void more(), { root: end.closest('main'), rootMargin: '800px' });
     seen.observe(end);
     return () => seen.disconnect();
   });

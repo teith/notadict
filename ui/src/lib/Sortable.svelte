@@ -15,7 +15,8 @@
     ondone?: () => void;
   } = $props();
 
-  const ready = rows(() => items.length);
+  // Whoever drags one may want to go anywhere.
+  const ready = rows(() => items.length, true);
   let list: HTMLElement;
   /** The row with buttons. */
   let picked = $state('');
