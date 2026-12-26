@@ -129,6 +129,21 @@ impl Index {
         Ok(())
     }
 
+    /// The number of the first entry whose key is not before `key`; `count` when all are.
+    pub fn position(&self, key: &str) -> Result<u32> {
+        // Equal keys may begin in the block before the first one that matches.
+        let i = self.blocks.partition_point(|b| &*b.1 < key).saturating_sub(1);
+        let mut at = self.count;
+        self.walk((i * BLOCK) as u32, |n, e| {
+            let before = e.fold.as_str() < key;
+            if !before {
+                at = n;
+            }
+            before
+        })?;
+        Ok(at)
+    }
+
     /// The entry with a number that `walk` told.
     pub fn get(&self, n: u32) -> Result<Option<Entry>> {
         let mut out = None;
@@ -261,6 +276,8 @@ mod tests {
         }
         assert_eq!(ix.exact("same").unwrap().len(), 200);
         assert!(ix.exact("nope").unwrap().is_empty());
+        assert_eq!([ix.position("").unwrap(), ix.position("same").unwrap(), ix.position("word0500").unwrap()], [0, 0, 700]);
+        assert_eq!([ix.position("word05005").unwrap(), ix.position("x").unwrap()], [701, 1200]);
         let mut n = 0;
         ix.prefix("word01", |_| { n += 1; true }).unwrap();
         assert_eq!(n, 100);

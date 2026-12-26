@@ -74,6 +74,8 @@ interface Methods {
   /** Articles of one dictionary without their markup. */
   text: [{ id: string; word: string }, string];
   headwords: [{ id: string; filter?: string; from?: number; limit?: number }, { words: string[]; next: number | null }];
+  /** Words around `word`, or from a number on. Each has its number; `at` is that of the word, or of what stands in its place when it is not `found`. */
+  neighbours: [{ id: string; word?: string; from?: number; limit: number }, { words: [number, string][]; next: number | null; at: number | null; found: boolean; count: number }];
   codes: [{}, string[]];
   /** Hunspell dictionaries; one without words could not be read. */
   morphology: [{}, { path: string; words: number }[]];

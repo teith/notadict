@@ -1,0 +1,362 @@
+<script lang="ts">
+  // The words of one dictionary beside its article, like the edge of a paper one.
+  import { tick, untrack } from 'svelte';
+  import { backend, type Dict } from './backend';
+  import DictIcon from './DictIcon.svelte';
+  import { t } from './i18n';
+  import Icon from './Icon.svelte';
+
+  let { dicts, dict = $bindable(), word, dark, onopen, onapart, onfail }: {
+    /** Those that can be leafed through. */
+    dicts: Dict[];
+    /** Id of the one whose words are here. */
+    dict: string;
+    /** The one being read, as this dictionary writes it. */
+    word: string;
+    dark: boolean;
+    onopen: (word: string) => void;
+    /** In a tab of its own. */
+    onapart: (word: string, e: Event) => void;
+    onfail: (e: unknown) => void;
+  } = $props();
+
+  /** How many words come at a time. */
+  const PIECE = 120;
+
+  let list = $state<HTMLElement>()!;
+  let words = $state.raw<[number, string][]>([]);
+  let count = $state(0);
+  /** Number of the word being read. */
+  let at = $state(-1);
+  let next: number | null = null;
+  /** Where the list is, from 0 to 1. */
+  let part = $state(0);
+  let held = $state(false);
+  let hint = $state('');
+  let choosing = $state(false);
+  let chosen = $derived(dicts.find((d) => d.id === dict));
+  /** The dictionary and the word that the list was brought to, or that was touched in it. */
+  let stands = '';
+  const target = (word: string) => `${dict}\n${word}`;
+  let asked = 0;
+  let busy = false;
+  // What is still on its way has nowhere to go once the list is closed.
+  $effect(() => () => void asked++);
+
+  /** Another place of the dictionary, with `middle` or the word itself in the middle of the screen. */
+  async function show(where: { word: string } | { middle: number }) {
+    const mine = ++asked;
+    // Nothing is added to the old place meanwhile.
+    busy = true;
+    const args = 'word' in where ? where : { from: Math.max(0, where.middle - PIECE / 2) };
+    const r = await backend.call('neighbours', { id: dict, ...args, limit: PIECE }).catch(onfail);
+    if (mine !== asked) return;
+    busy = false;
+    if (!r) return;
+    [words, next, count] = [r.words, r.next, r.count];
+    if ('word' in where) at = r.found ? r.at! : -1;
+    const middle = 'word' in where ? r.at! : where.middle;
+    await tick();
+    if (mine !== asked) return;
+    const i = words.findIndex((w) => w[0] >= middle);
+    bring(i < 0 ? words.length - 1 : i);
+    place();
+    // The ends of the dictionary, or a screen taller than one piece.
+    void more();
+  }
+  const row = (i: number) => list.children[i] as HTMLElement | undefined;
+  function bring(i: number) {
+    const el = row(i);
+    if (el) list.scrollTop = el.offsetTop - (list.clientHeight - el.offsetHeight) / 2;
+  }
+  /** Adds words above and below before they are needed. */
+  async function more() {
+    if (busy || held || !words.length) return;
+    const room = 800;
+    const down = next !== null && list.scrollHeight - list.scrollTop - list.clientHeight < room;
+    const up = !down && words[0][0] > 0 && list.scrollTop < room;
+    if (!down && !up) return;
+    busy = true;
+    const mine = asked;
+    const first = words[0];
+    const from = down ? next! : Math.max(0, first[0] - PIECE);
+    const r = await backend.call('neighbours', { id: dict, from, limit: PIECE }).catch(onfail);
+    if (mine !== asked) return;
+    busy = false;
+    if (!r) return;
+    if (down) {
+      words = [...words, ...r.words];
+      next = r.next;
+    } else {
+      const above = r.words.filter((w) => w[0] < first[0]);
+      // Several entries of one word may lie on both sides.
+      if (above.length && above[above.length - 1][1] === first[1]) words = words.slice(1);
+      const height = list.scrollHeight;
+      words = [...above, ...words];
+      await tick();
+      if (mine !== asked) return;
+      list.scrollTop += list.scrollHeight - height;
+    }
+    void more();
+  }
+
+  /** Index of the word at a height of the list. */
+  function rowAt(y: number) {
+    let a = 0, b = words.length - 1;
+    while (a < b) {
+      const m = (a + b + 1) >> 1;
+      if (row(m)!.offsetTop <= y) a = m; else b = m - 1;
+    }
+    return a;
+  }
+  /** Tells the handle where the list is. */
+  function place() {
+    if (held || !words.length) return;
+    const from = words[rowAt(list.scrollTop)][0], to = words[rowAt(list.scrollTop + list.clientHeight)][0];
+    // Without the height of the screen the end would never be reached.
+    part = count > to - from + 1 ? Math.min(1, from / (count - 1 - (to - from))) : 0;
+  }
+  function onscroll() {
+    place();
+    void more();
+  }
+
+  $effect(() => {
+    const to = target(word);
+    untrack(() => {
+      if (to === stands) return;
+      const here = stands.startsWith(target(''));
+      stands = to;
+      const i = here ? words.findIndex((w) => w[1] === word) : -1;
+      if (i < 0) return void show({ word });
+      // What was asked for before leads elsewhere.
+      asked++;
+      busy = false;
+      at = words[i][0];
+      bring(i);
+    });
+  });
+
+  function open(w: [number, string]) {
+    if (w[0] === at) return;
+    at = w[0];
+    // The list stays where it is.
+    stands = target(w[1]);
+    onopen(w[1]);
+  }
+  async function choose(id: string) {
+    dict = id;
+    stands = target(word);
+    // The words of the old dictionary do not come up in between.
+    await show({ word });
+    choosing = false;
+  }
+
+  // ---- the handle: the whole dictionary under a finger
+
+  let track = $state<HTMLElement>()!;
+  let grip = 0;
+  /** Where the finger is, while words of another place are on their way. */
+  let wanted: number | undefined;
+  const room = () => track.clientHeight - HANDLE;
+  const HANDLE = 56;
+  async function follow() {
+    if (wanted === undefined) return;
+    const middle = Math.round(wanted * (count - 1));
+    await show({ middle });
+    const near = words.find((w) => w[0] >= middle) ?? words[words.length - 1];
+    if (near) hint = [...near[1]].slice(0, 3).join('').trim();
+    // The finger has gone on meanwhile.
+    if (wanted !== undefined && Math.round(wanted * (count - 1)) !== middle) return follow();
+    wanted = undefined;
+  }
+  function down(e: PointerEvent) {
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    grip = e.clientY - part * room();
+    held = true;
+    const near = words[rowAt(list.scrollTop + list.clientHeight / 2)];
+    hint = near ? [...near[1]].slice(0, 3).join('').trim() : '';
+  }
+  function move(e: PointerEvent) {
+    if (!held) return;
+    part = Math.max(0, Math.min(1, (e.clientY - grip) / room()));
+    const idle = wanted === undefined;
+    wanted = part;
+    if (idle) void follow();
+  }
+  function up() {
+    held = false;
+    void more();
+  }
+</script>
+
+<nav aria-label={chosen?.name}>
+  <button class="name" aria-expanded={choosing} onclick={() => (choosing = !choosing)}>
+    {#if chosen}{#key dict}<DictIcon id={dict} name={chosen.name} {dark} size={22} />{/key}{/if}
+    <b dir="auto">{chosen?.name ?? ''}</b><i class={{ choosing }}><Icon name="down" /></i>
+  </button>
+  <div class={['list', { covered: choosing }]} bind:this={list} {onscroll}>
+    {#each words as w (w[0])}<button class={{ on: w[0] === at }} aria-current={w[0] === at || undefined} dir="auto" onclick={() => open(w)}
+        oncontextmenu={(e) => onapart(w[1], e)}>{w[1]}</button>{/each}
+  </div>
+  <div class="track" bind:this={track}>
+    {#if count > 60 && !choosing}
+      <div class={['handle', { held }]} data-still role="presentation" style:transform={`translateY(${part * (track ? room() : 0)}px)`}
+        onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
+        {#if held && hint}<output>{hint}</output>{/if}
+      </div>
+    {/if}
+  </div>
+  {#if choosing}
+    <div class="list dicts">
+      {#each dicts as d (d.id)}
+        <button class={['dict', { on: d.id === dict }]} onclick={() => choose(d.id)}><DictIcon id={d.id} name={d.name} {dark} size={22} /><span dir="auto">{d.name}</span></button>
+      {/each}
+    </div>
+  {/if}
+</nav>
+
+<style>
+  nav {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+  }
+  .name {
+    display: flex;
+    align-items: center;
+    flex: none;
+    height: 46px;
+    margin: 4px 0 0 8px;
+    padding: 0 4px 0 10px;
+    border-radius: 14px;
+    color: var(--accent);
+    font-size: 13px;
+    text-align: left;
+  }
+  .name:active {
+    background: var(--soft);
+  }
+  .name b {
+    flex: 1;
+    min-width: 0;
+    margin: 0 4px 0 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+  }
+  .name i {
+    color: var(--dim);
+    transition: transform 0.18s;
+  }
+  .name i :global(svg) {
+    width: 18px;
+    height: 18px;
+  }
+  .choosing {
+    transform: rotate(180deg);
+  }
+  .list {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    padding: 6px 12px 12px 8px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    /* Words added above are counted by the list itself. */
+    overflow-anchor: none;
+    scrollbar-width: none;
+  }
+  .list::-webkit-scrollbar {
+    display: none;
+  }
+  .covered {
+    visibility: hidden;
+  }
+  .dicts {
+    position: absolute;
+    top: 50px;
+    right: 0;
+    bottom: 0;
+    left: 0;
+  }
+  .list button {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 42px;
+    padding: 6px 10px;
+    border-radius: 14px;
+    font-size: 16px;
+    line-height: 1.25;
+    text-align: left;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .list button:active {
+    background: var(--soft);
+  }
+  .list .on {
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
+    font-weight: 600;
+  }
+  .list .dict {
+    min-height: 50px;
+    font-size: 14px;
+  }
+  .dict span {
+    flex: 1;
+    min-width: 0;
+    margin-left: 10px;
+  }
+  .track {
+    position: absolute;
+    top: 54px;
+    right: 0;
+    bottom: 8px;
+    width: 0;
+  }
+  /* A finger needs more than what is seen. */
+  .handle {
+    position: absolute;
+    top: 0;
+    right: -6px;
+    width: 26px;
+    height: 56px;
+    touch-action: none;
+  }
+  .handle::after {
+    content: '';
+    position: absolute;
+    top: 6px;
+    right: 7px;
+    bottom: 6px;
+    width: 4px;
+    border-radius: 2px;
+    background: var(--line);
+  }
+  .handle.held::after {
+    background: var(--accent);
+  }
+  output {
+    position: absolute;
+    top: 2px;
+    left: 34px;
+    min-width: 64px;
+    height: 52px;
+    padding: 0 18px;
+    border-radius: 26px 26px 26px 8px;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-size: 24px;
+    line-height: 52px;
+    font-weight: 600;
+    text-align: center;
+    white-space: nowrap;
+  }
+</style>

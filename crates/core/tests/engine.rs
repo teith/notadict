@@ -202,6 +202,14 @@ fn languages_phrases_typos_and_forms() {
     assert_eq!(list("Dog", 0, 9).0, ["dog", "hot dog", "in the dog house"]);
     assert_eq!(list("*s", 0, 9).0, ["cats"]);
 
+    let around = |args: Value| {
+        let r = call("neighbours", args);
+        (r["words"].clone(), r["at"].as_u64(), r["found"] == true, r["next"].as_u64(), r["count"].as_u64())
+    };
+    assert_eq!(around(json!({ "id": one, "word": "Dog", "limit": 2 })), (json!([[0, "cats"], [1, "dog"]]), Some(1), true, Some(2), Some(4)));
+    assert_eq!(around(json!({ "id": one, "word": "zebra", "limit": 2 })), (json!([[2, "hot dog"], [3, "in the dog house"]]), Some(3), false, None, Some(4)));
+    assert_eq!(around(json!({ "id": one, "from": 3 })), (json!([[3, "in the dog house"]]), None, false, None, Some(4)));
+
     // "cats" is a word in one dictionary and a form in the other.
     let r = call("lookup", json!({ "word": "cats" }));
     let got: Vec<_> = r["dicts"].as_array().unwrap().iter().map(|d| d["words"].clone()).collect();

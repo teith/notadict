@@ -9,19 +9,22 @@
   import { autoPictures, onPictures, trusted, type Progress } from './pictures';
   import { prefs } from './settings.svelte.ts';
   import { play, playFar } from './sound';
+  import type { Rules, Swipe } from './swipe';
 
   export type FrameMessage =
     | { type: 'lookup'; word: string; place?: string; apart?: boolean; /** The dictionary it comes from. */ from: string }
     | { type: 'open'; url: string }
     | { type: 'pictures'; id: string; word: string; urls: string[] }
-    | { type: 'select'; text: string }
+    | { type: 'select'; text: string; clear: () => void }
     | { type: 'scroll'; top: number; center?: boolean }
     | { type: 'scale'; value: number }
     | { type: 'touch' }
+    /** A finger goes sideways, so far from where it came down. */
+    | ({ type: 'swipe'; id: string } & Swipe)
     | { type: 'found'; id: string; count: number }
     | { type: 'voice'; id: string; name: string };
 
-  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, eager, finding, mark, active, open = $bindable(), onmessage, onsize, onmenu }: {
+  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, eager, finding, mark, active, swipes, width, open = $bindable(), onmessage, onsize, onmenu }: {
     id: string;
     name: string;
     /** Several are on lines of their own. */
@@ -42,9 +45,14 @@
     mark: number;
     /** The page is on the screen. */
     active: boolean;
+    /** Which swipes over the article mean something to the app. */
+    swipes?: Rules;
+    /** In pixels, while it must not take that of the page. */
+    width?: number;
     open: boolean;
     onmessage: (m: FrameMessage) => void;
-    onsize: () => void;
+    /** `line` is where the line that is held has come to. */
+    onsize: (line?: number) => void;
     onmenu: () => void;
   } = $props();
 
@@ -59,7 +67,8 @@
   let loaded = $state(false);
   let error = $state('');
   let height = $state(0);
-  let ready = $state(false);
+  /** How many times the article came. A frame that is moved on the page loads it once more and has to be told everything anew. */
+  let ready = $state(0);
   /** Loads the article once more. */
   let again = $state(0);
   /** How many times in a row it was left as soon as it came. */
@@ -86,7 +95,7 @@
     if (!near || !loaded) return;
     const { id, word, look } = JSON.parse(asked);
     let stale = false;
-    ready = false;
+    ready = 0;
     error = '';
     gone = 0;
     failed = false;
@@ -104,6 +113,11 @@
   $effect(() => {
     // In the app the window itself follows two fingers.
     if (ready) send({ type: 'scale', value: scale, pinch: !native });
+  });
+  // Its own edge is a little farther from that of the screen, see the margin of the card.
+  let ruled = $derived(JSON.stringify({ type: 'swipes', rules: swipes ? { ...swipes, zone: swipes.zone && swipes.zone - 12 } : null }));
+  $effect(() => {
+    if (ready) send(JSON.parse(ruled));
   });
   let searched = '';
   $effect(() => {
@@ -158,12 +172,29 @@
     if (failed) return;
     asking = window.setTimeout(() => {
       gone = soon ? gone + 1 : 1;
-      ready = false;
+      ready = 0;
       if (gone < 3) again++;
       else error = t('jsLeaves');
     }, 1000);
   }
   $effect(() => () => clearTimeout(asking));
+
+  let turn = 0;
+  const waiting = new Map<number, (line?: number) => void>();
+  /** Asks the frame, but does not wait for ever: a script of the dictionary may keep it busy. */
+  function ask(m: object) {
+    if (!ready || !open) return Promise.resolve(undefined);
+    const mine = ++turn;
+    send({ ...m, turn: mine });
+    return new Promise<number | undefined>((done) => {
+      waiting.set(mine, done);
+      setTimeout(() => waiting.delete(mine) && done(undefined), 300);
+    });
+  }
+  /** Remembers the line at this height of the article. Gives its top. */
+  export const hold = (y: number) => ask({ type: 'hold', y });
+  /** Finds out how high the article is now, on the screen or not, and where its line is. */
+  export const measure = () => ask({ type: 'measure' });
 
   /** Whether the reader has just touched this very article: a script could send what it has read to a site. */
   const touched = () => document.activeElement === frame && navigator.userActivation?.isActive !== false;
@@ -176,9 +207,12 @@
     if (m.type === 'size') {
       if (!(m.height > 0)) return;
       height = m.height;
-      onsize();
+      const line = typeof m.line === 'number' ? m.line : undefined;
+      onsize(line);
+      waiting.get(m.turn)?.(line);
+      waiting.delete(m.turn);
     } else if (m.type === 'ready') {
-      ready = true;
+      ready++;
       if (m.sound) onmessage({ type: 'voice', id, name: m.sound });
     }
     else if (m.type === 'scroll') onmessage({ type: 'scroll', top: frame.getBoundingClientRect().top + m.y, center: m.center });
@@ -200,10 +234,16 @@
     else if (m.type === 'open') {
       if (typeof m.url === 'string' && touched()) onmessage(m);
     }
+    else if (m.type === 'swipe') {
+      if (typeof m.x === 'number') onmessage({ type: 'swipe', id, x: m.x, speed: +m.speed || 0, end: !!m.end });
+    }
     else if (m.type === 'lookup') {
       if (typeof m.word === 'string') onmessage({ ...m, from: id });
     }
-    else if (m.type === 'select' ? typeof m.text === 'string' : m.type === 'touch') onmessage(m);
+    else if (m.type === 'select') {
+      if (typeof m.text === 'string') onmessage({ type: 'select', text: m.text, clear: () => send({ type: 'unselect' }) });
+    }
+    else if (m.type === 'touch') onmessage(m);
   }
 
   /** Recordings on their way from a site. */
@@ -232,7 +272,7 @@
 
 <svelte:window onmessage={receive} />
 
-<section bind:this={card} data-dict={id}>
+<section bind:this={card} data-dict={id} style:width={width ? `${width}px` : null}>
   <div class="head" style:background={colored ? `hsl(${hue}, ${dark ? '32%, 22%' : '62%, 88%'})` : null}
     style:color={colored ? `hsl(${hue}, ${dark ? '50%, 80%' : '60%, 25%'})` : null}>
     <button class="fold" onclick={() => (open = !open)} aria-expanded={open}>
@@ -269,6 +309,16 @@
     overflow: hidden;
     box-shadow: var(--shadow);
     transition: background-color 0.26s ease;
+  }
+  /* Beside the list of words. */
+  :global(.beside) section {
+    margin: 0 8px 10px 4px;
+  }
+  :global(.beside) .fold i {
+    display: none;
+  }
+  :global(.beside) .menu {
+    width: 38px;
   }
   .head {
     display: flex;

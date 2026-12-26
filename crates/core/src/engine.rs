@@ -247,6 +247,7 @@ impl Engine {
             "text" => self.text(s("id"), s("word")),
             "gist" => self.gist(s("word"), &self.chosen(args), args["whole"].as_bool().unwrap_or(false)),
             "headwords" => self.headwords(s("id"), s("filter"), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
+            "neighbours" => self.neighbours(s("id"), args["word"].as_str(), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
             "article" => self.article(s("id"), s("word"), serde_json::from_value(args["look"].clone()).unwrap_or_default()),
             "media" => self.media(s("id"), s("name")),
             "icon" => self.icon(s("id")),
@@ -701,6 +702,46 @@ impl Engine {
             true
         })?;
         Ok(json!({ "words": words, "next": next }))
+    }
+
+    /// Words of one dictionary around a word, or from a number on. Every word comes with
+    /// its number among all `count` entries, `at` is the number of the word itself, in
+    /// whatever case it is written there, or of what stands in its place when it is not `found`.
+    fn neighbours(&self, id: &str, word: Option<&str>, from: u32, limit: usize) -> Result<Value> {
+        let (_, live) = self.live(id)?;
+        let mut from = from;
+        let (mut at, mut found) = (None, false);
+        if let Some(word) = word {
+            let key = fold(word);
+            let first = live.words.position(&key)?;
+            // Of words with the same letters the one in the same case: "Polish" and "polish".
+            let mut same = None;
+            live.words.walk(first, |n, e| {
+                let fits = e.fold == key;
+                found |= fits;
+                if fits && e.word == word {
+                    same = Some(n);
+                }
+                fits && same.is_none()
+            })?;
+            let n = same.unwrap_or(first.min(live.words.count.saturating_sub(1)));
+            from = n.saturating_sub(limit as u32 / 2);
+            at = Some(n);
+        }
+        let mut words: Vec<(u32, String)> = Vec::new();
+        let mut next = None;
+        live.words.walk(from, |n, e| {
+            if words.last().is_some_and(|w| w.1 == e.word) {
+                return true;
+            }
+            if words.len() == limit {
+                next = Some(n);
+                return false;
+            }
+            words.push((n, e.word));
+            true
+        })?;
+        Ok(json!({ "words": words, "next": next, "at": at, "found": found, "count": live.words.count }))
     }
 
     fn live(&self, id: &str) -> Result<(Info, Arc<Live>)> {

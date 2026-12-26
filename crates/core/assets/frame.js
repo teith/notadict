@@ -371,6 +371,12 @@
       going = m;
       arrive();
     } else if (m.type === 'there') post({ type: 'here' });
+    else if (m.type === 'swipes') rules = m.rules;
+    else if (m.type === 'hold') {
+      line = lineAt(m.y);
+      tell(m.turn);
+    } else if (m.type === 'measure') tell(m.turn);
+    else if (m.type === 'unselect') getSelection().removeAllRanges();
     else if (m.type === 'picture') {
       // On its way, not loaded, or here at last: then it has an address.
       for (const img of document.querySelectorAll('img[data-notadict-far]')) if (img.getAttribute('data-notadict-far') === m.url) {
@@ -421,12 +427,109 @@
     pinch = null;
   });
 
+  // ---- A finger that goes sideways opens and closes the list of words. See swipe.ts, which does
+  // the same for the app around the articles and explains the rules.
+  let rules = null;
+  let sideAt = 0;
+  // Capture phase, for scrolling does not bubble.
+  addEventListener('scroll', (e) => { if (e.target !== document) sideAt = Date.now(); }, true);
+  /** Whether a wide table takes the finger: it can scroll that way, or has just come to its end. */
+  const scrolls = (el, by) => {
+    let wide = false;
+    for (; el && el.nodeType === 1 && el !== document.body; el = el.parentNode) {
+      const more = el.scrollWidth - el.clientWidth;
+      // The whole article scrolls with its table, but text beside the table that fits has nothing to show.
+      if (el.localName === 'article' && !wide) return false;
+      const { left, right } = el.getBoundingClientRect();
+      wide = wide || (by > 0 ? left < -1 : right > innerWidth + 1) || (el.clientWidth > 0 && more > 1);
+      if (more < 2 || !/auto|scroll/.test(getComputedStyle(el).overflowX)) continue;
+      const at = getComputedStyle(el).direction === 'rtl' ? el.scrollLeft + more : el.scrollLeft;
+      if ((by > 0 ? at > 1 : at < more - 1) || Date.now() - sideAt < 1500) return true;
+    }
+    return false;
+  };
+  let side = null;
+  const back = () => {
+    if (side && side.told) post({ type: 'swipe', x: 0, speed: 0, end: true });
+    side = null;
+  };
+  addEventListener('touchstart', (e) => {
+    // A second finger means something else: the list goes back to where it was.
+    back();
+    const t = e.touches[0];
+    const own = e.target.closest && e.target.closest('input,select,textarea,audio,video');
+    if (!rules || e.touches.length > 1 || own || !getSelection().isCollapsed) return;
+    if (rules.zone && (rules.dir > 0 ? t.clientX : innerWidth - t.clientX) > rules.zone) return;
+    side = { x: t.screenX, y: t.screenY, held: false, told: false, on: false, trail: [] };
+  }, { passive: true });
+  addEventListener('touchmove', (e) => {
+    if (!side) return;
+    if (!rules || e.touches.length > 1) return back();
+    const t = e.touches[0];
+    const x = (t.screenX - side.x) * rules.dir, y = Math.abs(t.screenY - side.y);
+    if (!side.held) {
+      if (Math.abs(x) < 6 && y < 6) return;
+      if (e.defaultPrevented || held || !getSelection().isCollapsed || x < y * 1.2 || scrolls(e.target, rules.dir)) return void (side = null);
+      side.held = true;
+    }
+    // It turns up or down after all: from here on the page scrolls.
+    if (side.on ? x < 90 && y > x : y > 8 && y * rules.lean > x) return back();
+    if (e.cancelable) e.preventDefault();
+    side.trail.push([e.timeStamp, x]);
+    while (side.trail.length > 2 && e.timeStamp - side.trail[0][0] > 100) side.trail.shift();
+    side.on = side.on || x >= rules.start;
+    // Half-way there the app gets the list ready.
+    if (side.on || (!side.told && x >= rules.start / 2)) post({ type: 'swipe', x: side.on ? (x - rules.start) * rules.dir : 0, speed: 0 });
+    side.told = side.told || x >= rules.start / 2;
+  }, { passive: false });
+  addEventListener('touchcancel', back);
+  addEventListener('touchend', (e) => {
+    if (!side || !side.on) return back();
+    const [from, to] = [side.trail[0], side.trail[side.trail.length - 1]];
+    const speed = (to[1] - from[1]) / Math.max(1, e.timeStamp - from[0]);
+    post({ type: 'swipe', x: (to[1] - rules.start) * rules.dir, speed: speed * rules.dir, end: true });
+    side = null;
+  });
+
+  // ---- The line being read stays in its place while the article gets another width.
+  /** Inside a zoomed body older browsers count in units of its own. */
+  const unit = () => {
+    const k = (parseFloat(document.body.style.zoom) || 100) / 100;
+    const seen = document.body.getBoundingClientRect().width / (document.body.offsetWidth || 1);
+    return Math.abs(seen - k) < 0.02 ? 1 : k;
+  };
+  let line = null;
+  /** What is at this height; tells where it is later. */
+  function lineAt(y) {
+    const x = getComputedStyle(document.body).direction === 'rtl' ? innerWidth - 40 : 40;
+    const r = document.caretRangeFromPoint && document.caretRangeFromPoint(x, y);
+    const p = !r && document.caretPositionFromPoint && document.caretPositionFromPoint(x, y);
+    const node = r ? r.startContainer : p && p.offsetNode;
+    if (node && node.nodeType === 3 && node.length) {
+      const range = document.createRange();
+      const i = Math.min(r ? r.startOffset : p.offset, node.length - 1);
+      range.setStart(node, i);
+      range.setEnd(node, i + 1);
+      const top = () => (range.getClientRects()[0] || range.getBoundingClientRect()).top * unit();
+      // Beside a picture the nearest text may be far away.
+      if (Math.abs(top() - y) < 60) return top;
+    }
+    const el = document.elementFromPoint(x, y);
+    if (!el || el === root || el === document.body) return null;
+    const box = () => { const { top, height } = el.getBoundingClientRect(); return { top: top * unit(), height: height * unit() }; };
+    const { top, height } = box();
+    const part = height ? (y - top) / height : 0;
+    return () => box().top + part * box().height;
+  }
+
   let last = -1;
-  const size = () => {
+  /** `turn` is the number of a question, which is answered in any case. */
+  const tell = (turn) => {
     const h = Math.ceil(root.getBoundingClientRect().height);
-    if (h !== last) post({ type: 'size', height: (last = h) });
+    if (h !== last || turn) post({ type: 'size', height: (last = h), line: line ? line() : undefined, turn });
     arrive();
   };
+  const size = () => tell();
 
   addEventListener('DOMContentLoaded', () => {
     for (const img of document.images) {
