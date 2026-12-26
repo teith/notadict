@@ -57,7 +57,9 @@ impl Lsd {
         Ok(lsd)
     }
 
-    fn as_abbreviations(&self) -> Result<Abbreviations> {
+    fn as_abbreviations(mut self) -> Result<Abbreviations> {
+        // All of them are needed: one question to the system instead of hundreds.
+        self.src = std::sync::Arc::new(read_vec(&*self.src, 0, self.src.len())?);
         let mut cards = Vec::new();
         self.headings(&mut |h, reference| cards.push((h, reference)))?;
         let mut out = Abbreviations::new();

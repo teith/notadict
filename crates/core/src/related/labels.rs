@@ -69,6 +69,8 @@ pub enum Mark {
     Meaning,
     /// A caption of something else: what follows it does not belong to a group.
     Other,
+    /// The same, but it is still about the word: "Note: common species are {glad} and {merry}".
+    Note,
 }
 
 const GROUPS: &[(Kind, &str)] = &[
@@ -182,7 +184,7 @@ const GROUPS: &[(Kind, &str)] = &[
 
 /// Captions of what is not a group of words. Any caption written like the one that opened
 /// a group ends it; these do so however they are written.
-const OTHERS: &str = "translation|translations|etymology|origin|word origin|word history|history|pronunciation|examples|example|usage|usage notes|usage note|note|notes|\
+const OTHERS: &str = "translation|translations|etymology|origin|word origin|word history|history|pronunciation|examples|example|\
      references|further reading|anagrams|descendants|statistics|quotations|inflection|conjugation|declension|\
      übersetzungen|übersetzung|herkunft|aussprache|beispiele|beispiel|worttrennung|reime|homophone|ähnliche wörter|ähnlichkeiten|referenzen|quellen|\
      anagramme|anmerkung|anmerkungen|bekannte namensträger|entlehnungen|ähnliche wörter aus allen sprachen|\
@@ -190,6 +192,8 @@ const OTHERS: &str = "translation|translations|etymology|origin|word origin|word
      etimología|traducciones|pronunciación|ejemplos|etimologia|traduzione|pronuncia|esempi|tradução|pronúncia|\
      перевод|переводы|этимология|этим|произношение|примеры|пример|морфологические и синтаксические свойства|библиография|\
      paronyms|homophones|homonyms|омонимы|паронимы|омофоны";
+
+const NOTES: &str = "usage|usage notes|usage note|note|notes";
 
 const MEANINGS: &str = "definition|definitions|meaning|meanings|sense|senses|bedeutung|bedeutungen|grammatische merkmale|définition|définitions|signification|significations|definición|definiciones|\
      significado|significados|definizione|definizioni|significato|significati|definição|definições|betekenis|betekenissen|betydelse|betydning|\
@@ -204,13 +208,14 @@ const FORMULAS: &[(u8, Kind, &str)] = &[
         "same as|the same as|synonym of|a synonym of|synonym for|a synonym for|variant form of|variant spelling of|short form of|shortened form of|alternative form of|alternative spelling of|obsolete form of|obsolete spelling of|archaic form of|archaic spelling of|\
          dated form of|dated spelling of|rare form of|rare spelling of|nonstandard form of|nonstandard spelling of|superseded spelling of|clipping of|ellipsis of|short for|\
          abbreviation of|initialism of|acronym of|contraction of|то же что|то же что и|то же самое что|те саме що|те ж що|същото като|dasselbe wie|même sens que|synonyme de|\
-         lo mismo que|lo stesso che|o mesmo que|mesmo que|to samo co|totéž co|hetzelfde als|samma som|det samme som",
+         lo mismo que|lo stesso che|o mesmo que|mesmo que|to samo co|totéž co|hetzelfde als|samma som|det samme som|\
+         сокр от|сокращ от|сокращение от|разг сокр от|сокр разг от|n сокр от|abk für|abk von|abkürzung für|abkürzung von|abréviation de|abr de",
     ),
     (
         FORM,
         Kind::Family,
         "прил к|прилаг к|нареч к|сущ к|уменьш к|увелич к|женск к|жен к|ласк к|уменьш ласк к|ласкат к|уничиж к|пренебр к|презр к|страд к|сов к|несов к|однокр к|многокр к|\
-         возвр к|взаимн к|прич к|прич от|прич страд прош вр от|прич страд наст вр от|прич действ прош вр от|прич действ наст вр от|\
+         возвр к|взаимн к|сов и однокр к|уничижит к|числит порядк к|прич к|прич от|прич страд вр от|прич страд прош вр к|прич страд прош вр от|прич страд наст вр от|прич действ прош вр от|прич действ наст вр от|\
          прич прош вр страд от|деепр от|сравн к|сравн ст к|превосх к|превосх ст к|мн к|безл к|действие по глаг|действие по гл|действие по глаголу|состояние по глаг|состояние по гл|действие и состояние по глаг|действие и состояние по гл|\
          соотносящийся по знач с сущ|соотносящийся по значению с существительным|связанный соотносящийся по значению с существительным|связанный соотносящийся по значению с сущ|\
          соотносящийся по знач с глаг|соотносящийся по знач с прил|соотносящийся по знач с нареч|процесс действия по знач глаг|процесс действия по знач гл|\
@@ -224,6 +229,14 @@ const FORMULAS: &[(u8, Kind, &str)] = &[
          diminutivo di|accrescitivo di|femminile di|participio passato di|\
          verkleinerungsform von|verkleinerungsform zu|weibliche form von|weibliche form zu|\
          zdr od|zgr od|forma żeńska od|zdrob od|zdrobnění od",
+    ),
+    (
+        FORM | FIRST,
+        Kind::Family,
+        "буд вр от|наст вр от|прош вр от|мн ч от|мн от|пов накл от|повел накл от|сравн ст от|превосх ст от|\
+         pres p от|pres part от|p p от|past part от|p и p p от|past и p p от|past и past part от|p от|past от|pl от|comp от|sup от|superl от|pt от|ppt от|pt ppt от|pt и ppt от|f к|\
+         past tense of|past tense and past participle of|past of|past and past participle of|simple past of|simple past tense of|simple past and past participle of|\
+         simple past tense and past participle of|comparative of|comparative form of|superlative of|superlative form of|plural form of",
     ),
     (FORM, Kind::Near, "variant of|a variant of"),
     (
@@ -264,11 +277,13 @@ pub const INSIDE: u8 = 4;
 /// They say it of the whole meaning after a full stop, a dash or a semicolon only: "a person,
 /// commonly called an end user, may…"
 pub const AFTER: u8 = 8;
+/// What stands before them is the word itself with its marks: "went [went] _p. от go".
+pub const FIRST: u8 = 16;
 
 const POS: &[(Pos, &str)] = &[
     (
         Pos::Noun,
-        "n|noun|nouns|n pl|n sg|noun plural|plural noun|singular noun|mass noun|countable noun|uncountable noun|noun phrase|\
+        "n|noun|nouns|n pl|n sg|pl|sg|noun plural|plural noun|singular noun|mass noun|countable noun|uncountable noun|noun phrase|\
          substantiv|subst|s|sb|m|f|nt|sm|sf|s m|s f|s n|n m|n f|n n|nm|nf|nom|nom masculin|nom féminin|nom commun|sust|sustantivo|sostantivo|substantivo|zn|zelfstandig naamwoord|\
          сущ|существительное|им сущ|ім|іменник|м|ж|с|ср|мн|м р|ж р|ср р|rzeczownik|rzecz|podstatné jméno|podst|főnév|fn|isim|is|ουσ|ουσιαστικό|名詞|名词|名|명사|اسم|masc|fem|neut|masculine|feminine|neuter|noun common|noun common futsuumeishi",
     ),
@@ -352,7 +367,7 @@ fn groups() -> &'static Names<Mark> {
     static MAP: OnceLock<Names<Mark>> = OnceLock::new();
     MAP.get_or_init(|| {
         let of = |names: &'static str, mark: Mark| names.split('|').map(move |s| (fold(s), mark));
-        let mut map: HashMap<String, Mark> = of(OTHERS, Mark::Other).chain(of(MEANINGS, Mark::Meaning)).collect();
+        let mut map: HashMap<String, Mark> = of(OTHERS, Mark::Other).chain(of(NOTES, Mark::Note)).chain(of(MEANINGS, Mark::Meaning)).collect();
         for (kind, names) in GROUPS.iter().rev() {
             map.extend(of(names, Mark::Group(*kind)));
         }
@@ -384,7 +399,7 @@ pub fn formula(text: &str) -> Option<(u8, Kind, usize)> {
         return None;
     }
     let (mut key, mut found, mut at) = (String::new(), None, 0);
-    for _ in 0..6 {
+    for _ in 0..7 {
         // Words of one formula stand close to each other.
         let Some(from) = text[at..].find(is_word).filter(|n| *n <= 4).map(|n| at + n) else { break };
         let to = from + text[from..].find(|c: char| !is_word(c)).unwrap_or(text.len() - from);
@@ -447,6 +462,105 @@ pub fn article(word: &str) -> bool {
     word.len() <= 12 && SET.get_or_init(all).contains(&*word.to_lowercase())
 }
 
+/// "Voy. aussi glad", "см. также"
+pub fn also(word: &str) -> bool {
+    word.len() <= 12 && matches!(&*word.to_lowercase(), "also" | "auch" | "aussi" | "ook" | "även" | "också" | "også" | "también" | "também" | "anche" | "też" | "także" | "též" | "také" | "также" | "тж" | "також")
+}
+
+/// "Glad, merry etc." and "дом и т. д." without their end.
+pub fn so_on(text: &str) -> &str {
+    const ENDS: [&str; 24] = [
+        " etc", " &c", " et cetera", " and others", " and so on", " and the like", " usw", " u. a", " u.a", " ecc", " и т", " и т. д", " и т.д", " и т. п", " и т.п", " и др", " и пр", " и проч", " та ін", " і т. д", " itd", " itp", " atd", " apod",
+    ];
+    let bare = text.trim_end_matches([' ', '.', ',']);
+    // Most pieces end in another letter.
+    if !bare.ends_with(['c', 'a', 's', 'n', 'e', 'w', 'd', 'p', 'т', 'д', 'п', 'р', 'ч', 'н']) {
+        return text;
+    }
+    ENDS.iter().find_map(|end| bare.strip_suffix(end)).filter(|rest| rest.contains(is_letter)).unwrap_or(text)
+}
+
+/// "Clean; as, a clean face; hence, honest": after examples comes another meaning.
+pub fn another(text: &str) -> bool {
+    let first = text.split(' ').next().unwrap_or(text);
+    matches!(first, "hence" | "also" | "especially" | "esp" | "specifically" | "specif" | "sometimes" | "often" | "usually" | "figuratively" | "fig")
+}
+
+/// "See {Grain weevil}, under {Weevil}", "under 2d {But}": the name of an article comes after it.
+pub fn under(text: &str) -> bool {
+    let first = text.split(' ').find(|w| *w != "and");
+    first.is_some_and(|w| matches!(w, "under" | "unter" | "sous" | "onder" | "bajo" | "sotto" | "sob" | "pod" | "под"))
+}
+
+/// "See below", "см. ниже", "see usage notes", "see page 12", "см. рис. 3": a place in the text and
+/// no word. `after` is what follows this piece.
+pub fn elsewhere(text: &str, after: &str) -> bool {
+    const PLACES: &str = "above|below|supra|infra|overleaf|there|here|ibid|ibidem|oben|unten|dort|hier|ebenda|ci-dessus|ci-dessous|plus haut|plus bas|arriba|abajo|sopra|sotto|acima|abaixo|\
+         boven|onder|aldaar|ovan|nedan|ovenfor|nedenfor|wyżej|niżej|tamże|výše|níže|tamtéž|выше|ниже|там же|вище|нижче|тамже|fent|lent|yllä|alla|yukarı|aşağı";
+    /// In a list they are words: "cf. note, remark".
+    const PARTS: &str = "noun|verb|adjective|adverb|etymology|usage|usage note|usage notes|note|notes|text|next|preceding|following|пред|след";
+    /// Only with a number.
+    const NUMBERED: &str = "page|pages|p|pp|fig|figs|figure|figures|table|tables|chapter|section|item|sense|senses|def|definition|definitions|seite|s|abb|abbildung|tabelle|kapitel|bedeutung|sens|tableau|\
+         рис|рисунок|стр|с|табл|таблицу|гл|главу|п|пункт|знач";
+    // Most pieces are longer.
+    if text.len() > 40 {
+        return false;
+    }
+    let is = |list: &str, name: &str| list.split('|').any(|p| p == name);
+    let digit = |text: &str| text.trim_start_matches(['.', ' ', '\u{a0}', '№']).starts_with(|c: char| c.is_ascii_digit());
+    let text = text.to_lowercase();
+    if also(&text) || is(PLACES, &text) {
+        return true;
+    }
+    // "Noun sense 1", "etymology 2"
+    let mut part = numbered(&text, false).unwrap_or(&text);
+    while let Some((before, _)) = part.rsplit_once(' ').filter(|p| of_meaning(p.1)) {
+        part = before.trim_end_matches(|c| !is_word(c));
+    }
+    let list = after.trim_start().strip_prefix([',', ';']).is_some_and(|t| !digit(t) && !t.trim_start().split(|c| !is_word(c)).next().is_some_and(of_meaning));
+    if is(PARTS, part) && !list {
+        return true;
+    }
+    let (name, rest) = text.split_at(text.find(|c| !is_word(c)).unwrap_or(text.len()));
+    // "(см. рис.)" is about a picture: rice is written without a full stop.
+    is(NUMBERED, name) && (digit(rest) || (rest.is_empty() && (digit(after) || (after.starts_with(".)") && matches!(name, "рис" | "табл" | "fig" | "abb")))))
+}
+
+/// A number of a meaning, or of one of the words that are written alike: "2", "1a", "3rd", "II".
+/// A year has more digits.
+fn number(word: &str) -> bool {
+    let end = word.trim_start_matches(|c: char| c.is_ascii_digit());
+    matches!(word.len() - end.len(), 1 | 2) && end.chars().count() <= 2
+}
+
+/// "V" and "X" by themselves are letters: "factor V", "brand X".
+fn roman(word: &str) -> bool {
+    matches!(word, "I" | "II" | "III" | "IV" | "VI" | "VII" | "VIII" | "IX")
+}
+
+/// Words that stand with the number of a meaning: "glad in sense 2", "дом во 2 знач.".
+pub fn of_meaning(word: &str) -> bool {
+    word.len() <= 24 && matches!(&*fold(word), "в" | "во" | "у" | "in" | "im" | "the" | "its" | "en" | "au" | "aux" | "sense" | "senses" | "meaning" | "meanings" | "def" | "definition" | "bed" | "bedeutung" | "sens" | "zn" | "знач" | "значении" | "значениях")
+}
+
+/// What stands before the number of a meaning, when nothing else follows it: "дом 1 и 2", "мазать в"
+/// for "мазать в 1 знач.". With `letters` so do "back II" and "bail III вычерпывать воду", though
+/// "Sol III" is a name.
+pub fn numbered(text: &str, letters: bool) -> Option<&str> {
+    // Most pieces have no number.
+    if !text.bytes().any(|b| b.is_ascii_digit() || (letters && b == b'I')) || text.contains([':', '%', '/', '°', '+', '=']) {
+        return None;
+    }
+    let words = |text| <str>::split(text, |c| !is_word(c)).filter(|w: &&str| !w.is_empty());
+    let number = |w: &str| number(w) || (letters && roman(w));
+    let (at, first) = text.match_indices(' ').find_map(|(at, _)| Some((at, words(&text[at..]).next().filter(|w| number(w))?)))?;
+    let head = text[..at].trim_end_matches(|c| !is_word(c));
+    let after = words(&text[at..]).skip(1).find(|w| !(number(w) || super::conjunction(w) || of_meaning(w) || pos(w).is_some()));
+    // A translation may stand after a number of this kind.
+    let ends = after.is_none_or(|w| roman(first) && super::writing(w).is_some_and(|own| super::writing(head) != Some(own)));
+    (ends && !head.is_empty()).then_some(head)
+}
+
 /// "Cyganić (imperfective) ocyganić" are two verbs of one meaning.
 pub fn aspect(text: &str) -> bool {
     matches!(&*fold(text.trim()), "imperfective" | "perfective" | "impf" | "imperf" | "ipf" | "pf" | "perf" | "ndk" | "dk" | "несов" | "сов" | "нсв" | "св")
@@ -458,7 +572,7 @@ pub fn anything(word: &str) -> bool {
 }
 
 /// A caption with a word after it: "Synonyms of happy", "same as glad", "see joy".
-pub fn lead(text: &str) -> Option<(Mark, &str)> {
+pub fn lead(text: &str) -> Option<(Mark, &str, &str)> {
     let map = groups();
     let text = text.trim();
     let first = text.split_once(' ')?.0;
@@ -468,13 +582,17 @@ pub fn lead(text: &str) -> Option<(Mark, &str)> {
     // The longest caption: "see also joy" is not about "also joy".
     let ends = text.char_indices().filter(|c| c.1 == ' ').map(|c| c.0).take(3).collect::<Vec<_>>();
     let (at, m) = ends.iter().rev().find_map(|at| Some((*at, *map.get(&fold(&text[..*at]))?)))?;
-    // "s", "v", "a" are too short to be told from other words, and "se livre" is a verb.
-    if text[..at].chars().filter(|c| is_letter(*c)).count() < 2 || (is_word_too(&text[..at]) && !text[..at].ends_with(['.', ':'])) {
+    // "Note: at school" is no "note at".
+    if text[..at].trim_end_matches(':').contains(':') {
         return None;
     }
-    let rest = text[at..].trim_start();
+    let (name, rest) = (&text[..at], text[at..].trim_start());
+    // "s", "v", "a" are too short to be told from other words, and "se livre" is a verb.
+    if name.chars().filter(|c| is_letter(*c)).count() < 2 || (is_word_too(name) && !name.ends_with(['.', ':'])) {
+        return None;
+    }
     // "Contrary to nature" and "opposite in effect" name no opposite.
-    let adjective = matches!(&*fold(&text[..at]), "opposite" | "contrary" | "contraire" | "contrario");
+    let adjective = matches!(&*fold(name), "opposite" | "contrary" | "contraire" | "contrario");
     if adjective && !["de ", "du ", "d'", "d’"].iter().any(|s| rest.starts_with(s)) {
         return None;
     }
@@ -483,7 +601,7 @@ pub fn lead(text: &str) -> Option<(Mark, &str)> {
         Some((first, tail)) if small.contains(&first) => tail,
         _ => rest.strip_prefix("d'").or(rest.strip_prefix("d’")).unwrap_or(rest),
     };
-    Some((m, rest.trim()))
+    Some((m, name, rest.trim()))
 }
 
 /// The part of speech that a caption names: "adj.", "сущ.", "v. t.", "n [C]".
@@ -502,7 +620,10 @@ pub fn pos(text: &str) -> Option<Pos> {
     if parts.len() > 5 || parts.len() < 2 {
         return None;
     }
-    of(parts[0]).or_else(|| of(parts[parts.len() - 1]).filter(|_| parts[parts.len() - 1].chars().count() > 2))
+    let (last, before) = parts.split_last()?;
+    // "die pl.", but not "sharp; hard, as f, p, s".
+    let number = || last.starts_with("pl") && before.iter().all(|w| article(w));
+    of(parts[0]).or_else(|| of(last).filter(|_| last.chars().count() > 2 || number()))
 }
 
 /// What the class of an element or a type of a reference says.
@@ -589,8 +710,8 @@ mod tests {
         }
         assert_eq!((mark("Übersetzungen:"), mark("Ähnliche Wörter (Deutsch):")), (Some(Mark::Other), Some(Mark::Other)));
         assert_eq!(mark("see how it goes"), None);
-        assert_eq!(lead("Synonyms of happy"), Some((Mark::Group(Kind::Syn), "happy")));
-        assert_eq!(lead("see also joy"), Some((Mark::Group(Kind::See), "joy")));
+        assert_eq!(lead("Synonyms of happy"), Some((Mark::Group(Kind::Syn), "Synonyms", "happy")));
+        assert_eq!(lead("see also joy"), Some((Mark::Group(Kind::See), "see also", "joy")));
         assert_eq!(mark("happy"), None);
     }
 

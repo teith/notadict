@@ -41,6 +41,18 @@ pub fn each<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R
     done.into_iter().map(|x| x.1).collect()
 }
 
+/// The same with a few things that take long, the most urgent one first. Only with helpers who are there already: until
+/// another one is made, the first thing may be done.
+pub fn side_by_side<T: Send>(items: Vec<T>, f: impl Fn(T) + Sync) {
+    let helpers = lock(&CREW.0).1.min(items.len().saturating_sub(1));
+    let rest = Mutex::new(items.into_iter());
+    with_help(helpers, &|| loop {
+        let next = lock(&rest).next();
+        let Some(item) = next else { break };
+        f(item);
+    });
+}
+
 /// How many threads can work at once. Even asking for that takes a while.
 pub fn cores() -> usize {
     static CORES: OnceLock<usize> = OnceLock::new();
@@ -71,6 +83,27 @@ unsafe impl Sync for Call {}
 /// Calls that wait for a helper, one place for each, and how many helpers there are.
 static CREW: (Mutex<(VecDeque<Arc<Call>>, usize)>, Condvar) = (Mutex::new((VecDeque::new(), 0)), Condvar::new());
 
+/// Makes the helpers while nobody waits for them. A thread keeps the priority of the one that has made it, so that
+/// should not be left to somebody who does something unimportant.
+pub fn gather() {
+    hire(cores().min(MOST) - 1);
+}
+
+/// Whoever wants helpers meanwhile neither waits for these nor makes others.
+fn hire(helpers: usize) {
+    let missing = {
+        let crew = &mut lock(&CREW.0).1;
+        let missing = helpers.saturating_sub(*crew);
+        *crew += missing;
+        missing
+    };
+    for _ in 0..missing {
+        if std::thread::Builder::new().name("helper".into()).spawn(help).is_err() {
+            lock(&CREW.0).1 -= 1;
+        }
+    }
+}
+
 /// Does the work here, and at the same time on up to `helpers` other threads, those that have time for it. Comes back
 /// when all of them have finished.
 fn with_help(helpers: usize, work: &(dyn Fn() + Sync)) {
@@ -81,14 +114,9 @@ fn with_help(helpers: usize, work: &(dyn Fn() + Sync)) {
     let there = unsafe { std::mem::transmute::<&(dyn Fn() + Sync), *const (dyn Fn() + Sync)>(work) };
     let call = Arc::new(Call { work: there, state: Mutex::default(), left: Condvar::new() });
     let end = End(&call);
-    {
-        let mut crew = lock(&CREW.0);
-        while crew.1 < helpers && std::thread::Builder::new().name("helper".into()).spawn(help).is_ok() {
-            crew.1 += 1;
-        }
-        crew.0.extend((0..helpers).map(|_| call.clone()));
-    }
+    lock(&CREW.0).0.extend((0..helpers).map(|_| call.clone()));
     CREW.1.notify_all();
+    hire(helpers);
     work();
     drop(end);
     assert!(!lock(&call.state).failed, "a helper has failed");
@@ -135,7 +163,7 @@ fn help() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{collections::HashSet, thread};
+    use std::{collections::HashSet, sync::Barrier, thread};
 
     /// Enough of them for helpers to come.
     fn slow(n: u64) -> u64 {
@@ -160,6 +188,12 @@ mod tests {
     }
 
     #[test]
+    fn no_more_of_them_than_wanted() {
+        thread::scope(|s| (0..8).for_each(|_| _ = s.spawn(gather)));
+        assert_eq!(lock(&CREW.0).1, cores().min(MOST) - 1);
+    }
+
+    #[test]
     fn many_at_a_time_and_one_in_another() {
         let sum = |n: u64| each((0..n).collect(), slow).iter().sum::<u64>();
         thread::scope(|s| {
@@ -173,6 +207,21 @@ mod tests {
                 });
             }
         });
+    }
+
+    #[test]
+    fn a_few_at_the_same_time() {
+        side_by_side(vec![], |n| _ = slow(n));
+        gather();
+        let all = Barrier::new(cores().min(MOST));
+        let seen = Mutex::new(vec![]);
+        side_by_side((0..cores().min(MOST) as u64).collect(), |n| {
+            all.wait();
+            lock(&seen).push(n);
+        });
+        let mut seen = seen.into_inner().unwrap();
+        seen.sort_unstable();
+        assert_eq!(seen, (0..cores().min(MOST) as u64).collect::<Vec<_>>());
     }
 
     #[test]

@@ -34,7 +34,8 @@ import kotlin.math.hypot
 internal val main = Handler(Looper.getMainLooper())
 
 /** No window has been there yet, and the browser has not been started. */
-private var cold = true
+internal var cold = true
+    private set
 
 /** Whatever happens to a page, in the end one has to see what there is. */
 private const val PATIENCE = 6000L
@@ -314,7 +315,7 @@ internal fun uncover(activity: Activity, page: WebView) {
 /** For pages that never tell that they are ready: a very old browser cannot run the app at all. */
 internal fun uncoverLater(activity: Activity, page: WebView) {
     page.postDelayed({
-        if (!activity.isDestroyed) {
+        if (!activity.isDestroyed && pages[activity]?.view === page) {
             arrived(activity)
             uncover(activity, page)
         }

@@ -1078,8 +1078,14 @@ export const formatName = (format: string) => (format === 'Sounds' || format ===
 
 /** A number as it is written in the language, always with the digits 0 to 9. */
 export const number = (n: number) => n.toLocaleString(`${language.code}-u-nu-latn`);
-/** A date, with the same digits. */
-export const date = (d: Date, how: Intl.DateTimeFormatOptions) => d.toLocaleDateString(`${language.code}-u-nu-latn`, how);
+const formats = new Map<string, Intl.DateTimeFormat>();
+/** A date, with the same digits. The browser needs as long to find out how a language writes them as for fifty dates. */
+export function date(d: Date, how: Intl.DateTimeFormatOptions) {
+  const key = language.code + JSON.stringify(how);
+  let format = formats.get(key);
+  if (!format) formats.set(key, (format = new Intl.DateTimeFormat(`${language.code}-u-nu-latn`, how)));
+  return format.format(d);
+}
 /** Text with a form for each kind of number: "one|few|many". */
 export function count(key: Key, n: number) {
   const own = (language.table as Table)[key];

@@ -101,6 +101,10 @@ impl Dictionary for Gls {
         }
         Ok(Article::Html(html))
     }
+
+    fn packed(&self) -> Option<&io::Gzip> {
+        io::ReadAt::packed(&*self.src)
+    }
 }
 
 #[cfg(test)]

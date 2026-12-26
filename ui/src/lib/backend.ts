@@ -34,6 +34,8 @@ export interface Suggestions {
 /** Which dictionaries to search in, in this order; all enabled ones by default. */
 export interface Within {
   dicts?: string[];
+  /** One more before them, even if it is off. */
+  first?: string;
 }
 export interface Folder {
   id: string;
@@ -73,6 +75,8 @@ interface Methods {
   refresh: [{ quick?: boolean; again?: boolean }, Dict[]];
   dicts: [{}, Dict[]];
   index: [{ id: string; again?: boolean }, Dict];
+  /** Those that are new among them. Several calls at a time get their work done sooner. */
+  index_all: [{ ids: string[] }, Dict[]];
   arrange: [{ order: string[]; off: string[] }, Dict[]];
   suggest: [{ query: string; limit?: number; deep?: number } & Within, Suggestions];
   lookup: [{ word: string } & Within, Found];
@@ -270,9 +274,9 @@ const app: Backend = {
     };
     void invoke('shown');
   },
-  found: (word, { dicts }) => {
+  found: (word, { dicts, first }) => {
     const found = page.first?.found;
-    if (!fresh || found?.word !== word || String(found.dicts ?? '') !== String(dicts ?? '')) return;
+    if (!fresh || first || found?.word !== word || String(found.dicts ?? '') !== String(dicts ?? '')) return;
     fresh = false;
     return found;
   },

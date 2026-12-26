@@ -16,6 +16,10 @@ impl Files {
         out
     }
 
+    pub fn find(&self, _path: &str) -> Option<Option<(String, u64)>> {
+        None
+    }
+
     pub fn open(&self, path: &str) -> io::Result<File> {
         File::open(path)
     }

@@ -576,6 +576,138 @@ fn small_letters() {
     assert_eq!(book.of("spieler"), "phrase: DVD-Spieler");
 }
 
+/// Headwords of one article, and phrases that have articles of their own.
+#[test]
+fn words_of_one_article() {
+    let of = |word: &str, html: &str, forms: &[&'static str]| (word.to_string(), format!("<div>{html}</div>"), forms.to_vec());
+    let words = [
+        of("launch", "launch /v/<br>starten", &[]),
+        of("launch sites", "launch sites /n/<br>Startplätze", &[]),
+        of("launchpads", "launch-pads /n/<br>Startplätze", &[]),
+        of("site", "site /n/<br>Standort", &[]),
+        of("sites", "site /n/<br>Standort", &[]),
+    ];
+    let book = stardict("Little en-de", &words).ready();
+    // "Launch" begins two of the articles, but they are about the launch sites and pads.
+    assert_eq!(book.of("launch sites"), "same: [Startplätze] launchpads");
+    assert_eq!(book.of("launchpads"), "same: [Startplätze] launch sites");
+    assert_eq!(book.of("sites"), "family: site; phrase: launch sites");
+
+    // "Cliché, ée" is "cliché" once more.
+    let mut words = vec![of("cliché", "cliché, ée<br>worn out", &["cliché, ée", "clichés"])];
+    words.extend(["jeune", "neuf", "usé", "vieux"].map(|w| of(w, w, &[])));
+    assert_eq!(stardict("Little fr-en", &words).ready().of("cliché"), "card: clichés");
+}
+
+/// Files of dictd: headwords and the article that they lead to.
+fn dictd(articles: &[(&[&str], &str)]) -> Book {
+    let digits = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let number = |n: usize| [n >> 12, n >> 6, n].map(|d| digits[d % 64] as char).iter().collect::<String>();
+    let (mut index, mut text) = (Vec::new(), String::new());
+    for (words, article) in articles {
+        index.extend(words.iter().map(|w| format!("{w}\t{}\t{}\n", number(text.len()), number(article.len()))));
+        text += article;
+    }
+    index.sort();
+    Book::of_files(&[("d.index", index.concat().as_bytes()), ("d.dict", text.as_bytes())]).ready()
+}
+
+/// "Marsh hawk" has some lines of its own in the article "marsh". In some files it leads to that
+/// article, in others it has a copy of it.
+#[test]
+fn phrases_in_the_article_of_their_word() {
+    let marsh = "Marsh, n. A tract of soft wet land; a swamp.\n\n   {Marsh hawk}. (Zool.)\n   (a) A bird of prey. Called also {hen harrier}, and {mouse hawk}.\n\n   {Marsh fever}, ague.\n";
+    let others = [
+        ("Ague", "Ague, n. An illness that comes back.\n"),
+        ("Hawk", "Hawk, n. A bird of prey.\n"),
+        ("Hen harrier", "Hen harrier, n. (Zool.) See {Harrier}.\n"),
+        ("Mouse hawk", "Mouse hawk, n. See {Hawk}.\n"),
+        ("Swamp", "Swamp, n. Wet land.\n"),
+    ];
+    let words = ["Marsh", "Marsh fever", "Marsh hawk"];
+    let mut articles: Vec<(&[&str], &str)> = vec![(&words, marsh)];
+    articles.extend(others.iter().map(|(word, text)| (std::slice::from_ref(word), *text)));
+    let leads = dictd(&articles);
+
+    let ar = |word: &str, text: &str| format!("<ar><k>{word}</k>\n{}</ar>\n", text.replace('{', "<kref>").replace('}', "</kref>"));
+    let copies: String = words.iter().map(|w| ar(w, marsh)).chain(others.iter().map(|(w, text)| ar(w, text))).collect();
+    let copies = Book::new("w.xdxf", &format!("<?xml version=\"1.0\"?>\n<xdxf lang_from=\"ENG\" lang_to=\"ENG\" format=\"visual\"><full_name>Little</full_name>\n{copies}</xdxf>")).ready();
+    assert_eq!(leads.of("Marsh hawk"), "syn: Hen harrier, Mouse hawk; card: Marsh, Marsh fever");
+    assert_eq!(copies.of("Marsh hawk"), "syn: Hen harrier, Mouse hawk; card: Marsh");
+    assert_eq!(copies.of("Marsh fever"), "near: Ague; card: Marsh");
+    for b in [leads, copies] {
+        assert_eq!(b.of("Marsh"), "phrase: Marsh hawk, Marsh fever; link: Hen harrier, Mouse hawk");
+        assert_eq!(b.of("Mouse hawk"), "syn: Marsh hawk; see: Hawk");
+    }
+}
+
+/// A dictionary that explains words in their own language: what speaks for words of one root,
+/// and what stands in two articles by chance.
+#[test]
+fn words_of_one_root() {
+    // Nobody speaks this language: all that is known of it comes from its words.
+    let made = |n: usize, parts: usize, of: &str| {
+        let of: Vec<&str> = of.split(' ').collect();
+        let mut x = n as u64 + 1;
+        let mut next = || {
+            x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            x ^= x >> 29;
+            of[(x >> 20) as usize % of.len()]
+        };
+        (0..parts).map(|_| next()).collect::<String>()
+    };
+    let stem = |n: usize| made(n, 1, "bar den gol kim lut mer nos pil rug sat tev vod zan fip hul") + &made(n + 500, 1, "ba de fi go hu ki lu me no pi ru sa te vo za");
+    let mut words: Vec<String> = Vec::new();
+    for n in 0..200 {
+        words.push(stem(n));
+        words.extend((n % 4 != 3).then(|| format!("un{}", stem(n))));
+        words.extend((n % 3 == 0).then(|| format!("{}er", stem(n))));
+        words.extend((n % 40 == 7).then(|| format!("{}ik", stem(n))));
+    }
+    words.sort();
+    words.dedup();
+    let article = |(i, w): (usize, &String)| {
+        let more = match w.trim_end_matches("ik") {
+            s if s == stem(47) => ". --Milton.".to_string(),
+            s if s == stem(127) || i % 8 == 0 => ", etc.".to_string(),
+            s if s == stem(87) && s != w => format!(" {s}"),
+            _ => String::new(),
+        };
+        let text = |n: usize| made(3 * i + n, 4, "ba ke li mo nu ra se ti vo zu");
+        format!("{w}\n\t[m1]{} {} {}{more}[/m]\n", text(0), text(1), text(2))
+    };
+    let book = Book::new("en.dsl", &dsl("English", "English", &words.iter().enumerate().map(article).collect::<String>())).ready();
+    let of = |n: usize| book.of(&stem(n));
+    // Nothing speaks for "unvodza", but so many words have "un" before another word.
+    assert_eq!((of(0).as_str(), of(2).as_str()), ("family: unvodza, vodzaer", "family: unsatno"));
+    // Few words end with "ik", so an article has to have the other word.
+    assert_eq!(of(87), "family: rugvoik, unrugvo, rugvoer");
+    assert_eq!(of(167), "");
+    // The same name under a citation or a word of many articles says nothing.
+    assert_eq!((of(47).as_str(), of(127).as_str()), ("", "family: unfiphu, fiphuer"));
+}
+
+/// The lists of dictd leave out hyphens, and several of their words may have one article.
+#[test]
+fn headwords_of_dictd() {
+    let b = dictd(&[
+        (&["ash"], "ash /æʃ/ n\n  зола\n"),
+        (&["ashbin"], "ash-bin /ˈæʃbɪn/ n\n  пепельница\n"),
+        (&["ashtray"], "ash-tray /ˈæʃtreɪ/ n\n  пепельница\n"),
+        (&["tray"], "tray /treɪ/ n\n  поднос\n"),
+    ]);
+    assert_eq!(b.of("ashtray"), "same: [пепельница] ashbin");
+
+    // What stands between slashes is much longer than the words.
+    let said = "/(en)tʃaɪniːz(ja)letə (en)tʃaɪniːz(ja)letə (en)tʃaɪniːz(ja)letə (en)tʃaɪniːz(ja)letə/";
+    let words = "後口 あとくち aftertaste,後味 あとあじ aftertaste,水 みず water,火 ひ fire,山 やま mountain,川 かわ river,空 そら sky,木 き tree,石 いし stone,花 はな flower,鳥 とり bird,魚 さかな fish";
+    let words: Vec<Vec<&str>> = words.split(',').map(|w| w.split(' ').collect()).collect();
+    let texts: Vec<String> = words.iter().map(|w| format!("{} {said}, {} /ato/ (noun)\n1. {}\n", w[0], w[1], w[2])).collect();
+    let b = dictd(&words.iter().zip(&texts).map(|(w, text)| (&w[..2], text.as_str())).collect::<Vec<_>>());
+    assert_eq!(b.of("後口"), "same: [aftertaste] 後味; card: あとくち");
+    assert_eq!(b.of("あとくち"), "same: [aftertaste] 後味; card: 後口");
+}
+
 /// Words that only a number tells from each other, and a word that leads to all of them.
 #[test]
 fn words_with_numbers() {

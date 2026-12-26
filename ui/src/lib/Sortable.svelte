@@ -4,6 +4,7 @@
   import type { Snippet } from 'svelte';
   import { t } from './i18n';
   import Icon from './Icon.svelte';
+  import { rows } from './lists.svelte';
   import { prefs } from './settings.svelte.ts';
 
   let { items, row, onmove, ondone }: {
@@ -14,6 +15,8 @@
     ondone?: () => void;
   } = $props();
 
+  // Whoever drags one may want to go anywhere.
+  const ready = rows(() => items.length, true);
   let list: HTMLElement;
   /** The row with buttons. */
   let picked = $state('');
@@ -149,7 +152,7 @@
 </script>
 
 <ul bind:this={list} class={{ grouped: true, still, carrying: from >= 0 && moved }}>
-  {#each items as item, i (item.id)}
+  {#each items.slice(0, ready()) as item, i (item.id)}
     <li data-row={item.id} class={{ dragged: i === from && moved, landing: i === from && landing, picked: picked === item.id }} style:transform={slide(i)}>
       <button class="grip" aria-label={t('drag')} aria-expanded={picked === item.id} onpointerdown={(e) => down(e, i)} onpointermove={move}
         onpointerup={(e) => up(e, item.id)} onpointercancel={(e) => up(e, item.id)} onkeydown={(e) => key(e, i)}><Icon name="drag" /></button>

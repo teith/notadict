@@ -8,12 +8,11 @@ use jni::{
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
     fs::File,
     io,
     os::fd::FromRawFd,
     path::PathBuf,
-    sync::{Arc, Mutex, OnceLock, PoisonError, RwLock},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{plugin::{PluginApi, PluginHandle}, AppHandle, Runtime, WebviewWindow};
@@ -80,9 +79,10 @@ impl System for Direct {
 /// The files of the user. They are there before the window and the plugin.
 pub struct Files {
     java: Direct,
-    /// The list as it was the last time.
+    /// Where they are kept for the next start.
     saved: PathBuf,
-    uris: RwLock<HashMap<String, String>>,
+    /// As they were seen last.
+    folders: Mutex<Option<Arc<Folders>>>,
 }
 static FILES: OnceLock<Arc<Files>> = OnceLock::new();
 
@@ -90,43 +90,48 @@ impl Files {
     /// To be called from Java, with the class dict.host.Direct and the folder for caches.
     pub fn begin(env: &JNIEnv, direct: &JClass, cache: PathBuf) -> jni::errors::Result<Arc<Files>> {
         let java = Direct { vm: env.get_java_vm()?, class: env.new_global_ref(direct)? };
-        Ok(FILES.get_or_init(|| Arc::new(Files { java, saved: cache.join("files.json"), uris: RwLock::default() })).clone())
+        Ok(FILES.get_or_init(|| Arc::new(Files { java, saved: cache.join("files.json"), folders: Mutex::default() })).clone())
     }
 
-    fn saved(&self) -> Option<Folders> {
-        serde_json::from_slice(&std::fs::read(&self.saved).ok()?).ok()
+    fn seen(&self) -> MutexGuard<'_, Option<Arc<Folders>>> {
+        self.folders.lock().unwrap_or_else(PoisonError::into_inner)
     }
-    fn keep(&self, folders: Folders) -> Vec<(String, u64)> {
-        let files = folders.files();
-        let list = files.iter().map(|f| (f.path.clone(), f.size)).collect();
-        *self.uris.write().unwrap() = files.into_iter().map(|f| (f.path, f.uri)).collect();
-        list
+    /// As they were the last time: asking the system is slow, and a start cannot wait.
+    fn folders(&self) -> Arc<Folders> {
+        let saved = || serde_json::from_slice(&std::fs::read(&self.saved).ok()?).ok();
+        // Several dictionaries may be opened at once, and one of them reads it for all.
+        self.seen().get_or_insert_with(|| Arc::new(saved().unwrap_or_else(|| self.visit(&Folders::default(), false)))).clone()
     }
-    /// The files as they were the last time: asking the system is slow, and a start cannot wait.
+    /// As they are now.
+    fn visit(&self, known: &Folders, all: bool) -> Folders {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_millis() as i64);
+        let Ok(found) = known.look(&self.java, all, now) else { return known.clone() };
+        if found != *known {
+            // Through a temporary file: the app may be killed at any moment.
+            let tmp = self.saved.with_extension("tmp");
+            let _ = std::fs::write(&tmp, serde_json::to_vec(&found).unwrap()).and_then(|()| std::fs::rename(&tmp, &self.saved));
+        }
+        found
+    }
+
+    /// All files as they were the last time.
     pub fn known(&self) -> Vec<(String, u64)> {
-        self.saved().map_or_else(|| self.look(false), |known| self.keep(known))
+        self.folders().list()
     }
     /// The files as they are now. With `all` folders that seem to be the same are looked into too.
     pub fn look(&self, all: bool) -> Vec<(String, u64)> {
-        let known = self.saved().unwrap_or_default();
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_millis() as i64);
-        let Ok(found) = known.look(&self.java, all, now) else { return self.keep(known) };
-        if found != known {
-            // Through a temporary file: the app may be killed at any moment.
-            let tmp = self.saved.with_extension("tmp");
-            let _ = std::fs::write(&tmp, json!(found).to_string()).and_then(|()| std::fs::rename(&tmp, &self.saved));
-        }
-        self.keep(found)
+        let found = Arc::new(self.visit(&self.folders(), all));
+        *self.seen() = Some(found.clone());
+        found.list()
+    }
+    /// See `Vfs` in the core.
+    pub fn find(&self, path: &str) -> Option<Option<(String, u64)>> {
+        Some(self.folders().find(path).map(|f| (f.path, f.size)))
     }
 
     fn uri(&self, path: &str) -> io::Result<String> {
-        let known = || self.uris.read().unwrap().get(path).cloned();
-        let uri = known().or_else(|| {
-            // Nobody may have asked for the list yet.
-            self.known();
-            known()
-        });
-        uri.ok_or(io::ErrorKind::NotFound.into())
+        // Of this very file: it may be the one to delete.
+        self.folders().find(path).filter(|f| f.path == path).map(|f| f.uri).ok_or(io::ErrorKind::NotFound.into())
     }
 
     pub fn open(&self, path: &str) -> io::Result<File> {

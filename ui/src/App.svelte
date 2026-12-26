@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { flushSync, tick, untrack } from 'svelte';
+  import { flushSync, setContext, tick, untrack } from 'svelte';
   import { backend, native, type Dict, type Found, type Start, type Suggestions, type TextHit } from './lib/backend';
   import { readable, textOf, type Article } from './lib/article';
   import type { FrameMessage } from './lib/Card.svelte';
@@ -11,6 +11,7 @@
   import { group, muted, within } from './lib/groups.svelte';
   import { count, t } from './lib/i18n';
   import { language } from './lib/language.svelte';
+  import { WordList } from './lib/headwords.svelte.ts';
   import Icon from './lib/Icon.svelte';
   import { learnNames } from './lib/lang';
   import { later } from './lib/later';
@@ -19,8 +20,9 @@
   import { asked, parts, type PartId } from './lib/options/parts.svelte.ts';
   import Page from './lib/Page.svelte';
   import { SEATS, WordPage } from './lib/page.svelte.ts';
+  import { onscroll } from './lib/lists.svelte';
   import Rows from './lib/Rows.svelte';
-  import { due } from './lib/learn.svelte';
+  import { dueCount } from './lib/learn.svelte';
   import SideArrows from './lib/SideArrows.svelte';
   import { opened } from './lib/opened';
   import { cache, load, look, paint, painted, prefs, setSystemDynamic, setSystemFont, store } from './lib/settings.svelte.ts';
@@ -36,7 +38,7 @@
   type Screen =
     | { at: Section | 'tabs' | 'word' | 'review' | 'bars' }
     | { at: 'search'; query?: string }
-    | { at: 'headwords'; id: string }
+    | { at: 'headwords'; id: string; list: WordList }
     | { at: 'setting'; part: PartId }
     | { at: 'texts'; query: string }
     | { at: 'reading'; text: string };
@@ -67,7 +69,7 @@
   let suggestions = $state.raw<Suggestions & { query: string }>();
   let dicts = $state<Dict[]>([]);
   let loaded = $state(false);
-  /** Id of the dictionary being indexed. */
+  /** Ids of the dictionaries being indexed, with commas between them. */
   let working = $state('');
   let busy = $state('');
   interface Action { label: string; run: () => void }
@@ -144,12 +146,12 @@
   const anotherTab = () => 1 + Math.max(0, ...tabs.map((x) => x.id));
 
   /** Opens a word beside the one being read. */
-  function aside(word: string, behind = prefs.tabsBehind, from?: string) {
+  function aside(word: string, behind = prefs.tabsBehind, from?: string, listed = false) {
     const same = tabs.find((x) => x.word === word);
     if (same && same.id === tab) return;
     const id = same?.id ?? anotherTab();
-    if (same) reopen(same, from);
-    if (!same) tabs.splice(tabs.findIndex((x) => x.id === tab) + 1 || tabs.length, 0, { id, word, scroll: 0, from });
+    if (same) reopen(same, from, listed);
+    if (!same) tabs.splice(tabs.findIndex((x) => x.id === tab) + 1 || tabs.length, 0, { id, word, scroll: 0, from, listed });
     if (!behind) return openTab(id);
     const made = tabs.find((x) => x.id === id)!;
     // Ready before it is asked for.
@@ -208,6 +210,7 @@
       p = new WordPage(x.id, x.word, x.scroll, x.from);
       pages = [...pages, p];
     }
+    p.listed = !!x.listed;
     p.seen = ++clock;
     if (pages.length > ROOM) {
       const old = pages.filter((q) => q !== p && q !== page).sort((a, b) => a.seen - b.seen)[0];
@@ -233,16 +236,24 @@
     p.current = p.seats[0] ?? '';
     return answer;
   }
+  /** Whether words are looked up in a dictionary as things are: it may be off, or not in the group. */
+  const usual = (id: string) => !!dicts.find((d) => d.id === id)?.enabled && (within(dicts).dicts?.includes(id) ?? true);
+  /** Where the word of a page is looked up: also in the dictionary whose list it comes from. */
+  function scope({ from, listed }: WordPage) {
+    return { ...within(dicts), first: from && listed && !usual(from) && !muted.ids.includes(from) ? from : undefined };
+  }
+  /** The list of a dictionary that is not looked up otherwise has led here: what follows from its article stays in it. */
+  const stays = (id?: string) => !!id && !!now?.listed && now.from === id && !usual(id);
   async function fill(p: WordPage) {
     if (p.found) return p.found;
     // It is on the page in its first frame.
-    const there = backend.found?.(p.word, within(dicts));
+    const there = backend.found?.(p.word, scope(p));
     if (there) {
       p.made = Object.keys(there.pages).length;
       return put(p, there.answer);
     }
     // A word that is opened comes here twice.
-    const r = await (p.asked ??= backend.call('lookup', { word: p.word, ...within(dicts) }).catch(fail));
+    const r = await (p.asked ??= backend.call('lookup', { word: p.word, ...scope(p) }).catch(fail));
     p.asked = undefined;
     return r && put(p, r);
   }
@@ -310,8 +321,9 @@
     }
     show(next, 0);
   }
-  /** Where the list of words is going to be. */
+  /** Where a list is going to be, for lists that are not there as a whole at once. */
   let depth = $state(0);
+  setContext('depth', () => depth);
   let goal: Screen;
   function show(next: Screen, scroll: number) {
     goal = next;
@@ -334,6 +346,8 @@
     }
     void ready.then(tick).then(() => {
       if (screen !== next) return;
+      // Another list on the same screen begins at its top.
+      depth = 0;
       const box = main ?? list;
       if (box) box.scrollTop = scroll;
     });
@@ -442,7 +456,7 @@
     if (query && screen.at !== 'word') void suggest();
   }
   async function renew(p: WordPage) {
-    const r = await backend.call('lookup', { word: p.word, ...within(dicts) }).catch(fail);
+    const r = await backend.call('lookup', { word: p.word, ...scope(p) }).catch(fail);
     // The same answer must not disturb the reader.
     if (!r || JSON.stringify(r) === JSON.stringify(p.answer)) return;
     p.answer = r;
@@ -508,20 +522,20 @@
     input.focus();
   }
   /** With Ctrl, the middle button or a long press words open in a new tab. */
-  function open(word: string, e?: Event | boolean, from?: string) {
+  function open(word: string, e?: Event | boolean, from?: string, listed = false) {
     word = word.trim();
     if (!word) return;
     const apart = typeof e === 'object' ? e.type === 'contextmenu' || (e instanceof MouseEvent && (e.ctrlKey || e.metaKey || e.button === 1)) : e;
     if (typeof e === 'object' && apart) e.preventDefault();
-    if (apart && !popup) return aside(word, undefined, from);
+    if (apart && !popup) return aside(word, undefined, from, listed);
     if (prefs.eachTab && !popup && now && now.word !== word) {
-      aside(word, false, from);
+      aside(word, false, from, listed);
       return void arrive(true);
     }
-    if (now) turn(now, word, from);
+    if (now) turn(now, word, from, false, listed);
     else {
       tab = anotherTab();
-      tabs.push({ id: tab, word, scroll: 0 });
+      tabs.push({ id: tab, word, scroll: 0, from, listed });
     }
     go({ at: 'word' });
     void arrive(true);
@@ -589,7 +603,8 @@
       const word = m.word.trim();
       if (m.place !== undefined) anew(word, m.apart);
       // A word that was only tapped is looked up everywhere as usual; the one being read stays as it is.
-      open(word, m.apart, m.place !== undefined ? m.from : word === now?.word ? now.from : undefined);
+      const link = m.place !== undefined, same = word === now?.word;
+      open(word, m.apart, link ? m.from : same ? now!.from : undefined, link ? stays(m.from) : same && now!.listed);
       const to = m.place && (page?.word === word ? page : pages.find((q) => q.word === word));
       if (to) to.place = { name: m.place!, times: to.place.times + 1 };
     }
@@ -725,7 +740,7 @@
     release();
     bars = true;
     const id = panelDict;
-    turn(now, word, id, true);
+    turn(now, word, id, true, stays(id));
     void arrive(true, true).then(tick).then(() => {
       // With the usual order of dictionaries this one may be far below.
       if (!prefs.linkDict && page?.word === word) page.view?.jump(id);
@@ -881,11 +896,13 @@
     if (next && JSON.stringify(next) !== JSON.stringify(dicts)) dicts = next;
     return next;
   }
-  /** One by one, so that finished dictionaries can be used right away. */
+  /** So many dictionaries are indexed at the same time. A browser has one thread for all of them, and a phone needs one for the reader. */
+  const hands = backend.copies ? 1 : Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
+  /** Finished dictionaries can be used right away. */
   async function index(look = false) {
     // It takes along those that have come meanwhile.
     if (working) return;
-    const tried: string[] = [];
+    const tried = new Set<string>();
     // Whatever is left when the app is closed in the middle has to be offered again.
     store('offered', '');
     if (look) {
@@ -893,13 +910,36 @@
       working = dicts.find(isNew)?.id ?? '';
       await scan();
     }
-    for (let d; (d = dicts.find((d) => isNew(d) && !tried.includes(d.id))); ) {
-      tried.push((working = d.id));
-      const done = await backend.call('index', { id: working }).catch(fail);
-      const i = dicts.findIndex((x) => x.id === working);
-      if (done && i >= 0) dicts[i] = { ...done, enabled: dicts[i].enabled };
-      if (page?.answer && !page.answer.dicts.length) void renew(page);
-    }
+    /** Small ones together, for the list is drawn anew whenever some are ready. The size is that of the main file, which may say little. */
+    const next = () => {
+      const ids: string[] = [];
+      let size = 0;
+      for (const d of dicts) {
+        if (!isNew(d) || tried.has(d.id)) continue;
+        if (ids.length === 8 || ((size += d.size) > 4e6 && ids.length)) break;
+        ids.push(d.id);
+        tried.add(d.id);
+      }
+      return ids;
+    };
+    const now = new Set<string>();
+    const work = async () => {
+      for (let ids; (ids = next()).length; ) {
+        ids.forEach((id) => now.add(id));
+        working = [...now].join();
+        const done = await backend.call('index_all', { ids }).catch(fail);
+        ids.forEach((id) => now.delete(id));
+        for (const d of done ?? []) {
+          const i = dicts.findIndex((x) => x.id === d.id);
+          if (i >= 0) dicts[i] = { ...d, enabled: dicts[i].enabled };
+        }
+        if (page?.answer && !page.answer.dicts.length) void renew(page);
+      }
+      working = [...now].join();
+    };
+    await Promise.all(Array.from({ length: hands }, work));
+    // A look at the folders meanwhile may have answered later than some of them, though it knows less.
+    await scan({ quick: true });
     working = '';
     settled = true;
     again();
@@ -1009,7 +1049,7 @@
   /** Nothing to search in yet. */
   let bare = $derived(loaded && !dicts.length);
   /** Words to repeat today. */
-  let waiting = $derived(due().length);
+  let waiting = $derived(dueCount());
   let showList = $derived((screen.at === 'search' || screen.at === 'home' || (wide && !full)) && !bare);
   /** Something is asked for that has not been read yet. */
   let lacking = $derived(!Sheet && (full || bare || leafing || moving || !!overlay));
@@ -1292,12 +1332,12 @@
     {/if}
   {:else}
     <!-- Nothing here waits for the dictionaries, or it would jump in a moment after the start. -->
-    {#if waiting && !popup && !bare}
+    {#if !popup && !bare && waiting}
       <div class="ideas"><button onclick={() => go({ at: 'review' })}><Icon name="note" />{t('reviewStart')}<small>{waiting}</small></button></div>
     {/if}
     {#if recent.length}
       <p class="hint"><span>{t('recent')}</span>{#if !popup}<button class="dice" aria-label={t('random')} title={t('random')} onclick={random}><Icon name="shuffle" /></button>{/if}<button onclick={clearHistory}>{t('clear')}</button></p>
-      <Rows words={recent} {depth} row={item} />
+      <Rows items={recent} id={(w) => w} row={item} />
     {:else if loaded}
       <p class="start">{t(native ? 'startApp' : 'startWeb')}</p>
       {#if !popup}
@@ -1403,10 +1443,10 @@
     {#if leafing || moving}
       <div class={['leaves', { still: !moving }]} style:width={wide ? null : `${panelWidth}px`} style:transition={gliding ? `transform ${pace}, opacity ${pace}` : null}
         style:transform={moving ? across((out - 1) * 32) : null} style:opacity={moving ? 0.3 + 0.7 * out : null}>
-        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} {dark} {below} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict); }} onfail={fail} />
+        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} {dark} {below} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict, stays(panelDict)); }} onfail={fail} />
       </div>
     {/if}
-    {#if showList && !leafing}<nav class="list" bind:this={list}>{@render words()}</nav>{/if}
+    {#if showList && !leafing}<nav class="list" bind:this={list} {onscroll}>{@render words()}</nav>{/if}
     <div class={['stage', { gone: showList && !wide, moving }]} bind:this={stage} style:transform={moving ? across(pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
       {#each pages as p (p.key)}
         <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} tall={tallest} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
@@ -1415,7 +1455,7 @@
           onmenu={(id) => { menuOf = id; raise('article'); }} similar={wide ? undefined : words} />
       {/each}
       {#if full || bare}
-        <main bind:this={main}>
+        <main bind:this={main} {onscroll}>
           {#if screen.at === 'settings' || screen.at === 'setting'}
             <Settings part={screen.at === 'setting' ? screen.part : undefined} {wide} onpart={(part) => go({ at: 'setting', part })}
               history={recent.length} onsave={saveHistory} onclear={clearHistory} onsay={say} onbars={() => go({ at: 'bars' })} onhelp={() => raise('help')} ondicts={() => { managed = ''; go({ at: 'dicts' }); }} ontexts={inTexts} />
@@ -1432,7 +1472,8 @@
           {:else if screen.at === 'reading'}
             <Reading text={screen.text} onopen={open} />
           {:else if screen.at === 'headwords'}
-            {#each dicts.filter((d) => screen.at === 'headwords' && d.id === screen.id) as d (d.id)}<Headwords dict={d} onopen={open} onsay={say} />{/each}
+            {const { id, list } = $derived(screen)}
+            {#each dicts.filter((d) => d.id === id) as d (d.id)}<Headwords dict={d} {list} {depth} onopen={(word, e) => open(word, e, d.id, true)} onsay={say} />{/each}
           {:else if screen.at === 'texts'}
             <Texts query={screen.query} {dicts} within={here} {building} onopen={openHit} onbuild={build} ontry={(q) => { query = q; seekTexts(); }} />
           {:else}
@@ -1460,7 +1501,7 @@
     <p class="notice" role="status">{t('textsBuilding', dicts.find((d) => d.id === building?.id)?.name)} {Math.round(building.part * 100)}%</p>
   {/if}
   {#if working && screen.at !== 'dicts'}
-    <button class="notice" onclick={() => section('dicts')}>{t('indexing')} {dicts.find((d) => d.id === working)?.name}</button>
+    <button class="notice" onclick={() => section('dicts')}>{t('indexing')} {dicts.find((d) => d.id === working.split(',', 1)[0])?.name}</button>
   {/if}
 
   {#if edges.buttons}<div class="fade buttons"></div>{/if}
@@ -1519,7 +1560,7 @@
   {:else if overlay === 'dict' && chosen}
     <Sheet title={chosen.name} onclose={lower}>
       <DictInfo dict={chosen} onchange={(all) => (dicts = all)} onreindex={() => reindex(chosen!)} onremove={() => remove(chosen!)}
-        onwords={() => go({ at: 'headwords', id: chosen!.id })}
+        onwords={() => go({ at: 'headwords', id: chosen!.id, list: new WordList() })}
         onbuild={() => { void build([chosen!.id]); lower(); }} building={!!building} />
     </Sheet>
   {:else if overlay === 'toc'}

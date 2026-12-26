@@ -51,12 +51,11 @@ export const countWord = (word: string) =>
     else {
       day[1]++;
       s.words[word] = [1, today, today];
-    }
-    const all = Object.entries(s.words);
-    if (all.length > MOST) {
-      // Those seen once and long ago go first.
-      all.sort((a, b) => +(b[1][0] > 1) - +(a[1][0] > 1) || b[1][2] - a[1][2]);
-      s.words = Object.fromEntries(all.slice(0, MOST - 500));
+      if (Object.keys(s.words).length > MOST) {
+        // Those seen once and long ago go first.
+        const all = Object.entries(s.words).sort((a, b) => +(b[1][0] > 1) - +(a[1][0] > 1) || b[1][2] - a[1][2]);
+        s.words = Object.fromEntries(all.slice(0, MOST - 500));
+      }
     }
   });
 export const countDict = (id: string) => change((s) => (s.dicts[id] = (s.dicts[id] ?? 0) + 1));
