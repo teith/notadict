@@ -481,9 +481,11 @@ impl Near<'_> {
                 }
             }
         }
-        let sharing = if own_language { HashSet::new() } else { self.same(ties, &all, &key)? };
+        if !own_language {
+            self.same(ties, &all, &key)?;
+        }
 
-        self.family(&key, &articles, &sharing)?;
+        self.family(&key, &shown, own_language, &articles, &all)?;
         self.phrases(&key)?;
 
         // Headwords of the same article.
@@ -526,8 +528,8 @@ impl Near<'_> {
         Ok(())
     }
 
-    /// Words with the same translations. Answers the numbers of all that share any.
-    fn same(&mut self, ties: &[ties::Part], all: &[Facts], own: &str) -> Result<HashSet<u32>> {
+    /// Words with the same translations.
+    fn same(&mut self, ties: &[ties::Part], all: &[Facts], own: &str) -> Result<()> {
         let mut pieces: Vec<rel::Meaning> = Vec::new();
         for m in all.iter().flat_map(|f| f.meanings(own, false, |_| true)) {
             if !pieces.iter().any(|o| o.key == m.key) {
@@ -569,53 +571,65 @@ impl Near<'_> {
                 self.show("same", &pieces[i].text, e.word);
             }
         }
-        Ok(found.into_keys().collect())
+        Ok(())
     }
 
-    /// Words of one root.
-    fn family(&mut self, key: &str, articles: &[String], sharing: &HashSet<u32>) -> Result<()> {
+    /// Words of one root. The headwords alone tell how likely two words are akin, and
+    /// articles speak for the doubtful ones: one names the other word, or both have a
+    /// translation with the same beginning.
+    fn family(&mut self, key: &str, shown: &str, own_language: bool, articles: &[String], all: &[Facts]) -> Result<()> {
         let (Some(open), Some(w)) = (self.open, letters(key)) else { return Ok(()) };
-        /// Below this nothing helps.
-        const DOUBT: f32 = -0.7;
-        let mut found = family::family(&open.roots.rules, self, &w, DOUBT);
+        /// How sure a word has to be, and the least that articles can help. Fitted on lists
+        /// of derived words of seven languages.
+        const ENOUGH: f32 = 1.2;
+        const LEAST: f32 = -2.0;
+        /// Articles read for one word.
+        const ASKED: usize = 32;
+        let usual = &open.roots.habits.usual;
+        let mut found = family::family(&open.roots.rules, self, &w, LEAST);
         found.sort_by(|a, b| b.sure.total_cmp(&a.sure));
-        let opening: Vec<_> = articles.iter().map(|html| rel::opening(html, key)).collect();
+        let mut mine = Speech::default();
+        articles.iter().zip(all).for_each(|(html, facts)| mine.add(html, facts, key, usual));
         let mut asked = 0;
-        for k in found {
+        for k in found.iter_mut().filter(|k| k.sure < ENOUGH) {
             let text = String::from_utf16_lossy(&k.word);
-            let sure = k.sure >= family::SURE || {
+            let mut other = Speech::default();
+            if asked < ASKED {
                 asked += 1;
-                asked <= 24 && self.akin(&w, &k.word, &text, &opening, sharing)?
-            };
-            if let Some(word) = sure.then(|| self.word(&text)).flatten() {
+                for html in self.live.articles(&text)? {
+                    let facts = rel::read(short(&html), &text, &mut |_| false);
+                    other.add(&html, &facts, &text, usual);
+                }
+            }
+            let named = other.names(&k.word, &w).max(mine.names(&w, &k.word)) - if k.compound { 0.5 } else { 0.0 };
+            let said = if mine.said.is_disjoint(&other.said) { 0.0 } else if own_language { 0.9 } else { 1.5 };
+            k.sure += named.max(said) + 0.4 * named.min(said).max(0.0);
+        }
+        found.retain(|k| k.sure >= ENOUGH);
+        // Compounds come after the words made of this one alone: there can be hundreds.
+        let compound = |k: &family::Kin| k.compound && k.word.len() > w.len();
+        found.sort_by(|a, b| compound(a).cmp(&compound(b)).then(b.sure.total_cmp(&a.sure)));
+        for k in found {
+            let back = family::common(&k.word, &w) < family::SHORT;
+            let Some((word, same)) = self.written(&String::from_utf16_lossy(&k.word), shown, back) else { continue };
+            // "Schonzeit" has nothing to do with "schön", but "häuslich" has with "Haus".
+            if same || (!k.compound && k.sure >= ENOUGH + 0.8) {
                 self.show("family", "", word);
             }
         }
         Ok(())
     }
 
-    /// Articles speak for two words that only look alike: one names the other, or they
-    /// have a translation in common.
-    fn akin(&self, w: &[u16], other: &[u16], text: &str, opening: &[Vec<String>], sharing: &HashSet<u32>) -> Result<bool> {
-        if opening.iter().any(|words| names(words, other, w)) {
-            return Ok(true);
-        }
-        let mut same = false;
-        if !sharing.is_empty() {
-            self.live.words.walk(self.live.words.position(text)?, |n, e| {
-                same |= e.fold == text && sharing.contains(&n);
-                e.fold == text && !same
-            })?;
-        }
-        if same {
-            return Ok(true);
-        }
-        for html in self.live.articles(text)? {
-            if names(&rel::opening(&html, text), w, other) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+    /// How a folded word is written, and whether what it shares with another one has the
+    /// same marks there.
+    fn written(&self, key: &str, other: &str, back: bool) -> Option<(String, bool)> {
+        let found = self.live.words.exact(key).unwrap_or_default();
+        // An ending or a beginning has an article, but it is no word.
+        let whole = |w: &&crate::index::Entry| !w.word.starts_with(['-', '‑', '–']) && !w.word.ends_with(['-', '‑', '–']);
+        let same = |w: &crate::index::Entry| same_marks(&w.word, other, back);
+        let first = found.iter().find(whole)?;
+        let best = found.iter().filter(whole).find(|w| same(w));
+        Some((best.unwrap_or(first).word.clone(), best.is_some()))
     }
 
     /// Headwords with the word in them.
@@ -648,13 +662,49 @@ impl Near<'_> {
     }
 }
 
-/// Whether a text names a word or a form of it, and not the other one.
-fn names(words: &[String], word: &[u16], other: &[u16]) -> bool {
-    words.iter().any(|x| {
-        let x: Vec<u16> = x.encode_utf16().collect();
-        let same = family::common(&x, word);
-        same + 1 >= word.len() && x.len() <= word.len() + 2 && family::common(&x, other) <= same && x != other
-    })
+/// What articles of a word can say of its root.
+#[derive(Default)]
+struct Speech {
+    /// The first words of the text and their places in it.
+    words: Vec<(Vec<u16>, usize)>,
+    /// Beginnings of the longest words of translations.
+    said: HashSet<Vec<u16>>,
+}
+impl Speech {
+    fn add(&mut self, html: &str, facts: &Facts, word: &str, usual: &[String]) {
+        let words = rel::opening(html, word).into_iter().enumerate().filter(|(_, w)| !usual.contains(w));
+        self.words.extend(words.filter_map(|(i, w)| Some((letters(&w)?, i))));
+        let longest = |m: rel::Meaning| m.key.split(' ').filter_map(letters).max_by_key(Vec::len);
+        self.said.extend(facts.meanings(word, false, |_| true).into_iter().take(8).filter_map(longest).map(|w| w[..w.len().min(4)].to_vec()));
+    }
+
+    /// How much it says for the other word that the article of `of` has it, or has
+    /// something nearer to it than `of` itself: a form of it.
+    fn names(&self, of: &[u16], other: &[u16]) -> f32 {
+        let same = family::common(of, other);
+        let least = if same < family::SHORT { other.len() - 1 } else { other.len().saturating_sub(3).max(same.min(other.len() - 1) + 1) };
+        let says = |(t, at): &(Vec<u16>, usize)| match () {
+            _ if t == of => 0.0,
+            _ if t == other => if *at < 12 { 3.2 } else { 2.4 },
+            // Its own forms are not told from it by the letters they share.
+            _ if family::common(t, of) > family::common(t, other) => 0.0,
+            _ if family::common(t, other) >= least.max(family::SHORT) && t.len() <= other.len() + 2 => 1.4,
+            _ => 0.0,
+        };
+        self.words.iter().map(says).fold(0.0, f32::max)
+    }
+}
+
+/// Whether two words have the same marks over the letters they share: "Fähre" and "fahren"
+/// do not. The dots of "ё" are often left out and tell nothing.
+fn same_marks(a: &str, b: &str, back: bool) -> bool {
+    let signs = |w: &str| -> Vec<char> {
+        let w = w.chars().filter(|c| c.is_alphabetic()).flat_map(char::to_lowercase).map(|c| if c == 'ё' { 'е' } else { c });
+        if back { w.rev().collect() } else { w.collect() }
+    };
+    let bare = |c: char| fold(c.encode_utf8(&mut [0; 4]));
+    let (a, b) = (signs(a), signs(b));
+    a.iter().zip(&b).find(|(a, b)| a != b).is_none_or(|(a, b)| bare(*a) != bare(*b))
 }
 
 impl Headwords for Near<'_> {

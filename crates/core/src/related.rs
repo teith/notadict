@@ -157,7 +157,7 @@ pub fn writing(text: &str) -> Option<u32> {
 const BRACES: u32 = u32::MAX;
 
 /// Words of an article that are enough to compare it with others.
-const WORDS: usize = 80;
+const WORDS: usize = 30;
 
 /// Longest list item, in words.
 const ITEM: usize = 4;
@@ -401,6 +401,14 @@ fn go(html: &str, word: &str, known: &mut dyn FnMut(&str) -> bool, gather: bool)
     }
     r.end_line(head, indent);
     r.facts
+}
+
+/// A word that a sign joins to another one: "Be*tween", "Bel\"fry", "(bru-tal)" are not about
+/// "be", "bel" and "bru".
+fn syllable(text: &str, at: &std::ops::Range<usize>) -> bool {
+    let joint = |c: &char| matches!(c, '-' | '*' | '"' | '·' | '•' | '‧' | '|' | '\'' | '`' | '´');
+    let both = |mut to: std::iter::Peekable<&mut dyn Iterator<Item = char>>| to.next_if(joint).is_some() && to.next().is_some_and(char::is_alphanumeric);
+    both((&mut text[..at.start].chars().rev() as &mut dyn Iterator<Item = char>).peekable()) || both((&mut text[at.end..].chars() as &mut dyn Iterator<Item = char>).peekable())
 }
 
 /// Files of plain text cut long lines at some width. A line goes on in the next one if
@@ -788,7 +796,8 @@ impl Reader<'_> {
         // Does the line belong to the open caption?
         if self.gather {
             for a in atoms.iter().filter(|a| a.look.role == Role::Text) {
-                self.facts.words.extend(crate::fulltext::words(&text[a.from..a.to]).map(|w| w.0));
+                let text = &text[a.from..a.to];
+                self.facts.words.extend(crate::fulltext::words(text).filter(|w| !syllable(text, &w.1)).map(|w| w.0));
             }
         }
         let numbered = whole.starts_with(|c: char| c.is_ascii_digit()) || whole.starts_with('[');

@@ -504,8 +504,6 @@ pub enum Way {
 }
 #[derive(Clone, Debug)]
 pub struct Kin {
-    /// What the odds were made of.
-    pub why: Vec<f32>,
     pub word: Vec<u16>,
     /// The logarithm of the odds, by the way it was fitted.
     pub sure: f32,
@@ -551,10 +549,12 @@ const TURN: [f32; 12] = [5.824, 0.051, -0.860, -0.169, -5.837, 0.544, -0.080, -0
 
 /// What samples from ten languages showed when read by eye: two parts of four
 /// letters that are both words are hardly ever a chance where the language
-/// makes compounds, and a word of three letters begins others by chance.
-fn weighed(z: f32, p: usize, part: usize, after: bool, compounds: f32) -> f32 {
+/// makes compounds, unless the word comes apart in another place too ("hard-shell"
+/// has no "hell" in it), and a word of three letters begins others by chance.
+fn weighed(z: f32, p: usize, part: usize, after: bool, compounds: f32, elsewhere: impl Fn() -> bool) -> f32 {
     z + match (p, part) {
-        (PART.., PART..) => (1.6 + 0.5 * compounds).clamp(0.0, 1.2),
+        (PART.., PART..) if elsewhere() => 0.0,
+        (PART.., PART..) => (1.6 + 0.5 * compounds).clamp(0.0, 1.2) + (1.9 * (compounds + 2.1)).clamp(0.0, 1.6),
         (6.., _) => 0.2,
         (3, _) if after => -0.5,
         _ => 0.0,
@@ -581,6 +581,8 @@ pub fn direct(rules: &Rules, list: &dyn Headwords, w: &[u16], least: f32) -> Vec
         }
     });
 
+    let elsewhere = |long: &[u16], at: usize| (SHORT..long.len().saturating_sub(SHORT - 1)).any(|i| i != at && list.has(&long[i..]) && list.has(&long[..i]));
+
     // Something before the word, or the word after something.
     let before = |long: &[u16], short: usize, k: usize| {
         let (mut pre, rest) = long.split_at(long.len() - short);
@@ -593,22 +595,18 @@ pub fn direct(rules: &Rules, list: &dyn Headwords, w: &[u16], least: f32) -> Vec
         }
         // Is the short word a usual tail of a compound?
         let other = whole.then(|| rules.end(pre.len(), &[], rest));
-        let o = other.unwrap_or(NEVER);
-        let why = vec![short as f32, (long.len() - short) as f32, seen.times, seen.chance, if whole { pre.len() as f32 } else { 0.0 }, o.times, o.chance, (k.max(1) as f32).ln(), rules.crowd(rest, true)];
-        {
-            let z = grown(short, long.len() - short, seen, other.map(|o| (pre.len(), o)), k, rules.crowd(rest, true), &BEFORE);
-            (weighed(z, short, if whole { pre.len() } else { 0 }, false, rules.compounds), whole, why)
-        }
+        let z = grown(short, long.len() - short, seen, other.map(|o| (pre.len(), o)), k, rules.crowd(rest, true), &BEFORE);
+        (weighed(z, short, if whole { pre.len() } else { 0 }, false, rules.compounds, || elsewhere(long, long.len() - short)), whole)
     };
     // Where the word comes apart for sure.
     let mut parts: Vec<usize> = Vec::new();
     for i in 1..=n - SHORT {
         if list.has(&w[i..]) {
-            let (sure, compound, why) = before(w, n - i, list.ending(&w[i..], 0, &mut |_| ()));
+            let (sure, compound) = before(w, n - i, list.ending(&w[i..], 0, &mut |_| ()));
             if sure >= 0.0 && n - i >= 4 {
                 parts.push(i);
             }
-            out.push(Kin { word: w[i..].to_vec(), sure, way: Way::Before, compound, why });
+            out.push(Kin { word: w[i..].to_vec(), sure, way: Way::Before, compound });
         }
     }
     let mut long: Vec<Vec<u16>> = Vec::new();
@@ -618,12 +616,19 @@ pub fn direct(rules: &Rules, list: &dyn Headwords, w: &[u16], least: f32) -> Vec
         }
     });
     for c in long {
-        let (sure, compound, why) = before(&c, n, count);
-        out.push(Kin { word: c, sure, way: Way::Before, compound, why });
+        let (sure, compound) = before(&c, n, count);
+        out.push(Kin { word: c, sure, way: Way::Before, compound });
     }
 
-    for (c, p) in near {
-        let m = c.len();
+    // "Scarcity" is no "city" with a "scar": it comes from "scarce", which is nearer to it.
+    let nearer = |c: &[u16], at: usize| {
+        near.iter().any(|(r, _)| {
+            let q = common(r, c);
+            q > at && r.len() < c.len() && q < r.len() && !list.has(&r[at..]) && turned(r.len(), c.len(), q, rules.end(q, &r[q..], &c[q..]), k[at], list.has(&c[..q]), rules.crowd(&c[..q], false)) >= SURE
+        })
+    };
+    for (c, p) in &near {
+        let (p, m) = (*p, c.len());
         if p == n || p == m {
             let (short, long) = if p == n { (w, &c[..]) } else { (&c[..], w) };
             let rest = &long[p..];
@@ -639,16 +644,13 @@ pub fn direct(rules: &Rules, list: &dyn Headwords, w: &[u16], least: f32) -> Vec
             let seen = rules.end(p, &[], rest);
             let crowd = rules.crowd(short, false);
             let z = grown(p, rest.len(), seen, other.map(|o| (tail.len(), o)), k[p], crowd, &AFTER);
-            let sure = weighed(z, p, if whole { tail.len() } else { 0 }, true, rules.compounds);
-            let o = other.unwrap_or(NEVER);
-            let why = vec![p as f32, rest.len() as f32, seen.times, seen.chance, if whole { tail.len() as f32 } else { 0.0 }, o.times, o.chance, (k[p].max(1) as f32).ln(), crowd];
-            out.push(Kin { word: c, sure, way: Way::After, compound: whole, why });
+            let sure = weighed(z, p, if whole { tail.len() } else { 0 }, true, rules.compounds, || elsewhere(long, p) || nearer(long, p));
+            out.push(Kin { word: c.clone(), sure, way: Way::After, compound: whole });
             continue;
         }
         let stem = list.has(&w[..p]);
         let seen = rules.end(p, &w[p..], &c[p..]);
         let sure = turned(n, m, p, seen, k[p], stem, rules.crowd(&w[..p], false));
-        let why = vec![n as f32, m as f32, p as f32, seen.times, seen.chance, (k[p].max(1) as f32).ln(), stem as u8 as f32, rules.crowd(&w[..p], false)];
         if sure < least {
             continue;
         }
@@ -657,7 +659,7 @@ pub fn direct(rules: &Rules, list: &dyn Headwords, w: &[u16], least: f32) -> Vec
         if parts.iter().any(|i| apart(*i)) || (1..p).any(|i| n - i >= SHORT && m - i >= SHORT && apart(i) && list.has(&w[i..]) && list.has(&c[i..])) {
             continue;
         }
-        out.push(Kin { word: c, sure, way: Way::Turn, compound: false, why });
+        out.push(Kin { word: c.clone(), sure, way: Way::Turn, compound: false });
     }
     out.retain(|k| k.sure >= least);
     out
