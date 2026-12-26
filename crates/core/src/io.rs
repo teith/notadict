@@ -447,6 +447,9 @@ fn inflate(packed: &[u8], len: usize) -> std::io::Result<Vec<u8>> {
 static PARTS: Mutex<Vec<Part>> = Mutex::new(Vec::new());
 /// So much all of them may take together, for a word may be in hundreds of dictionaries.
 const ROOM: usize = 8 << 20;
+/// The last ones stay however large they are: several files may be read from end to end at the same
+/// time, and none should drive out what another one goes on with.
+const LAST: usize = 4;
 /// So many a file may have among them.
 const EACH: usize = 4;
 
@@ -493,9 +496,8 @@ impl Parts {
             all.remove(first);
         }
         all.push(Part { file: self.0, number, data: data.clone() });
-        // The new one stays, however large it is.
         let mut size: usize = all.iter().map(|p| p.data.len()).sum();
-        while size > ROOM && all.len() > 1 {
+        while size > ROOM && all.len() > LAST {
             size -= all.remove(0).data.len();
         }
         Ok(data)
@@ -622,7 +624,7 @@ mod tests {
             let data = of.get(n, || { made.fetch_add(1, Relaxed); Ok::<_, ()>(vec![n as u8; len]) }).unwrap();
             assert!(data.len() == len && data[0] == n as u8);
             let all = parts();
-            assert!(all.len() == 1 || all.iter().map(|p| p.data.len()).sum::<usize>() <= ROOM);
+            assert!(all.len() <= LAST || all.iter().map(|p| p.data.len()).sum::<usize>() <= ROOM);
         };
         let own = |of: &Parts| parts().iter().filter(|p| p.file == of.0).map(|p| p.number).collect::<Vec<_>>();
         let mut one = Parts::default();
@@ -641,6 +643,11 @@ mod tests {
         assert!(own(&one).is_empty() && own(&many[0]).is_empty());
         // Unless another test comes in between.
         assert!((0..20).any(|_| { part(&mut one, 7, 2 * ROOM); own(&one) == [7] }));
+        let before = made.load(Relaxed);
+        for n in 0..100 {
+            part([&mut one, &mut many[n % 2]][n % 2], 8, ROOM / 2 + 1);
+        }
+        assert!(made.load(Relaxed) - before < 100);
         drop(one);
         let left: Vec<_> = many.iter().map(|of| of.0).collect();
         drop(many);
