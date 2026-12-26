@@ -45,6 +45,8 @@ internal fun settings(context: Context) = context.getSharedPreferences("host", C
 internal class Page(val view: WebView, val name: String) {
     /** It has only been asked for: there is nothing to draw, and nobody to tell anything. */
     var empty = false
+    /** Sends the browser for it. */
+    var ask: Runnable? = null
 
     fun tell(script: String) {
         if (!empty) view.evaluateJavascript(script, null)
@@ -220,21 +222,28 @@ fun arrived(activity: Activity) {
     page.view.setWillNotDraw(false)
 }
 
+/**
+ * wry sends a new page its address through the queue of the page, which goes on when that is in a window, behind all
+ * that has gathered there. So the address waits here until the page can do with it. True when it is one.
+ */
+fun keep(page: WebView, ask: Runnable): Boolean {
+    val own = pages.values.find { it.view === page && it.empty && it.ask == null } ?: return false
+    own.ask = ask
+    return true
+}
+
 /** Where the page of a window stands. */
-class Room(context: Context) : FrameLayout(context) {
-    /**
-     * wry has sent the page its address through the queue of the page, which goes on when that is in a window.
-     * addView would ask for a frame first, and then the queue stands still until there has been one.
-     */
+class Room(private val activity: Activity) : FrameLayout(activity) {
+    /** Everything that a page needs before it gets its address is there. */
     fun take(page: View) {
         // The page knows its size from the beginning.
         if (width > 0 && height > 0) {
             page.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
             page.layout(0, 0, width, height)
         }
-        addViewInLayout(page, 0, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT), true)
-        requestLayout()
-        invalidate()
+        // The rest can be done while the browser is on its way.
+        pages[activity]?.ask?.run()
+        addView(page, 0, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         // They may have been handed out before the page was ready.
         ViewCompat.requestApplyInsets(this)
     }
