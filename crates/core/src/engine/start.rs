@@ -2,7 +2,12 @@
 //! another app waits for dictionaries.
 
 use super::*;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use crate::crew::side_by_side;
+use crate::index::{put_str, put_var, Parser};
+use std::{
+    ops::Range,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+};
 
 /// What was found the last time, so that a start does not open every dictionary just to learn its name.
 #[derive(Serialize, Deserialize)]
@@ -14,6 +19,44 @@ struct Catalogue {
 }
 const CATALOGUE: &str = "catalogue.json";
 const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " 1");
+
+/// How the indexes of all dictionaries begin and end, those of a kind in one file. With hundreds of dictionaries a start
+/// would wait for a disk that goes from one to the next.
+#[derive(Default)]
+pub(super) struct Outlines([OnceLock<Places>; KINDS.len()]);
+/// The indexes that a search for words goes through. A word that is found needs only the first ones.
+const KINDS: [&str; 2] = ["words", "inner"];
+/// A file and what is where in it, by the beginning of the names of an index.
+type Places = (Arc<Vec<u8>>, HashMap<String, Range<usize>>);
+
+impl Outlines {
+    fn name(kind: &str) -> String {
+        format!("outlines.{kind}")
+    }
+    fn all(&self, store: &dyn Store, kind: &str) -> Option<&Places> {
+        let read = || {
+            let data = io::read_all(&*store.get(&Self::name(kind))?).ok()?;
+            let mut places = HashMap::new();
+            let mut p = Parser(&data);
+            while !p.0.is_empty() {
+                let (own, len) = (p.str().ok()?.to_string(), p.var().ok()? as usize);
+                let from = data.len() - p.0.len();
+                p.0 = p.0.get(len..)?;
+                places.insert(own, from..from + len);
+            }
+            Some((Arc::new(data), places))
+        };
+        let mine = &self.0[KINDS.iter().position(|k| *k == kind)?];
+        Some(mine.get_or_init(|| read().unwrap_or_default()))
+    }
+    fn has(&self, store: &dyn Store, kind: &str, own: &str) -> bool {
+        self.all(store, kind).is_some_and(|a| a.1.contains_key(own))
+    }
+    pub fn recall(&self, store: &dyn Store, kind: &str, own: &str, file: &Source) -> Option<Index> {
+        let (data, places) = self.all(store, kind)?;
+        Index::recall(file.clone(), data, places.get(own)?.clone()).ok()
+    }
+}
 
 /// How the interface asked the last time: most likely it asks the same way about the next word.
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -41,6 +84,8 @@ pub(super) struct Start {
     written: Mutex<Vec<u8>>,
     /// The dictionaries are from the catalogue of another version and have to be opened anew.
     outdated: AtomicBool,
+    /// As they are in their file.
+    outlines: Mutex<Arc<Outlines>>,
     habits: Mutex<Option<Habits>>,
     expected: Mutex<Option<Expected>>,
     /// The last expected word, when no dictionary has it.
@@ -66,6 +111,9 @@ enum Job<'a> {
 const FRESH: Duration = Duration::from_secs(20);
 /// How many articles are made in advance: as many as the interface loads at once.
 const FIRST: usize = 3;
+/// So many dictionaries that the reader has put in front are opened before a word needs them. Hardly any word has its
+/// first articles in others, and to open hundreds takes seconds.
+const FAVOURITES: usize = 8;
 /// How many dictionaries of a word may be seen in the first frame, and how much their pictures
 /// may weigh together.
 const SEEN: usize = 8;
@@ -105,7 +153,24 @@ impl Engine {
         self.warm();
     }
 
-    /// The same when the word is known: another app has sent it.
+    /// Makes the threads that help with many dictionaries. For hosts to call on one that nobody waits for.
+    pub fn gather(&self) {
+        if self.spellers.read().unwrap().len() + self.active().len() > 2 {
+            crate::crew::gather();
+        }
+    }
+
+    /// Gets ready for the next words. For hosts to call when nobody waits for anything, soon after the first page.
+    pub fn tidy(&self) {
+        // To open a file Android may have to begin a process of its own, which takes longer than all the rest of a word,
+        // and a phone with little memory ends it soon again. What is open stays open.
+        for (_, live) in self.chosen(&json!({ "dicts": self.habits().dicts })).iter().take(FAVOURITES) {
+            let _ = live.dict();
+        }
+        self.find_places();
+    }
+
+    /// The same as `wake` when the word is known: another app has sent it.
     pub fn expect(&self, word: &str, origin: &str) {
         if !is_word(word) {
             return self.wake();
@@ -113,26 +178,39 @@ impl Engine {
         let habits = self.habits();
         let found = Answer::default();
         *self.start.missing.lock().unwrap() = None;
-        *self.start.expected() = Some(Expected { since: Instant::now(), word: word.into(), dicts: habits.dicts.clone(), found: Some(found.clone()), guess: None, pages: None, whole: Answer::default() });
+        // Whoever has typed the word may still ask for similar ones.
+        let guess = self.start.expected().take().filter(|e| e.word == word).and_then(|e| e.guess);
+        *self.start.expected() = Some(Expected { since: Instant::now(), word: word.into(), dicts: habits.dicts.clone(), found: Some(found.clone()), guess, pages: None, whole: Answer::default() });
         self.wake();
         let dicts = self.chosen(&json!({ "dicts": habits.dicts }));
         let Ok(found) = found.get_or_init(|| self.lookup(word, &dicts).map_err(|e| e.to_string())) else { return };
         if found["dicts"].as_array().is_some_and(Vec::is_empty) {
             *self.start.missing.lock().unwrap() = Some(word.into());
             let Some(how) = habits.guesses else { return };
-            let guess = Answer::default();
-            match &mut *self.start.expected() {
-                Some(e) if e.word == word => e.guess = Some((how, guess.clone())),
+            let guess = match &mut *self.start.expected() {
+                Some(e) if e.word == word => e.guess.get_or_insert_with(|| (how, Answer::default())).1.clone(),
                 _ => return,
-            }
+            };
             _ = guess.get_or_init(|| self.suggest(word, how.0, how.1, &dicts).map_err(|e| e.to_string()));
             return;
         }
-        // Whoever asks for one of them sooner makes it without waiting for this.
-        for ([id, word, look], page) in self.opening(word, found) {
-            page.get_or_init(|| self.served_page(&id, &word, &look, origin));
-        }
+        // Whoever asks for one of them sooner makes it without waiting for this. To open a dictionary takes the
+        // system longer than everything else, so that is done with all of them at the same time.
+        side_by_side(self.opening(word, found), |([id, word, look], page)| _ = page.get_or_init(|| self.served_page(&id, &word, &look, origin)));
         self.whole(word, origin);
+    }
+
+    /// The same for a word that somebody is typing, as far as it has come.
+    pub fn guess(&self, query: &str) {
+        let habits = self.habits();
+        let guess = habits.guesses.map(|how| (how, Answer::default()));
+        *self.start.expected() = Some(Expected { since: Instant::now(), word: query.into(), dicts: habits.dicts.clone(), found: None, guess: guess.clone(), pages: None, whole: Answer::default() });
+        self.wake();
+        let Some((how, guess)) = guess else { return };
+        // Letters come faster than a slow phone finds the first ones.
+        if self.start.expected().as_ref().is_some_and(|e| e.word == query) {
+            _ = guess.get_or_init(|| self.suggest(query, how.0, how.1, &self.chosen(&json!({ "dicts": habits.dicts }))).map_err(|e| e.to_string()));
+        }
     }
 
     /// Whether it is known by now that no dictionary has the word that was expected. For hosts that
@@ -222,7 +300,11 @@ impl Engine {
         let jobs = spellers.iter().map(|s| Job::Speller(s)).chain(active.iter().map(|d| Job::Words(&d.1))).collect();
         each(jobs, |job| match job {
             Job::Speller(s) => _ = self.morph(s),
-            Job::Words(live) => _ = live.words.warm(),
+            // The file itself takes no longer than the search in it.
+            Job::Words(live) => match &live.outlines {
+                Some(o) if o.has(&*self.store, "words", &live.own) => {}
+                _ => _ = live.words().warm(),
+            },
         });
     }
 
@@ -235,11 +317,13 @@ impl Engine {
         *self.start.written.lock().unwrap() = data;
         self.start.outdated.store(c.version != VERSION, Relaxed);
         *self.spellers.write().unwrap() = c.spellers.into_iter().map(|(path, sizes)| Speller::new(path, sizes)).collect();
-        let slot = |mut info: Info| {
-            let live = if info.state == State::Ready { self.open_indexed(&mut info, None) } else { None };
+        let outlines = Arc::new(Outlines::default());
+        *self.start.outlines.lock().unwrap() = outlines.clone();
+        let slot = |info: Info| {
+            let live = (info.state == State::Ready).then(|| Arc::new(self.live_as(&info, Some(outlines.clone()))));
             Slot { info, live }
         };
-        let slots = each(c.dicts, slot);
+        let slots: Vec<_> = c.dicts.into_iter().map(slot).collect();
         let known = !slots.is_empty();
         *self.slots.write().unwrap() = slots;
         self.apply_settings();
@@ -252,13 +336,46 @@ impl Engine {
     }
 
     pub(super) fn save_catalogue(&self) {
+        // Two dictionaries may be ready at once, and whoever comes last has to know of both.
+        let mut written = self.start.written.lock().unwrap_or_else(|e| e.into_inner());
         let dicts = self.slots.read().unwrap().iter().map(|s| s.info.clone()).collect();
         let spellers = self.spellers.read().unwrap().iter().map(|s| (s.path.clone(), s.sizes)).collect();
         let data = serde_json::to_vec(&Catalogue { version: VERSION.into(), dicts, spellers }).unwrap();
-        let mut written = self.start.written.lock().unwrap_or_else(|e| e.into_inner());
         if *written != data && self.store.put(CATALOGUE, &data).is_ok() {
             *written = data;
         }
+    }
+
+    /// For the next start. Nobody waits for it.
+    pub(super) fn save_outlines(&self) {
+        // Whoever makes an index calls `drop_outlines` and has not come to the end yet.
+        let now = self.works.now();
+        if !now.is_empty() {
+            return;
+        }
+        let lives: Vec<_> = self.slots.read().unwrap().iter().filter_map(|s| s.live.clone()).collect();
+        let saved = self.start.outlines.lock().unwrap().clone();
+        for kind in KINDS {
+            let same = saved.all(&*self.store, kind).is_some_and(|a| a.1.len() == lives.len() && lives.iter().all(|l| a.1.contains_key(&l.own)));
+            if same {
+                continue;
+            }
+            let mut out = Vec::new();
+            for live in &lives {
+                let index = if kind == "words" { Some(live.words()) } else { live.inner() };
+                let outline = index.and_then(|i| i.outline().ok()).unwrap_or_default();
+                put_str(&mut out, &live.own);
+                put_var(&mut out, outline.len() as u64);
+                out.extend(outline);
+            }
+            let _ = self.store.put(&Outlines::name(kind), &out);
+            *self.start.outlines.lock().unwrap() = Arc::default();
+        }
+    }
+    /// To be called before an index becomes another one under the same name.
+    pub(super) fn drop_outlines(&self) {
+        KINDS.iter().for_each(|kind| self.store.remove(&Outlines::name(kind)));
+        *self.start.outlines.lock().unwrap() = Arc::default();
     }
 
     // ---- questions that are known in advance
@@ -288,7 +405,7 @@ impl Engine {
     }
     fn answer(&self, word: &str, args: &Value, get: impl FnOnce(&mut Option<Found>) -> Option<Found>) -> Result<Value> {
         let ready = match &mut *self.start.expected() {
-            Some(e) if e.word == word && e.dicts == args["dicts"] => get(&mut e.found),
+            Some(e) if e.word == word && e.dicts == args["dicts"] && args["first"].is_null() => get(&mut e.found),
             _ => None,
         };
         match ready {

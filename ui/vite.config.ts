@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import rtl from 'postcss-rtlcss';
 import { Mode } from 'postcss-rtlcss/options';
-import { defineConfig, type Plugin } from 'vite';
+import { build, defineConfig, type Plugin, type Rolldown } from 'vite';
 import * as drawn from './src/lib/icons.ts';
 
 // The name lives in one place, the Tauri config.
@@ -23,10 +23,19 @@ const plainScopes: Plugin = {
   },
 };
 
-/** Icons are drawn here, and the app gets what comes out: see outline.ts. */
-const icons: Plugin = {
-  name: 'icons',
-  load: (id) => id.endsWith('/lib/icons.ts') ? Object.entries(drawn).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)};\n`).join('') : undefined,
+/** Runs a module that Node cannot run by itself: the library that counts colours is written for bundlers. */
+async function run(entry: string): Promise<object> {
+  const built = await build({ configFile: false, logLevel: 'error', build: { write: false, minify: false, lib: { entry, formats: ['es'] } } });
+  return import(`data:text/javascript,${encodeURIComponent((built as Rolldown.RolldownOutput[])[0].output[0].code)}`);
+}
+
+/** Icons are drawn here and the first colours counted, and the app gets what comes out: see outline.ts and colors.ts. */
+const ready: Plugin = {
+  name: 'ready',
+  async load(id) {
+    const all = id.endsWith('/lib/icons.ts') ? drawn : id.endsWith('/lib/colors.ts') ? await run(id) : undefined;
+    return all && Object.entries(all).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)};\n`).join('');
+  },
 };
 
 interface Node { type: string; start: number; end: number; name?: string; left?: Node; argument?: Node }
@@ -177,7 +186,7 @@ const together: Plugin = {
 export default defineConfig(({ mode }) => ({
   root: import.meta.dirname,
   base: './',
-  plugins: [svelte(), icons, plainFields, plainScopes, mode === 'web' ? together : plainScripts, { name: 'title', transformIndexHtml: (html: string) => html.replace('%NAME%', conf.productName) }],
+  plugins: [svelte(), ready, plainFields, plainScopes, mode === 'web' ? together : plainScripts, { name: 'title', transformIndexHtml: (html: string) => html.replace('%NAME%', conf.productName) }],
   // Left and right change places under [dir=rtl], so styles are written for one direction only.
   css: { postcss: { plugins: [rtl({ mode: Mode.override })] } },
   define: { __APP_NAME__: JSON.stringify(conf.productName), __APP_VERSION__: JSON.stringify(conf.version) },

@@ -23,6 +23,11 @@ export function due() {
   const day = (w: string) => states[w]?.[1] ?? today;
   return wanted().filter((w) => day(w) <= today).sort((a, b) => day(a) - day(b));
 }
+/** How many these are. */
+export function dueCount() {
+  const today = dayOf(new Date());
+  return wanted().filter((w) => !(states[w]?.[1] > today)).length;
+}
 /** How many there are today, and from which days on there will be more. */
 export function ahead(): [day: number, count: number][] {
   const today = dayOf(new Date());

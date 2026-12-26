@@ -105,6 +105,10 @@ impl Dictionary for Dictd {
         }
         Ok(Article::Html(html))
     }
+
+    fn packed(&self) -> Option<&io::Gzip> {
+        io::ReadAt::packed(&*self.dict)
+    }
 }
 
 /// Lines were broken at some 70 characters. Puts them together again.

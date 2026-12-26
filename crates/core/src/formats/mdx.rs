@@ -7,7 +7,7 @@ use ripemd::{Digest, Ripemd128};
 use std::{
     collections::HashMap,
     io::Read,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 /// The container shared by both file types.
@@ -20,7 +20,7 @@ struct Container {
     keys_at: u64,
     /// Packed position and unpacked position of every record block, and the end.
     blocks: Vec<(u64, u64)>,
-    cache: Mutex<Vec<(usize, Arc<Vec<u8>>)>>,
+    cache: Mutex<crate::io::Parts>,
 }
 
 /// Sequential big-endian fields whose width depends on the version.
@@ -167,19 +167,10 @@ impl Container {
     }
 
     fn block(&self, n: usize) -> Result<Arc<Vec<u8>>> {
-        let mut cache = self.cache.lock().unwrap();
-        if let Some(i) = cache.iter().position(|c| c.0 == n) {
-            let hit = cache.remove(i);
-            cache.push(hit.clone());
-            return Ok(hit.1);
-        }
-        let (a, b) = (self.blocks[n], self.blocks[n + 1]);
-        let data = Arc::new(unpack(&read_vec(&*self.src, a.0, b.0 - a.0)?, b.1 - a.1)?);
-        if cache.len() >= 4 {
-            cache.remove(0);
-        }
-        cache.push((n, data.clone()));
-        Ok(data)
+        self.cache.lock().unwrap().get(n as u64, || {
+            let (a, b) = (self.blocks[n], self.blocks[n + 1]);
+            unpack(&read_vec(&*self.src, a.0, b.0 - a.0)?, b.1 - a.1)
+        })
     }
 
     fn record(&self, (at, len): (u64, u64)) -> Result<Vec<u8>> {
@@ -276,10 +267,24 @@ fn entities_in_the_header() {
     assert_eq!(unescape("Learner&#x27;s &lt;b&gt; &amp;lt; R&D"), "Learner's <b> &lt; R&D");
 }
 
+/// Pictures, sounds and styles. There may be gigabytes of them in several files, and a text does not wait for them.
+struct Volume {
+    file: Source,
+    open: OnceLock<Container>,
+}
+impl Volume {
+    fn get(&self) -> Result<&Container> {
+        if self.open.get().is_none() {
+            let _ = self.open.set(Container::open(self.file.clone(), true)?);
+        }
+        Ok(self.open.get().unwrap())
+    }
+}
+
 pub struct Mdx {
     mdx: Container,
     /// `name.mdd`, `name.1.mdd` and so on.
-    mdd: Vec<Container>,
+    mdd: Vec<Volume>,
     styles: HashMap<String, (String, String)>,
     meta: Meta,
 }
@@ -294,8 +299,8 @@ impl Mdx {
         let mut mdd = Vec::new();
         for i in 0..100 {
             let name = if i == 0 { format!("{stem}.mdd") } else { format!("{stem}.{i}.mdd") };
-            match vfs.open(&name) {
-                Ok(f) => mdd.push(Container::open(f, true)?),
+            match vfs.later(&name) {
+                Ok(file) => mdd.push(Volume { file, open: OnceLock::new() }),
                 Err(_) if i == 0 => {}
                 Err(_) => break,
             }
@@ -364,7 +369,7 @@ impl Dictionary for Mdx {
     fn scan(&self, sink: &mut dyn Sink) -> Result<()> {
         self.mdx.keys(&mut |k, loc| sink.word(k.trim(), loc))?;
         for (i, m) in self.mdd.iter().enumerate() {
-            m.keys(&mut |k, (at, len)| sink.resource(&resource_key(k), ((i as u64) << VOLUME | at, len)))?;
+            m.get()?.keys(&mut |k, (at, len)| sink.resource(&resource_key(k), ((i as u64) << VOLUME | at, len)))?;
         }
         Ok(())
     }
@@ -381,7 +386,7 @@ impl Dictionary for Mdx {
 
     fn resource_at(&self, (at, len): (u64, u64)) -> Result<Vec<u8>> {
         match self.mdd.get((at >> VOLUME) as usize) {
-            Some(m) => m.record((at & ((1 << VOLUME) - 1), len)),
+            Some(m) => m.get()?.record((at & ((1 << VOLUME) - 1), len)),
             None => bad("no such volume"),
         }
     }

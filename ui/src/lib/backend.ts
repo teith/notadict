@@ -34,6 +34,8 @@ export interface Suggestions {
 /** Which dictionaries to search in, in this order; all enabled ones by default. */
 export interface Within {
   dicts?: string[];
+  /** One more before them, even if it is off. */
+  first?: string;
 }
 export interface Folder {
   id: string;
@@ -73,6 +75,8 @@ interface Methods {
   refresh: [{ quick?: boolean; again?: boolean }, Dict[]];
   dicts: [{}, Dict[]];
   index: [{ id: string; again?: boolean }, Dict];
+  /** Those that are new among them. Several calls at a time get their work done sooner. */
+  index_all: [{ ids: string[] }, Dict[]];
   arrange: [{ order: string[]; off: string[] }, Dict[]];
   suggest: [{ query: string; limit?: number; deep?: number } & Within, Suggestions];
   lookup: [{ word: string } & Within, Found];
@@ -120,6 +124,8 @@ interface Methods {
 
 export interface Start {
   query?: string;
+  /** That word was chosen on the first screen before the page was there: in the tab of this number, or, with 0, among recent words. */
+  tab?: number;
   popup?: boolean;
   /** Where the popup stands; missing when it takes the whole screen. */
   side?: 'top' | 'bottom';
@@ -201,8 +207,8 @@ export interface Backend {
   shown?(): void;
   /** Keeps what a start shows until the browser is there, see cover.ts. Where it starts at once nobody needs that. */
   cover?(name: CoverName, text: string): void;
-  /** Words sent while the window is already there. */
-  onQuery(f: (text: string) => void): void;
+  /** Another app has sent a word while the window is already there. */
+  onQuery(f: (start: Start) => void): void;
   /** Whether the system is dark, for browsers that do not know. Called each time the window comes back. */
   onNight(f: (night: boolean) => void): void;
   /** Live Android 12+ Material You dynamic color palette when available. */
@@ -272,9 +278,9 @@ const app: Backend = {
     };
     void invoke('shown');
   },
-  found: (word, { dicts }) => {
+  found: (word, { dicts, first }) => {
     const found = page.first?.found;
-    if (!fresh || found?.word !== word || String(found.dicts ?? '') !== String(dicts ?? '')) return;
+    if (!fresh || first || found?.word !== word || String(found.dicts ?? '') !== String(dicts ?? '')) return;
     fresh = false;
     return found;
   },
@@ -300,7 +306,7 @@ const app: Backend = {
   theme: (dark, color) => void invoke('theme', { dark, color }),
   onQuery: (f) => {
     // The command hands a word over once, so asking too often is harmless.
-    const take = () => app.start().then((s) => s.query && f(s.query));
+    const take = () => app.start().then((s) => s.query && f(s));
     addEventListener('focus', take);
     document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && take());
   },

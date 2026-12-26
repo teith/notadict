@@ -6,12 +6,15 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import dict.host.Lasting
 import dict.host.begin
 import dict.host.cover
 import dict.host.edges
 import dict.host.expect
+import dict.host.leave
+import dict.host.renew
 
-class MainActivity : PageActivity() {
+class MainActivity : PageActivity(), Lasting {
   override fun onCreate(savedInstanceState: Bundle?) {
     begin(this, App.LIBRARY)
     expect(this)
@@ -31,6 +34,14 @@ class MainActivity : PageActivity() {
   override fun onNewIntent(intent: Intent) {
     setIntent(intent)
     super.onNewIntent(intent)
-    expect(this)
+    renew(this)
   }
+
+  override fun onDestroy() {
+    leave(this)
+    super.onDestroy()
+  }
+
+  /** Rust takes it for a window that Android has made anew, and makes the page at once. */
+  override fun again() = Rust.onCreate(this)
 }

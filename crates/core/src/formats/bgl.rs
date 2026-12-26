@@ -362,6 +362,10 @@ impl Dictionary for Bgl {
     fn icon(&self) -> Option<Vec<u8>> {
         self.icon.clone()
     }
+
+    fn packed(&self) -> Option<&Gzip> {
+        Some(&self.data)
+    }
 }
 
 /// Converted books often begin an article with its title: "107 [a] bit" for 107.

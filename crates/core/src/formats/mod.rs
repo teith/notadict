@@ -42,6 +42,10 @@ pub enum Article {
 pub trait Dictionary: Send + Sync {
     fn meta(&self) -> &Meta;
     fn scan(&self, sink: &mut dyn Sink) -> Result<()>;
+    /// What the articles are read from, when it is packed as a whole.
+    fn packed(&self) -> Option<&crate::io::Gzip> {
+        None
+    }
     fn article(&self, word: &str, loc: (u64, u64)) -> Result<Article>;
     /// Tells the headwords that articles belong to, if the file keeps them apart from forms
     /// and other names of theirs, and answers whether it does.
@@ -130,14 +134,13 @@ pub fn resource_key(path: &str) -> String {
 /// Files that start a dictionary. The rest are its companions. An `.index` only
 /// counts with a `.dict` next to it, which is for the caller to check.
 pub fn is_main_file(path: &str) -> bool {
-    let p = path.to_lowercase();
-    let p = p.strip_suffix(".dz").unwrap_or(&p);
-    let name = p.rsplit('/').next().unwrap_or(p);
+    let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+    let name = name.strip_suffix(".dz").unwrap_or(&name);
     !name.starts_with('.')
-        && [".dsl", ".lsd", ".mdx", ".ifo", ".bgl", ".index", ".lsa", ".xdxf", ".gls", ".slob", ".zip", ".zips"].iter().any(|e| p.ends_with(e))
+        && [".dsl", ".lsd", ".mdx", ".ifo", ".bgl", ".index", ".lsa", ".xdxf", ".gls", ".slob", ".zip", ".zips"].iter().any(|e| name.ends_with(e))
         // Files of dictionaries, not archives of their own.
-        && !p.ends_with(".files.zip") && name != "res.zip"
-        && !["_abrv.dsl", "_abrv.lsd", "_abrv.ifo"].iter().any(|e| p.ends_with(e))
+        && !name.ends_with(".files.zip") && name != "res.zip"
+        && !["_abrv.dsl", "_abrv.lsd", "_abrv.ifo"].iter().any(|e| name.ends_with(e))
 }
 
 /// The path without `.dz`.

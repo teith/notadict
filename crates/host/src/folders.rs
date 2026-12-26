@@ -1,9 +1,10 @@
 //! What there is in the folders of the reader. Android needs a few milliseconds to tell about one
 //! file, and next to dictionaries there may be thousands of pictures and sounds. So a folder is
-//! looked into again only when the time of its last change is another one.
+//! looked into again only when the time of its last change is another one, and what was found is
+//! kept in a form that a start need not take apart to find a few files.
 
 use serde::{Deserialize, Serialize};
-use std::time::Instant;
+use std::{cmp::Ordering, time::Instant};
 
 /// Whoever knows the folders. In milliseconds are all times here.
 pub trait System {
@@ -34,17 +35,18 @@ pub struct File {
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 struct Folder {
-    path: String,
+    name: String,
     uri: String,
     /// The time of its last change, or 0 when it has to be looked into again whatever that is.
     changed: i64,
-    files: Vec<File>,
+    /// `name/size/address` on a line for each, in the order of their names in lower case, and those that are the same
+    /// then as they are. An address that begins with that of the folder goes without it, and then there is no `/` in it.
+    files: String,
     folders: Vec<Folder>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 struct Root {
-    #[serde(flatten)]
     folder: Folder,
     /// When everything in it was looked at, and how long that took.
     looked: i64,
@@ -100,20 +102,71 @@ const WEEK: i64 = 7 * 24 * 60 * 60 * 1000;
 /// files on a memory card does not write down that the folder has changed.
 const PART: i64 = 1000;
 
-impl Folders {
-    pub fn files(self) -> Vec<File> {
-        fn take(folder: Folder, all: &mut Vec<File>) {
-            all.extend(folder.files);
-            folder.folders.into_iter().for_each(|f| take(f, all));
+/// The name of a file, its size and its address, as they are on its line.
+fn parts(line: &str) -> Option<(&str, u64, &str)> {
+    let mut parts = line.splitn(3, '/');
+    Some((parts.next()?, parts.next()?.parse().ok()?, parts.next()?))
+}
+
+impl Folder {
+    /// `above` is where the folder is, with `/` at the end.
+    fn list(&self, above: &str, all: &mut Vec<(String, u64)>) {
+        let here = format!("{above}{}/", self.name);
+        all.extend(self.files.lines().filter_map(parts).map(|(name, size, _)| (format!("{here}{name}"), size)));
+        self.folders.iter().for_each(|f| f.list(&here, all));
+    }
+
+    /// `path` begins with the name of this folder. Unless it has to be `exact`, it is in lower case.
+    fn find(&self, above: &str, path: &str, exact: bool) -> Option<File> {
+        let rest = if exact { path.strip_prefix(&self.name) } else { path.strip_prefix(&self.name.to_lowercase()) };
+        let rest = rest?.strip_prefix('/')?;
+        let here = format!("{above}{}/", self.name);
+        if rest.contains('/') {
+            return self.folders.iter().find_map(|f| f.find(&here, rest, exact));
         }
-        let mut all = self.files;
-        self.roots.into_iter().for_each(|r| take(r.folder, &mut all));
+        let (name, size, address) = parts(self.line(rest, exact)?)?;
+        let uri = if address.contains('/') { address.into() } else { format!("{}{address}", self.uri) };
+        Some(File { path: here + name, uri, size })
+    }
+
+    /// What is written about a file.
+    fn line(&self, name: &str, exact: bool) -> Option<&str> {
+        let place = |name| (str::to_lowercase(name), exact.then_some(name));
+        let wanted = place(name);
+        let mut rest = &self.files[..];
+        while !rest.is_empty() {
+            // The line in the middle of what is left.
+            let middle = rest.len() / 2;
+            let from = rest.as_bytes()[..middle].iter().rposition(|b| *b == b'\n').map_or(0, |n| n + 1);
+            let (line, after) = rest[from..].split_once('\n')?;
+            match place(line.split('/').next()?).cmp(&wanted) {
+                Ordering::Less => rest = after,
+                Ordering::Equal => return Some(line),
+                Ordering::Greater => rest = &rest[..from],
+            }
+        }
+        None
+    }
+}
+
+impl Folders {
+    /// The paths of all files and their sizes.
+    pub fn list(&self) -> Vec<(String, u64)> {
+        let mut all = self.files.iter().map(|f| (f.path.clone(), f.size)).collect();
+        self.roots.iter().for_each(|r| r.folder.list("", &mut all));
         all
+    }
+
+    /// A file by its path. When there is none with this very path, the case of its letters does not matter.
+    pub fn find(&self, path: &str) -> Option<File> {
+        let look = |path: &str, exact| self.roots.iter().find_map(|r| r.folder.find("", path, exact));
+        let old = |path: &str| self.files.iter().find(|f| f.path == path).or_else(|| self.files.iter().find(|f| f.path.to_lowercase() == path.to_lowercase())).cloned();
+        look(path, true).or_else(|| look(&path.to_lowercase(), false)).or_else(|| old(path))
     }
 
     /// What there is now. With `all` folders that seem to be the same are looked into too.
     pub fn look(&self, system: &dyn System, all: bool, now: i64) -> Result<Folders, String> {
-        let root = |(path, uri): (String, String)| {
+        let root = |(name, uri): (String, String)| {
             let known = self.roots.iter().find(|r| r.folder.uri == uri);
             let same = known.filter(|r| {
                 let rest = if system.is_exact(&uri) { WEEK } else { r.took * PART };
@@ -121,7 +174,7 @@ impl Folders {
             });
             let begun = Instant::now();
             let changed = system.changed(&uri).ok()?;
-            let folder = Walk { system, now }.look(path, uri, changed, same.map(|r| &r.folder)).ok()?;
+            let folder = Walk { system, now }.look(name, uri, changed, same.map(|r| &r.folder)).ok()?;
             let took = begun.elapsed().as_millis() as i64;
             Some(match same {
                 Some(r) => Root { folder, looked: r.looked, took: r.took.max(took) },
@@ -139,31 +192,35 @@ struct Walk<'a> {
 }
 impl Walk<'_> {
     /// `changed` was asked for before anything else: what comes meanwhile is found the next time.
-    fn look(&self, path: String, uri: String, changed: i64, known: Option<&Folder>) -> Result<Folder, String> {
+    fn look(&self, name: String, uri: String, changed: i64, known: Option<&Folder>) -> Result<Folder, String> {
         let mut last = changed;
-        let (mut files, mut inner) = (vec![], vec![]);
-        match known.filter(|k| changed != 0 && k.changed == changed && k.path == path) {
+        let (mut files, mut inner) = (String::new(), vec![]);
+        match known.filter(|k| changed != 0 && k.changed == changed) {
             Some(same) => {
                 files.clone_from(&same.files);
-                inner.extend(same.folders.iter().map(|f| (f.path.clone(), f.uri.clone(), self.system.changed(&f.uri))));
+                inner.extend(same.folders.iter().map(|f| (f.name.clone(), f.uri.clone(), self.system.changed(&f.uri))));
             }
             None => {
-                for e in self.system.look(&uri)? {
-                    let path = format!("{path}/{}", e.name);
+                let mut found = self.system.look(&uri)?;
+                // Only a cloud can have such names, and here they would be two files.
+                found.iter_mut().filter(|e| e.name.contains(['/', '\n'])).for_each(|e| e.name = e.name.replace(['/', '\n'], "_"));
+                found.sort_by_cached_key(|e| (e.name.to_lowercase(), e.name.clone()));
+                for e in found {
                     match e.size {
                         Some(size) => {
                             last = last.max(e.changed);
-                            files.push(File { path, uri: e.address, size });
+                            let address = e.address.strip_prefix(&uri).filter(|a| !a.contains('/')).unwrap_or(&e.address);
+                            files.push_str(&format!("{}/{size}/{address}\n", e.name));
                         }
-                        None => inner.push((path, e.address, Ok(e.changed))),
+                        None => inner.push((e.name, e.address, Ok(e.changed))),
                     }
                 }
             }
         }
-        let mut folder = Folder { path, uri, changed: if last < self.now - SETTLED { changed } else { 0 }, files, folders: vec![] };
-        for (path, uri, changed) in inner {
+        let mut folder = Folder { name, uri, changed: if last < self.now - SETTLED { changed } else { 0 }, files, folders: vec![] };
+        for (name, uri, changed) in inner {
             let known = known.and_then(|k| k.folders.iter().find(|f| f.uri == uri));
-            match changed.and_then(|changed| self.look(path, uri, changed, known)) {
+            match changed.and_then(|changed| self.look(name, uri, changed, known)) {
                 Ok(f) => folder.folders.push(f),
                 // Nobody knows why, so it is worth another try.
                 Err(_) => folder.changed = 0,
@@ -196,8 +253,13 @@ mod tests {
         fn look(&self, known: &mut Folders, all: bool, now: i64) -> (Vec<String>, Vec<String>) {
             // As it is after another start.
             *known = serde_json::from_slice::<Folders>(&serde_json::to_vec(known).unwrap()).unwrap().look(self, all, now).unwrap();
-            let files = known.clone().files().into_iter().map(|f| format!("{} {}", f.path, f.size)).collect();
-            (files, self.asked.take())
+            let files = known.list();
+            // Whoever knows only the path finds the same.
+            for (path, size) in &files {
+                assert_eq!(known.find(path), Some(File { path: path.clone(), uri: path.clone(), size: *size }));
+                assert!(known.find(&path.to_uppercase()).is_some());
+            }
+            (files.iter().map(|f| format!("{} {}", f.0, f.1)).collect(), self.asked.take())
         }
     }
     impl System for Disk {
@@ -296,11 +358,94 @@ mod tests {
     }
 
     #[test]
+    fn a_file_is_found_among_thousands() {
+        let folder = "content://d.documents/tree/primary%3AD/document/primary%3AD";
+        // Of all lengths and in every script, with an address that may have nothing to do with the name.
+        let names: Vec<_> = (0..3000u32).map(|i| format!("{}{}.wav", ["", "Б", "ё", "É", "_", "z"][i as usize % 6].repeat(i as usize % 5), i.wrapping_mul(2654435761) % 5000)).collect();
+        let address = |i: usize| if i % 7 == 0 { format!("content://d.documents/tree/primary%3AD/document/{i}") } else { format!("{folder}%2F{i}") };
+        struct Sounds<F>(F);
+        impl<F: Fn() -> Vec<Entry>> System for Sounds<F> {
+            fn roots(&self) -> Result<Vec<(String, String)>, String> {
+                Ok(vec![("D".into(), "content://d.documents/tree/primary%3AD/document/primary%3AD".into())])
+            }
+            fn changed(&self, _: &str) -> Result<i64, String> {
+                Ok(1)
+            }
+            fn look(&self, _: &str) -> Result<Vec<Entry>, String> {
+                Ok(self.0())
+            }
+            fn is_exact(&self, _: &str) -> bool {
+                true
+            }
+        }
+        let entries = || names.iter().enumerate().map(|(i, name)| Entry { name: name.clone(), address: address(i), size: Some(i as u64), changed: 1 }).collect();
+        let known = Folders::default().look(&Sounds(entries), false, HOUR).unwrap();
+        assert_eq!(known.list().len(), names.len());
+        for name in &names {
+            let found = known.find(&format!("d/{}", name.to_uppercase())).unwrap();
+            // Several may have the same name.
+            assert!(names[found.size as usize] == *name && found.path == format!("D/{name}") && found.uri == address(found.size as usize), "{found:?}");
+            assert_eq!(known.find(&format!("D/{name}x")), None);
+        }
+        for path in ["", "D", "D/", "D/.wav0", "/0.wav", "D/D/0.wav", "E/0.wav"] {
+            assert_eq!(known.find(path), None, "{path}");
+        }
+    }
+
+    /// To delete one of them must not delete the other.
+    #[test]
+    fn names_that_differ_only_in_the_case_of_their_letters() {
+        let (disk, mut known) = disk();
+        let twins = ["d/B/", "d/B/b.mdx", "d/B/B.mdx", "d/B/res/", "d/B/res/1.PNG", "d/b/RES/", "d/b/RES/1.png", "d/b/B.MDX", "d/A.DSL", "d/A.dsl", "d/a.DSL"];
+        for (path, size) in twins.iter().zip(10..) {
+            disk.put(path, size, 1);
+        }
+        let old = Folders { files: disk.look(&mut known, false, HOUR).0.iter().map(|f| f.rsplit_once(' ').unwrap()).map(|(path, size)| File { path: path.into(), uri: path.into(), size: size.parse().unwrap() }).collect(), ..Default::default() };
+        let all = known.list();
+        assert_eq!(all.len(), 12);
+        for (path, size) in all {
+            for known in [&known, &old] {
+                assert_eq!(known.find(&path), Some(File { path: path.clone(), uri: path.clone(), size }));
+            }
+        }
+        for known in [&known, &old] {
+            assert!(known.find("D/b/Res/1.Png").is_some() && known.find("d/a.Dsl").is_some() && known.find("d/c.dsl").is_none());
+        }
+    }
+
+    #[test]
+    fn names_that_only_a_cloud_can_have() {
+        let (disk, mut known) = disk();
+        disk.look(&mut known, false, HOUR);
+        struct Cloud<'a>(&'a Disk);
+        impl System for Cloud<'_> {
+            fn roots(&self) -> Result<Vec<(String, String)>, String> {
+                self.0.roots()
+            }
+            fn changed(&self, folder: &str) -> Result<i64, String> {
+                self.0.changed(folder)
+            }
+            fn look(&self, folder: &str) -> Result<Vec<Entry>, String> {
+                let mut all = System::look(self.0, folder)?;
+                all.push(Entry { name: "En/Ru\n1.dsl".into(), address: "cloud/7".into(), size: Some(7), changed: 1 });
+                Ok(all)
+            }
+            fn is_exact(&self, folder: &str) -> bool {
+                self.0.is_exact(folder)
+            }
+        }
+        let known = known.look(&Cloud(&disk), true, HOUR).unwrap();
+        assert_eq!(known.find("d/en_ru_1.dsl"), Some(File { path: "d/En_Ru_1.dsl".into(), uri: "cloud/7".into(), size: 7 }));
+        assert_eq!(known.find("d/a.dsl").unwrap().size, 1);
+    }
+
+    #[test]
     fn the_list_of_an_older_version_will_do() {
         let old = r#"{"files":[{"path":"d/a.dsl","uri":"content://a","size":3}]}"#;
         let known: Folders = serde_json::from_str(old).unwrap();
-        assert_eq!(known.clone().files(), [File { path: "d/a.dsl".into(), uri: "content://a".into(), size: 3 }]);
+        assert_eq!(known.list(), [("d/a.dsl".into(), 3)]);
+        assert_eq!(known.find("D/A.dsl"), Some(File { path: "d/a.dsl".into(), uri: "content://a".into(), size: 3 }));
         let (disk, _) = disk();
-        assert_eq!(known.look(&disk, false, HOUR).unwrap().files().len(), 4);
+        assert_eq!(known.look(&disk, false, HOUR).unwrap().list().len(), 4);
     }
 }

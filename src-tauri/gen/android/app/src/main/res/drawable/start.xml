@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What is always on the first screen, in the places that App.svelte gives to it: the field for a word and the bar with the sections. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:gravity="top|fill_horizontal" android:height="52dp" android:left="12dp" android:right="12dp" android:top="8dp">
+        <shape>
+            <corners android:radius="26dp" />
+            <solid android:color="@color/bar" />
+        </shape>
+    </item>
+    <item android:bottom="10dp" android:gravity="bottom|fill_horizontal" android:height="64dp" android:left="12dp" android:right="12dp">
+        <shape>
+            <corners android:radius="28dp" />
+            <solid android:color="@color/bar" />
+        </shape>
+    </item>
+</layer-list>

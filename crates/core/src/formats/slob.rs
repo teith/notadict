@@ -16,7 +16,7 @@ pub struct Slob {
     keys: Table,
     bins: Table,
     /// The bins opened last: neighbours are often needed together.
-    cache: Mutex<Vec<(u64, Arc<Vec<u8>>)>>,
+    cache: Mutex<crate::io::Parts>,
 }
 
 /// A count, that many positions, and the things at those positions.
@@ -117,27 +117,20 @@ impl Slob {
     }
 
     fn bin(&self, n: u64) -> Result<Arc<Vec<u8>>> {
-        let mut cache = self.cache.lock().unwrap();
-        if let Some(b) = cache.iter().find(|b| b.0 == n) {
-            return Ok(b.1.clone());
-        }
-        let (at, count) = self.kinds(n)?;
-        let len = number(&read_vec(&*self.src, at + count, 4)?);
-        let packed = read_vec(&*self.src, at + count + 4, len)?;
-        let mut out = Vec::new();
-        match self.packing.as_str() {
-            "" => out = packed,
-            "zlib" => drop(flate2::read::ZlibDecoder::new(&packed[..]).read_to_end(&mut out)?),
-            "bz2" => drop(bzip2::read::BzDecoder::new(&packed[..]).read_to_end(&mut out)?),
-            "lzma2" => lzma_rs::lzma2_decompress(&mut &packed[..], &mut out).or_else(|e| bad(format!("{e:?}")))?,
-            p => return Err(Error::Unsupported(format!("slob compression {p}"))),
-        }
-        let out = Arc::new(out);
-        if cache.len() == 3 {
-            cache.remove(0);
-        }
-        cache.push((n, out.clone()));
-        Ok(out)
+        self.cache.lock().unwrap().get(n, || {
+            let (at, count) = self.kinds(n)?;
+            let len = number(&read_vec(&*self.src, at + count, 4)?);
+            let packed = read_vec(&*self.src, at + count + 4, len)?;
+            let mut out = Vec::new();
+            match self.packing.as_str() {
+                "" => out = packed,
+                "zlib" => drop(flate2::read::ZlibDecoder::new(&packed[..]).read_to_end(&mut out)?),
+                "bz2" => drop(bzip2::read::BzDecoder::new(&packed[..]).read_to_end(&mut out)?),
+                "lzma2" => lzma_rs::lzma2_decompress(&mut &packed[..], &mut out).or_else(|e| bad(format!("{e:?}")))?,
+                p => return Err(Error::Unsupported(format!("slob compression {p}"))),
+            }
+            Ok(out)
+        })
     }
 
     /// An item and its kind.

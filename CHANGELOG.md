@@ -2,8 +2,11 @@
 
 ## Unreleased
 
-- The app opens faster, most of all on slow phones. Android draws the first screen itself, before the browser inside the app has started, and a tap on it is not lost. Dictionaries are made ready meanwhile, each opened only when it is needed, and the first search does not wait for them.
+- The app opens faster, most of all on slow phones. Android draws the first screen itself, before the browser inside the app has started, and a word can be typed or tapped there at once. Dictionaries are made ready meanwhile, each opened only when it is needed, and the first search does not wait for them. After an update they are looked through anew, and that happens as soon as the update is there, not when the app is opened.
 - A word from another app is looked up while its window is still opening. The window shows the word and its buttons at once instead of riding in from the edge of the screen, and all articles together a moment later. The words after it open faster still: a window that was closed leaves its page ready for the next one.
+- When Android takes memory back from the app in the background, the app is no longer closed for that. Coming back shows the first screen at once, and only the page is made anew.
+- New dictionaries are indexed several at a time, on as many cores of the phone. When they need much memory, they take turns. Those of Lingvo (DSL) take less of the processor too.
+- A dictionary whose index was ready just when the app looked through the folders is no longer offered for indexing again.
 - When a word is in no dictionary, those like it come together with the page, without "Nothing found" before them, and are found faster.
 - The browser inside the app no longer checks the addresses of pages with the services of Google. They are all the app's own, and on phones with these services every page and every article waited for the answer.
 - The search field no longer reads all words of all dictionaries when it is tapped.
@@ -18,6 +21,7 @@
 - The list of dictionaries can be shown by name or by date, the newest first. That is only for looking: the order of search stays your own and comes back with "My order".
 - About a dictionary: its description, from the file itself or from an `.ann` file next to it, the date of its file, and the full path with a button that copies it.
 - "Pronounce at once" in the settings plays the recording of a word that is opened. Before, it did nothing.
+- "All words" of a dictionary stays where it was: after a word was read, "back" leads to the same place of the list, with the same filter, however far down it is. The word opens with this dictionary first and the others below it, whatever is set for links, and also when the dictionary is off or not in the chosen group.
 - "Only the same dictionary" for links no longer stays with a word: opened from the search later, it has all dictionaries again.
 - Android 10 and older: an article opened from the search no longer keeps to the part of the screen above a keyboard that is gone.
 - A small window over another app keeps its bar at the bottom after the keyboard was used in it.
