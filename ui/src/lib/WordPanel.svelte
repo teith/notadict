@@ -206,7 +206,9 @@
     <b dir="auto">{chosen?.name ?? ''}</b><i class={{ choosing }}><Icon name="down" /></i>
   </button>
   <div class="kinds" role="tablist" aria-label={chosen?.name}>
-    {#each [false, true] as related (related)}<button role="tab" aria-selected={prefs.panelRelated === related} onclick={() => (prefs.panelRelated = related)}>{t(related ? 'related' : 'relAll')}</button>{/each}
+    {#each ['relAll', 'related'] as const as name (name)}
+      <button role="tab" aria-selected={prefs.panelRelated === (name === 'related')} data-name={t(name)} onclick={() => (prefs.panelRelated = name === 'related')}>{t(name)}</button>
+    {/each}
   </div>
   <div class={['list', { covered: choosing || prefs.panelRelated }]} bind:this={list} {onscroll}>
     {#each words as w (w[0])}<button class={{ on: w[0] === at }} aria-current={w[0] === at || undefined} dir="auto" onclick={() => open(w)}
@@ -273,7 +275,7 @@
   .choosing {
     transform: rotate(180deg);
   }
-  /* Two halves of one button. */
+  /* Two parts of one button, each as wide as its name asks for: the panel is narrow. */
   .kinds {
     display: flex;
     flex: none;
@@ -281,9 +283,9 @@
     margin: 2px 12px 8px 10px;
   }
   .kinds button {
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
-    padding: 0 8px;
+    padding: 0 4px;
     border-radius: 18px 8px 8px 18px;
     background: var(--card);
     color: var(--dim);
@@ -293,6 +295,15 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     transition: background-color 0.2s, color 0.2s;
+  }
+  /* The chosen name is bolder: room for that is always there, so that nothing moves. */
+  .kinds button::after {
+    content: attr(data-name);
+    display: block;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    font-weight: 600;
   }
   .kinds button + button {
     margin-left: 3px;
