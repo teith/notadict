@@ -110,8 +110,14 @@ export function leave(id: string) {
   if (!told.has(id) && !(left! < SOON)) turns = turns.filter((x) => x !== id);
 }
 
+/** The app may be closed for good once it is out of sight: what was read is kept. */
+const keep = () => {
+  if (document.visibilityState === 'hidden' && turns.length) backend.call('relate', { id: turns[0], keep: true }).catch(() => {});
+};
+
 async function run() {
   running = true;
+  document.addEventListener('visibilitychange', keep);
   while (turns.length) {
     const id = turns[0];
     await seen();
@@ -151,6 +157,7 @@ async function run() {
     if (waits) turns = turns.filter((x) => x !== id);
     await rest(pause);
   }
+  document.removeEventListener('visibilitychange', keep);
   running = false;
 }
 const more = (id: string) => grown.set(id, (grown.get(id) ?? 0) + 1);

@@ -10,7 +10,8 @@
 
 use crate::{bad, io::read_vec, Result, Source};
 
-const MAGIC: &[u8; 8] = b"DICTTI05";
+/// To be raised when the same dictionary has to get other files.
+pub const VERSION: &str = "DICTTI05";
 const HEAD: u64 = 16;
 /// Pairs in a part.
 const PART: usize = 2_000_000;
@@ -68,6 +69,9 @@ impl Builder {
     pub fn full(&self) -> bool {
         self.len >= PART
     }
+    pub fn len(&self) -> usize {
+        self.len
+    }
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -99,7 +103,7 @@ impl Builder {
             starts[i] += starts[i - 1];
         }
         let mut out = Vec::with_capacity(HEAD as usize + starts.len() * 4 + count * 8);
-        out.extend(MAGIC);
+        out.extend(VERSION.as_bytes());
         out.extend((count as u32).to_le_bytes());
         out.extend(bits.to_le_bytes());
         starts.iter().for_each(|x| out.extend(x.to_le_bytes()));
@@ -122,7 +126,7 @@ impl Part {
         let head = read_vec(&*src, 0, HEAD)?;
         let num = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().unwrap());
         let (pairs, bits) = (num(8) as u64, num(12));
-        if &head[..8] != MAGIC || !(TOP..=20).contains(&bits) || src.len() != HEAD + ((1u64 << bits) + 1) * 4 + pairs * 8 {
+        if &head[..8] != VERSION.as_bytes() || !(TOP..=20).contains(&bits) || src.len() != HEAD + ((1u64 << bits) + 1) * 4 + pairs * 8 {
             return bad("the file of ties is damaged");
         }
         Ok(Part { src, pairs, bits })

@@ -90,8 +90,9 @@ interface Methods {
   neighbours: [{ id: string; word?: string; from?: number; limit: number }, { words: [number, string][]; next: number | null; at: number | null; found: boolean; count: number }];
   /** Words that belong together with a word, as one dictionary has them. */
   related: [{ id: string; word: string }, Related];
-  /** One step of the work that `related` needs to know what other articles say. `done` is of the stage, 1 when all. */
-  relate: [{ id: string }, { stage: 'list' | 'read' | 'ready'; done: number }];
+  /** One step of the work that `related` needs to know what other articles say. `done` is of the stage, 1 when all.
+      With `keep` nothing goes on, but what was done is there after a start too. */
+  relate: [{ id: string; keep?: boolean }, { stage: 'list' | 'read' | 'ready'; done: number }];
   codes: [{}, string[]];
   /** Hunspell dictionaries; one without words could not be read. */
   morphology: [{}, { path: string; words: number }[]];

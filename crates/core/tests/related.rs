@@ -31,6 +31,7 @@ impl Store for Mem {
 struct Book {
     engine: Engine,
     id: String,
+    files: Arc<Mem>,
     store: Arc<Mem>,
 }
 impl Book {
@@ -40,12 +41,18 @@ impl Book {
     fn of_files(all: &[(&str, &[u8])]) -> Book {
         let files = Mem::default();
         all.iter().for_each(|(name, data)| files.put(name, data).unwrap());
-        let store = Arc::new(Mem::default());
-        let engine = Engine::new(Arc::new(files), store.clone());
+        let (files, store) = (Arc::new(files), Arc::new(Mem::default()));
+        let engine = Engine::new(files.clone(), store.clone());
         let id = engine.call("refresh", &Value::Null).unwrap()[0]["id"].as_str().unwrap().to_string();
         let r = engine.call("index", &json!({ "id": id })).unwrap();
         assert_eq!(r["state"], "ready", "{r}");
-        Book { engine, id, store }
+        Book { engine, id, files, store }
+    }
+    /// The app is closed and started again.
+    fn again(mut self) -> Book {
+        self.engine = Engine::new(self.files.clone(), self.store.clone());
+        self.engine.call("refresh", &Value::Null).unwrap();
+        self
     }
     /// Makes the files and answers how many steps it took.
     fn ready(self) -> Book {
@@ -185,6 +192,48 @@ fn files_go_with_their_dictionary() {
     assert_eq!(b.engine.call("relate", &json!({ "id": b.id })).unwrap()["stage"], "ready");
     b.engine.call("forget", &json!({ "id": b.id })).unwrap();
     assert_eq!(files(&b), 0);
+}
+
+/// Closed in the middle of its work, the app goes on from there.
+#[test]
+fn reading_goes_on_after_a_stop() {
+    let letters = |of: &str, n: usize| {
+        let of: Vec<char> = of.chars().collect();
+        (0..4).map(|k| of[n / of.len().pow(k) % of.len()]).collect::<String>()
+    };
+    let word = |i: usize| letters("abcdefghjklm", i);
+    let said = |n: usize| letters("абвгдежзклмнопрстуфхцчш", n);
+    // Three words after each other have the same translations.
+    let line = |n: usize| format!("\t[m1][trn]{}, {}[/trn][/m]\n\t[m2][ex]An example that is only there to be read, and nothing is found in it.[/ex][/m]\n", said(n * 2), said(n * 2 + 1));
+    let card = |i: usize| format!("{}\n{}", word(i), (0..14).map(|k| line(i / 3 * 14 + k)).collect::<String>());
+    let mut b = Book::new("en-ru.dsl", &dsl("English", "Russian", &(0..1500).map(card).collect::<String>()));
+    let (mut last, mut stops) = (0.0, vec![0.8, 0.4]);
+    loop {
+        let r = b.engine.call("relate", &json!({ "id": b.id })).unwrap();
+        if r["stage"] == "ready" {
+            break;
+        }
+        let done = r["done"].as_f64().unwrap();
+        if r["stage"] == "read" {
+            assert!(done > last || last == 0.0, "{done} after {last}");
+            last = done;
+            if stops.last().is_some_and(|s| done >= *s) {
+                stops.pop();
+                b.engine.call("relate", &json!({ "id": b.id, "keep": true })).unwrap();
+                b = b.again();
+            }
+        }
+    }
+    let files: Vec<String> = b.store.0.lock().unwrap().keys().filter_map(|k| k.split_once(".ties").map(|k| k.1.to_string())).collect();
+    assert_eq!((stops.len(), files.len()), (0, 4), "{files:?}");
+    for i in (0..1500).step_by(3 * 37) {
+        let answer = b.ask(&word(i + 1));
+        let mut near: Vec<&str> = answer["groups"].as_array().unwrap().iter().filter(|g| g["kind"] == "same").flat_map(|g| g["parts"].as_array().unwrap()).flat_map(|p| p["words"].as_array().unwrap()).map(|w| w.as_str().unwrap()).collect();
+        near.sort();
+        let mut others = [word(i), word(i + 2)];
+        others.sort();
+        assert_eq!(near, others);
+    }
 }
 
 /// Words, their articles in HTML and their forms.

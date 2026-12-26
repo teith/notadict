@@ -336,7 +336,7 @@ impl Engine {
             "headwords" => self.headwords(s("id"), s("filter"), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
             "neighbours" => self.neighbours(s("id"), args["word"].as_str(), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
             "related" => self.related(s("id"), s("word")),
-            "relate" => self.relate(s("id")),
+            "relate" => self.relate(s("id"), args["keep"] == true),
             "article" => self.article(s("id"), s("word"), serde_json::from_value(args["look"].clone()).unwrap_or_default()),
             "media" => self.media(s("id"), s("name")),
             "icon" => self.icon(s("id")),

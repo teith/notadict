@@ -77,8 +77,8 @@ cargo run --release --example related -p dict-core -- <folder> <cache> --new 300
 - `related.rs` in the core reads one article: which words it names and what they are to its own word.
 - `related/labels.rs` has what dictionaries call such relations and parts of speech: "Syn.", "син.", "то же, что", `class="syn"`. A name that is missing is one more line there.
 - `related/family.rs` learns from a list of headwords how words of one root are made. Endings and prefixes of languages are not built in, and must not be.
-- `related/roots.rs` and `related/ties.rs` are the two files of a dictionary: `.kin` is made from its headwords, `.ties` from all its articles. When the same dictionary has to get other files after a change, raise the version in `MAGIC`.
-- `engine/related.rs` makes these files a step at a time, only while somebody looks at "Related", and puts an answer together.
+- `related/roots.rs` and `related/ties.rs` are the two files of a dictionary: `.kin` is made from its headwords, `.ties` from all its articles. When the same dictionary has to get other files after a change, raise the version in `MAGIC` or `VERSION`.
+- `engine/related.rs` makes these files a step at a time, only while somebody looks at "Related", and puts an answer together. Large dictionaries take minutes on slow phones, so what was read is kept with every file that is full and when the app goes out of sight (`Reading::save`, `.tiesat`), and the work goes on from there after a start.
 
 Some dictionaries list every form of every word. StarDict keeps forms in `.syn` (`Dictionary::mains`), in others entries that only lead to others are taken for forms when there are many of them (`Habits::leads`). Then only main words are learned from and shown, and a form is answered with what belongs to its main word.
 

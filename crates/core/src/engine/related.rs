@@ -79,12 +79,26 @@ enum Stage {
     /// articles do, the list is gone through once more after them.
     List { at: u32, words: Words, filter: Filter, marks: Option<Vec<u64>>, mains: Mains, read: Option<Read> },
     Learn { learner: Box<Learner>, filter: Filter, mains: Mains, read: Option<Read> },
-    /// Places of articles with the entries that lead there, in the order of the file. Each
-    /// turn takes those from a place on.
-    /// `large`: see [`Open`], for a list with small letters only.
-    Read { turns: Vec<u64>, turn: usize, docs: Vec<(Place, u32)>, at: usize, part: ties::Builder, parts: usize, leads: Option<Leads>, large: Vec<u8> },
+    Read(Reading),
 }
 type Place = (u64, u64);
+
+/// The reading of all articles.
+struct Reading {
+    /// Each turn takes the articles from one of these places on.
+    turns: Vec<u64>,
+    /// How many of them began.
+    turn: usize,
+    /// Places of the articles of a turn with the entries that lead there, in the order of the file.
+    docs: Vec<(Place, u32)>,
+    at: usize,
+    part: ties::Builder,
+    /// How many files are made.
+    parts: usize,
+    leads: Option<Leads>,
+    /// See [`Open`], for a list with small letters only.
+    large: Vec<u8>,
+}
 
 /// What the articles have told before the list is gone through once more: how many files of
 /// ties there are, and what pages of forms look like.
@@ -132,6 +146,75 @@ impl Leads {
         }
         Ok(true)
     }
+    fn learned(&self) -> bool {
+        self.spots.at == self.spots.runs
+    }
+}
+
+impl Reading {
+    /// Places of millions of entries take too much memory to be there all at once.
+    fn new(live: &Live, habits: &Habits) -> Result<Reading> {
+        const SOME: u32 = 64;
+        let many = live.words.count.div_ceil(TURN).max(1);
+        let mut turns = vec![0];
+        if many > 1 {
+            let mut some = Vec::new();
+            for i in 0..many * SOME {
+                some.extend(live.words.get(live.words.count / (many * SOME) * i)?.map(|e| e.loc.0));
+            }
+            some.sort_unstable();
+            turns.extend((1..many).filter_map(|i| some.get((i * SOME) as usize)));
+            turns.dedup();
+        }
+        let leads = habits.leads.then(|| Leads::new(live.words.count));
+        let large = if habits.small { vec![0; live.words.count as usize] } else { vec![] };
+        Ok(Reading { turns, turn: 0, docs: vec![], at: 0, part: Default::default(), parts: 0, leads, large })
+    }
+
+    /// Goes to the beginning of the next turn.
+    fn next_turn(&mut self, live: &Live) -> Result<()> {
+        let (from, to) = (self.turns[self.turn], self.turns.get(self.turn + 1));
+        self.docs.clear();
+        live.words.places(|n, loc| {
+            if loc.0 >= from && to.is_none_or(|to| loc.0 < *to) {
+                self.docs.push((loc, n));
+            }
+        })?;
+        self.docs.sort_unstable();
+        self.at = 0;
+        self.turn += 1;
+        Ok(())
+    }
+
+    /// Where the reading is, for the time when the app is closed: a line of JSON and tables.
+    fn save(&self) -> Vec<u8> {
+        let (before, usual) = self.leads.as_ref().map(|l| (&l.forms.before, &l.forms.usual)).unzip();
+        let head = json!({ "version": ties::VERSION, "parts": self.parts, "turn": self.turn, "at": self.at, "before": before, "usual": usual });
+        let mut out = head.to_string().into_bytes();
+        out.push(b'\n');
+        out.extend(self.leads.as_ref().map(|l| l.mains.save()).unwrap_or_default());
+        out.extend(&self.large);
+        out
+    }
+    /// Goes there. Answers `None` when this cannot be done, and all has to be read anew.
+    fn load(mut self, live: &Live, file: &[u8]) -> Option<Reading> {
+        let line = file.iter().position(|b| *b == b'\n')?;
+        let head: Value = serde_json::from_slice(&file[..line]).ok()?;
+        let mains = file.get(line + 1..line + 1 + self.leads.as_ref().map_or(0, |l| l.mains.save().len()))?;
+        let large = &file[line + 1 + mains.len()..];
+        let turn = head["turn"].as_u64()? as usize;
+        if head["version"] != ties::VERSION || large.len() != self.large.len() || !(1..=self.turns.len()).contains(&turn) {
+            return None;
+        }
+        if let Some(leads) = &mut self.leads {
+            leads.forms = Forms { before: serde_json::from_value(head["before"].clone()).ok()?, usual: serde_json::from_value(head["usual"].clone()).ok()? };
+            (leads.mains, leads.spots.at) = (Mains::load(mains), leads.spots.runs);
+        }
+        (self.large, self.turn, self.parts) = (large.to_vec(), turn - 1, head["parts"].as_u64()? as usize);
+        self.next_turn(live).ok()?;
+        self.at = head["at"].as_u64()? as usize;
+        (self.at <= self.docs.len()).then_some(self)
+    }
 }
 
 /// Runs of neighbours all over the list. In a small one they would overlap.
@@ -177,7 +260,7 @@ impl Engine {
             let file = io::read_all(&*self.store.get(&Self::cache_name(info, "ties"))?).ok()?;
             let end = file.iter().position(|b| *b == b'\n')?;
             let n: usize = std::str::from_utf8(&file[..end]).ok()?.parse().ok()?;
-            let parts: Option<_> = (0..n).map(|i| ties::Part::open(self.store.get(&Self::cache_name(info, &format!("ties{i}")))?).ok()).collect();
+            let parts: Option<_> = (0..n).map(|i| self.part(info, i)).collect();
             Some((parts?, file[end + 1..].to_vec()))
         };
         let count = if roots.mains.told() { roots.mains.count() } else { roots.entries as usize };
@@ -185,6 +268,10 @@ impl Engine {
         let made = Arc::new(Open { roots, ties, large, count });
         *open = Some((name, made.clone()));
         Some(made)
+    }
+
+    fn part(&self, info: &Info, i: usize) -> Option<ties::Part> {
+        ties::Part::open(self.store.get(&Self::cache_name(info, &format!("ties{i}")))?).ok()
     }
 
     /// Forgets everything about a dictionary that changes or goes away.
@@ -195,7 +282,7 @@ impl Engine {
 
     fn remove_related(&self, info: &Info) {
         *self.related.open.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        ["kin", "ties"].iter().for_each(|k| self.store.remove(&Self::cache_name(info, k)));
+        ["kin", "ties", "tiesat"].iter().for_each(|k| self.store.remove(&Self::cache_name(info, k)));
         for name in (0..).map(|i| Self::cache_name(info, &format!("ties{i}"))) {
             if self.store.get(&name).is_none() {
                 break;
@@ -206,9 +293,16 @@ impl Engine {
 
     /// Goes on with the files of a dictionary: first the one that needs only its headwords,
     /// then the one that needs its articles. Answers how much of the stage is done.
-    pub(super) fn relate(&self, id: &str) -> Result<Value> {
+    /// `keep`: only what is done is put away, the app may be closed.
+    pub(super) fn relate(&self, id: &str, keep: bool) -> Result<Value> {
         let mut jobs = self.related.jobs.lock().unwrap_or_else(|e| e.into_inner());
         let (info, live) = self.live(id)?;
+        if keep {
+            if let Some(Stage::Read(r)) = jobs.iter_mut().find(|j| j.id == id).map(|j| &mut j.stage) {
+                self.keep(&info, r)?;
+            }
+            return Ok(Value::Null);
+        }
         if live.words.count >= MOST {
             return Ok(json!({ "stage": "ready", "done": 1 }));
         }
@@ -218,7 +312,13 @@ impl Engine {
                 let open = self.open_related(&info, &live);
                 let stage = match open.as_ref() {
                     Some(o) if o.ties.is_some() => return Ok(json!({ "stage": "ready", "done": 1 })),
-                    Some(o) => Self::reading(&live, &o.roots.habits)?,
+                    Some(o) => {
+                        let new = || Reading::new(&live, &o.roots.habits);
+                        let kept = || io::read_all(&*self.store.get(&Self::cache_name(&info, "tiesat"))?).ok();
+                        let there = |r: &Reading| (0..r.parts).all(|i| self.part(&info, i).is_some());
+                        let old = kept().and_then(|file| new().ok()?.load(&live, &file)).filter(there);
+                        Stage::Read(old.map_or_else(new, Ok)?)
+                    }
                     None => {
                         self.remove_related(&info);
                         let mut marks = Vec::new();
@@ -301,13 +401,14 @@ impl Engine {
                     if let Some(read) = read {
                         return self.finish(info, read.parts, &[]);
                     }
-                    j.stage = Self::reading(live, &habits)?;
+                    j.stage = Stage::Read(Reading::new(live, &habits)?);
                     return Ok(("read", 0.0));
                 }
                 if read.is_some() { ("read", 1.0) } else { ("list", 0.5 + done / 2.0) }
             }
-            Stage::Read { turns, turn, docs, at, part, parts, leads, large } => {
+            Stage::Read(r) => {
                 let Some(open) = self.open_related(info, live) else { return bad("the file of roots is gone") };
+                let Reading { turns, turn, docs, at, part, leads, large, .. } = &mut *r;
                 let roots = &open.roots;
                 if let Some(leads) = leads {
                     if leads.learn(live, roots)? {
@@ -366,59 +467,50 @@ impl Engine {
                 }
                 let end = *at == docs.len() && *turn == turns.len();
                 if (end || part.full()) && !part.is_empty() {
-                    let file = std::mem::take(part).build(end && *parts == 0);
-                    self.store.put(&Self::cache_name(info, &format!("ties{parts}")), &file)?;
-                    *parts += 1;
+                    self.put_part(info, r, end)?;
                 }
                 if end {
-                    let Some(Leads { mains, forms, .. }) = leads.take() else { return self.finish(info, *parts, large) };
-                    j.stage = Stage::List { at: 0, words: Words::default(), filter: Filter::new(live.words.count as usize), marks: None, mains, read: Some(Read { parts: *parts, forms }) };
+                    let Some(Leads { mains, forms, .. }) = r.leads.take() else { return self.finish(info, r.parts, &r.large) };
+                    j.stage = Stage::List { at: 0, words: Words::default(), filter: Filter::new(live.words.count as usize), marks: None, mains, read: Some(Read { parts: r.parts, forms }) };
                     return Ok(("read", 1.0));
                 }
-                let done = (turn.max(&mut 1).to_owned() - 1) as f64 + *at as f64 / docs.len().max(1) as f64;
-                let all = turns.len() as f64;
-                if *at == docs.len() {
-                    let (from, to) = (turns[*turn], turns.get(*turn + 1));
-                    docs.clear();
-                    live.words.places(|n, loc| {
-                        if loc.0 >= from && to.is_none_or(|to| loc.0 < *to) {
-                            docs.push((loc, n));
-                        }
-                    })?;
-                    docs.sort_unstable();
-                    *at = 0;
-                    *turn += 1;
+                let done = r.turn.max(1) as f64 - 1.0 + r.at as f64 / r.docs.len().max(1) as f64;
+                if r.at == r.docs.len() {
+                    r.next_turn(live)?;
                 }
-                ("read", done / all)
+                ("read", done / r.turns.len() as f64)
             }
         })
+    }
+
+    /// Puts what was read into a file, and beside it where the reading is.
+    fn put_part(&self, info: &Info, r: &mut Reading, end: bool) -> Result<()> {
+        let file = std::mem::take(&mut r.part).build(end && r.parts == 0);
+        self.store.put(&Self::cache_name(info, &format!("ties{}", r.parts)), &file)?;
+        r.parts += 1;
+        if end && r.leads.is_none() {
+            return Ok(());
+        }
+        self.store.put(&Self::cache_name(info, "tiesat"), &r.save())
+    }
+    /// The same before the app is closed. Every question looks into every file, so there
+    /// should be few of them.
+    fn keep(&self, info: &Info, r: &mut Reading) -> Result<()> {
+        const LITTLE: usize = 10_000;
+        const FILES: usize = 12;
+        if r.part.len() < LITTLE || r.parts >= FILES || r.leads.as_ref().is_some_and(|l| !l.learned()) {
+            return Ok(());
+        }
+        self.put_part(info, r, false)
     }
 
     fn finish(&self, info: &Info, parts: usize, large: &[u8]) -> Result<(&'static str, f64)> {
         let mut file = format!("{parts}\n").into_bytes();
         file.extend(large);
         self.store.put(&Self::cache_name(info, "ties"), &file)?;
+        self.store.remove(&Self::cache_name(info, "tiesat"));
         *self.related.open.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Ok(("ready", 1.0))
-    }
-
-    /// Places of millions of entries take too much memory to be there all at once.
-    fn reading(live: &Live, habits: &Habits) -> Result<Stage> {
-        const SOME: u32 = 64;
-        let many = live.words.count.div_ceil(TURN).max(1);
-        let mut turns = vec![0];
-        if many > 1 {
-            let mut some = Vec::new();
-            for i in 0..many * SOME {
-                some.extend(live.words.get(live.words.count / (many * SOME) * i)?.map(|e| e.loc.0));
-            }
-            some.sort_unstable();
-            turns.extend((1..many).filter_map(|i| some.get((i * SOME) as usize)));
-            turns.dedup();
-        }
-        let leads = habits.leads.then(|| Leads::new(live.words.count));
-        let large = if habits.small { vec![0; live.words.count as usize] } else { vec![] };
-        Ok(Stage::Read { turns, turn: 0, docs: vec![], at: 0, part: Default::default(), parts: 0, leads, large })
     }
 
     /// Words that belong together with a word, in groups. `roots` and `ties` tell which
