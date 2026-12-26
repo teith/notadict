@@ -220,7 +220,7 @@ impl Engine {
             let live = if info.state == State::Ready { self.open_indexed(&mut info, None) } else { None };
             Slot { info, live }
         };
-        let slots: Vec<_> = c.dicts.into_iter().map(slot).collect();
+        let slots = each(c.dicts, slot);
         let known = !slots.is_empty();
         *self.slots.write().unwrap() = slots;
         self.apply_settings();

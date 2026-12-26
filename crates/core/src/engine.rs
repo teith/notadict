@@ -366,7 +366,9 @@ impl Engine {
             return Ok(self.dicts());
         }
         let _one = self.looking.lock().unwrap_or_else(|e| e.into_inner());
-        if self.slots.read().unwrap().is_empty() && self.recall() && quick {
+        // Somebody else may have recalled them meanwhile.
+        let known = !self.slots.read().unwrap().is_empty() || self.recall();
+        if quick && known {
             return Ok(self.dicts());
         }
         let list = self.vfs.list(match (quick, again) {
@@ -779,19 +781,21 @@ impl Engine {
     fn lookup(&self, word: &str, dicts: &Dicts) -> Result<Value> {
         let key = fold(word);
         let stems: Vec<_> = self.stems(word).into_iter().filter(|s| s.0 != key).collect();
+        // Whether a dictionary has the word, and the base forms as they are written there.
+        let known = each(dicts.iter().collect(), |(_, live)| -> Result<_> {
+            let first = |key: &str| Ok(live.words.exact(key)?.into_iter().next().map(|e| e.word));
+            Ok((first(&key)?.is_some(), stems.iter().map(|s| first(&s.0)).collect::<Result<Vec<_>>>()?))
+        });
         let mut found = Vec::new();
         // The base form as it is written in the first dictionary that has it.
         let mut bases: Vec<Option<String>> = vec![None; stems.len()];
-        for (info, live) in dicts {
-            let mut words: Vec<String> = Vec::new();
-            if live.words.exact(&key)?.into_iter().next().is_some() {
-                words.push(word.to_string());
-            }
-            for ((stem, _), base) in stems.iter().zip(&mut bases) {
-                if let Some(entry) = live.words.exact(stem)?.into_iter().next() {
-                    base.get_or_insert_with(|| entry.word.clone());
-                    words.push(entry.word);
-                }
+        for ((info, _), known) in dicts.iter().zip(known) {
+            let (whole, forms) = known?;
+            let mut words: Vec<String> = if whole { vec![word.into()] } else { vec![] };
+            for (form, base) in forms.into_iter().zip(&mut bases) {
+                let Some(form) = form else { continue };
+                base.get_or_insert_with(|| form.clone());
+                words.push(form);
             }
             if let Some(first) = words.first() {
                 found.push(json!({ "id": info.id, "name": info.meta.name, "format": info.meta.format, "word": first, "words": words }));
