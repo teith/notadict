@@ -1177,9 +1177,19 @@
     pages = [];
     screen = { at: 'home' };
   }
+  /** For typing, right from the start. Without dictionaries there is no field. */
+  function ready() {
+    if (!input || !backend.keyboard) return;
+    input.focus();
+    backend.keyboard();
+  }
   /** The window was opened for this word, or for typing one. */
   function bring({ query: word, tab: chosen }: Start) {
-    if (!word) return void (popup && tick().then(() => input?.focus()));
+    if (!word) {
+      if (popup) void tick().then(() => input?.focus());
+      else if (prefs.keyboard) void tick().then(ready);
+      return;
+    }
     // Chosen on this very screen, only that it was not there yet.
     if (chosen !== undefined) return tabs.some((x) => x.id === chosen) ? openTab(chosen) : open(word);
     // A word from another app does not take the place of one being read.
@@ -1281,9 +1291,9 @@
   function foresee() {
     const { coverHome, coverWord } = more;
     if (waits || !coverHome || !coverWord) return;
-    const plain = loaded && !overlay && !notice && !typing && !wide && !muted.ids.length;
-    const home = plain && screen.at === 'home' && !query && !popup;
-    const word = plain && popup && reading && bars && !under.length && !now?.back?.length && !now?.next?.length && !focused && !selection;
+    const plain = loaded && !overlay && !notice && (prefs.keyboard || !typing) && !wide && !muted.ids.length;
+    const home = plain && (prefs.keyboard ? screen.at === 'search' && focused : screen.at === 'home') && !query && !popup;
+    const word = plain && !typing && popup && reading && bars && !under.length && !now?.back?.length && !now?.next?.length && !focused && !selection;
     void [recent, waiting, bare, width, JSON.stringify([prefs, painted, edges, language.code, tabs.map((x) => x.word), favorites.folders.map((f) => f.words)])];
     let done = false;
     const draw = () => {

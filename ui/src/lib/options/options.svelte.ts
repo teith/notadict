@@ -19,6 +19,7 @@ import History from './History.svelte';
 import PanelButton from './PanelButton.svelte';
 import { parts, type PartId } from './parts.svelte.ts';
 import RelatedGroups from './RelatedGroups.svelte';
+import Reset from './Reset.svelte';
 import Scale from './Scale.svelte';
 import TextsLink from './TextsLink.svelte';
 
@@ -98,6 +99,7 @@ export const options: Option[] = [
 
   { part: 'search', name: 'groupsManage', find: 'findDicts', kind: 'view', view: DictsLink },
   { part: 'search', name: 'texts', about: 'textsHow', find: 'findTexts', kind: 'view', view: TextsLink },
+  { part: 'search', name: 'setKeyboard', find: 'findKeyboard', when: android, kind: 'toggle', key: 'keyboard' },
   { part: 'search', name: 'setDeep', about: 'setDeepAbout', kind: 'choose', key: 'deep', choices: () => [[0, t('no')], ...numbers(1, 2, 3, 4, 5, 6, 7, 8, 9)] },
   { part: 'search', name: 'setMatches', find: 'findMatches', kind: 'choose', key: 'matches', choices: () => numbers(20, 50, 100, 200, 500) },
   { part: 'search', name: 'setPopupFull', about: 'setPopupFullAbout', find: 'findPopup', when: android, kind: 'toggle', key: 'popupFull' },
@@ -107,6 +109,7 @@ export const options: Option[] = [
   { part: 'data', name: 'history', find: 'findHistory', kind: 'view', view: History },
   { part: 'data', name: 'setStats', about: 'setStatsAbout', kind: 'toggle', key: 'stats' },
   { part: 'data', name: 'backup', about: 'backupAbout', find: 'findBackup', kind: 'view', view: Backup, block: true },
+  { part: 'data', name: 'resetAll', about: 'resetAllAbout', find: 'findReset', kind: 'view', view: Reset },
   { part: 'data', name: 'aboutApp', find: 'findAbout', kind: 'view', view: About, block: true },
 ];
 export const aboutOf = (o: Option) => (typeof o.about === 'function' ? o.about() : o.about);
