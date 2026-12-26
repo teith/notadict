@@ -61,6 +61,46 @@
     }
   })();
 
+  // An article has no origin of its own, so the browser refuses it `localStorage` and cookies with
+  // an exception, and a script that remembers its settings there stops before it has set up its
+  // buttons. It gets a store in memory, which lasts as long as the article is open.
+  (() => {
+    const store = () => {
+      const kept = new Map();
+      const own = Object.assign(Object.create(null), {
+        getItem: (k) => (kept.has(`${k}`) ? kept.get(`${k}`) : null),
+        setItem: (k, v) => { kept.set(`${k}`, `${v}`); },
+        removeItem: (k) => { kept.delete(`${k}`); },
+        clear: () => kept.clear(),
+        key: (n) => { const k = [...kept.keys()][n]; return k === undefined ? null : k; },
+      });
+      // Scripts also write `localStorage.name = value`.
+      return new Proxy({}, {
+        get: (_, k) => (k === 'length' ? kept.size : k in own ? own[k] : typeof k === 'string' ? kept.get(k) : undefined),
+        set: (_, k, v) => { own.setItem(String(k), v); return true; },
+        has: (_, k) => k === 'length' || k in own || kept.has(k),
+        deleteProperty: (_, k) => { kept.delete(k); return true; },
+        ownKeys: () => [...kept.keys()],
+        getOwnPropertyDescriptor: (_, k) => (kept.has(k) ? { value: kept.get(k), writable: true, enumerable: true, configurable: true } : undefined),
+      });
+    };
+    for (const name of ['localStorage', 'sessionStorage']) {
+      try { if (window[name]) continue; } catch (e) { /* refused */ }
+      Object.defineProperty(window, name, { value: store(), configurable: true });
+    }
+    try { void document.cookie; } catch (e) {
+      const jar = new Map();
+      Object.defineProperty(document, 'cookie', {
+        configurable: true,
+        get: () => [...jar].map(([k, v]) => `${k}=${v}`).join('; '),
+        set: (text) => {
+          const [, k, v] = /^\s*([^=;]*?)\s*=\s*([^;]*)/.exec(`${text}`) || [];
+          if (k) jar.set(k, v.trim());
+        },
+      });
+    }
+  })();
+
   // A phone has no console to look for mistakes in one's own script.
   addEventListener('error', (e) => {
     const own = /user-(\d+)\.js$/.exec(e.filename || '');

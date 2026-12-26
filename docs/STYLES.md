@@ -64,7 +64,7 @@ A script has the same rights as the scripts of the dictionary, no more. It can r
 - call the app, read your files, favourites or notes;
 - see articles of other dictionaries;
 - load anything from the internet by usual means, or take its frame to a site;
-- show system dialogs or keep data;
+- show system dialogs or keep data: `localStorage`, `sessionStorage` and cookies work, but only as long as the article is open;
 - open a site in the browser on its own, unless you have touched that article a moment before.
 
 The Android app has access to the internet since it can load pictures and recordings. Its pages do not: network loads are turned off for the whole WebView, and these files come through code of their own, over HTTPS, without redirects. This and the policy of pages do not cover WebRTC, so the app removes it from articles, and frames inside articles too, because they would have it anew.

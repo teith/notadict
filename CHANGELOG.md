@@ -4,6 +4,7 @@
 
 - Recordings in Wiktionary and other wikis in Slob files play: a tap loads the recording from the internet, plays it and keeps it, so that the next time it plays without the internet. Nothing is loaded without a tap.
 - Pull the Dictionaries screen down, or tap the arrow beside its title, to find dictionaries that were added, changed or removed in your folders. Only new and changed ones are indexed. A button under the list prepares the search in the text of articles for all dictionaries at once, or does it anew.
+- Buttons of dictionaries whose scripts remember their settings work, such as "Examples", "Thesaurus" and "Collocations" in Longman 6 (`lm6.js`). Before, such a script stopped at its first line, because an article may not store anything. What it remembers lasts as long as the article is open.
 - Phrases are found by the forms of their words, through the same Hunspell dictionaries as single words: `took out → take out`. This also works inside a longer selected text.
 
 ## 0.7.3
