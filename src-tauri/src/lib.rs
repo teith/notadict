@@ -196,19 +196,20 @@ fn answer_sysfont(host: &Host<Wry>, key: &str) -> http::Response<Vec<u8>> {
     answer.unwrap_or_default()
 }
 
-/// What the page would ask for before its first frame, as a script for the page itself.
-fn first(app: &AppHandle, window: &str) -> Option<String> {
-    let start = app.host().start(window)?;
+/// What the page would ask for before its first frame, as a script. `start` is what the host tells
+/// about the window; null when the page has to wait for that and for its word.
+fn first(engine: Arc<Engine>, start: Value) -> String {
+    if start.is_null() {
+        return "null".into();
+    }
     let word = start["query"].as_str().map(str::to_string);
-    let engine = app.state::<Arc<Engine>>().inner().clone();
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || tx.send(engine.first(word.as_deref())));
     // After an update it may take long. Then the page draws itself without that and asks.
     let mut first = rx.recv_timeout(Duration::from_millis(150)).unwrap_or_else(|_| json!({}));
     first["start"] = start;
     // Neither a tag nor what older browsers take for the end of a line.
-    let first = first.to_string().replace('<', "\\u003c").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
-    Some(format!("<script>window.first={first}</script>"))
+    first.to_string().replace('<', "\\u003c").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
 }
 
 /// Every window is made here.
@@ -220,8 +221,9 @@ fn open(app: &AppHandle, window: &str, builder: WebviewWindowBuilder<'_, Wry, Ap
         }
         let page = String::from_utf8_lossy(response.body());
         let Some(at) = page.find("<script") else { return };
-        let Some(first) = first(&handle, &label) else { return };
-        *response.body_mut() = [&page[..at], &first, &page[at..]].concat().into_bytes().into();
+        let Some(start) = handle.host().start(&label) else { return };
+        let first = first(handle.state::<Arc<Engine>>().inner().clone(), start);
+        *response.body_mut() = [&page[..at], "<script>window.first=", &first, "</script>", &page[at..]].concat().into_bytes().into();
     });
     // The user may have closed it meanwhile.
     if let Err(e) = builder.build() {
@@ -278,7 +280,7 @@ pub fn run() {
             #[cfg(target_os = "android")]
             match _event {
                 // The popup, or the app itself after the popup: each has a window of its own.
-                tauri::RunEvent::ActivityRequested { activity_id, .. } => {
+                tauri::RunEvent::ActivityRequested { activity_id, .. } if activity_id != android::GUEST => {
                     let app = _app.clone();
                     thread::spawn(move || {
                         android::drawn(Some(activity_id));

@@ -11,14 +11,11 @@ import android.graphics.Outline
 import android.graphics.Point
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.Window
 import android.view.WindowInsets
@@ -38,18 +35,18 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.hypot
 
-/** Marks the activity that shows words over other apps. */
-interface Popup
-
 internal fun settings(context: Context) = context.getSharedPreferences("host", Context.MODE_PRIVATE)
 
-/** The page in each window. */
-private val pages = WeakHashMap<Activity, WebView>()
+/** A page, and the name of the window that Tauri has made for it. */
+internal class Page(val view: WebView, val name: String)
 
-/** What pages that are being made will be told, by the names that Tauri gives to windows. */
+/** The page in each window. */
+internal val pages = WeakHashMap<Activity, Page>()
+
+/** What pages that are being made will be told, by their names. */
 internal val starts = ConcurrentHashMap<String, String>()
-/** Those that have not drawn themselves yet. */
-private val coming = ConcurrentHashMap<String, WeakReference<Activity>>()
+/** Windows whose pages have not drawn themselves yet, by the names of the pages. */
+internal val coming = mutableMapOf<String, WeakReference<Activity>>()
 
 /** How much of the page the bars of the system cover, in pixels; `buttons` when those at the bottom can be pressed. */
 internal class Edges(val top: Int, val bottom: Int, val buttons: Boolean)
@@ -68,19 +65,9 @@ fun turnPage(activity: Activity, event: KeyEvent): Boolean {
         else -> return false
     }
     val page = pages[activity] ?: return false
-    if (event.action == KeyEvent.ACTION_DOWN) page.evaluateJavascript("window.flipPage && flipPage($by)", null)
+    if (event.action == KeyEvent.ACTION_DOWN) page.view.evaluateJavascript("window.flipPage && flipPage($by)", null)
     // The release is taken too, or the system would beep.
     return true
-}
-
-/** Nobody else frees a closed page, and a reader may open hundreds of them. */
-fun release(activity: Activity) {
-    val page = pages.remove(activity) ?: return
-    // Tauri still says goodbye to it.
-    Handler(Looper.getMainLooper()).postDelayed({
-        (page.parent as? ViewGroup)?.removeView(page)
-        page.destroy()
-    }, 500)
 }
 
 /** The colour of the page as it was last time. */
@@ -91,9 +78,10 @@ private fun paper(activity: Activity): Int {
 
 /**
  * Before there is a page: the theme of the app may differ from that of the system, and resources
- * know only the latter. True when it is dark. `id` is that of WryActivity, asked for later.
+ * know only the latter. True when it is dark. `id` is that of WryActivity, asked for later; null
+ * when the page is not to be made.
  */
-fun cover(activity: Activity, id: () -> Int): Boolean {
+fun cover(activity: Activity, id: (() -> Int)?): Boolean {
     val paper = paper(activity)
     activity.window.setBackgroundDrawable(ColorDrawable(paper))
     // A window for a word has other things to show.
@@ -101,10 +89,17 @@ fun cover(activity: Activity, id: () -> Int): Boolean {
     return ColorUtils.calculateLuminance(paper) < 0.4
 }
 
-/** The page of a window has drawn itself. */
+/** The page has drawn itself. */
 internal fun uncover(name: String) {
     val activity = coming.remove(name)?.get() ?: return
-    activity.runOnUiThread { pages[activity]?.let { uncover(activity, it) } }
+    // They may have come before the page could hear of them.
+    tellEdges(activity)
+    pages[activity]?.let { uncover(activity, it.view) }
+}
+
+private fun tellEdges(activity: Activity) {
+    val now = edges[activity] ?: return
+    pages[activity]?.view?.evaluateJavascript("window.setEdges && setEdges(${now.top}, ${now.bottom}, ${now.buttons})", null)
 }
 
 /**
@@ -158,6 +153,12 @@ private fun place(activity: Activity, content: View, insets: WindowInsetsCompat)
 
 /** What every window with the interface needs. `name` is the one that Tauri gave to it. */
 fun prepare(activity: Activity, webView: WebView, name: String) {
+    join(activity, webView, name)
+    starts[name] = startOf(activity).toString()
+}
+
+/** Brings a window and its page together. */
+internal fun join(activity: Activity, webView: WebView, name: String) {
     // Sounds start after a tap in an article frame, which the page itself
     // does not count as its own user gesture.
     webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -178,11 +179,12 @@ fun prepare(activity: Activity, webView: WebView, name: String) {
     val content = activity.findViewById<View>(android.R.id.content)
     ViewCompat.setOnApplyWindowInsetsListener(content) { v, insets ->
         place(activity, v, insets)
-        edges[activity]?.let { pages[activity]?.evaluateJavascript("window.setEdges && setEdges(${it.top}, ${it.bottom}, ${it.buttons})", null) }
+        tellEdges(activity)
         WindowInsetsCompat.CONSUMED
     }
     // The window is there already, and the page should not have to move in it.
-    ViewCompat.getRootWindowInsets(activity.window.decorView)?.let { place(activity, content, it) }
+    val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
+    if (insets != null) place(activity, content, insets) else if (side(activity) != null) edges[activity] = Edges(0, 0, false)
     // The system may have left room for the keyboard already, so only the whole window hears of it.
     if (activity is Popup) ViewCompat.setOnApplyWindowInsetsListener(activity.window.decorView) { v, insets ->
         val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom > insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
@@ -194,8 +196,7 @@ fun prepare(activity: Activity, webView: WebView, name: String) {
     }
     // They may have been handed out before the page was ready.
     ViewCompat.requestApplyInsets(activity.window.decorView)
-    pages[activity] = webView
-    starts[name] = startOf(activity).toString()
+    pages[activity] = Page(webView, name)
     coming[name] = WeakReference(activity)
     uncoverLater(activity, webView)
     touches(activity, webView)

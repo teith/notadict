@@ -4,7 +4,7 @@
 use super::*;
 use jni::{
     objects::{JClass, JString},
-    sys::{jboolean, jint},
+    sys::{jboolean, jint, jstring},
     JNIEnv,
 };
 use std::{
@@ -13,6 +13,9 @@ use std::{
 };
 
 pub static ENGINE: OnceLock<Arc<Engine>> = OnceLock::new();
+
+/// Activities with this number need no page, they have got that of a closed one, see Spare.kt.
+pub const GUEST: jint = jint::MAX;
 
 /// Windows that have drawn their first frame, and whether it was the first window of the process.
 static DRAWN: (Mutex<Vec<(jint, bool)>>, Condvar) = (Mutex::new(Vec::new()), Condvar::new());
@@ -53,6 +56,17 @@ extern "system" fn Java_dict_host_Native_expect(mut env: JNIEnv, _: JClass, word
         let word = text(&mut env, &word);
         ENGINE.wait().expect(&word, ORIGIN);
     });
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dict_host_Native_first(mut env: JNIEnv, _: JClass, start: JString) -> jstring {
+    let mut answer = std::ptr::null_mut();
+    guard(|| {
+        let start = serde_json::from_str(&text(&mut env, &start)).unwrap_or(json!({}));
+        let first = first(ENGINE.wait().clone(), start);
+        answer = env.new_string(first).map_or(answer, |s| s.into_raw());
+    });
+    answer
 }
 
 #[unsafe(no_mangle)]

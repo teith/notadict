@@ -31,6 +31,8 @@ The browser inside the app takes a second or so of the main thread on a slow pho
 
 Until the page is there, the window shows the first screen as `cover.ts` has described it the last time and `Sketch.kt` draws it. The description is taken from the screen itself, so changes of styles need nothing. Two things do: a kind of drawing that `trace` does not know, such as a picture or a second shadow, for then there is no cover and the console tells why, and another part of the screen that depends on something new, which has to be added to `of` in `cover()`.
 
+The page of a popup outlives its window (`Spare.kt`). It loads itself anew, with `null` for `window.first`, and the next popup hands it the word. Until then `main.ts` must not run anything that depends on settings, dictionaries or the window. For Android and for Rust such a page still belongs to the closed window that it was made for: a command of the plugin finds the one where the page is now with `window(invoke)`, not with `invoke.activity`.
+
 To measure a start, stop the app (`adb shell am force-stop`) and open it with `adb shell am start -W`: that tells the time of the first frame, and "Fully drawn" in `adb logcat` that of the page.
 
 ## Building

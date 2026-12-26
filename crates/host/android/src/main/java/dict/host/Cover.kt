@@ -19,7 +19,7 @@ import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import kotlin.math.hypot
 
-private val main = Handler(Looper.getMainLooper())
+internal val main = Handler(Looper.getMainLooper())
 
 /** No window has been there yet, and the browser has not been started. */
 private var cold = true
@@ -32,10 +32,11 @@ private const val FADE = 120L
 
 /**
  * What a window shows until its page has drawn itself: the browser needs a second or more to
- * start on a slow phone. `id` is how Rust knows the window, which is not known at once.
+ * start on a slow phone. `id` is how Rust knows the window, which is not known at once; without
+ * it there is a page already.
  */
 @SuppressLint("ViewConstructor")
-internal class Cover(private val activity: Activity, private val paper: Int, sketch: Future<Sketch?>?, private val id: () -> Int) : View(activity) {
+internal class Cover(private val activity: Activity, private val paper: Int, sketch: Future<Sketch?>?, private val id: (() -> Int)?) : View(activity) {
     /** It is ready long before the first frame, or else the frame does without. */
     private val sketch by lazy { runCatching { sketch?.get(100, TimeUnit.MILLISECONDS) }.getOrNull() }
     private val slop = ViewConfiguration.get(activity).scaledTouchSlop
@@ -52,7 +53,7 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
         cold = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         // Once the browser is there, a page takes no longer than a few frames.
-        if (!first) main.post { drawn(activity, id(), false) }
+        if (!first && id != null) main.post { drawn(activity, id.invoke(), false) }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -63,7 +64,7 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
         // the browser may take the main thread for itself.
         frames++
         if (first && frames == 1) postInvalidateOnAnimation()
-        if (first && frames == 2) main.postAtFrontOfQueue { drawn(activity, id(), true) }
+        if (first && frames == 2 && id != null) main.postAtFrontOfQueue { drawn(activity, id.invoke(), true) }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -103,7 +104,7 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
 }
 
 /** Stands over whatever the window will have in it. */
-internal fun coverWith(activity: Activity, paper: Int, sketch: Future<Sketch?>?, id: () -> Int) {
+internal fun coverWith(activity: Activity, paper: Int, sketch: Future<Sketch?>?, id: (() -> Int)?) {
     val cover = Cover(activity, paper, sketch, id)
     (activity.window.decorView as ViewGroup).addView(cover, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 }

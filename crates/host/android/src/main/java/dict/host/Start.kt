@@ -26,6 +26,8 @@ internal object Native {
     @JvmStatic external fun begin(direct: Class<*>, data: String, cache: String)
     /** Another app has sent this text, and a window for it is on its way. */
     @JvmStatic external fun expect(text: String)
+    /** What a page is given together with its start, for one that is there already. Null when that has failed. */
+    @JvmStatic external fun first(start: String): String?
     /** Reads what the first search would otherwise wait for. */
     @JvmStatic external fun warm()
     /** The first frame of a window is on the screen, so its page may be made. `first` is the window that the process began with. */

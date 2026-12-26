@@ -13,9 +13,10 @@ import android.provider.DocumentsContract
 import android.speech.tts.TextToSpeech
 import android.util.Base64
 import android.webkit.MimeTypeMap
-import androidx.activity.result.ActivityResult
+import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.WindowCompat
-import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -77,7 +78,19 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
     private var speech: TextToSpeech? = null
 
     /** The window a command came from. */
-    private fun window(invoke: Invoke): Activity = invoke.activity ?: first
+    private fun window(invoke: Invoke): Activity = (invoke.activity as? Popup)?.heir ?: invoke.activity ?: first
+
+    /** Asks another app for a file or a folder. Tauri would ask on behalf of the window that the page was made for. */
+    private fun ask(invoke: Invoke, intent: Intent, answer: (Uri?) -> Unit) {
+        var asked: ActivityResultLauncher<Intent>? = null
+        asked = (window(invoke) as ComponentActivity).activityResultRegistry.register("host", ActivityResultContracts.StartActivityForResult()) {
+            // An answer that comes at once was meant for a window that the system has made again since.
+            val mine = asked ?: return@register
+            mine.unregister()
+            answer(it.data?.data)
+        }
+        asked.launch(intent)
+    }
 
     /** Matches the system bars to the theme chosen in the app. */
     @Command
@@ -166,18 +179,14 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
             // Before Android 10 the memory of the phone itself is hidden behind a menu.
             .putExtra("android.content.extra.SHOW_ADVANCED", true)
             .putExtra("android.provider.extra.SHOW_ADVANCED", true)
-        startActivityForResult(invoke, intent, "folderPicked")
-    }
-
-    @ActivityCallback
-    fun folderPicked(invoke: Invoke, result: ActivityResult) {
-        val uri = result.data?.data
-        if (uri != null) try {
-            resolver.takePersistableUriPermission(uri, BOTH)
-        } catch (e: SecurityException) {
-            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        ask(invoke, intent) { uri ->
+            if (uri != null) try {
+                resolver.takePersistableUriPermission(uri, BOTH)
+            } catch (e: SecurityException) {
+                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            invoke.resolve(JSObject().put("picked", uri != null))
         }
-        invoke.resolve(JSObject().put("picked", uri != null))
     }
 
     @Command
@@ -273,26 +282,23 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
 
     @Command
     fun save(invoke: Invoke) {
-        val name = invoke.parseArgs(SaveArgs::class.java).name
+        val args = invoke.parseArgs(SaveArgs::class.java)
         // The type has to be the one the system itself gives to the extension, or it adds another one to the name.
-        val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.').lowercase())
+        val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(args.name.substringAfterLast('.').lowercase())
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType(type ?: "application/octet-stream")
-            .putExtra(Intent.EXTRA_TITLE, name)
-        startActivityForResult(invoke, intent, "placeChosen")
-    }
-
-    @ActivityCallback
-    fun placeChosen(invoke: Invoke, result: ActivityResult) {
-        val uri = result.data?.data ?: return invoke.resolve(JSObject().put("picked", false))
-        thread {
-            try {
-                val out = resolver.openOutputStream(uri, "wt") ?: throw Exception("cannot write there")
-                out.use { it.write(invoke.parseArgs(SaveArgs::class.java).text.toByteArray()) }
-                invoke.resolve(JSObject().put("picked", true))
-            } catch (e: Exception) {
-                invoke.reject(e.message ?: e.toString())
+            .putExtra(Intent.EXTRA_TITLE, args.name)
+        ask(invoke, intent) { uri ->
+            if (uri == null) invoke.resolve(JSObject().put("picked", false))
+            else thread {
+                try {
+                    val out = resolver.openOutputStream(uri, "wt") ?: throw Exception("cannot write there")
+                    out.use { it.write(args.text.toByteArray()) }
+                    invoke.resolve(JSObject().put("picked", true))
+                } catch (e: Exception) {
+                    invoke.reject(e.message ?: e.toString())
+                }
             }
         }
     }

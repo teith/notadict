@@ -75,10 +75,10 @@ internal object Direct {
     @JvmStatic
     fun start(window: String): String? = starts.remove(window)
 
-    /** The page of a window has drawn itself. */
+    /** The page of a window has drawn itself, or it is ready for the word that it waits for. */
     @JvmStatic
     fun shown(window: String): String? {
-        uncover(window)
+        main.post { if (!told(window)) uncover(window) }
         return null
     }
 }
