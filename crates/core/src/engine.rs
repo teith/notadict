@@ -1108,7 +1108,7 @@ impl Engine {
         if data.len() < 1 << 20 {
             let mut kept = self.served.lock().unwrap_or_else(|e| e.into_inner());
             kept.push((key, data.clone()));
-            while kept.len() > 40 {
+            while kept.len() > 40 || kept.iter().map(|k| k.1.len()).sum::<usize>() > 4 << 20 {
                 kept.remove(0);
             }
         }

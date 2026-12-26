@@ -9,7 +9,10 @@ use miniz_oxide::{
         TINFLStatus,
     },
 };
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering::Relaxed},
+    Arc, Mutex, MutexGuard, OnceLock, PoisonError,
+};
 
 pub trait ReadAt: Send + Sync {
     fn len(&self) -> u64;
@@ -404,13 +407,73 @@ fn inflate(packed: &[u8], len: usize) -> std::io::Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Parts of files that are packed piece by piece, as they were unpacked, the one used last at the
+/// end: the next article often stands in the same one.
+static PARTS: Mutex<Vec<Part>> = Mutex::new(Vec::new());
+/// So much all of them may take together, for a word may be in hundreds of dictionaries.
+const ROOM: usize = 8 << 20;
+/// So many a file may have among them.
+const EACH: usize = 4;
+
+struct Part {
+    file: usize,
+    number: u64,
+    data: Arc<Vec<u8>>,
+}
+
+fn parts() -> MutexGuard<'static, Vec<Part>> {
+    PARTS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The parts of one file. Whoever wants one that somebody else is unpacking should wait for it, so
+/// this belongs into a `Mutex`.
+pub struct Parts(usize);
+
+impl Default for Parts {
+    fn default() -> Self {
+        static FILES: AtomicUsize = AtomicUsize::new(0);
+        Parts(FILES.fetch_add(1, Relaxed))
+    }
+}
+impl Drop for Parts {
+    fn drop(&mut self) {
+        parts().retain(|p| p.file != self.0);
+    }
+}
+impl Parts {
+    pub fn get<E>(&mut self, number: u64, unpack: impl FnOnce() -> std::result::Result<Vec<u8>, E>) -> std::result::Result<Arc<Vec<u8>>, E> {
+        let mut all = parts();
+        if let Some(i) = all.iter().rposition(|p| (p.file, p.number) == (self.0, number)) {
+            let part = all.remove(i);
+            let data = part.data.clone();
+            all.push(part);
+            return Ok(data);
+        }
+        drop(all);
+        let data = Arc::new(unpack()?);
+        let mut all = parts();
+        let own = |p: &Part| p.file == self.0;
+        if all.iter().filter(|p| own(p)).count() == EACH {
+            let first = all.iter().position(own).unwrap();
+            all.remove(first);
+        }
+        all.push(Part { file: self.0, number, data: data.clone() });
+        // The new one stays, however large it is.
+        let mut size: usize = all.iter().map(|p| p.data.len()).sum();
+        while size > ROOM && all.len() > 1 {
+            size -= all.remove(0).data.len();
+        }
+        Ok(data)
+    }
+}
+
 struct DictZip {
     src: Source,
     chunk_len: usize,
     /// Start of every compressed chunk, plus the end of the last one.
     offsets: Vec<u64>,
     len: u64,
-    cache: Mutex<Vec<(usize, Arc<Vec<u8>>)>>,
+    cache: Mutex<Parts>,
 }
 
 impl DictZip {
@@ -466,21 +529,12 @@ impl DictZip {
     }
 
     fn chunk(&self, n: usize) -> std::io::Result<Arc<Vec<u8>>> {
-        let mut cache = self.cache.lock().unwrap();
-        if let Some(i) = cache.iter().position(|c| c.0 == n) {
-            let hit = cache.remove(i);
-            cache.push(hit.clone());
-            return Ok(hit.1);
-        }
-        let (from, to) = (self.offsets[n], self.offsets[n + 1]);
-        let mut packed = vec![0; (to - from) as usize];
-        self.src.read_at(from, &mut packed)?;
-        let out = Arc::new(inflate(&packed, self.chunk_len)?);
-        if cache.len() >= 4 {
-            cache.remove(0);
-        }
-        cache.push((n, out.clone()));
-        Ok(out)
+        self.cache.lock().unwrap().get(n as u64, || {
+            let (from, to) = (self.offsets[n], self.offsets[n + 1]);
+            let mut packed = vec![0; (to - from) as usize];
+            self.src.read_at(from, &mut packed)?;
+            inflate(&packed, self.chunk_len)
+        })
     }
 }
 
@@ -508,10 +562,7 @@ impl ReadAt for DictZip {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        io::Write,
-        sync::atomic::{AtomicUsize, Ordering::Relaxed},
-    };
+    use std::io::Write;
 
     /// Counts the bytes that were asked for.
     struct Read(Vec<u8>, AtomicUsize);
@@ -523,6 +574,39 @@ mod tests {
             self.1.fetch_add(buf.len(), Relaxed);
             self.0.read_at(pos, buf)
         }
+    }
+
+    #[test]
+    fn unpacked_parts_share_the_room() {
+        // Other tests put theirs there too, so this looks at its own ones, and at what is true at any time.
+        let made = AtomicUsize::new(0);
+        let part = |of: &mut Parts, n: u64, len: usize| {
+            let data = of.get(n, || { made.fetch_add(1, Relaxed); Ok::<_, ()>(vec![n as u8; len]) }).unwrap();
+            assert!(data.len() == len && data[0] == n as u8);
+            let all = parts();
+            assert!(all.len() == 1 || all.iter().map(|p| p.data.len()).sum::<usize>() <= ROOM);
+        };
+        let own = |of: &Parts| parts().iter().filter(|p| p.file == of.0).map(|p| p.number).collect::<Vec<_>>();
+        let mut one = Parts::default();
+        for n in [1, 2, 3, 4, 1, 5] {
+            part(&mut one, n, 10);
+        }
+        assert_eq!((own(&one), made.load(Relaxed)), (vec![3, 4, 1, 5], 5));
+        assert!(one.get(6, || Err(())).is_err());
+
+        let mut many: Vec<_> = (0..200).map(|_| Parts::default()).collect();
+        for n in 0..4 {
+            many.iter_mut().for_each(|of| part(of, n, 58_000));
+        }
+        // Whoever was used last has the room.
+        assert_eq!(own(&many[199]).last(), Some(&3));
+        assert!(own(&one).is_empty() && own(&many[0]).is_empty());
+        // Unless another test comes in between.
+        assert!((0..20).any(|_| { part(&mut one, 7, 2 * ROOM); own(&one) == [7] }));
+        drop(one);
+        let left: Vec<_> = many.iter().map(|of| of.0).collect();
+        drop(many);
+        assert!(parts().iter().all(|p| !left.contains(&p.file)));
     }
 
     #[test]

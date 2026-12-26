@@ -20,7 +20,7 @@ struct Container {
     keys_at: u64,
     /// Packed position and unpacked position of every record block, and the end.
     blocks: Vec<(u64, u64)>,
-    cache: Mutex<Vec<(usize, Arc<Vec<u8>>)>>,
+    cache: Mutex<crate::io::Parts>,
 }
 
 /// Sequential big-endian fields whose width depends on the version.
@@ -167,19 +167,10 @@ impl Container {
     }
 
     fn block(&self, n: usize) -> Result<Arc<Vec<u8>>> {
-        let mut cache = self.cache.lock().unwrap();
-        if let Some(i) = cache.iter().position(|c| c.0 == n) {
-            let hit = cache.remove(i);
-            cache.push(hit.clone());
-            return Ok(hit.1);
-        }
-        let (a, b) = (self.blocks[n], self.blocks[n + 1]);
-        let data = Arc::new(unpack(&read_vec(&*self.src, a.0, b.0 - a.0)?, b.1 - a.1)?);
-        if cache.len() >= 4 {
-            cache.remove(0);
-        }
-        cache.push((n, data.clone()));
-        Ok(data)
+        self.cache.lock().unwrap().get(n as u64, || {
+            let (a, b) = (self.blocks[n], self.blocks[n + 1]);
+            unpack(&read_vec(&*self.src, a.0, b.0 - a.0)?, b.1 - a.1)
+        })
     }
 
     fn record(&self, (at, len): (u64, u64)) -> Result<Vec<u8>> {
