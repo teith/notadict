@@ -399,6 +399,20 @@
     goBack: () => (!opened.length && !overlay && release()) || back(),
     /** Volume keys. */
     flipPage: (by: number) => leaf(by),
+    /** What was typed into the first screen before the page was there, see Cover.kt. `sent`: with the key for that. */
+    typed(text: string, from: number, to: number, sent: boolean) {
+      if (screen.at !== 'search') go({ at: 'search' });
+      query = text;
+      void tick().then(() => {
+        input?.focus();
+        input?.setSelectionRange(from, to);
+      });
+      void suggest().then(async () => {
+        if (sent) onsubmit();
+        await tick();
+        backend.shown?.();
+      });
+    },
     /** Two fingers: 0 when they come down, then how much farther apart they are. */
     pinch(ratio: number) {
       if (!ratio) pinchFrom = prefs.scale;
@@ -511,8 +525,8 @@
     go({ at: 'word' });
     void arrive(true);
   }
-  function onsubmit(e: Event) {
-    e.preventDefault();
+  function onsubmit(e?: Event) {
+    e?.preventDefault();
     if (screen.at === 'texts') {
       seekTexts();
       return input?.blur();

@@ -135,8 +135,10 @@ internal fun uncover(name: String) {
         // A popup draws itself once more for another word.
         if (activity is Popup) return
     }
+    val page = pages[activity]?.view
+    if (page != null && coverOf(activity)?.give(page) == true) return
     coming.remove(name)
-    pages[activity]?.let { uncover(activity, it.view) }
+    page?.let { uncover(activity, it) }
 }
 
 /** The page asks for a word whenever its window comes to the front, and sees no difference here. */
@@ -204,6 +206,7 @@ private fun place(activity: Activity, content: View, insets: WindowInsetsCompat)
         // What the page leaves for the bar at the bottom stays behind the keyboard.
         val covered = maxOf(0, bottomOf(insets, keyboard) - b.bottom)
         content.setPadding(b.left, 0, b.right, covered)
+        typing[activity] = covered > 0
         tellKeyboard(activity, covered > 0)
         edges[activity] = edgesOf(insets)!!
     } else {
@@ -214,14 +217,13 @@ private fun place(activity: Activity, content: View, insets: WindowInsetsCompat)
 
 /**
  * Lets the page go behind the bars of the system. enableEdgeToEdge does the same, but it also sets the colours of
- * the bars, and Android tells its own process about every one while the main thread waits. Ours are in the theme.
+ * the bars, and Android tells its own process about every one while the main thread waits. Ours are in the theme, and
+ * so is it that they get no shade.
  */
 @RequiresApi(29)
 fun edges(activity: Activity, dark: Boolean) {
     val window = activity.window
     WindowCompat.setDecorFitsSystemWindows(window, false)
-    window.isStatusBarContrastEnforced = false
-    window.isNavigationBarContrastEnforced = false
     WindowCompat.getInsetsController(window, window.decorView).apply {
         isAppearanceLightStatusBars = !dark
         isAppearanceLightNavigationBars = !dark
@@ -384,7 +386,7 @@ private const val SIDE = "side"
 /** The largest part of the screen that a popup takes at a reader's request. */
 private const val MOST = 0.7
 
-/** Popups that stand by the keyboard: while it is there, they take all the room above it. */
+/** Windows with the keyboard in them. Popups take all the room above it then. */
 private val typing = WeakHashMap<Activity, Boolean>()
 
 /** Whether the user or the reader wants words from other apps on the whole screen. */

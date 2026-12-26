@@ -9,6 +9,8 @@
         <!-- The page goes behind them. From the theme it costs nothing, while a window asks the system for every colour that it sets. -->
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
         <item name="android:colorPrimary">#7FD1C8</item>
         <item name="android:colorAccent">#7FD1C8</item>
     </style>
