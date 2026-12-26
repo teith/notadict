@@ -35,8 +35,11 @@ struct Book {
 }
 impl Book {
     fn new(file: &str, text: &str) -> Book {
+        Self::of_files(&[(file, text.as_bytes())])
+    }
+    fn of_files(all: &[(&str, &[u8])]) -> Book {
         let files = Mem::default();
-        files.put(file, text.as_bytes()).unwrap();
+        all.iter().for_each(|(name, data)| files.put(name, data).unwrap());
         let store = Arc::new(Mem::default());
         let engine = Engine::new(Arc::new(files), store.clone());
         let id = engine.call("refresh", &Value::Null).unwrap()[0]["id"].as_str().unwrap().to_string();
@@ -182,4 +185,39 @@ fn files_go_with_their_dictionary() {
     assert_eq!(b.engine.call("relate", &json!({ "id": b.id })).unwrap()["stage"], "ready");
     b.engine.call("forget", &json!({ "id": b.id })).unwrap();
     assert_eq!(files(&b), 0);
+}
+
+/// StarDict keeps other forms of its words in a file of their own.
+#[test]
+fn a_form_of_a_word_has_what_the_word_has() {
+    let mut words: Vec<(String, String, Vec<&str>)> = [
+        ("go", "<i>v</i> идти", vec!["goes", "going", "gone", "went"]),
+        ("saw", "<i>n</i> пила", vec!["saws"]),
+        ("see", "<i>v</i> видеть", vec!["saw", "seen", "sees"]),
+        ("spot", "<i>v</i> видеть", vec!["spotted"]),
+        ("walk", "<i>v</i> идти", vec!["walked", "walks"]),
+    ].map(|(w, text, forms)| (w.into(), text.into(), forms)).into();
+    // Every verb has forms with "have".
+    words.extend((0..200).map(|i| (format!("verb{i:03}"), format!("<i>v</i> глагол {i}"), vec!["have"])));
+    let (mut idx, mut dict, mut syn) = (Vec::new(), Vec::new(), Vec::new());
+    for (n, (word, text, forms)) in words.iter().enumerate() {
+        let line = |file: &mut Vec<u8>, word: &str, numbers: &[usize]| {
+            file.extend(word.bytes().chain([0]));
+            numbers.iter().for_each(|n| file.extend((*n as u32).to_be_bytes()));
+        };
+        line(&mut idx, word, &[dict.len(), text.len()]);
+        forms.iter().for_each(|f| line(&mut syn, f, &[n]));
+        dict.extend(text.bytes());
+    }
+    let ifo = "StarDict's dict ifo file\nversion=2.4.2\nbookname=Little\nsametypesequence=h\n";
+    let book = Book::of_files(&[("d.ifo", ifo.as_bytes()), ("d.idx", &idx), ("d.dict", &dict), ("d.syn", &syn)]);
+    // Before anything is made: only what the article says.
+    assert_eq!(book.ask("went")["word"], "went");
+    let book = book.ready();
+    assert_eq!(book.of("go"), "same: [идти] walk");
+    assert_eq!(book.ask("went")["word"], "go");
+    assert_eq!(book.of("went"), "card: go; same: [идти] walk");
+    assert_eq!(book.of("saw"), "card: see");
+    assert_eq!(book.of("seen"), "card: see; same: [видеть] spot");
+    assert_eq!(book.of("have"), "");
 }
