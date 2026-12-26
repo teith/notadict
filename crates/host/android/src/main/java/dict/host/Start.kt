@@ -4,10 +4,19 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.graphics.HardwareRenderer
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.RenderNode
+import android.hardware.HardwareBuffer
+import android.media.ImageReader
 import android.net.Uri
+import android.os.Build
 import android.os.Process
 import android.util.Log
 import android.webkit.WebSettings
+import androidx.annotation.RequiresApi
+import androidx.core.graphics.PathParser
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewStartUpConfig
 import app.tauri.plugin.PluginManager
@@ -22,6 +31,8 @@ import kotlin.concurrent.thread
 
 /** Rust as it is before the plugin is there, see src-tauri/src/android.rs. */
 internal object Native {
+    /** Begins the thread that makes windows, which waits for one. */
+    @JvmStatic external fun windows()
     /** Opens what is known about the dictionaries. The class is Direct. */
     @JvmStatic external fun begin(direct: Class<*>, data: String, cache: String)
     /** Another app has sent this text, and a window for it is on its way. */
@@ -39,8 +50,8 @@ internal object Native {
 private val started = AtomicBoolean()
 private val warm = AtomicBoolean()
 
-/** As many as are busy at a time: with the library, the browser, the looks of Android 12 and a sketch. */
-private const val HANDS = 4
+/** As many as are busy at a time: with the library, the browser, the tools for drawing, the looks of Android 12 and a sketch. */
+private const val HANDS = 5
 private val hands = AtomicBoolean()
 private val jobs = LinkedBlockingQueue<() -> Unit>()
 /** Those that need Rust, until it is there. */
@@ -87,11 +98,44 @@ fun begin(context: Context, library: String) {
     Direct.context = app
     work {
         System.loadLibrary(library)
+        work(Native::windows)
         Native.begin(Direct::class.java, app.applicationInfo.dataDir, app.cacheDir.path)
         synchronized(jobs) { early.also { early = null } }?.forEach(::work)
     }
     // The first window asks for them at once.
     work { settings(app) }
+    if (Build.VERSION.SDK_INT >= 29) work(::sharpen)
+}
+
+/**
+ * The first frame waits until the system has the tools to draw it: a context of the graphics chip and a program for
+ * every kind of shape. They belong to the process and not to a window, so a picture that nobody sees brings them
+ * while the window is only being made. The kinds are those of Sketch.kt.
+ */
+@RequiresApi(29)
+private fun sharpen() {
+    val size = 256
+    val paper = ImageReader.newInstance(size, size, PixelFormat.RGBA_8888, 1, HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE)
+    val pen = HardwareRenderer()
+    try {
+        pen.setSurface(paper.surface)
+        val picture = RenderNode("dict").apply { setPosition(0, 0, size, size) }
+        picture.beginRecording().run {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply { textSize = 40f }
+            drawRoundRect(8f, 8f, 200f, 64f, 20f, 20f, paint)
+            drawText("dict", 8f, 120f, paint)
+            // Not convex, as icons are.
+            drawPath(PathParser.createPathFromPathData("M8 140h60l-30 30 30 30h-60z"), paint)
+            paint.style = Paint.Style.STROKE
+            drawRoundRect(100f, 140f, 200f, 200f, 20f, 20f, paint)
+        }
+        picture.endRecording()
+        pen.setContentRoot(picture)
+        pen.createRenderRequest().setWaitForPresent(true).syncAndDraw()
+    } finally {
+        pen.destroy()
+        paper.close()
+    }
 }
 
 /** To be called from onCreate of the application: the system lets nobody load the browser before. */

@@ -1,6 +1,6 @@
 // What the icons look like: lines 1.8 thick with round ends on a field of 24 by 24. The page gets them as
 // shapes, for a reason that outline.ts gives. This module only runs when the app is built.
-import { outline } from './outline';
+import { outline } from './outline.ts';
 
 const lines = {
   search: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM15.3 15.3 20 20',

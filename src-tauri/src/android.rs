@@ -4,10 +4,11 @@
 use super::*;
 use jni::{
     objects::{JClass, JString},
-    sys::{jboolean, jint, jstring},
-    JNIEnv,
+    sys::{jboolean, jint, jstring, JNI_VERSION_1_6},
+    JNIEnv, JavaVM, NativeMethod,
 };
 use std::{
+    ffi::c_void,
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{Condvar, Mutex, OnceLock},
 };
@@ -17,6 +18,46 @@ pub static ENGINE: OnceLock<Arc<Engine>> = OnceLock::new();
 /// Activities with this number need no page, they have got that of a closed one, see Spare.kt.
 pub const GUEST: jint = jint::MAX;
 
+unsafe extern "C" {
+    /// Begins the thread that makes windows, which goes to `run`. The attribute over `run` writes it.
+    fn Java_io_github_teith_notadict_Rust_onFirstActivityCreate(_: JNIEnv, _: JClass);
+}
+
+/// tao begins that thread in the first activity, and the main thread waits for it there: whoever wants a thread
+/// while the system is busy with the start of an app may stand still for tens of milliseconds. So it is
+/// done in advance, see Start.kt, and what the activity calls only says that there is one. None when Java
+/// did not agree to that.
+static ACTIVITY: (Mutex<Option<bool>>, Condvar) = (Mutex::new(None), Condvar::new());
+
+/// The library has been read, and nobody could call anything in it yet.
+#[unsafe(no_mangle)]
+extern "system" fn JNI_OnLoad(vm: JavaVM, _: *mut c_void) -> jint {
+    guard(|| {
+        let mut env = vm.get_env().unwrap();
+        let method = NativeMethod { name: "onFirstActivityCreate".into(), sig: "()V".into(), fn_ptr: activity as *mut c_void };
+        let agreed = env.register_native_methods("io/github/teith/notadict/Rust", &[method]).is_ok();
+        if !agreed {
+            let _ = env.exception_clear();
+        }
+        *ACTIVITY.0.lock().unwrap() = agreed.then_some(false);
+    });
+    JNI_VERSION_1_6
+}
+
+extern "system" fn activity(_: JNIEnv, _: JClass) {
+    guard(|| {
+        *ACTIVITY.0.lock().unwrap() = Some(true);
+        ACTIVITY.1.notify_all();
+    });
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dict_host_Native_windows(env: JNIEnv, class: JClass) {
+    if ACTIVITY.0.lock().unwrap().is_some() {
+        unsafe { Java_io_github_teith_notadict_Rust_onFirstActivityCreate(env, class) }
+    }
+}
+
 /// Windows that have drawn their first frame, and whether it was the first window of the process.
 static DRAWN: (Mutex<Vec<(jint, bool)>>, Condvar) = (Mutex::new(Vec::new()), Condvar::new());
 
@@ -24,6 +65,10 @@ static DRAWN: (Mutex<Vec<(jint, bool)>>, Condvar) = (Mutex::new(Vec::new()), Con
 /// come before it. Without an id it is the first window, whose id comes back. A window behind
 /// the lock screen draws nothing, so the wait has an end.
 pub fn drawn(id: Option<jint>) -> Option<jint> {
+    if id.is_none() {
+        // The process may have been started for something else, and then there will be no window.
+        drop(ACTIVITY.1.wait_while(ACTIVITY.0.lock().unwrap(), |there| *there == Some(false)).unwrap());
+    }
     let is = |w: &(jint, bool)| id.map_or(w.1, |id| id == w.0);
     let windows = DRAWN.0.lock().unwrap();
     let (mut windows, _) = DRAWN.1.wait_timeout_while(windows, Duration::from_millis(1500), |w| !w.iter().any(is)).unwrap();
