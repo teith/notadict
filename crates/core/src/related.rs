@@ -192,7 +192,7 @@ impl Facts {
             if out.len() == MEANINGS {
                 break;
             }
-            if (own && !(defines(p) && !clause(p.part))) || (writing(&p.text) != mine) != foreign || cut_short(&p.text) {
+            if (own && !(defines(p) && !clause(p.part))) || (writing(&p.text) != mine) != foreign || (!p.text.contains(' ') && object(&p.text)) {
                 continue;
             }
             let key = crate::fold(&p.text);
@@ -206,13 +206,22 @@ impl Facts {
     }
 }
 
-/// "smb", "etw", "что-л": no vowel in the last word.
-fn cut_short(text: &str) -> bool {
-    let last = text.rsplit(|c: char| !is_letter(c)).next().unwrap_or("");
-    let word = crate::fold(last);
+/// "smb", "etw", "что-л": somebody or something, most often without a vowel at the end.
+fn object(word: &str) -> bool {
+    let word = crate::fold(word.rsplit(|c: char| !is_letter(c)).next().unwrap_or(""));
+    if matches!(word.as_str(), "etw" | "alg" | "algn" | "iem") {
+        return true;
+    }
     let plain = word.chars().all(|c| matches!(c, 'a'..='z' | 'а'..='я'));
     // "krk" and "vlk" are words.
     plain && !word.contains(['a', 'e', 'i', 'o', 'u', 'y', 'а', 'е', 'и', 'о', 'у', 'ы', 'э', 'ю', 'я']) && !(word.len() >= 3 && word.contains(['r', 'l']))
+}
+
+/// Whether a full stop after a phrase is only that of "sth." or "что-л.": "carve sth. out".
+/// By itself such a word is a mark like any other: "etw. herausschneiden".
+fn inside_phrase(before: &str, after: &str) -> bool {
+    let next = after.trim_start();
+    next.len() < after.len() && next.starts_with(char::is_lowercase) && before.trim_start().rsplit_once(' ').is_some_and(|(_, last)| object(last) && mark(last).is_none() && pos(last).is_none())
 }
 
 /// Tells the writing of a text by its first letter. The numbers mean nothing by themselves.
@@ -781,6 +790,7 @@ impl Reader<'_> {
         self.facts.lines += 1;
         self.facts.tail = false;
         self.split();
+        self.part_captions();
         let atoms = std::mem::take(&mut self.atoms);
         if !atoms.is_empty() {
             self.walk(&atoms, head, indent);
@@ -832,7 +842,7 @@ impl Reader<'_> {
                     '/' if prev == ' ' && next == ' ' => Some(Sep::Item),
                     ':' | '：' if !next.is_ascii_digit() && next != '/' => Some(Sep::Colon),
                     '。' | '!' | '?' | '！' | '？' => Some(Sep::Stop),
-                    '.' if !is_word(next) && next != ',' && next != '.' => Some(Sep::Stop),
+                    '.' if !is_word(next) && next != ',' && next != '.' => Some(Sep::Stop).filter(|_| !inside_phrase(&text[from..at], &text[end..])),
                     '—' | '–' if prev == ' ' || next == ' ' => Some(Sep::Dash),
                     '-' if prev == ' ' && next == ' ' || prev == '-' || next == '-' => Some(Sep::Dash),
                     '(' | '[' | '（' | '【' | '〔' | '<' => Some(Sep::Bracket),
@@ -872,6 +882,29 @@ impl Reader<'_> {
             start = run.end;
         }
         self.deep = depth;
+    }
+
+    /// A caption does not always begin a line or a sentence: "power grids Synonyms: {…}".
+    fn part_captions(&mut self) {
+        let mut i = 0;
+        while let Some(a) = self.atoms.get(i).copied() {
+            i += 1;
+            if a.after != Sep::Colon || a.look.link > 0 {
+                continue;
+            }
+            let part = &self.text[a.from..a.to];
+            let listed = self.atoms.get(i).is_some_and(|n| n.look.link > 0);
+            let caption = |text: &str| match mark(text) {
+                Some(Mark::Group(kind)) => kind != Kind::Topic && (listed || text.starts_with(char::is_uppercase)),
+                Some(Mark::Other) => text.starts_with(char::is_uppercase),
+                None => false,
+            };
+            // "Near synonyms" is one caption.
+            let Some(at) = part.rmatch_indices(' ').take(2).map(|s| s.0).filter(|at| caption(&part[at + 1..])).last().filter(|_| mark(part).is_none()) else { continue };
+            self.atoms[i - 1] = Atom { to: a.from + at, after: Sep::Item, ..a };
+            self.atoms.insert(i, Atom { from: a.from + at + 1, before: Sep::Item, ..a });
+            i += 1;
+        }
     }
 
     fn walk(&mut self, atoms: &[Atom], head: u8, indent: u16) {
@@ -970,12 +1003,13 @@ impl Reader<'_> {
         }
 
         self.sense += 1;
-        let mut taken = vec![false; atoms.len()];
+        let own = if self.line <= 3 { self.own_pieces(text, atoms) } else { 0 };
+        let mut taken: Vec<bool> = (0..atoms.len()).map(|i| i < own).collect();
         let mut scope = self.carry.take();
         // Long pieces are sentences: a list does not go on after one.
         let mut prose = false;
         let mut found_here = self.facts.rels.len();
-        let mut i = 0;
+        let mut i = own;
         let mut only_links = linked;
         // The line told the part of speech: "dog, v. [p. p. dogged; vb. n. dogging]".
         let mut named = false;
@@ -1338,6 +1372,26 @@ impl Reader<'_> {
         key == self.own || (key.len() > self.own.len() && key.len() < self.own.len() + 4 && key.chars().filter(|c| is_word(*c)).eq(self.own.chars()))
     }
 
+    /// How many pieces at the beginning of a line are the word of the article, when it has
+    /// several: "Ach, daher weht der Wind!"
+    fn own_pieces(&self, text: &str, atoms: &[Atom]) -> usize {
+        if !self.own.contains(' ') {
+            return 0;
+        }
+        let mut key = String::new();
+        for (i, a) in atoms.iter().enumerate().take_while(|(_, a)| a.look.link == 0) {
+            key += &crate::fold(&text[a.from..a.to]);
+            if key == self.own {
+                return i + 1;
+            }
+            key.push(' ');
+            if !self.own.starts_with(&key) {
+                break;
+            }
+        }
+        0
+    }
+
     fn tag(&mut self, part: &str) {
         if let Some(p) = pos(part) {
             self.pos = Some(p);
@@ -1425,14 +1479,18 @@ impl Reader<'_> {
             }
             if atoms[i].depth == 0 && plain(i) && !number && !letter {
                 let count = part.split_whitespace().count();
-                let short = (1..=3).contains(&count) && part.chars().count() > 1 && part.chars().all(|c| is_letter(c) || matches!(c, ' ' | '-' | '\'' | '’') || unicode_normalization::char::is_combining_mark(c)) && pos(part).is_none();
+                // "Give sth. to sb." has two words of its own.
+                let objects = if count > 1 { part.split_whitespace().filter(|w| object(w)).count() } else { 0 };
+                let sign = |(i, c): (usize, char)| matches!(c, ' ' | '-' | '\'' | '’') || (c == '.' && part[i + 1..].starts_with(' ')) || unicode_normalization::char::is_combining_mark(c);
+                let short = (1..=3).contains(&(count - objects)) && part.chars().count() > 1 && part.char_indices().all(|c| is_letter(c.1) || sign(c)) && pos(part).is_none();
                 // A colon after it makes it a mark, not a meaning.
                 let mark = last.after == Sep::Colon || (short_form && count < 3) || labels::formula(part).is_some();
                 let look = atoms[i..j].iter().any(|a| a.look.style != 0);
                 self.facts.plain += if look { 0 } else { count as u32 };
                 self.facts.count += if head || cited { 0 } else { count as u32 };
                 if short && !mark {
-                    self.facts.pieces.push(Piece { text: part.to_string(), pos: self.pos, alone: true, place, plain: !look, whole: true, indent, part: self.part, sentence: self.sentence });
+                    let cut = objects > 0 && text[last.to..].starts_with('.') && object(part);
+                    self.facts.pieces.push(Piece { text: if cut { format!("{part}.") } else { part.to_string() }, pos: self.pos, alone: true, place, plain: !look, whole: true, indent, part: self.part, sentence: self.sentence });
                 } else if !mark && part.chars().any(is_letter) {
                     (alone, whole) = (false, false);
                 }

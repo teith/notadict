@@ -233,9 +233,21 @@ impl Engine {
         let shown = near.find(&info, word)?;
         if near.open.is_some_and(|o| o.roots.habits.small) {
             let mut list = std::mem::take(&mut near.groups.list);
-            for w in list.iter_mut().flat_map(|g| &mut g.parts).flat_map(|p| &mut p.1) {
-                if let Some(there) = near.written_there(w) {
-                    *w = there;
+            // Each word is an article to read. The first ones of a part are on the screen.
+            let mut left = 200;
+            for shown in [true, false] {
+                for (_, words) in list.iter_mut().flat_map(|g| &mut g.parts) {
+                    let at = words.len().min(12);
+                    let (first, others) = words.split_at_mut(at);
+                    for w in if shown { first } else { others } {
+                        if left == 0 {
+                            break;
+                        }
+                        left -= 1;
+                        if let Some(there) = near.written_there(w) {
+                            *w = there;
+                        }
+                    }
                 }
             }
             near.groups.list = list;
@@ -362,14 +374,19 @@ impl Begins {
         Some(self.0[..at].split(' ').count() - 1)
     }
 }
-/// How an article that begins with its word writes it: "Haus", where the list has "haus".
+/// How an article that begins with its word writes it: "Haus" and "Mary's hand", where the
+/// list has "haus" and "marys hand".
 fn written_there(html: &str, word: &str) -> Option<String> {
     let (text, _) = beginning(html, FIRST[0]);
-    let text = text.trim_start();
+    let text = text.trim_start_matches(|c: char| !crate::fold::is_word(c) && !word.starts_with(c));
     let mut rest = text.chars();
-    let same = word.chars().all(|a| rest.next().is_some_and(|b| a == b || a.to_lowercase().eq(b.to_lowercase())));
-    let ends = !rest.as_str().starts_with(crate::fold::is_word);
-    (same && ends).then(|| text[..text.len() - rest.as_str().len()].to_string())
+    for a in word.chars() {
+        let same = |b: &char| a == *b || a.to_lowercase().eq(b.to_lowercase());
+        // Signs that the list has left out.
+        rest.find(|b| same(b) || crate::fold::is_word(*b)).filter(same)?;
+    }
+    let rest = rest.as_str();
+    (!rest.starts_with(crate::fold::is_word)).then(|| text[..text.len() - rest.len()].to_string())
 }
 /// "Somber, sombre", "destroy, destroyed": the article is about both, but not about a phrase
 /// further on. Most articles begin with their word, so that a few letters are enough to tell.
@@ -807,9 +824,12 @@ impl Near<'_> {
                 pieces.push(m);
             }
         }
-        // By word: the first translation it shares, how much all of them say together.
-        let mut found: HashMap<u32, (usize, f32)> = HashMap::new();
-        for (i, m) in pieces.iter().enumerate() {
+        // "Lock, stock and barrel" is not about a lock.
+        let phrase = |fold: &str| fold.split(' ').count() > 2;
+        // By word: the first translation it shares, how much all of them say together, and
+        // whether one of them stands there by itself.
+        let mut found: HashMap<u32, (usize, f32, bool)> = HashMap::new();
+        for (i, m) in pieces.iter().enumerate().filter(|(_, m)| !(m.weak && phrase(own))) {
             let mut list = Vec::new();
             for part in self.ties() {
                 list.extend(part.find(ties::key(Space::Said, &m.key), COMMON)?);
@@ -825,20 +845,22 @@ impl Near<'_> {
                     continue;
                 }
                 let says = rare * PLACES[place(i, m.weak) as usize] * PLACES[(note & 3) as usize];
-                found.entry(n).or_insert((i, 0.0)).1 += says;
+                let sum = found.entry(n).or_insert((i, 0.0, false));
+                sum.1 += says;
+                sum.2 |= note & 3 != WEAK;
             }
         }
-        let mut rows: Vec<(usize, f32, u32)> = found.iter().map(|(n, (i, says))| (*i, *says, *n)).collect();
+        let mut rows: Vec<(usize, f32, u32, bool)> = found.iter().map(|(n, (i, says, sound))| (*i, *says, *n, *sound)).collect();
         rows.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)).then(a.2.cmp(&b.2)));
         let (mut last, mut shown) = (usize::MAX, 0);
-        for (i, _, n) in rows {
+        for (i, _, n, sound) in rows {
             if i != last {
                 (last, shown) = (i, 0);
             }
             if shown == 24 {
                 continue;
             }
-            if let Some(e) = self.live.words.get(n)?.filter(|e| e.fold != own) {
+            if let Some(e) = self.live.words.get(n)?.filter(|e| e.fold != own && (sound || !phrase(&e.fold))) {
                 shown += 1;
                 self.show("same", &pieces[i].text, e.word);
             }
