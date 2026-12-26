@@ -491,6 +491,10 @@ struct Scope {
 pub struct Custom<'a> {
     /// Lines of plain text are cut at some width all over it (see [`Lines`]).
     pub wrapped: bool,
+    /// And words with them, with a hyphen.
+    pub cut: bool,
+    /// Articles have the entries that come after them at their end.
+    pub stuck: bool,
     /// Words are explained in another language of the same writing: in an Italian dictionary
     /// "as opposed to city" says nothing about the Italian word "city".
     pub foreign: bool,
@@ -586,27 +590,41 @@ fn go(html: &str, word: &str, custom: Custom, known: &mut dyn FnMut(&str) -> boo
     // Line breaks of the text are line breaks on the page; how long is the line so far?
     let (mut pre, mut wide) = (false, 0);
     // The text was cut into lines of one width.
-    let mut pre_wide = false;
+    let (mut pre_wide, mut full) = (false, 0);
     // The last line has spaces at its end.
     let mut blank = false;
     // Where our own list of the headwords ends.
     let heads = html.find("</div>").filter(|_| html.starts_with("<div class=\"heads\">")).unwrap_or(0);
     let mut rest = html;
-    while !rest.is_empty() && !(only && r.facts.words.len() >= gather) {
+    'text: while !rest.is_empty() && !(only && r.facts.words.len() >= gather) {
         let at = rest.find(['<', '&']).unwrap_or(rest.len());
         if pre {
             for (i, line) in rest[..at].split('\n').enumerate() {
+                let mut text = line;
                 if i > 0 {
-                    let joins = if custom.wrapped { !ends(&r.text, blank, line) } else { (pre_wide && goes_on(&r.text, line)) || no_room(wide, line) };
+                    let half = custom.cut && r.is_half(line);
+                    let joins = match custom.wrapped {
+                        _ if half => true,
+                        true => !(ends(&r.text, blank, line) || custom.cut && (has_room(wide, full, line) || line.trim_start().starts_with("= "))),
+                        false => (pre_wide && goes_on(&r.text, line)) || no_room(wide, line),
+                    };
                     // Many texts begin with the word on a line of its own.
-                    if joins && !r.is_own(&r.text) {
-                        r.put(" ", look);
-                    } else {
+                    if !joins || r.is_own(&r.text) {
                         r.end_line(head, indent);
+                    } else if half {
+                        r.drop_hyphen();
+                        text = line.trim_start();
+                    } else {
+                        r.put(" ", look);
                     }
                     wide = 0;
                 }
-                r.put(line, look);
+                if let Some(end) = custom.stuck.then(|| next_entry(line, word, i > 0 && r.text.is_empty())).flatten() {
+                    r.put(&line[..end], look);
+                    rest = &rest[rest.find("</div").unwrap_or(rest.len())..];
+                    continue 'text;
+                }
+                r.put(text, look);
                 wide += line.chars().count();
                 blank = line.ends_with("  ");
             }
@@ -713,7 +731,8 @@ fn go(html: &str, word: &str, custom: Custom, known: &mut dyn FnMut(&str) -> boo
         }
         stack.push(Open { name, look, block: shape == Shape::Block, indent, pre });
         if is(name, &["pre"]) || attrs.contains("class=\"pre\"") || attrs.contains("pre-wrap") {
-            (pre, wide, pre_wide) = (true, 0, long_lines(rest));
+            (pre, wide, pre_wide) = (true, 0, widest(rest, 60) > 60);
+            full = if custom.cut { widest(rest, 200) } else { 0 };
         }
         if is(name, &["ul", "ol", "dl", "dd", "blockquote"]) {
             indent += 1;
@@ -802,6 +821,11 @@ fn no_room(wide: usize, next: &str) -> bool {
     let first = next.split(' ').next().unwrap_or("").chars().count();
     wide + 1 + first > 66 && next.starts_with(|c: char| is_letter(c) || matches!(c, '(' | '"' | '{' | '\'' | '«'))
 }
+/// Where words are cut to fill the lines, one that is not full ends on purpose.
+fn has_room(wide: usize, full: usize, next: &str) -> bool {
+    let first = next.split_whitespace().next().unwrap_or("").chars().count();
+    wide + 1 + first + 1 < full
+}
 /// In a text with such lines: a sentence that has not ended.
 fn goes_on(line: &str, next: &str) -> bool {
     let next = next.trim_start();
@@ -817,6 +841,30 @@ fn ends(line: &str, blank: bool, next: &str) -> bool {
     next.is_empty() || (!number && (blank || next.starts_with(['•', '♦', '◊', '■', '▪', '●']) || bare.len() < next.len() && bare.starts_with(['.', ')', '°'])))
 }
 
+/// Where the next entries begin in a line, if the file has them at the end of an article: after
+/// a gap, or on a line of their own. "The finest hall.   halves. See half."
+fn next_entry(line: &str, word: &str, begins: bool) -> Option<usize> {
+    if begins && is_next(line.trim_start(), word) {
+        return Some(0);
+    }
+    gaps(line).find(|(_, next)| is_next(next, word)).map(|g| g.0)
+}
+/// Gaps in the middle of a line with what stands after them.
+fn gaps(line: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut from = line.len() - line.trim_start().len();
+    std::iter::from_fn(move || {
+        let at = from + line.get(from..)?.find("   ")?;
+        let next = line[at..].trim_start();
+        from = line.len() - next.len();
+        Some((at, next))
+    })
+}
+/// Whether the text begins with a word in small letters that comes after this one in the list.
+fn is_next(text: &str, word: &str) -> bool {
+    let small = |t: &str| t.chars().take_while(|c| is_letter(*c) || *c == '-').flat_map(char::to_lowercase).collect::<String>();
+    text.starts_with(char::is_lowercase) && text.chars().next() == word.chars().flat_map(char::to_lowercase).next() && small(text) > word.to_lowercase()
+}
+
 /// Tells whether a dictionary has texts with lines cut at some width, by some of its articles.
 /// One article is often too short to show it.
 #[derive(Default, Debug)]
@@ -824,13 +872,23 @@ pub struct Lines {
     /// Lines that break off in the middle of a sentence, and lines wider than any page.
     broken: u32,
     wide: u32,
+    /// Lines with a hyphen at the end, which break off in the middle of a word.
+    cut: u32,
+    /// Small letters after a gap in the middle of a line, and those that begin one of the next
+    /// headwords.
+    gaps: u32,
+    stuck: u32,
 }
 impl Lines {
-    pub fn add(&mut self, html: &str) {
+    pub fn add(&mut self, html: &str, word: &str) {
         for block in html.split("class=\"pre\"").skip(1) {
+            for (_, next) in block.lines().flat_map(gaps).filter(|(_, next)| next.starts_with(char::is_lowercase)) {
+                self.gaps += 1;
+                self.stuck += is_next(next, word) as u32;
+            }
             let (mut width, mut last, mut tag) = (0, ' ', true);
-            // After a line of the usual width that broke off.
-            let mut broke = false;
+            // After a line of the usual width that broke off, or one that ends with a hyphen.
+            let (mut broke, mut hyphen, mut letter) = (false, false, false);
             for c in block.split("</div").next().unwrap_or("").chars() {
                 match c {
                     '<' => tag = true,
@@ -839,14 +897,17 @@ impl Lines {
                     '\n' => {
                         self.wide += (width > 90) as u32;
                         broke = (45..=90).contains(&width) && (is_letter(last) || last == ',');
+                        hyphen = (20..=90).contains(&width) && last == '-' && letter;
                         width = 0;
                     }
                     _ => {
-                        if broke && !c.is_whitespace() {
-                            self.broken += c.is_lowercase() as u32;
-                            broke = false;
+                        if !c.is_whitespace() {
+                            self.broken += (broke && c.is_lowercase()) as u32;
+                            self.cut += (hyphen && c.is_lowercase()) as u32;
+                            (broke, hyphen) = (false, false);
                         }
                         width += 1;
+                        letter = is_letter(last);
                         last = c;
                     }
                 }
@@ -854,7 +915,18 @@ impl Lines {
         }
     }
     pub fn wrapped(&self) -> bool {
-        self.broken >= 8 && self.wide * 10 <= self.broken
+        let broken = self.broken + self.cut;
+        broken >= 8 && self.wide * 10 <= broken
+    }
+    /// Whether the next entries stand at the end of articles. In text with wide spaces between
+    /// all words some of them begin like that too, but few.
+    pub fn stuck(&self) -> bool {
+        self.stuck >= 3 && self.stuck * 2 >= self.gaps
+    }
+    /// Whether words are cut too. Elsewhere one line in fifty has a hyphen at its end, and
+    /// that is a part of the word: "twelve-\ntone".
+    pub fn cuts(&self) -> bool {
+        self.wrapped() && self.cut * 10 >= self.broken
     }
 }
 
@@ -865,9 +937,9 @@ fn innermost(stack: &[Open], of: impl Fn(&Open) -> bool) -> Option<usize> {
     stack[from..].iter().rposition(of).map(|i| from + i)
 }
 
-/// Whether the text has long lines, up to the end of the block or as far as is enough to tell.
-fn long_lines(html: &str) -> bool {
-    let (mut wide, mut tag) = (0, false);
+/// The width of the longest line, up to the end of the block or to the first one above `enough`.
+fn widest(html: &str, enough: usize) -> usize {
+    let (mut widest, mut wide, mut tag) = (0, 0, false);
     let html = &html.as_bytes()[..html.len().min(4000)];
     let end = html.windows(5).position(|w| w == b"</div").unwrap_or(html.len());
     for &b in &html[..end] {
@@ -878,14 +950,15 @@ fn long_lines(html: &str) -> bool {
             // The first byte of a letter.
             _ if !tag && b & 0xc0 != 0x80 => {
                 wide += 1;
-                if wide > 60 {
-                    return true;
+                widest = widest.max(wide);
+                if wide > enough {
+                    break;
                 }
             }
             _ => {}
         }
     }
-    false
+    widest
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -1095,6 +1168,21 @@ impl Reader<'_> {
         match self.runs.last_mut() {
             Some(r) if r.look == look => r.end = self.text.len(),
             _ => self.runs.push(Run { end: self.text.len(), look }),
+        }
+    }
+
+    /// Whether the line ends in the middle of a word: "фа-\nйла".
+    fn is_half(&self, next: &str) -> bool {
+        self.text.strip_suffix('-').is_some_and(|t| t.ends_with(is_letter)) && next.trim_start().starts_with(char::is_lowercase)
+    }
+    fn drop_hyphen(&mut self) {
+        self.text.pop();
+        let end = self.text.len();
+        while self.runs.len() > 1 && self.runs[self.runs.len() - 2].end >= end {
+            self.runs.pop();
+        }
+        if let Some(run) = self.runs.last_mut() {
+            run.end = end;
         }
     }
 
@@ -1525,6 +1613,8 @@ impl Reader<'_> {
         // The rest of the line is a note.
         let mut note = false;
         let mut extra = 0;
+        // Where the first list begins: "Lively, nimble. See spry." has its meanings before it.
+        let mut lists = atoms.len();
         // Where the list, or what goes on after a mark, begins.
         let mut begin = own;
         let commas = atoms.iter().any(|a| a.after == Sep::Item);
@@ -1581,6 +1671,7 @@ impl Reader<'_> {
                     }
                     scope = Some(Scope { kind, at: a.from, depth: a.depth, tight: a.after != Sep::Colon && next_link && a.look.style == 0 && matches!(kind, Some(Kind::See | Kind::Syn | Kind::Ant)), listed: a.after == Sep::Colon });
                     begin = i;
+                    lists = lists.min(i - 1);
                     prose = false;
                     self.sense += 1;
                     if kind == Some(Kind::Syn) {
@@ -1608,6 +1699,7 @@ impl Reader<'_> {
                         self.facts.rels.extend(words.into_iter().map(|word| Rel { kind, word, sense }));
                     }
                     taken[i..to].iter_mut().for_each(|t| *t = true);
+                    lists = lists.min(i - 1);
                     i = to;
                     continue;
                 }
@@ -1616,6 +1708,7 @@ impl Reader<'_> {
                 let short = matches!(part.split_once(' ').filter(capital).and_then(|p| mark(p.0)), Some(Mark::Group(Kind::Syn | Kind::Ant)));
                 if starts && !broken(text, &a) && !cites(text, &a) && !matches!(a.after, Sep::Look | Sep::Colon) && (scope.is_none() || short) {
                     if let Some((kind, mut words)) = self.told(part, &text[a.to..], a.look.kind) {
+                        lists = lists.min(i - 1);
                         let before = &text[start..a.from];
                         let sense = self.sense;
                         if kind == Kind::See && (of_origin(before) || words.first().is_some_and(|w| self.of_phrase(before, w))) {
@@ -1899,8 +1992,14 @@ impl Reader<'_> {
         let open = text.trim_end().ends_with([',', ';']);
         let deep = self.deep;
         self.carry = scope.filter(|s| s.kind.is_some() && !s.tight && (open || (s.depth > 0 && deep >= s.depth))).map(|s| Scope { at: 0, ..s });
-        if base.is_none() && self.facts.rels.len() == found_here {
-            self.pieces(text, atoms, &taken, indent);
+        if base.is_none() {
+            let listed = self.facts.rels.len() > found_here;
+            if listed {
+                taken[lists..].iter_mut().for_each(|t| *t = true);
+            }
+            if (!listed || (own + 1..atoms.len()).contains(&lists)) && !self.is_example(text) {
+                self.pieces(text, atoms, &taken, indent, listed);
+            }
         }
     }
 
@@ -2001,8 +2100,9 @@ impl Reader<'_> {
         // "ОКНО, окна, ср." is the neuter gender, "Ср. окно", "(ср. окно)" and "; ср. окно" mean "compare",
         // and so does "самолет с двумя крыльями, ср. моноплан."
         let last = |b: &Atom| b.look.link == 0 && text[b.from..].starts_with(char::is_lowercase) && matches!(text[b.to..].chars().next(), None | Some('.' | ')' | ']'));
-        let compare = (part == "Ср" && a.before != Sep::Item)
-            || (part == "ср" && (a.before == Sep::Bracket || text[..a.from].trim_end().ends_with(';') || (a.before == Sep::Item && after.is_some_and(last))));
+        let semicolon = text[..a.from].trim_end().ends_with(';');
+        let compare = (part == "Ср" && (semicolon || a.before != Sep::Item))
+            || (part == "ср" && (semicolon || a.before == Sep::Bracket || (a.before == Sep::Item && after.is_some_and(last))));
         let fits = match () {
             // In a sentence only these can stand right before a link: "part of", "is derived from" say something else.
             _ if next_link => (starts && matches!(kind, Kind::See | Kind::Syn | Kind::Ant)) || apart,
@@ -2703,9 +2803,17 @@ impl Reader<'_> {
         (first && (mark != "a" || n > 0 || self.line <= 2) || head).then_some(mark)
     }
 
+    /// "\"mit jdm. Mitleid haben\" - have pity on sb.": what stands in quotes at the beginning
+    /// of a line has its translation behind a dash, and neither is a meaning of the word.
+    fn is_example(&self, text: &str) -> bool {
+        let Some(quoted) = text.trim_start().strip_prefix(['"', '“', '„', '«']) else { return false };
+        let rest = quoted.split_once(['"', '”', '“', '»']).filter(|(inner, _)| !self.is_own(inner)).map(|t| t.1.trim_start());
+        rest.is_some_and(|r| r.starts_with("- ") || r.starts_with("– ") || r.starts_with("— "))
+    }
+
     /// Short pieces of a line that is not a list of a group: translations and one-word
     /// definitions. What captions and marks have `taken` is none of them.
-    fn pieces(&mut self, text: &str, atoms: &[Atom], taken: &[bool], indent: u16) {
+    fn pieces(&mut self, text: &str, atoms: &[Atom], taken: &[bool], indent: u16, listed: bool) {
         let had = self.facts.pieces.len();
         let plain = |i: usize| atoms[i].look.role == Role::Text && !atoms[i].look.table && !taken[i];
         let (mut i, mut from, mut alone, mut place) = (0, self.facts.pieces.len(), true, if self.number { Place::Sense } else { Place::Line });
@@ -2719,6 +2827,10 @@ impl Reader<'_> {
         let mut cited = false;
         // The last piece ended where a bracket opened.
         let mut open = false;
+        // And the phrase goes on behind the bracket; which piece it began with.
+        let (mut goes_on, mut held) = (false, None);
+        // "Glad; (coll.) merry" are two.
+        let joined = |gap: &str| !gap.contains([',', ';', ':', '，', '；', '،', '؛']);
         // "Used in directing soldiers; as, aim; fire; shoulder arms": the word stands with these.
         let mut example = false;
         // "HAPPY, happier, happiest, adj.": forms of the word, up to the first full stop.
@@ -2750,8 +2862,8 @@ impl Reader<'_> {
                 self.counted = n;
             }
             let letter = part.chars().count() == 1;
-            // "/kˈɒp/"
-            let sound = part.contains(['ˈ', 'ˌ', 'ː']) || (last.to - atoms[i].from > part.len() + 1 && text[atoms[i].from..].starts_with('/') && text[..last.to].ends_with('/'));
+            // "/kˈɒp/", or its end: a file has "/atˈe<sup>j</sup>ista/" with tags as text.
+            let sound = part.contains(['ˈ', 'ˌ', 'ː']) || text[..last.to].ends_with('/');
             // A full stop in the middle of a sentence: "книжн. радостный".
             let short_form = text[last.to..].starts_with('.') && text[last.to + 1..].trim_start_matches(|c: char| !is_word(c)).starts_with(char::is_lowercase);
             // So it is before a comma: "чешск., польск. dom".
@@ -2778,8 +2890,16 @@ impl Reader<'_> {
                     near.clear();
                 }
                 // "To make (somebody) glad" is longer than "to make" and "glad".
-                alone &= !cited && !head && !(open && atoms[i].before == Sep::Bracket);
-                open = last.after == Sep::Bracket && plain(i) && !number && !letter;
+                goes_on = open && atoms[i].before == Sep::Bracket && text[atoms[i - 1].to..atoms[i].from].rsplit([')', ']']).next().is_some_and(joined);
+                alone &= !cited && !head && !goes_on;
+                goes_on &= plain(i) && !number && !letter && pos(part).is_none();
+                if let Some(first) = held.take().filter(|_| goes_on) {
+                    self.facts.pieces.truncate(first);
+                    (from, start, beside) = (from.min(first), start.min(first), usize::MAX);
+                    near.clear();
+                }
+                let opens = || text[last.to..atoms.get(j).map_or(text.len(), |a| a.from)].split_once(['(', '[']).is_some_and(|gap| joined(gap.0));
+                open = last.after == Sep::Bracket && plain(i) && !number && !letter && opens();
             }
             // "Martial, xi. 24"
             let place_cited = || lower_numeral(part) && text[last.to..].trim_start_matches(['.', ',', ' ']).starts_with(|c: char| c.is_ascii_digit());
@@ -2797,7 +2917,12 @@ impl Reader<'_> {
                 // "Give sth. to sb." has two words of its own.
                 let objects = if count > 1 { part.split_whitespace().filter(|w| object(w)).count() } else { 0 };
                 let sign = |(i, c): (usize, char)| matches!(c, ' ' | '-' | '\'' | '’') || (c == '.' && part[i + 1..].starts_with(' ')) || unicode_normalization::char::is_combining_mark(c);
-                let short = (1..=3).contains(&(count - objects)) && part.chars().count() > 1 && part.char_indices().all(|c| is_letter(c.1) || sign(c)) && pos(part).is_none();
+                // "Рукопашная, ой, ж.": an ending after a form of the word, with its gender.
+                let ending = i > 0 && atoms[i].before == Sep::Item && part.chars().count() <= 3 && {
+                    let gender = |b: &Atom| text[b.to..].starts_with('.') && pos(&text[b.from..b.to]).is_some();
+                    atoms.get(j).is_some_and(gender) && is_form(&crate::fold(&text[atoms[i - 1].from..atoms[i - 1].to]), &self.own)
+                };
+                let short = !ending && !goes_on && (1..=3).contains(&(count - objects)) && part.chars().count() > 1 && part.char_indices().all(|c| is_letter(c.1) || sign(c)) && pos(part).is_none();
                 // A colon after it makes it a mark, not a meaning.
                 let mark = last.after == Sep::Colon || (short_form && count < 3) || name || labels::formula(part).is_some_and(|f| f.0 & labels::FORM > 0);
                 // "See --Matt. xxiii. 27"
@@ -2811,6 +2936,7 @@ impl Reader<'_> {
                 self.facts.count += if head || cited { 0 } else { count as u32 };
                 if short && !mark {
                     beside = j;
+                    held = Some(self.facts.pieces.len());
                     near.push(count <= 2 && part.rsplit(' ').next().is_some_and(|w| w.starts_with(char::is_uppercase)) && text[last.to..].starts_with('.'));
                     let cut = objects > 0 && text[last.to..].starts_with('.') && object(part);
                     self.facts.pieces.push(Piece { text: if cut { format!("{part}.") } else { part.to_string() }, pos: self.pos, alone: true, place, plain: !look, whole: true, indent, line: self.line, part: self.part, sentence: self.sentence });
@@ -2839,6 +2965,8 @@ impl Reader<'_> {
                 (start, whole, head, example) = (from, true, false, false);
                 self.sentence += 1;
             }
+            // In a line with a list only the first sentence surely tells what the word means.
+            let over = listed && (place == Place::Later || part_ends);
             if number || (letter && marked && !cited) {
                 self.facts.numbered |= number;
                 (head, cited, example) = (false, false, false);
@@ -2847,6 +2975,9 @@ impl Reader<'_> {
                 place = Place::Line;
                 cited = false;
             } else if last.after == Sep::Stop && !short_form && !(stops && short) {
+                place = Place::Later;
+            }
+            if over {
                 place = Place::Later;
             }
         }
@@ -3102,11 +3233,17 @@ mod tests {
         let said: Vec<_> = facts.pieces.iter().map(|p| (p.text.as_str(), p.pos, p.alone)).collect();
         let (a, n) = (Some(Pos::Adjective), Some(Pos::Noun));
         assert_eq!(said, [("счастливый", a, true), ("довольный", a, true), ("весёлый", a, true), ("рад", a, false), ("радость", n, true)]);
+        // An ending with the gender behind it, and a word as short as that.
+        let texts = |html: &str, word: &str| read(html, word, Custom::default(), &mut |_| false).pieces.into_iter().filter(|p| p.alone).map(|p| p.text).collect::<Vec<_>>();
+        assert_eq!(texts("2. в знач. сущ. рукопашная, ой, ж. Драка", "рукопашный"), ["Драка"]);
+        assert_eq!(texts("Cave, den, grot.", "cavern"), ["Cave", "den", "grot"]);
+        assert_eq!(texts("Glad. Mirth (or) Plaut. ii. 3, 24", "word"), ["Glad"]);
+        assert_eq!(texts("/ata/ /atˈe&lt;sup&gt;j&lt;/sup&gt;ista/ &lt;n&gt;<br>atheist", "ateista"), ["atheist"]);
     }
 
     #[test]
     fn meanings_of_a_word() {
-        let of = |html: &str, word: &str, own: bool| {
+        let of_linked = |html: &str, word: &str, own: bool, links: &str| {
             struct Small(bool);
             impl Manner for Small {
                 fn own(&self) -> bool {
@@ -3126,9 +3263,10 @@ mod tests {
                     }
                 }
             }
-            let facts = read(html, word, Custom::default(), &mut |_| false);
+            let facts = read(html, word, Custom::default(), &mut |w| w == links);
             facts.meanings(word, &Small(own)).into_iter().map(|m| m.text).collect::<Vec<_>>().join("|")
         };
+        let of = |html: &str, word: &str, own: bool| of_linked(html, word, own, "");
         assert_eq!(of("счастливый; happy man; ради кого-л.; что-л., книжн. удачный", "happy", false), "счастливый|удачный");
         assert_eq!(of("heureux, content; happy birthday", "happy", false), "heureux|content");
         assert_eq!(of("vlk, krk; jmd", "Wolf", false), "vlk|krk");
@@ -3157,6 +3295,17 @@ mod tests {
         assert_eq!(of("wood, metal, taken from somewhere; merry", "happy", true), "merry");
         assert_eq!(of("1. Glad. Merry. Wood. 2. Metal.<br>wood", "happy", true), "Glad|Merry|Metal");
         assert_eq!(of("<b>1°</b> glad. Wood<br>Metal. Merry", "happy", true), "glad|Wood");
+        // In a line with a list what comes after the first sentence is often about something else.
+        let listed = |html: &str, own: bool| of_linked(html, "happy", own, "metal");
+        assert_eq!(listed("glad, merry. See metal.", true), "glad|merry");
+        assert_eq!(listed("glad, merry | wood. See metal.", true), "glad|merry");
+        assert_eq!(listed("glad, merry | wood.", true), "glad|merry|wood");
+        assert_eq!(listed("heureux, content. Joyeux. See metal.", false), "heureux|content|Joyeux");
+        assert_eq!(listed("See metal. Glad, merry.", true), "");
+        // An example with its translation, but not the word itself in quotes.
+        assert_eq!(of("\"happy birthday\" - joyeux, content<br>\"happy\" - heureux", "happy", false), "heureux");
+        // A phrase may go on behind a bracket.
+        assert_eq!(of("boire (un coup) vite, heureux; content (fam.); triste; (fam.) gai", "happy", false), "heureux|content|triste|gai");
         // What is no sense of the word: where it came from, examples told by the name of their part.
         let list = "<p><b>Meaning</b></p><ol><li>glad, merry</li><ol><li><i>syn.:</i> metal</li></ol><li>a word more</li></ol><p>From wood, metal.</p>";
         assert_eq!(of(list, "happy", true), "glad|merry");
@@ -3285,10 +3434,10 @@ mod tests {
             assert!(counts.0.get() <= facts.pieces.len() * 8, "{what}: {} for {}", counts.0.get(), facts.pieces.len());
         }
         // Looking through all of the line for each piece of it would take ten seconds here.
-        for one in ["ant. _; ", "Syn. _; ant. _. ", "= _; ", "(_ ", "[_ ", "{_ ", "{cf. _ ", "n. {word_}, ", "of {_} (syn. {_}) ", "Note: {_}. "] {
+        for one in ["ant. _; ", "Syn. _; ant. _. ", "= _; ", "(_ ", "[_ ", "{_ ", "{cf. _ ", "n. {word_}, ", "of {_} (syn. {_}) ", "Note: {_}. ", "_) ", "_ (_) ", "word_, _, n. ", "\"_\" ", "_   "] {
             let html: String = (0..).map(|i| one.replace('_', &word(i))).scan(0, |size, s| { *size += s.len(); (*size < 200_000).then_some(s) }).collect();
             let begun = std::time::Instant::now();
-            read(&html, "word", Custom::default(), &mut |_| true);
+            read(&format!("<div class=\"pre\">{html}</div>"), "word", Custom { wrapped: true, cut: true, stuck: true, ..Custom::default() }, &mut |_| true);
             assert!(begun.elapsed().as_secs() < 4, "{one}: {:?}", begun.elapsed());
         }
     }
@@ -3584,6 +3733,51 @@ mod tests {
         ] {
             assert_eq!(rels(line, words), want, "{line}");
         }
+    }
+
+    /// Old files cut words at the end of their lines too, and few of the hyphens there are real.
+    #[test]
+    fn words_cut_in_two() {
+        let html = "<div class=\"pre\">backup file\n        резервный файл, <i>резервная</i> копия фа-\n        йла; запасной ва-\n        риант; север-\n        Юг</div>";
+        let text = |cut| read(html, "backup file", Custom { wrapped: true, cut, ..Custom::default() }, &mut |_| false).pieces.iter().map(|p| p.text.clone()).collect::<Vec<_>>();
+        assert_eq!(text(true), ["резервный файл", "резервная копия файла", "запасной вариант", "север", "Юг"]);
+        assert_eq!(text(false)[1..3], ["резервная копия фа- йла", "запасной ва- риант"]);
+        let lines = |end: &str, others: usize| {
+            let mut lines = Lines::default();
+            for i in 0..10 {
+                let long = "a line of the text that goes on in the one below it\n".repeat(others);
+                lines.add(&format!("<div class=\"heads\">word {i}</div><div class=\"pre\">{long}a line that ends with ha{end}\n  lf of a word</div>"), "word");
+            }
+            (lines.wrapped(), lines.cuts())
+        };
+        assert_eq!((lines("-", 3), lines("-", 20), lines("", 3), lines("", 0)), ((true, true), (true, false), (true, false), (false, false)));
+        // There a line that has room for the next word ends on purpose, but not in a word.
+        let html = "<div class=\"pre\">copy\n        копия, точный по-\n        втор всего, что было в файле или на\n        диске; Ср. original\n        = duplicate\n        дубль</div>";
+        let facts = read(html, "copy", Custom { wrapped: true, cut: true, ..Custom::default() }, &mut |w| w == "original" || w == "duplicate");
+        assert_eq!(facts.rels.iter().map(|r| format!("{:?}:{}", r.kind, r.word)).collect::<Vec<_>>(), ["See:original", "Syn:duplicate"]);
+        assert_eq!(facts.pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["copy", "копия", "точный повтор всего", "дубль"]);
+    }
+
+    /// Some files have the entries between two articles at the end of the first one.
+    #[test]
+    fn entries_after_the_end() {
+        let html = |end: &str| format!("<div class=\"pre\">ПРИЗОВОЙ, призовая. Прил. к приз. См. премия.{end}</div><div class=\"pre\">приз, см. награда</div>");
+        let found = |end: &str, stuck| {
+            let facts = read(&html(end), "призовой", Custom { wrapped: true, stuck, ..Custom::default() }, &mut |_| true);
+            facts.rels.iter().filter(|r| r.kind == Kind::See).map(|r| r.word.as_str()).collect::<Vec<_>>().join(" ")
+        };
+        let next = "   призову, призовёшь. Буд. вр. от призвать. См. звать.\nпризрак. См. дух.";
+        assert_eq!((found(next, true), found(next, false)), ("премия награда".into(), "премия звать дух награда".into()));
+        assert_eq!(found("  \nпризрак. См. дух.", true), "премия награда");
+        // The word itself, a sentence of the article, other words than the next ones.
+        assert_eq!(found("   призовой. См. суд.   Прибыль. См. доход.", true), "премия суд доход награда");
+        assert_eq!(found("   как приз. См. игра.", true), "премия игра награда");
+        let learned = |text: &str| {
+            let mut lines = Lines::default();
+            (0..4).for_each(|_| lines.add(&html(text), "призовой"));
+            lines.stuck()
+        };
+        assert_eq!((learned(next), learned(""), learned("   то   же,   что   приз   в   игре")), (true, false, false));
     }
 
     /// Places in the text are no words, and "somebody" is a part of a phrase.

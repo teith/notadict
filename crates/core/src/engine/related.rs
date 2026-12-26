@@ -735,7 +735,7 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
                 }
                 Err(_) => continue,
             };
-            lines.add(short(&html));
+            lines.add(short(&html), &e.word);
             let facts = rel::read_with_words(short(&html), &e.word, Custom::default(), LONGEST, &mut |w| filter.maybe(&fold(w)));
             let mine = rel::writing(&e.word);
             said += !facts.pieces.is_empty() as u32;
@@ -788,6 +788,8 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
     Ok(Habits {
         own,
         wrapped: lines.wrapped(),
+        cut: lines.cuts(),
+        stuck: lines.stuck(),
         apart: !own && said >= 10 && apart * 10 >= said * 6,
         prose: counts.get(counts.len() / 2).is_some_and(|n| *n > 20) && named * 5 < read,
         heads: heads * 10 >= read * 3,

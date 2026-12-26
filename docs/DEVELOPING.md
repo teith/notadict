@@ -96,6 +96,10 @@ Articles have entries inside: "**Emerald green**, a pigment, called also Paris g
 
 Many old dictionaries are plain text: "A happy mood. Syn. glad, merry; ant. sad", "2: _n. = alignment", "{Glad}". Without a look only the place of a caption tells it from a word ("ant" is an insect, "adj. ant." is "antiquated"), see `Reader::begins_list` and `Reader::signed`. Names in braces are whole whatever is in them: "{George W. Bush}", "{H[ae]mal}". "Of the family {Cruciferae} (syn. {Brassicaceae})" says something of the family and not of the word. References have more than the word: a number of its meaning ("см. дом во 2 знач.", `labels::numbered`), a place in the text instead ("see page 12", "см. ниже", `labels::elsewhere`) or a book ("Ср. Милль, "Система логики"", `cites`). The forms that an article begins with ("Battle, v. i. [imp. & p. p. {Battled}]") are no words close to it, and where a file has a copy of the article for each form, only that of the word itself counts for others (`Reader::names_form`).
 
+Some files are cut into lines of one width, a few of them in the middle of words ("фа-", "йла"), and some have the next entries stuck to the end of an article ("The finest hall.   halves. See half."). One article is too short to show it, so `Lines` looks at some of the whole dictionary, and `Custom` tells the reader.
+
+Meanings may stand in one line with a list: "Lively, nimble; see spry". In a dictionary of one language only the first sentence of such a line surely has them. A line that begins with a phrase in quotes and goes on behind a dash is an example with its translation (`Reader::is_example`). Brackets inside a phrase do not divide it, "lamp(-house) man" is neither a lamp nor a man, but "glad; (coll.) merry" are two words.
+
 Links out of the dictionary, under pictures and in tables with headings (forms of verbs) are not shown, unless a caption makes them synonyms or the like.
 
 A link that leads nowhere and has a bracket in its text is one phrase or several words (`Reader::unfold`): "Zorn(es)ausbruch", but "cyganić (imperfective) ocyganić".

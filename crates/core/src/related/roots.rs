@@ -3,7 +3,7 @@
 //! file, made once from the headwords alone.
 //!
 //! ```text
-//! magic | u32 entries | u32 words | u8 habits
+//! magic | u32 entries | u32 words | u16 habits
 //! | u32 usual | u32 linked | u32 forms | u32 rules | u32 filter | u32 mains | u32 firsts | u32 blocks     lengths of what follows
 //! usual words | linked ones | words before links of forms | rules | filter | mains | (u32 first, u32 block)* | first word of each block* | blocks
 //! ```
@@ -16,8 +16,8 @@ use super::{
 };
 use crate::{bad, io::read_vec, Result, Source};
 
-pub const VERSION: &str = "DICTKN07";
-const HEAD: usize = 8 + 9 + 32;
+pub const VERSION: &str = "DICTKN08";
+const HEAD: usize = 8 + 10 + 32;
 const BLOCK: usize = 32;
 
 /// Tells at once that something is not a headword. One time in a hundred it takes another
@@ -98,6 +98,10 @@ pub struct Habits {
     pub own: bool,
     /// Lines of plain text are cut at some width.
     pub wrapped: bool,
+    /// Words are cut there too, with a hyphen.
+    pub cut: bool,
+    /// Articles have the entries that come after them at their end.
+    pub stuck: bool,
     /// Translations are in another writing than headwords.
     pub apart: bool,
     /// Articles are texts about things, not definitions.
@@ -120,12 +124,12 @@ pub struct Habits {
 }
 impl Habits {
     pub fn custom(&self) -> super::Custom<'_> {
-        super::Custom { wrapped: self.wrapped, foreign: !self.own && !self.apart, usual: &self.usual }
+        super::Custom { wrapped: self.wrapped, cut: self.cut, stuck: self.stuck, foreign: !self.own && !self.apart, usual: &self.usual }
     }
 }
 impl Habits {
-    fn bits(&self) -> u8 {
-        [self.own, self.wrapped, self.apart, self.prose, self.heads, self.small, self.leads, self.capitals].iter().rev().fold(0, |bits, b| bits << 1 | *b as u8)
+    fn bits(&self) -> u16 {
+        [self.own, self.wrapped, self.apart, self.prose, self.heads, self.small, self.leads, self.capitals, self.cut, self.stuck].iter().rev().fold(0, |bits, b| bits << 1 | *b as u16)
     }
 }
 
@@ -166,7 +170,7 @@ pub fn build(words: &Words, order: &[u32], rules: &Rules, filter: &Filter, mains
     let mut out = VERSION.as_bytes().to_vec();
     out.extend(entries.to_le_bytes());
     out.extend((words.len() as u32).to_le_bytes());
-    out.push(habits.bits());
+    out.extend(habits.bits().to_le_bytes());
     for n in [usual.len(), linked.len(), forms.len(), rules.len(), filter.0.len() * 8, mains.0.len() * 8, firsts.len(), blocks.len()] {
         out.extend((n as u32).to_le_bytes());
     }
@@ -191,7 +195,7 @@ impl Roots {
         }
         let num = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().unwrap());
         let (entries, words) = (num(8), num(12));
-        let [usual, linked, forms, rules, filter, mains, firsts, blocks] = [17, 21, 25, 29, 33, 37, 41, 45].map(|at| num(at) as u64);
+        let [usual, linked, forms, rules, filter, mains, firsts, blocks] = [18, 22, 26, 30, 34, 38, 42, 46].map(|at| num(at) as u64);
         let mut at = HEAD as u64;
         let mut next = |n: u64| {
             at += n;
@@ -212,8 +216,8 @@ impl Roots {
         if src.len() != blocks.0 + blocks.1 {
             return bad("the file of roots is cut");
         }
-        let is = |bit: u8| head[16] >> bit & 1 != 0;
-        let habits = Habits { own: is(0), wrapped: is(1), apart: is(2), prose: is(3), heads: is(4), small: is(5), leads: is(6), capitals: is(7), usual, linked, forms };
+        let is = |bit: u8| u16::from_le_bytes([head[16], head[17]]) >> bit & 1 != 0;
+        let habits = Habits { own: is(0), wrapped: is(1), apart: is(2), prose: is(3), heads: is(4), small: is(5), leads: is(6), capitals: is(7), cut: is(8), stuck: is(9), usual, linked, forms };
         Ok(Roots { rules, habits, mains, entries, filter, table, firsts, blocks, src })
     }
 
@@ -322,10 +326,10 @@ mod tests {
         let (words, rules, order) = learner.finish();
         let mut mains = Mains::new(3000);
         [0, 7, 63, 64, 2999].into_iter().for_each(|n| mains.add(n));
-        let habits = Habits { own: true, wrapped: true, apart: false, prose: false, heads: false, small: true, leads: true, capitals: true, usual: vec!["of".into(), "и".into()], linked: vec!["deutsch".into()], forms: vec!["plural of".into(), "of".into()] };
+        let habits = Habits { own: true, wrapped: true, cut: true, stuck: true, apart: false, prose: false, heads: false, small: true, leads: true, capitals: true, usual: vec!["of".into(), "и".into()], linked: vec!["deutsch".into()], forms: vec!["plural of".into(), "of".into()] };
         let file = build(&words, &order, &rules, &filter, &mains, &habits, 3000);
         let roots = Roots::open(Arc::new(file)).unwrap();
-        assert!(roots.habits.bits() == habits.bits() && roots.habits.wrapped && !roots.habits.apart && roots.habits.usual == habits.usual && roots.habits.linked == habits.linked && roots.habits.forms == habits.forms && roots.entries == 3000);
+        assert!(roots.habits.bits() == habits.bits() && roots.habits.wrapped && roots.habits.cut && !roots.habits.apart && roots.habits.usual == habits.usual && roots.habits.linked == habits.linked && roots.habits.forms == habits.forms && roots.entries == 3000);
         assert!(all.iter().all(|x| roots.filter.maybe(&String::from_utf16_lossy(x))));
         let wrong = (0..10_000).filter(|i| roots.filter.maybe(&format!("no {i}"))).count();
         assert!(wrong < 200, "{wrong}");
