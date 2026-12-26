@@ -1203,9 +1203,10 @@ impl Reader<'_> {
                     self.subject(&target, part);
                     continue;
                 }
-                // What it leads to may be a translation.
-                taken[i - 1] = kind.is_some();
-                let Some(word) = self.target(&target, part) else { continue };
+                // Where it leads to no headword it may be a translation.
+                let word = self.target(&target, part);
+                taken[i - 1] = kind.is_some() && word.is_some();
+                let Some(word) = word else { continue };
                 match kind {
                     Some(kind) => self.facts.rels.push(Rel { kind, word, sense: self.sense }),
                     None => {
