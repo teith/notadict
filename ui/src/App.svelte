@@ -235,13 +235,14 @@
     p.current = p.seats[0] ?? '';
     return answer;
   }
-  /** Where the word of a page is looked up: also in the dictionary whose list it comes from, if that one is off or not in the group. */
-  function scope(p: WordPage) {
-    const usual = within(dicts), { from } = p;
-    if (!p.listed || !from || muted.ids.includes(from)) return usual;
-    const ids = usual.dicts ?? dicts.filter((d) => d.enabled).map((d) => d.id);
-    return ids.includes(from) ? usual : { ...usual, first: from };
+  /** Whether words are looked up in a dictionary as things are: it may be off, or not in the group. */
+  const usual = (id: string) => !!dicts.find((d) => d.id === id)?.enabled && (within(dicts).dicts?.includes(id) ?? true);
+  /** Where the word of a page is looked up: also in the dictionary whose list it comes from. */
+  function scope({ from, listed }: WordPage) {
+    return { ...within(dicts), first: from && listed && !usual(from) && !muted.ids.includes(from) ? from : undefined };
   }
+  /** The list of a dictionary that is not looked up otherwise has led here: what follows from its article stays in it. */
+  const stays = (id?: string) => !!id && !!now?.listed && now.from === id && !usual(id);
   async function fill(p: WordPage) {
     if (p.found) return p.found;
     // It is on the page in its first frame.
@@ -584,7 +585,7 @@
       if (m.place !== undefined) anew(word, m.apart);
       // A word that was only tapped is looked up everywhere as usual; the one being read stays as it is.
       const link = m.place !== undefined, same = word === now?.word;
-      open(word, m.apart, link ? m.from : same ? now!.from : undefined, !link && same && now!.listed);
+      open(word, m.apart, link ? m.from : same ? now!.from : undefined, link ? stays(m.from) : same && now!.listed);
       const to = m.place && (page?.word === word ? page : pages.find((q) => q.word === word));
       if (to) to.place = { name: m.place!, times: to.place.times + 1 };
     }
@@ -720,7 +721,7 @@
     release();
     bars = true;
     const id = panelDict;
-    turn(now, word, id, true);
+    turn(now, word, id, true, stays(id));
     void arrive(true, true).then(tick).then(() => {
       // With the usual order of dictionaries this one may be far below.
       if (!prefs.linkDict && page?.word === word) page.view?.jump(id);
@@ -1374,7 +1375,7 @@
     {#if leafing || moving}
       <div class={['leaves', { still: !moving }]} style:width={wide ? null : `${panelWidth}px`} style:transition={gliding ? `transform ${pace}, opacity ${pace}` : null}
         style:transform={moving ? across((out - 1) * 32) : null} style:opacity={moving ? 0.3 + 0.7 * out : null}>
-        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} {dark} {below} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict); }} onfail={fail} />
+        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} {dark} {below} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict, stays(panelDict)); }} onfail={fail} />
       </div>
     {/if}
     {#if showList && !leafing}<nav class="list" bind:this={list}>{@render words()}</nav>{/if}
