@@ -162,8 +162,6 @@ const plainScripts: Plugin = {
         // Nobody sees the icon of a page there, but WebView gets it and draws it as soon as it can.
         .replace(/(<link rel="icon" href=)"[^"]*"/, '$1"data:,"');
     }
-    const read = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\/\/# sourceMappingURL.*/, '');
-    this.emitFile({ type: 'asset', fileName: 'old.js', source: read('../node_modules/core-js-bundle/minified.js') + '\n' + read('./old.js') });
   } },
 };
 

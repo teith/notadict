@@ -75,7 +75,7 @@ cargo run --release --example dictcli -p dict-core -- <folder> <cache> suggest '
 
 The app has to work in WebView 52, which came with Android 7.
 
-- JavaScript is compiled for Chrome 51 into plain scripts, put together in `vite.config.ts`: one that the app begins with, and one for each `import()`. What is missing at run time comes from `ui/old.js`, which newer WebViews do not load.
+- JavaScript is compiled for Chrome 51 into plain scripts, put together in `vite.config.ts`: one that the app begins with, and one for each `import()`. What is missing at run time comes from `ui/src/old.ts`: `lib` in `ui/tsconfig.json` allows only what is there.
 - CSS is not compiled. `gap` in flex rows does nothing before Chrome 84: rows that need it have margins under `.nogap` in `app.css`. `inset`, `:is()` and `aspect-ratio` are missing too.
 - Files in `crates/core/assets` go into articles as they are, without any compilation.
 - WebView 83 and older do not tell the page about the theme of the system, so the app asks Android.

@@ -17,7 +17,7 @@ for (const [crate, target] of [['dict-app', 'aarch64-linux-android'], ['dict-app
   }
 }
 const parts = [...inside].map((name) => ({ name, ...dirs.get(name) }));
-for (const name of ['svelte', '@tauri-apps/api', 'core-js-bundle', '@material/material-color-utilities']) {
+for (const name of ['svelte', '@tauri-apps/api', '@material/material-color-utilities']) {
   const dir = join('node_modules', name);
   const p = JSON.parse(read(join(dir, 'package.json')));
   parts.push({ name: `${name} ${p.version}`, dir, licence: p.license });

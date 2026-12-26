@@ -1,7 +1,8 @@
 {
   "compilerOptions": {
     "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler", "strict": true,
-    "lib": ["ES2022", "DOM", "DOM.Iterable", "WebWorker"], "types": ["svelte", "vite/client"],
+    // Whatever is added here has to be in src/old.ts too, or to be asked for first.
+    "lib": ["ES2019", "ES2020.Intl", "ES2021.String", "ES2022.Array", "ES2022.Intl", "DOM", "DOM.Iterable", "WebWorker"], "types": ["svelte", "vite/client"],
     "paths": { "#browser": ["./src/lib/browser.ts"] },
     "skipLibCheck": true, "noEmit": true, "verbatimModuleSyntax": true, "allowImportingTsExtensions": true
   },
