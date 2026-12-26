@@ -19,12 +19,15 @@
         <meta-data android:name="android.webkit.WebView.EnableSafeBrowsing" android:value="false" />
         <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
 
-        <!-- The name of a window is written here itself: for one in the resources the system would open them once more before the window. -->
+        <!-- The name of a window is written here itself: for one in the resources the system would open them once more before the window.
+             resumeWhilePausing: otherwise Android waits until the app before has paused, for up to half a second, and that is just when a
+             reader writes down where one is. Only somebody who needs the camera or the like has to wait until the other one gives it back. -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:launchMode="singleTask"
             android:label="notadict"
             android:name=".MainActivity"
+            android:resumeWhilePausing="true"
             android:windowSoftInputMode="adjustResize"
             android:exported="true">
             <intent-filter>
@@ -45,6 +48,7 @@
             android:label="notadict"
             android:launchMode="singleTop"
             android:name=".PopupActivity"
+            android:resumeWhilePausing="true"
             android:taskAffinity=""
             android:theme="@style/Theme.dict_app.Popup">
             <intent-filter>
