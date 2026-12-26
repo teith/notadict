@@ -121,6 +121,8 @@
     part = count > to - from + 1 ? Math.min(1, from / (count - 1 - (to - from))) : 0;
   }
   function onscroll() {
+    // The browser tells of it with the next frame, and the list may be closed by then.
+    if (!list) return;
     place();
     void more();
   }

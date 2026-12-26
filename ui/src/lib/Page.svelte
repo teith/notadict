@@ -264,7 +264,7 @@
     if (found && onwhole && !open.length) untrack(onwhole);
   });
   function onscroll() {
-    if (!active) return;
+    if (!active || !main) return;
     moved = Date.now();
     if (calm) settleThen();
     const at = main.scrollTop;
