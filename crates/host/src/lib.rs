@@ -7,7 +7,10 @@ mod imp;
 #[path = "desktop.rs"]
 mod imp;
 
-pub use imp::Host;
+#[cfg(any(target_os = "android", test))]
+mod folders;
+
+pub use imp::{Files, Host};
 
 pub trait HostExt<R: Runtime> {
     fn host(&self) -> tauri::State<'_, Host<R>>;

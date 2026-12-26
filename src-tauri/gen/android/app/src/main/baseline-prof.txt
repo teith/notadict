@@ -1,0 +1,7 @@
+# What a start goes through. The system compiles it in advance, some time after the app is installed.
+Lio/github/teith/notadict/**;
+Ldict/host/**;
+Lapp/tauri/**;
+HSPLio/github/teith/notadict/**;->**(**)**
+HSPLdict/host/**;->**(**)**
+HSPLapp/tauri/**;->**(**)**

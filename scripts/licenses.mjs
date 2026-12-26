@@ -17,7 +17,7 @@ for (const [crate, target] of [['dict-app', 'aarch64-linux-android'], ['dict-app
   }
 }
 const parts = [...inside].map((name) => ({ name, ...dirs.get(name) }));
-for (const name of ['svelte', '@tauri-apps/api', 'core-js-bundle', '@material/material-color-utilities']) {
+for (const name of ['svelte', '@tauri-apps/api', '@material/material-color-utilities']) {
   const dir = join('node_modules', name);
   const p = JSON.parse(read(join(dir, 'package.json')));
   parts.push({ name: `${name} ${p.version}`, dir, licence: p.license });
@@ -40,7 +40,7 @@ const out = [
   'It comes with ABSOLUTELY NO WARRANTY. Source code: https://github.com/teith/notadict',
   '', line, 'Inside the app', line, '',
   ...parts.map((p) => `${p.name}: ${p.licence}`),
-  'AndroidX, Material Components for Android, Kotlin libraries, OkHttp, Okio: Apache-2.0',
+  'AndroidX, Kotlin libraries, OkHttp, Okio: Apache-2.0',
   '', line, 'notadict: GNU General Public License', line, '', read('LICENSE'), '',
   ...[...texts].flatMap(([text, names]) => [line, [...new Set(names)].join(', '), line, '', text, '']),
 ];

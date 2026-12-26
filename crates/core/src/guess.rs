@@ -55,17 +55,31 @@ pub fn edits(key: &str) -> Vec<String> {
     unique(out)
 }
 
-pub fn distance(a: &[char], b: &str) -> usize {
-    let mut row: Vec<usize> = (0..=a.len()).collect();
-    for (j, c) in b.chars().enumerate() {
-        let mut diagonal = row[0];
-        row[0] = j + 1;
-        for i in 0..a.len() {
-            let next = (diagonal + (a[i] != c) as usize).min(row[i] + 1).min(row[i + 1] + 1);
-            diagonal = std::mem::replace(&mut row[i + 1], next);
+/// Whether two mistakes or fewer are between the words: letters lost, added or replaced.
+pub fn near(a: &[char], b: &str) -> bool {
+    const FAR: usize = 9;
+    // How far the first `n` letters of `b` are from as many of `a`, two less, one less, one more, two more. Everything
+    // else is further away than that anyway.
+    let mut row = [FAR, FAR, 0, 1, 2];
+    let mut n = 0;
+    for c in b.chars() {
+        n += 1;
+        for k in 0..row.len() {
+            row[k] = match (n + k).checked_sub(2) {
+                Some(0) => n,
+                Some(i) if i <= a.len() => {
+                    let added = row.get(k + 1).map_or(FAR, |x| x + 1);
+                    let lost = if k > 0 { row[k - 1] + 1 } else { FAR };
+                    (row[k] + (a[i - 1] != c) as usize).min(added).min(lost)
+                }
+                _ => FAR,
+            };
+        }
+        if row.iter().all(|x| *x > 2) {
+            return false;
         }
     }
-    row[a.len()]
+    (a.len() + 2).checked_sub(n).and_then(|k| row.get(k)).is_some_and(|x| *x <= 2)
 }
 
 const LATIN: &str = "`qwertyuiop[]asdfghjkl;'zxcvbnm,.";
@@ -135,5 +149,31 @@ mod tests {
         has("jabloko", "яблоко");
         has("ezhik", "ежик");
         assert!(readings("日本").is_empty());
+    }
+
+    /// The usual table of distances, all of it.
+    fn distance(a: &[char], b: &[char]) -> usize {
+        let mut row: Vec<usize> = (0..=a.len()).collect();
+        for (j, c) in b.iter().enumerate() {
+            let mut diagonal = std::mem::replace(&mut row[0], j + 1);
+            for i in 0..a.len() {
+                let next = (diagonal + (a[i] != *c) as usize).min(row[i] + 1).min(row[i + 1] + 1);
+                diagonal = std::mem::replace(&mut row[i + 1], next);
+            }
+        }
+        row[a.len()]
+    }
+    #[test]
+    fn two_mistakes() {
+        // All words of up to six letters out of two, against each other.
+        let words: Vec<Vec<char>> = (0..7).flat_map(|n| (0..1 << n).map(move |bits| (0..n).map(|i| if bits >> i & 1 == 1 { 'ы' } else { 'b' }).collect())).collect();
+        for a in &words {
+            for b in &words {
+                assert_eq!(near(a, &b.iter().collect::<String>()), distance(a, b) <= 2, "{a:?} {b:?}");
+            }
+        }
+        let near = |a: &str, b: &str| super::near(&a.chars().collect::<Vec<_>>(), b);
+        assert!(near("accommodation", "acomodation") && near("собака", "сабакa") && near("kitten", "smitten"));
+        assert!(!near("kitten", "sitting") && !near("accommodation", "acomodatio") && !near("собака", "кошка"));
     }
 }

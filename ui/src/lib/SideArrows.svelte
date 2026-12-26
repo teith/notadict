@@ -22,6 +22,7 @@
   }
   .up {
     left: 0;
+    left: var(--words, 0);
   }
   .down {
     right: 0;

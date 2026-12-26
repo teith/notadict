@@ -1,11 +1,13 @@
 // What the reader has chosen. Kept in the browser storage of the app itself.
 import type { ButtonId, Place } from './bars.svelte';
+import * as colors from './colors';
+import { later } from './later';
 import {
   applySchemeToRoot,
   applySystemFont,
   articleThemeCss,
-  buildColorScheme,
   buildSystemFontCss,
+  type M3ColorScheme,
   type SystemDynamicColors,
   type SystemFontInfo,
 } from './theme';
@@ -18,6 +20,12 @@ export const load = <T,>(key: string, or: T): T => {
   }
 };
 export const store = (key: string, v: unknown) => localStorage.setItem(key, JSON.stringify(v));
+/** For what only saves time: there may be no room for it. */
+export function cache(key: string, v: unknown) {
+  try {
+    store(key, v);
+  } catch {}
+}
 
 export interface Group {
   id: string;
@@ -74,14 +82,39 @@ const defaults = {
   /** The reader was told once that there is such a setting. */
   picturesOffered: false,
   tapWord: true,
+  /** Where a swipe that opens the words of a dictionary may begin: anywhere in an article, near the edge, on the bar at the bottom, or nowhere. */
+  swipe: 'page' as 'page' | 'edge' | 'bar' | '',
+  /** How far a finger has to go for it: 0, 1 or 2. */
+  swipeFar: 1,
+  /** The reader was told once that this can be set. */
+  swipeTold: false,
+  /** All words of the dictionary are one of the lists in the side panel. */
+  panelWords: true,
+  /** Which list it opens with when it has both; empty for the one that was seen last. */
+  panelFirst: '' as '' | 'words' | 'related',
+  /** The side panel shows related words, not all words of the dictionary. */
+  panelRelated: false,
+  /** Kinds of related words that are not shown. */
+  relatedOff: [] as string[],
+  /** There is a side panel, and it has a list of related words. */
+  panel: true,
+  panelTied: true,
+  /** The reader has opened that list, or asked for it. Before that no dictionary is read for it. */
+  tiedUsed: false,
+  /** The search in the text of articles is prepared for all dictionaries, but for those with these ids. */
+  textsAhead: false,
+  textsNot: [] as string[],
   /** Arrows at the sides of the screen: none, between dictionaries, or by a screen. */
   arrows: (eink ? 'pages' : '') as '' | 'dicts' | 'pages',
   /** For electronic ink: no animation, no swipes, plain black on white. */
   reader: eink,
+  /** The app opens ready for typing. */
+  keyboard: false,
   /** Volume keys turn pages. */
   volumeKeys: false,
   /** Keep count of words looked up. */
   stats: true,
+  /** Bars of an article go away while it is scrolled down. Not everybody likes them to jump back and forth. */
   hideBars: false,
   popupFull: false,
   /** Bars the reader has arranged; the others are as they come. */
@@ -96,6 +129,8 @@ const defaults = {
   groups: [] as Group[],
   /** Id of the group in use; empty for all dictionaries. */
   group: '',
+  /** How the list of dictionaries is shown. The order of search is the reader's own in any case. */
+  dictsBy: '' as '' | 'name' | 'date',
   /** How open tabs are shown on a phone: a strip, or a number that leads to cards. */
   tabs: 'strip' as 'cards' | 'strip',
   /** Every word opens in a tab of its own, not in place of the one being read. */
@@ -127,7 +162,7 @@ const defaults = {
 export type Prefs = typeof defaults;
 
 /** Grows when a default changes for those who already have the app. */
-const VERSION = 6;
+const VERSION = 9;
 const kept = load<Partial<Prefs> & { version?: number }>('prefs', {});
 if ((kept.version ?? 0) < 4) delete kept.tabs;
 if ((kept.version ?? 0) < 5) delete kept.holdTab;
@@ -140,7 +175,38 @@ if ((kept.version ?? 0) < 6) {
   }
 }
 
+// Trial builds turned these on for everybody.
+if (kept.version === 7) delete kept.hideBars;
+if ((kept.version ?? 0) < 9) kept.tiedUsed = !!kept.panelRelated;
+
 export const prefs: Prefs & { version: number } = $state({ ...defaults, theme: load('theme', ''), ...kept, version: VERSION });
+/** Whether all dictionaries are to be read for related words. */
+export const tiedOn = () => prefs.panel && prefs.panelTied && prefs.tiedUsed;
+export function setTied(on: boolean) {
+  prefs.panelTied = on;
+  if (on) prefs.panel = prefs.tiedUsed = true;
+}
+/** Whether there is a side panel. Without any list it would be empty. */
+export const panelOn = () => prefs.panel && (prefs.panelWords || prefs.panelTied);
+export function setPanel(on: boolean) {
+  prefs.panel = on;
+  if (on && !panelOn()) prefs.panelWords = true;
+}
+/** Turns one of its lists on or off. With the last one the panel goes, and comes back with it. */
+export function setList(name: 'panelWords' | 'panelTied', on: boolean) {
+  if (!on && !prefs[name === 'panelWords' ? 'panelTied' : 'panelWords']) prefs.panel = false;
+  else if (name === 'panelTied') setTied(on);
+  else prefs.panelWords = on;
+}
+/** Which of the lists is on the screen. */
+export const tiedSeen = () => prefs.panelTied && (prefs.panelRelated || !prefs.panelWords);
+/** Everything as it comes with the app, but for what belongs to the dictionaries and to the history. */
+export function resetPrefs() {
+  const { groups, group, picturesOffered, swipeTold, historySize } = prefs;
+  // A shorter history would lose words with the next one.
+  const kept = { groups, group, picturesOffered, swipeTold, historySize: Math.max(historySize, defaults.historySize) };
+  Object.assign(prefs, JSON.parse(JSON.stringify(defaults)), kept);
+}
 /** The palette of the system. The last one is kept, so that a start does not blink. */
 export const systemDynamic = $state<SystemDynamicColors>(load('systemColors', { supported: false }));
 export function setSystemDynamic(colors: SystemDynamicColors) {
@@ -151,45 +217,84 @@ export function setSystemDynamic(colors: SystemDynamicColors) {
   Object.assign(systemDynamic, { supported, seed, light, dark });
 }
 /** The font of the system, Android 12 and newer. */
-export const systemFont = $state<SystemFontInfo & { baseUrl?: string }>({ available: false });
+export const systemFont = $state<SystemFontInfo & { baseUrl?: string }>(load('systemFont', { available: false }));
+applySystemFont(systemFont, systemFont.baseUrl);
 export function setSystemFont(info: SystemFontInfo, baseUrl?: string) {
   const { available, id, variable, single, cyrFallback, cyrVariable, cyrSingle } = info;
-  Object.assign(systemFont, { available, id, variable, single, cyrFallback, cyrVariable, cyrSingle, baseUrl });
+  const now = { available, id, variable, single, cyrFallback, cyrVariable, cyrSingle, baseUrl };
+  // Kept like the colours: letters would change their shape a moment after the start.
+  if (JSON.stringify(now) === JSON.stringify(load('systemFont', null))) return;
+  cache('systemFont', now);
+  Object.assign(systemFont, now);
   applySystemFont(info, baseUrl);
 }
 /** Cards folded for good. */
 export const closed = $state<Record<string, boolean>>(load('closed', {}));
 
-$effect.root(() => {
-  $effect(() => store('prefs', prefs));
+later(() => {
+  $effect.root(() => {
+    $effect(() => store('prefs', prefs));
+  });
 });
 // The app and its popup may be open at the same time.
 window.addEventListener('storage', (e) => {
   if (e.key === 'prefs' && e.newValue !== JSON.stringify(prefs)) Object.assign(prefs, load('prefs', {}));
 });
 
-/** Computes the active Material 3 Expressive color scheme. */
+/** The colours of both themes as they came out the last time, and what they came from. */
+const counted = load<Record<string, { of: string; scheme: M3ColorScheme }>>('schemes', {});
+/** Counts them; there once it was needed. */
+let build = $state.raw<typeof import('./scheme').buildColorScheme>();
+
+function schemeOf(dark: boolean) {
+  const config = {
+    dark,
+    useDynamicColor: prefs.useDynamicColor,
+    accentColor: prefs.accentColor,
+    paletteStyle: prefs.paletteStyle,
+    amoledBlack: prefs.amoledBlack,
+    highContrast: prefs.highContrast,
+    own: dark ? prefs.dark : prefs.light,
+  };
+  // Another version may count in another way.
+  return { config, theme: dark ? 'dark' : 'light', of: JSON.stringify([__APP_VERSION__, config, prefs.useDynamicColor && systemDynamic]) };
+}
+/** What the colours of a theme come from. */
+export const tint = (dark: boolean) => schemeOf(dark).of;
+const learnColors = async () => void (build ??= (await import('./scheme')).buildColorScheme);
+// Those that the app comes with need no counting.
+for (const dark of [true, false]) {
+  const { config, theme, of } = schemeOf(dark), own = dark ? colors.dark : colors.light;
+  if (JSON.stringify(config) === JSON.stringify(own.config)) counted[theme] = { of, scheme: own.scheme };
+}
+/** The app starts when it has colours for both themes. */
+export const colored = [true, false].every((dark) => counted[schemeOf(dark).theme]) ? Promise.resolve() : learnColors().then(() => [true, false].forEach(activeScheme));
+
+/** The active Material 3 Expressive color scheme. */
 export function activeScheme(dark: boolean) {
-  return buildColorScheme(
-    {
-      dark,
-      useDynamicColor: prefs.useDynamicColor,
-      accentColor: prefs.accentColor,
-      paletteStyle: prefs.paletteStyle,
-      amoledBlack: prefs.amoledBlack,
-      highContrast: prefs.highContrast,
-      own: dark ? prefs.dark : prefs.light,
-    },
-    systemDynamic,
-  );
+  const { config, theme, of } = schemeOf(dark);
+  if (counted[theme]?.of !== of) {
+    // The former ones will do for the moment that it takes.
+    if (!build) void learnColors();
+    else {
+      counted[theme] = { of, scheme: build(config, systemDynamic) };
+      cache('schemes', counted);
+    }
+  }
+  return counted[theme].scheme;
 }
 
 /** The theme on the screen now. */
 export const painted = $state<{ theme: 'light' | 'dark' }>({ theme: 'light' });
 
+let applied = '';
+let bg = '';
 /** Applies the colours to the app; articles get the rest through `look`. */
 export function paint(dark: boolean) {
-  const bg = applySchemeToRoot(document.documentElement, activeScheme(dark), dark, prefs.reader, dark ? prefs.dark : prefs.light);
+  const all = [activeScheme(dark), dark, prefs.reader, dark ? prefs.dark : prefs.light] as const;
+  // The same ones would have the whole page styled anew.
+  if (applied === (applied = JSON.stringify(all))) return bg;
+  bg = applySchemeToRoot(document.documentElement, ...all);
   // For the next start, see index.html.
   const theme = dark ? 'dark' : 'light';
   painted.theme = theme;

@@ -6,8 +6,11 @@
   import { t } from './i18n';
   import Icon from './Icon.svelte';
   import { language } from './language.svelte';
-  import { prefs } from './settings.svelte.ts';
+  import { panelOn, prefs } from './settings.svelte.ts';
 
+  /** Why a button is not seen for now. */
+  const idle = (place: Place, id: ButtonId) =>
+    id === 'groups' && place === 'top' && !prefs.groups.length ? 'barGroups' : id === 'words' && !panelOn() ? 'barPanelOff' : undefined;
   /** The button that was pressed. Without `id` it was the plus of the bar. */
   let chosen = $state.raw<{ place: Place; id?: ButtonId }>();
   let list = $derived(chosen ? bar(chosen.place) : []);
@@ -98,7 +101,7 @@
 
 {#snippet piece(place: Place, id: ButtonId)}
   {const mine = $derived(held?.place === place && held.id === id && !!shift)}
-  <button class={['piece', edge(place, id), { chosen: chosen?.place === place && chosen.id === id, held: mine, any: id === 'prev' || id === 'next', idle: id === 'groups' && place === 'top' && !prefs.groups.length }]}
+  <button class={['piece', edge(place, id), { chosen: chosen?.place === place && chosen.id === id, held: mine, any: id === 'prev' || id === 'next', idle: idle(place, id) }]}
     data-id={id} aria-label={name(id)} aria-pressed={chosen?.place === place && chosen.id === id} style:transform={mine ? `translate(${shift!.x}px, ${shift!.y}px)` : null}
     onpointerdown={(e) => down(e, place, id)} onpointermove={move} onpointerup={up} onpointercancel={up}
     onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); press(place, id); } }}>
@@ -116,7 +119,7 @@
     {const beside = $derived(other(place))}
     <div class="panel">
       {#if id}
-        <p><b>{name(id)}</b>{#if id === 'groups' && place === 'top' && !prefs.groups.length}<small>{t('barGroups')}</small>{:else if isLocked(place, id)}<small>{t('barLocked', name(id))}</small>{/if}</p>
+        <p><b>{name(id)}</b>{#if idle(place, id)}<small>{t(idle(place, id)!)}</small>{:else if isLocked(place, id)}<small>{t('barLocked', name(id))}</small>{/if}</p>
         <div class="acts">
           <button aria-label={t('barLeft')} disabled={at <= 0} onclick={() => put(id, place, place, at - 1)}><Icon name="back" /></button>
           <button aria-label={t('barRight')} disabled={at === list.length - 1} onclick={() => put(id, place, place, at + 1)}><Icon name="forward" /></button>

@@ -2,6 +2,7 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 // Left out of app builds, see vite.config.ts.
 import { browser } from '#browser';
+import type { Edges } from './edges.svelte.ts';
 import type { Look } from './settings.svelte.ts';
 import type { SystemDynamicColors, SystemFontInfo } from './theme';
 
@@ -33,6 +34,8 @@ export interface Suggestions {
 /** Which dictionaries to search in, in this order; all enabled ones by default. */
 export interface Within {
   dicts?: string[];
+  /** One more before them, even if it is off. */
+  first?: string;
 }
 export interface Folder {
   id: string;
@@ -56,29 +59,56 @@ export interface TextHit {
   text: string[];
 }
 
+export interface Related {
+  /** As the dictionary writes it; null when the word is not there. */
+  word: string | null;
+  /** `kind` as in the core, `by` is what the words of a part have in common: a translation, a subject. */
+  groups: { kind: string; parts: { by: string; words: string[] }[] }[];
+  /** Whether words of one root, and what other articles say, are among them already. */
+  roots: boolean;
+  ties: boolean;
+}
+
 interface Methods {
   /** Looks for dictionaries; `quick` trusts the last look at the folders. */
-  refresh: [{ quick?: boolean }, Dict[]];
+  /** `quick`: as they were the last time. `again`: also those that could not be read. */
+  refresh: [{ quick?: boolean; again?: boolean }, Dict[]];
   dicts: [{}, Dict[]];
   index: [{ id: string; again?: boolean }, Dict];
+  /** Those that are new among them. Several calls at a time get their work done sooner. */
+  index_all: [{ ids: string[] }, Dict[]];
   arrange: [{ order: string[]; off: string[] }, Dict[]];
   suggest: [{ query: string; limit?: number; deep?: number } & Within, Suggestions];
   lookup: [{ word: string } & Within, Found];
   /** How the first article for a word begins. */
   gist: [{ word: string; whole?: boolean } & Within, { text: string; name: string }];
   /** Search in the text of articles; `missing` dictionaries have no index for it. */
-  texts: [{ query: string; from?: [number, number] | null; limit?: number } & Within, { hits: TextHit[]; next: [number, number] | null; missing: string[] }];
+  texts: [{ query: string; from?: number[] | null; limit?: number } & Within, { hits: TextHit[]; next: number[] | null; missing: string[] }];
   /** Does a part of the work and tells how much is done, 1 when all. */
   index_text: [{ id: string; again?: boolean }, { done: number }];
   forget_text: [{ id: string }, Dict[]];
   /** Articles of one dictionary without their markup. */
   text: [{ id: string; word: string }, string];
   headwords: [{ id: string; filter?: string; from?: number; limit?: number }, { words: string[]; next: number | null }];
+  /** Words around `word`, or from a number on. Each has its number; `at` is that of the word, or of what stands in its place when it is not `found`. */
+  neighbours: [{ id: string; word?: string; from?: number; limit: number }, { words: [number, string][]; next: number | null; at: number | null; found: boolean; count: number }];
+  /** Words that belong together with a word, as one dictionary has them. */
+  related: [{ id: string; word: string }, Related];
+  /** One step of the work that `related` needs to know what other articles say. `done` is of the stage, 1 when all.
+      Without `id` the core chooses among dictionaries that lack it and tells which one it was, or none when nothing is
+      left. With `keep` nothing goes on, but what was done is there after a start too. */
+  /** Ids of dictionaries for which all of that is done. */
+  related_ready: [{}, string[]];
+  relate: [{ id?: string; keep?: boolean }, { id?: string; stage: 'list' | 'read' | 'ready' | 'failed'; done: number }];
   codes: [{}, string[]];
   /** Hunspell dictionaries; one without words could not be read. */
   morphology: [{}, { path: string; words: number }[]];
   languages: [{ id: string; from?: string; to?: string }, Dict[]];
   files: [{ id: string }, string[]];
+  /** What a dictionary tells about itself, as lines of text; `lang` is the language of the reader. */
+  about: [{ id: string; lang: string }, string | null];
+  /** When the files of these dictionaries were changed, in milliseconds. Those that nobody knows are missing. */
+  dates: [{ ids: string[] }, Record<string, number>];
   warm: [{}, null];
   forget: [{ id: string }, null];
   article: [{ id: string; word: string; look: Look }, { html: string }];
@@ -91,27 +121,68 @@ interface Methods {
   far_sound: [{ id: string; word: string; url: string }, { mime: string; data: string } | null];
   /** Where the article finds it afterwards: by address when the host serves articles, or as data. */
   picture_address: [{ url: string; look: Omit<Look, 'scale'>; served: boolean }, string | null];
-  icon: [{ id: string }, { mime: string; data: string } | null];
+  icon: [{ id: string }, Picture];
 }
 
 export interface Start {
   query?: string;
+  /** That word was chosen on the first screen before the page was there: in the tab of this number, or, with 0, among recent words. */
+  tab?: number;
   popup?: boolean;
   /** Where the popup stands; missing when it takes the whole screen. */
   side?: 'top' | 'bottom';
   night?: boolean;
+  /** What the bars of the system cover. */
+  edges?: Edges;
   dynamicColors?: SystemDynamicColors;
   systemFont?: SystemFontInfo;
+  /** What the system does to all texts, and which version of the app this is. */
+  mark?: string;
+  /** The page is there before its word, see Spare.kt. The word will come with `onFirst`. */
+  waits?: boolean;
+}
+
+/** The picture of a dictionary; null when it has none. */
+export type Picture = { mime: string; data: string } | null;
+
+/** Covers for the light and for the dark system: of the app, and of the popup with a word. */
+export type CoverName = 'day' | 'night' | 'word-day' | 'word-night';
+
+/** What the app puts into the page while that is loading, so that the first frame waits for no answers. */
+export interface First {
+  start: Start;
+  /** Missing when they were not known yet. */
+  dicts?: Dict[];
+  /** What the page of every article begins with. */
+  blank?: string;
+  /**
+   * About the word that the window was opened for: `icons` of the first dictionaries, and the rest
+   * of as many articles as will be seen at first, by dictionary, words and look.
+   */
+  found?: { word: string; dicts: string[] | null; answer: Found; icons: Record<string, Picture>; pages: Record<string, string> };
 }
 
 export interface Backend {
+  /** Missing when nothing has come with the page. */
+  first?: First;
+  /** For a page that waits: the same once more, when there is a word. */
+  onFirst?(f: (first: First) => void): void;
+  /** What has come about this word, once. */
+  found?(word: string, within: Within): First['found'];
   /** Apps read a folder in place; a browser has to copy files into its storage. */
   copies: boolean;
   call<M extends keyof Methods>(method: M, args: Methods[M][0]): Promise<Methods[M][1]>;
   /** The address of an article, when the host can serve it with its pictures and styles. */
   page?(id: string, word: string, look: Look): string;
+  /** What the page of every article begins with, for frames that wait for one. */
+  blank?: string;
+  /** The rest of an article that has come together with the word, and the picture of its dictionary. */
+  made?(id: string, word: string, look: Look): string | undefined;
+  icon?(id: string): Picture | undefined;
   /** Lets the user choose dictionaries. False when nothing was chosen. */
   add(files?: File[], progress?: (name: string, part: number) => void): Promise<boolean>;
+  /** Where a file of a dictionary is, as file managers show it; null when it is not a file of this device. */
+  place(path: string): Promise<string | null>;
   /** Deletes files for good. */
   remove(paths: string[]): Promise<void>;
   folders(): Promise<Folder[]>;
@@ -134,8 +205,12 @@ export interface Backend {
   theme(dark: boolean, color: string): void;
   /** Why the window was opened: a word from another app, over that app or not. */
   start(): Promise<Start>;
-  /** Words sent while the window is already there. */
-  onQuery(f: (text: string) => void): void;
+  /** The page has everything of its first frame. */
+  shown?(): void;
+  /** Keeps what a start shows until the browser is there, see cover.ts. Where it starts at once nobody needs that. */
+  cover?(name: CoverName, text: string): void;
+  /** Another app has sent a word while the window is already there. */
+  onQuery(f: (start: Start) => void): void;
   /** Whether the system is dark, for browsers that do not know. Called each time the window comes back. */
   onNight(f: (night: boolean) => void): void;
   /** Live Android 12+ Material You dynamic color palette when available. */
@@ -148,6 +223,8 @@ export interface Backend {
   popupFull(full: boolean): void;
   /** Moves the popup to the top or to the bottom of the screen. */
   dock(top: boolean, smooth: boolean): void;
+  /** Brings the keyboard for the field that has the focus. A page may not do that before it was touched. */
+  keyboard?(): void;
   /** Volume keys turn pages while it is on. */
   volumeKeys(on: boolean): void;
   /** From the popup to the app itself. */
@@ -176,15 +253,49 @@ export async function fetchPicture(url: string): Promise<string> {
   }
 }
 
+const page = window as { first?: First; arrive?(first: First): void };
+/** What has come about a word is good for one time. */
+let fresh = true;
+
 let tellNight: (night: boolean) => void = () => {};
 let tellSystemColors: (colors: SystemDynamicColors) => void = () => {};
 let tellSystemFont: (font: SystemFontInfo) => void = () => {};
+function tell(s: Start) {
+  if (s.night !== undefined) tellNight(s.night);
+  if (s.dynamicColors) tellSystemColors(s.dynamicColors);
+  if (s.systemFont) tellSystemFont(s.systemFont);
+  return s;
+}
+/** A new listener hears at once what has come with the page. */
+function heard<K extends keyof Start>(what: K, f: (v: NonNullable<Start[K]>) => void) {
+  const v = page.first?.start[what];
+  if (v !== undefined && v !== null) f(v);
+  return f;
+}
 
 const app: Backend = {
+  first: page.first,
+  onFirst: (f) => {
+    page.arrive = (first) => {
+      page.first = first;
+      f(first);
+    };
+    void invoke('shown');
+  },
+  found: (word, { dicts, first }) => {
+    const found = page.first?.found;
+    if (!fresh || first || found?.word !== word || String(found.dicts ?? '') !== String(dicts ?? '')) return;
+    fresh = false;
+    return found;
+  },
   copies: false,
-  call: (method, args) => invoke('call', { method, args }),
+  call: (method, args: object) => invoke('call', { method, args }),
   page: (id, word, look) => `${convertFileSrc('', 'dict')}page/${id}/${encodeURIComponent(word)}?${encodeURIComponent(JSON.stringify(look))}`,
+  blank: page.first?.blank,
+  made: (id, word, look) => page.first?.found?.pages?.[[id, word, JSON.stringify(look)].join('\n')],
+  icon: (id) => page.first?.found?.icons[id],
   add: () => invoke('add_folder'),
+  place: (path) => invoke('place', { path }),
   remove: (paths) => invoke('delete_files', { paths }),
   folders: () => invoke('folders'),
   forgetFolder: (id) => invoke('forget_folder', { id }),
@@ -199,23 +310,20 @@ const app: Backend = {
   theme: (dark, color) => void invoke('theme', { dark, color }),
   onQuery: (f) => {
     // The command hands a word over once, so asking too often is harmless.
-    const take = () => app.start().then((s) => s.query && f(s.query));
+    const take = () => app.start().then((s) => s.query && f(s));
     addEventListener('focus', take);
     document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && take());
   },
   fontBase: native ? convertFileSrc('', 'dict') : undefined,
-  onNight: (f) => (tellNight = f),
-  onSystemColors: (f) => (tellSystemColors = f),
-  onSystemFont: (f) => (tellSystemFont = f),
-  start: async () => {
-    const s = await invoke<Start>('take_query');
-    if (s.night !== undefined) tellNight(s.night);
-    if (s.dynamicColors) tellSystemColors(s.dynamicColors);
-    if (s.systemFont) tellSystemFont(s.systemFont);
-    return s;
-  },
+  onNight: (f) => void (tellNight = heard('night', f)),
+  onSystemColors: (f) => void (tellSystemColors = heard('dynamicColors', f)),
+  onSystemFont: (f) => void (tellSystemFont = heard('systemFont', f)),
+  start: async () => tell(await invoke<Start>('take_query')),
+  shown: () => void invoke('shown'),
+  cover: page.first?.start.mark ? (name, text) => void invoke('cover', { name, text }) : undefined,
   popupFull: (full) => void invoke('popup_full', { full }),
   dock: (top, smooth) => void invoke('dock', { top, smooth }),
+  keyboard: () => void invoke('keyboard'),
   volumeKeys: (on) => void invoke('volume_keys', { on }),
   openMain: (word) => void invoke('open_main', { word }),
   close: () => void invoke('close'),

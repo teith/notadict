@@ -11,13 +11,19 @@ export interface View {
   free(): void;
 }
 
+/** How many cards a page has before there is a word for it, as many as are loaded at once. */
+export const SEATS = 3;
+
 let last = 0;
 export class WordPage {
-  readonly key = ++last;
+  /** Another page with the same key takes its place and its cards. */
+  key = ++last;
   /** For throwing away the page not seen for the longest time. */
   seen = 0;
   /** What the core has found, in the usual order. */
   answer = $state.raw<Found>();
+  /** That it is being looked for. */
+  asked?: Promise<Found | undefined>;
   /** The same with the dictionary of the link in front. */
   found = $derived.by(() => {
     const at = this.link ? (this.answer?.dicts.findIndex((d) => d.id === this.link) ?? -1) : -1;
@@ -30,9 +36,13 @@ export class WordPage {
     const dicts = this.found?.dicts ?? [];
     if (this.everything) return dicts;
     // Without the word in that dictionary the others are better than nothing.
-    if (prefs.linkDict === 'only' && this.link && dicts[0]?.id === this.link) return dicts.slice(0, 1);
+    if (!this.listed && prefs.linkDict === 'only' && this.link && dicts[0]?.id === this.link) return dicts.slice(0, 1);
     return prefs.stopAfter ? dicts.slice(0, prefs.stopAfter) : dicts;
   });
+  /** The dictionaries that have got the cards which were there before the word. */
+  seats: string[] = [];
+  /** How many articles have come together with the answer. */
+  made = 0;
   /** The dictionary being read. */
   current = $state('');
   /** Cards opened or closed on this page only. */
@@ -43,14 +53,16 @@ export class WordPage {
   hits = $state<Record<string, number>>({});
   /** The first recording of each dictionary. */
   voices: Record<string, string> = {};
-  /** Has not been read aloud yet. */
+  /** Opened, not returned to, and not read aloud yet. */
   fresh = true;
   /** The part of the article a link leads to, and how many times it was followed. */
   place = $state({ name: '', times: 0 });
   /** How many times it was followed when each dictionary last went there. */
   went: Record<string, number> = {};
+  /** The word comes from the list of that dictionary: it is the first one, whatever is set for links. */
+  listed = $state(false);
   private get link() {
-    return prefs.linkDict && this.from;
+    return (this.listed || prefs.linkDict) && this.from;
   }
   /** Where to go when enough of the page is there. */
   want: number;

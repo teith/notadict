@@ -12,6 +12,7 @@ The aim is a beautiful and convenient offline dictionary with open source that r
 | Articles | An isolated frame for each dictionary | Styles and scripts of dictionaries do not collide and have no network |
 | Internet | Only for pictures and recordings of an article, when the reader asks or has allowed it | Dictionaries made from wikis have only links to them. The app loads them itself, so articles stay without the network |
 | Speed | Articles, styles and pictures are served by address, open words stay in memory | Large dictionaries used to carry all their CSS and hidden pictures in every article |
+| Start | Android draws the first screen from a description that the page has made of it | The browser needs up to a second on slow phones, and nothing may jump when the page comes |
 | Files on Android | A folder chosen in the system dialog | No permission for the whole storage, nothing is copied |
 | Files in the browser | A copy in the storage of the browser | Survives a restart, needs no server |
 | LSD | Our own reader after lsd2dsl | lsd2dsl has the MIT licence; lingvoreader has none, so its code is not used |

@@ -1,12 +1,14 @@
 use crate::{
     adapt::Adapt,
     bad,
+    crew::each,
     fold::{base_forms, fold},
-    formats::{self, resource_key, Article, Dictionary, Meta, Sink},
+    formats::{self, resource_key, zip::Zip, Article, Dictionary, Meta, Sink},
     fulltext,
-    guess::{distance, edits, readings},
+    guess::{edits, near, readings},
     index::{Entry, Index, IndexBuilder},
-    io, lang,
+    io::{self, Draft, Scratch},
+    lang,
     mask::Mask,
     morph::Morph,
     render, sound, text, Error, Result, Source,
@@ -16,17 +18,43 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    sync::{Arc, Mutex, OnceLock, RwLock},
+    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, RwLock},
+    time::{Duration, Instant},
 };
 
+mod packed;
 mod pictures;
+mod related;
+mod start;
 mod texts;
+
+/// How much a list of files may cost.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Look {
+    /// What was found the last time will do.
+    Known,
+    /// Folders that seem to be the same are not looked into.
+    Changed,
+    All,
+}
 
 /// The files the user gave us. Paths use `/` and are relative.
 pub trait Vfs: Send + Sync {
-    /// With `quick` a remembered list will do, when looking again takes long.
-    fn list(&self, quick: bool) -> Vec<(String, u64)>;
+    fn list(&self, how: Look) -> Vec<(String, u64)>;
+    /// The path of a file as it really is, whatever the case of the letters in this one, and its size. None from those
+    /// who cannot tell without going through the whole list, for then it is kept here.
+    fn find(&self, _path: &str) -> Option<Option<(String, u64)>> {
+        None
+    }
+    /// Like `open`, for what articles can do without: it may be opened when somebody reads it.
+    fn later(&self, path: &str) -> Result<Source> {
+        self.open(path)
+    }
     fn open(&self, path: &str) -> Result<Source>;
+    /// When a file was changed the last time, in milliseconds, if anybody knows.
+    fn changed(&self, _path: &str) -> Option<i64> {
+        None
+    }
 }
 
 /// Our own files: indexes and settings.
@@ -34,26 +62,62 @@ pub trait Store: Send + Sync {
     fn get(&self, name: &str) -> Option<Source>;
     fn put(&self, name: &str, data: &[u8]) -> Result<()>;
     fn remove(&self, name: &str);
+
+    /// `put` for a file that is too large to be made in the memory first.
+    fn write(&self, name: &str, fill: &mut dyn FnMut(&mut dyn Draft) -> Result<()>) -> Result<()> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        fill(&mut out)?;
+        self.put(name, &out.into_inner())
+    }
+    /// How many bytes of memory the system could give without closing anything. None where
+    /// nobody has to care.
+    fn free(&self) -> Option<u64> {
+        None
+    }
+    /// Asked for only when `free` tells of too little.
+    fn scratch(&self) -> std::io::Result<Arc<dyn Scratch>> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
 }
 
 /// Lets formats find companions whatever the letter case of their names.
 struct Files {
     vfs: Arc<dyn Vfs>,
-    real: HashMap<String, (String, u64)>,
+    /// By their paths in lower case. Asked for when it is needed first: a start can do without.
+    real: OnceLock<HashMap<String, (String, u64)>>,
+}
+impl Files {
+    fn new(vfs: Arc<dyn Vfs>) -> Self {
+        Files { vfs, real: OnceLock::new() }
+    }
+    fn known(vfs: Arc<dyn Vfs>, list: Vec<(String, u64)>) -> Self {
+        Files { vfs, real: OnceLock::from(Self::by_name(list)) }
+    }
+    fn by_name(list: Vec<(String, u64)>) -> HashMap<String, (String, u64)> {
+        list.into_iter().map(|f| (f.0.to_lowercase(), f)).collect()
+    }
+    fn real(&self) -> &HashMap<String, (String, u64)> {
+        self.real.get_or_init(|| Self::by_name(self.vfs.list(Look::Known)))
+    }
+    fn real_path(&self, path: &str) -> Result<String> {
+        let found = self.vfs.find(path).unwrap_or_else(|| self.real().get(&path.to_lowercase()).cloned());
+        found.map(|f| f.0).ok_or(Error::Io(std::io::ErrorKind::NotFound.into()))
+    }
 }
 impl Vfs for Files {
-    fn list(&self, _: bool) -> Vec<(String, u64)> {
-        self.real.values().cloned().collect()
+    fn list(&self, _: Look) -> Vec<(String, u64)> {
+        self.real.get().map_or_else(|| self.vfs.list(Look::Known), |real| real.values().cloned().collect())
     }
     fn open(&self, path: &str) -> Result<Source> {
-        match self.real.get(&path.to_lowercase()) {
-            Some(f) => self.vfs.open(&f.0),
-            None => Err(Error::Io(std::io::ErrorKind::NotFound.into())),
-        }
+        self.vfs.open(&self.real_path(path)?)
+    }
+    fn later(&self, path: &str) -> Result<Source> {
+        let (vfs, path) = (self.vfs.clone(), self.real_path(path)?);
+        Ok(Arc::new(io::Later::new(move || vfs.open(&path))))
     }
 }
 
-#[derive(Serialize, Clone, Copy, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "lowercase")]
 enum State {
     /// Needs indexing.
@@ -62,7 +126,7 @@ enum State {
     Error,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 struct Info {
     id: String,
     path: String,
@@ -77,6 +141,11 @@ struct Info {
     error: String,
     /// The text of its articles can be searched.
     texts: bool,
+    /// A file next to it that serves as its icon, and the size of that.
+    picture: Option<(String, u64)>,
+    /// Tells which files were next to it when it could not be read: others may help.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    failed: String,
 }
 
 #[derive(Clone)]
@@ -85,17 +154,122 @@ struct Slot {
     live: Option<Arc<Live>>,
 }
 
+/// So much memory the words of all dictionaries take that are indexed at the same time, unless one alone needs more
+/// or there is plenty, see `share`.
+const TOGETHER: usize = 64 << 20;
+/// Whenever a dictionary has taken so much more, the others hear of it.
+const PORTION: usize = 1 << 20;
+
+/// Dictionaries whose indexes are being made, in the order they began, and how much memory each takes.
+#[derive(Default)]
+struct Works {
+    now: Mutex<Vec<(String, usize)>>,
+    over: Condvar,
+}
+impl Works {
+    fn now(&self) -> MutexGuard<'_, Vec<(String, usize)>> {
+        self.now.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    /// Several windows may want the same index, and then the second one finds it ready.
+    fn begin(&self, id: &str) -> Work<'_> {
+        let mut now = self.over.wait_while(self.now(), |now| now.iter().any(|w| w.0 == id)).unwrap_or_else(PoisonError::into_inner);
+        now.push((id.into(), 0));
+        Work { all: self, id: id.into(), told: 0 }
+    }
+}
+struct Work<'a> {
+    all: &'a Works,
+    id: String,
+    told: usize,
+}
+impl Work<'_> {
+    /// When there is no room left, only the dictionary that began first goes on, and the others wait with what they
+    /// have. How much that will be, no size of a file tells.
+    fn takes(&mut self, memory: usize, free: impl Fn() -> Option<u64>) {
+        if memory.abs_diff(self.told) < PORTION {
+            return;
+        }
+        let less = memory < self.told;
+        self.told = memory;
+        let mut now = self.all.now();
+        now.iter_mut().filter(|w| w.0 == self.id).for_each(|w| w.1 = memory);
+        if less {
+            // It has put its lists away, and there is room for others.
+            self.all.over.notify_all();
+        }
+        let full = |all: usize| all > TOGETHER && free().is_some_and(|free| all > share(all, free));
+        let _now = self.all.over.wait_while(now, |now| now[0].0 != self.id && full(now.iter().map(|w| w.1).sum()));
+    }
+}
+impl Drop for Work<'_> {
+    fn drop(&mut self) {
+        self.all.now().retain(|w| w.0 != self.id);
+        self.all.over.notify_all();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn dictionaries_indexed_together_share_the_memory() {
+    let (works, most) = (Works::default(), Mutex::new(0));
+    // Some are small, some would fill the memory alone, and everybody comes twice.
+    let size = |id: usize| if id % 3 == 0 { TOGETHER + 9 * PORTION } else { 4 * PORTION };
+    std::thread::scope(|s| {
+        for i in 0..24 {
+            let (works, most) = (&works, &most);
+            s.spawn(move || {
+                let id = i % 12;
+                let mut work = works.begin(&id.to_string());
+                for memory in (0..=size(id)).step_by(PORTION / 2) {
+                    work.takes(memory, || Some(0));
+                    let now = works.now();
+                    assert_eq!(now.iter().filter(|w| w.0 == work.id).count(), 1);
+                    let others: usize = now[1..].iter().map(|w| w.1).sum();
+                    let mut most = most.lock().unwrap();
+                    *most = others.max(*most);
+                }
+            });
+        }
+    });
+    assert!(works.now().is_empty());
+    // Each may take one portion more than there is room for.
+    assert!(most.into_inner().unwrap() <= TOGETHER + 24 * PORTION);
+
+    // What the first one has put away is room for the next.
+    let (mut first, mut next) = (works.begin("first"), works.begin("next"));
+    first.takes(TOGETHER, || Some(0));
+    first.takes(0, || Some(0));
+    next.takes(TOGETHER, || Some(0));
+    assert_eq!(works.now().iter().map(|w| w.1).collect::<Vec<_>>(), [0, TOGETHER]);
+    // And where there is plenty, nobody waits at all.
+    next.takes(3 * TOGETHER, || Some(6 * TOGETHER as u64));
+    next.takes(30 * TOGETHER, || None);
+}
+
+/// A dictionary to search in. Words need only our own index of them. The rest is opened when it
+/// is asked for: the files of the user are behind a slow door on Android, and there may be a
+/// hundred of them, while a reader who has just come needs none.
 struct Live {
-    dict: Box<dyn Dictionary>,
-    words: Index,
-    /// Phrases by their second, third and further words.
-    inner: Option<Index>,
-    resources: Option<Index>,
-    /// Words of articles, when the user asked for that.
-    texts: Option<Vec<fulltext::Part>>,
+    path: String,
+    /// How our own files for it begin, see `cache_name`.
+    own: String,
+    store: Arc<dyn Store>,
+    /// When it was there the last time already.
+    outlines: Option<Arc<start::Outlines>>,
+    files: Current,
+    dict: OnceLock<Box<dyn Dictionary>>,
+    opening: Mutex<()>,
+    words: OnceLock<Option<Index>>,
+    inner: OnceLock<Option<Index>>,
+    resources: OnceLock<Option<Index>>,
+    texts: OnceLock<Option<Vec<fulltext::Part>>>,
+    /// `name.dsl.files.zip` next to `name.dsl` or `name.dsl.dz`.
+    zip: OnceLock<Option<Zip>>,
     /// Folders to look for loose files in, most specific first.
     dirs: Vec<String>,
 }
+/// The files as they are now: every look at the folders puts a new list there.
+type Current = Arc<RwLock<Arc<Files>>>;
 
 #[derive(Serialize, Deserialize, Default)]
 struct Settings {
@@ -106,20 +280,27 @@ struct Settings {
     langs: HashMap<String, (String, String)>,
 }
 
-/// Hunspell dictionaries among the user's files, opened when first needed.
-#[derive(Default)]
-struct Morphs(Vec<(String, OnceLock<Option<Morph>>)>);
+/// A Hunspell dictionary among the user's files, read when first needed.
+struct Speller {
+    path: String,
+    /// Of the rules and of the words. With others these are other files.
+    sizes: (u64, u64),
+    morph: OnceLock<Option<Morph>>,
+}
 
 pub struct Engine {
     vfs: Arc<dyn Vfs>,
     store: Arc<dyn Store>,
-    files: RwLock<Arc<Files>>,
+    files: Current,
     slots: RwLock<Vec<Slot>>,
     settings: Mutex<Settings>,
-    morphs: RwLock<Arc<Morphs>>,
-    /// Several windows may want the same index.
-    indexing: Mutex<()>,
+    spellers: RwLock<Vec<Arc<Speller>>>,
+    start: start::Start,
+    /// Several windows may look for dictionaries at once.
+    looking: Mutex<()>,
+    works: Works,
     job: Mutex<Option<texts::Job>>,
+    related: related::State,
     /// Files that `serve` gave last.
     served: Mutex<Vec<(String, Arc<Vec<u8>>)>>,
     /// Pictures that the reader has loaded from sites, the oldest first.
@@ -129,11 +310,50 @@ pub struct Engine {
 /// Words inside a phrase that can lead to it.
 const DEEPEST: usize = 9;
 
+/// So much memory an index may take always. Less would only make more parts to put together.
+const LEAST: usize = 32 << 20;
+/// Of the memory that is free or taken by the index already, one part of so many is for it. The
+/// rest is for the page, for the file it reads and for the other apps.
+const SHARE: u64 = 3;
+/// A process of 32 bits has no more than 2 to 4 GB of addresses, whatever the phone has.
+const MOST: u64 = if cfg!(target_pointer_width = "32") { 256 << 20 } else { u64::MAX };
+
+/// How much indexes may take that have taken so much already, when the system could give so much more.
+fn share(taken: usize, free: u64) -> usize {
+    ((free + taken as u64) / SHARE).min(MOST) as usize
+}
+
+/// The lists of a dictionary while it is scanned. On a phone with enough memory they stay there
+/// to the end; on another one they go to the disk in sorted parts.
 struct Builders {
     words: IndexBuilder,
     inner: IndexBuilder,
     resources: IndexBuilder,
     has_resources: bool,
+    store: Arc<dyn Store>,
+    least: usize,
+    /// At what size to look at the memory again: other apps want it too.
+    look: usize,
+}
+impl Builders {
+    fn new(store: Arc<dyn Store>, least: usize) -> Self {
+        Builders { words: Default::default(), inner: Default::default(), resources: Default::default(), has_resources: false, store, least, look: least }
+    }
+
+    fn make_room(&mut self) {
+        let taken = [&self.words, &self.inner, &self.resources].map(IndexBuilder::taken).iter().sum::<usize>();
+        if taken < self.look {
+            return;
+        }
+        self.look = taken + self.least / 8;
+        let Some(free) = self.store.free() else { return };
+        if taken <= share(taken, free) {
+            return;
+        }
+        let done = [&mut self.words, &mut self.inner, &mut self.resources].into_iter().try_for_each(|b| b.spill(|| self.store.scratch()));
+        // Without room on the disk the memory is all there is.
+        self.look = if done.is_ok() { self.least } else { usize::MAX };
+    }
 }
 impl Sink for Builders {
     fn word(&mut self, word: &str, loc: (u64, u64)) {
@@ -145,10 +365,34 @@ impl Sink for Builders {
             self.inner.add_as(tail, word, (n, 0));
             rest = tail;
         }
+        self.make_room();
     }
     fn resource(&mut self, path: &str, loc: (u64, u64)) {
         self.has_resources = true;
-        self.resources.add_as(path, path, loc)
+        self.resources.add_as(path, path, loc);
+        self.make_room();
+    }
+}
+
+/// Lists that others are made beside.
+struct Shared<'a, 'b> {
+    lists: Builders,
+    work: &'a mut Work<'b>,
+}
+impl Shared<'_, '_> {
+    fn grown(&mut self) {
+        let lists = &self.lists;
+        self.work.takes([&lists.words, &lists.inner, &lists.resources].iter().map(|l| l.taken()).sum(), || lists.store.free());
+    }
+}
+impl Sink for Shared<'_, '_> {
+    fn word(&mut self, word: &str, loc: (u64, u64)) {
+        self.lists.word(word, loc);
+        self.grown();
+    }
+    fn resource(&mut self, path: &str, loc: (u64, u64)) {
+        self.lists.resource(path, loc);
+        self.grown();
     }
 }
 
@@ -186,12 +430,12 @@ fn phrase_stems(words: &[(String, Vec<Stem>)], limit: usize) -> Vec<Stem> {
     out
 }
 
-/// FNV-1a. Ids must stay the same between runs and platforms.
 /// Recordings of words without articles.
 fn is_bank(info: &Info) -> bool {
     formats::sounds::BANKS.contains(&info.meta.format.as_str())
 }
 
+/// FNV-1a. Ids must stay the same between runs and platforms.
 fn hash(s: &str) -> String {
     let h = s.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
     format!("{h:016x}")
@@ -205,48 +449,70 @@ impl Engine {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         let pictures = Mutex::new(pictures::list(&*store));
-        let files = Files { vfs: vfs.clone(), real: HashMap::new() };
-        Engine { vfs, store, files: RwLock::new(Arc::new(files)), slots: RwLock::default(), settings: Mutex::new(settings), morphs: RwLock::default(), indexing: Mutex::default(), job: Mutex::default(), served: Mutex::default(), pictures }
+        let files = Arc::new(RwLock::new(Arc::new(Files::new(vfs.clone()))));
+        Engine {
+            vfs,
+            store,
+            files,
+            slots: RwLock::default(),
+            settings: Mutex::new(settings),
+            spellers: RwLock::default(),
+            start: start::Start::default(),
+            looking: Mutex::default(),
+            works: Works::default(),
+            job: Mutex::default(),
+            related: Default::default(),
+            served: Mutex::default(),
+            pictures,
+        }
     }
 
     /// One entry point for every host. Errors come back as text for the user.
     pub fn call(&self, method: &str, args: &Value) -> std::result::Result<Value, String> {
         let s = |k: &str| args[k].as_str().unwrap_or("");
         let r = match method {
-            "refresh" => self.refresh(args["quick"].as_bool().unwrap_or(false)),
+            "refresh" => self.refresh(args["quick"].as_bool().unwrap_or(false), args["again"].as_bool().unwrap_or(false)),
             "dicts" => Ok(self.dicts()),
             "index" => self.index(s("id"), args["again"].as_bool().unwrap_or(false)),
+            // Those that have gone meanwhile are left out.
+            "index_all" => Ok(args["ids"].as_array().into_iter().flatten().filter_map(|id| self.index(id.as_str()?, false).ok()).collect()),
             "arrange" => self.arrange(args),
             "codes" => Ok(json!(lang::codes().collect::<Vec<_>>())),
             "morphology" => Ok(self.morphology()),
             // Loads what the first search would otherwise wait for.
             "warm" => {
-                self.stems("");
+                self.warm();
                 Ok(Value::Null)
             }
             "forget" => {
-                let slots = self.slots.read().unwrap();
-                if let Some(slot) = slots.iter().find(|x| x.info.id == s("id")) {
-                    ["words", "inner", "files"].iter().for_each(|k| self.store.remove(&Self::cache_name(&slot.info, k)));
-                    self.drop_texts(&slot.info);
+                // Nobody waits for other work with the list of dictionaries in hand.
+                let info = self.slots.read().unwrap().iter().find(|x| x.info.id == s("id")).map(|x| x.info.clone());
+                if let Some(info) = info {
+                    ["words", "inner", "files", "icon"].iter().for_each(|k| self.store.remove(&Self::cache_name(&info, k)));
+                    self.drop_texts(&info);
+                    self.drop_related(&info);
                 }
+                self.drop_places(s("id"));
                 self.drop_pictures(s("id"))
             }
             "files" => self.belongings(s("id")),
+            "about" => self.about(s("id"), s("lang")),
+            "dates" => Ok(self.dates(&args["ids"])),
             "languages" => self.languages(s("id"), args),
-            "suggest" => self.suggest(
-                s("query"),
-                args["limit"].as_u64().unwrap_or(50) as usize,
-                args["deep"].as_u64().unwrap_or(1),
-                &self.chosen(args),
-            ),
-            "lookup" => self.lookup(s("word"), &self.chosen(args)),
+            "suggest" => self.suggest_expected(s("query"), args),
+            "lookup" => self.lookup_expected(s("word"), args),
             "texts" => self.texts(s("query"), &self.chosen(args), &args["from"], args["limit"].as_u64().unwrap_or(40) as usize),
             "index_text" => self.index_text(s("id"), args["again"].as_bool().unwrap_or(false)),
             "forget_text" => self.forget_text(s("id")),
             "text" => self.text(s("id"), s("word")),
             "gist" => self.gist(s("word"), &self.chosen(args), args["whole"].as_bool().unwrap_or(false)),
             "headwords" => self.headwords(s("id"), s("filter"), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
+            "neighbours" => self.neighbours(s("id"), args["word"].as_str(), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
+            "related" => self.related(s("id"), s("word")),
+            "related_ready" => Ok(self.related_ready()),
+            "relate" if args["keep"] == true => self.relate_later(),
+            "relate" if args["id"].is_null() => self.relate_next(),
+            "relate" => self.relate(s("id")),
             "article" => self.article(s("id"), s("word"), serde_json::from_value(args["look"].clone()).unwrap_or_default()),
             "media" => self.media(s("id"), s("name")),
             "icon" => self.icon(s("id")),
@@ -266,34 +532,55 @@ impl Engine {
         json!(self.slots.read().unwrap().iter().map(|s| &s.info).collect::<Vec<_>>())
     }
 
-    /// Looks at the files again and opens every dictionary that has an index.
-    fn refresh(&self, quick: bool) -> Result<Value> {
-        let list = self.vfs.list(quick);
+    /// Looks at the files again. With `quick` what is known is enough: from another window, or
+    /// from the last time. Files that are the same are not opened. With `again` the reader has asked
+    /// for it: nothing is left out, and what could not be read is tried once more.
+    fn refresh(&self, quick: bool, again: bool) -> Result<Value> {
+        if quick && !self.slots.read().unwrap().is_empty() {
+            return Ok(self.dicts());
+        }
+        let _one = self.looking.lock().unwrap_or_else(|e| e.into_inner());
+        // Somebody else may have recalled them meanwhile.
+        let known = !self.slots.read().unwrap().is_empty() || self.recall();
+        if quick && known {
+            return Ok(self.dicts());
+        }
+        let list = self.vfs.list(match (quick, again) {
+            (true, _) => Look::Known,
+            (_, true) => Look::All,
+            _ => Look::Changed,
+        });
         let mut paths: Vec<_> = list.iter().filter(|f| formats::is_main_file(&f.0)).cloned().collect();
         paths.sort();
-        let names: HashSet<String> = list.iter().map(|f| f.0.to_lowercase()).collect();
+        let files = Arc::new(Files::known(self.vfs.clone(), list));
         // Many programs have files called `.index`.
         paths.retain(|f| match f.0.to_lowercase().strip_suffix(".index") {
-            Some(base) => [".dict", ".dict.dz"].iter().any(|e| names.contains(&format!("{base}{e}"))),
+            Some(base) => [".dict", ".dict.dz"].iter().any(|e| files.real().contains_key(&format!("{base}{e}"))),
             None => true,
         });
-        paths.extend(formats::sounds::folders(&list, &paths));
-        let mut affs: Vec<_> = list.iter().filter(|f| f.0.to_lowercase().ends_with(".aff")).map(|f| (f.0.clone(), OnceLock::new())).collect();
-        affs.sort_by(|a, b| a.0.cmp(&b.0));
-        *self.morphs.write().unwrap() = Arc::new(Morphs(affs));
-        let real = list.into_iter().map(|f| (f.0.to_lowercase(), f)).collect();
-        let files = Arc::new(Files { vfs: self.vfs.clone(), real });
-        *self.files.write().unwrap() = files.clone();
+        paths.extend(formats::sounds::folders(files.real().values(), &paths));
+        self.meet_spellers(&files);
+        // Whoever finds files without a list needs no other one after this.
+        *self.files.write().unwrap() = if self.vfs.find("").is_some() { Arc::new(Files::new(self.vfs.clone())) } else { files.clone() };
 
-        let mut old: HashMap<String, Slot> =
+        let old: HashMap<String, Slot> =
             // Copies: other windows go on searching meanwhile.
-            self.slots.read().unwrap().iter().map(|s| (s.info.id.clone(), s.clone())).collect();
-        let mut slots: Vec<Slot> = Vec::new();
-        for (path, size) in paths {
+            if self.outdated() { HashMap::new() } else { self.slots.read().unwrap().iter().map(|s| (s.info.id.clone(), s.clone())).collect() };
+        let slots = each(paths, |(path, size)| {
             let id = hash(&path);
-            if let Some(slot) = old.remove(&id).filter(|s| s.info.size == size && s.live.is_some()) {
-                slots.push(slot);
-                continue;
+            let stem = formats::stem(&path).to_lowercase();
+            let picture = formats::ICONS.iter().find_map(|e| files.real().get(&format!("{stem}{e}"))).cloned();
+            let known = old.get(&id).filter(|s| {
+                s.info.size == size
+                    && match s.info.state {
+                        State::Ready => s.live.as_ref().is_some_and(|l| l.is_there()),
+                        State::New => !again,
+                        // It took long to find that out, and it would again.
+                        State::Error => !again && s.info.failed == Self::beside(&files, &path),
+                    }
+            });
+            if let Some(slot) = known {
+                return Slot { info: Info { picture, ..slot.info.clone() }, live: slot.live.clone() };
             }
             let mut info = Info {
                 id,
@@ -305,29 +592,82 @@ impl Engine {
                 state: State::New,
                 error: String::new(),
                 texts: false,
+                picture,
+                failed: String::new(),
                 path,
             };
-            let live = match self.open_indexed(&files, &mut info) {
-                Ok(live) => live,
+            let live = match self.open_dict(&files, &mut info) {
+                Ok(dict) => self.open_indexed(&mut info, dict),
                 Err(e) => {
-                    info.state = State::Error;
-                    info.error = e.to_string();
+                    Self::fail(&files, &mut info, e.to_string());
                     None
                 }
             };
-            slots.push(Slot { info, live });
-        }
+            Slot { info, live }
+        });
         *self.slots.write().unwrap() = slots;
         self.served.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.start.forget();
         self.apply_settings();
+        self.save_catalogue();
+        self.save_outlines();
         Ok(self.dicts())
+    }
+
+    /// Hunspell dictionaries among the files. Those that are the same stay open.
+    fn meet_spellers(&self, files: &Files) {
+        let words = |rules: &str| files.real().get(&(rules.to_string() + ".dic")).map_or(0, |f| f.1);
+        let speller = |(name, f): (&String, &(String, u64))| Some((f.0.clone(), (f.1, words(name.strip_suffix(".aff")?))));
+        let mut found: Vec<_> = files.real().iter().filter_map(speller).collect();
+        found.sort();
+        let mut spellers = self.spellers.write().unwrap();
+        let mut old = std::mem::take(&mut *spellers);
+        for (path, sizes) in found {
+            let same = old.iter().position(|s| s.path == path && s.sizes == sizes).map(|i| old.remove(i));
+            spellers.push(same.unwrap_or_else(|| Speller::new(path, sizes)));
+        }
+        old.iter().for_each(|s| self.store.remove(&s.saved()));
+    }
+
+    fn morph<'a>(&self, speller: &'a Speller) -> Option<&'a Morph> {
+        let open = || {
+            let name = speller.saved();
+            if let Some(m) = self.store.get(&name).and_then(|s| Morph::load(&io::read_all(&*s).ok()?).ok()) {
+                return Some(m);
+            }
+            let files = self.files.read().unwrap().clone();
+            let m = Morph::open(&*files, &speller.path).ok()?;
+            // Without it the next start is slower, and that is all.
+            let _ = self.store.put(&name, &m.save());
+            Some(m)
+        };
+        speller.morph.get_or_init(open).as_ref()
+    }
+
+    /// The files of a dictionary besides the main one.
+    fn companions(files: &Files, main: &str) -> Vec<(String, u64)> {
+        let stem = formats::stem(main).to_lowercase();
+        let own = |(name, f): &(&String, &(String, u64))| f.0 != main && name.strip_prefix(&stem).is_some_and(|tail| formats::is_companion(main, tail));
+        let mut all: Vec<_> = files.real().iter().filter(own).map(|(_, f)| f.clone()).collect();
+        all.sort();
+        all
+    }
+
+    fn beside(files: &Files, main: &str) -> String {
+        hash(&json!(Self::companions(files, main)).to_string())
+    }
+    fn fail(files: &Files, info: &mut Info, error: String) {
+        info.state = State::Error;
+        info.error = error;
+        info.failed = Self::beside(files, &info.path);
     }
 
     fn cache_name(info: &Info, kind: &str) -> String {
         format!("{}-{:x}.{kind}", info.id, info.size)
     }
 
-    fn open_indexed(&self, files: &Files, info: &mut Info) -> Result<Option<Arc<Live>>> {
+    /// Opens the files of a dictionary and learns its name and languages.
+    fn open_dict(&self, files: &Files, info: &mut Info) -> Result<Box<dyn Dictionary>> {
         let dict = match formats::open(files, &info.path) {
             Ok(d) => d,
             Err(e) => {
@@ -344,25 +684,46 @@ impl Engine {
                 (info.meta.from, info.meta.to) = (from.into(), to.into());
             }
         }
-        let Some(words) = self.store.get(&Self::cache_name(info, "words")).and_then(|s| Index::open(s).ok()) else {
-            return Ok(None);
-        };
-        let more = |kind| self.store.get(&Self::cache_name(info, kind)).and_then(|s| Index::open(s).ok());
-        let (inner, resources) = (more("inner"), more("files"));
-        info.words = words.count;
+        Ok(dict)
+    }
+
+    /// Opens the index of a dictionary when there is one.
+    fn open_indexed(&self, info: &mut Info, dict: Box<dyn Dictionary>) -> Option<Arc<Live>> {
+        info.state = State::New;
+        let live = self.live_as(info, None);
+        info.words = live.index(&live.words, "words")?.count;
         info.state = State::Ready;
         info.error.clear();
-        let texts = self.open_texts(info);
-        info.texts = texts.is_some();
+        info.failed.clear();
+        info.texts = live.texts().is_some();
+        live.opened(&*dict);
+        let _ = live.dict.set(dict);
+        Some(Arc::new(live))
+    }
+    /// Everything about it can wait.
+    fn live_as(&self, info: &Info, outlines: Option<Arc<start::Outlines>>) -> Live {
         let dir = info.path.rsplit_once('/').map_or(String::new(), |d| format!("{}/", d.0));
-        let stem = info.path.strip_suffix(".dz").unwrap_or(&info.path);
-        let dirs = vec![format!("{stem}.files/"), format!("{dir}res/"), dir];
-        Ok(Some(Arc::new(Live { dict, words, inner, resources, texts, dirs })))
+        let stem = formats::unpacked(&info.path);
+        Live {
+            path: info.path.clone(),
+            own: Self::cache_name(info, ""),
+            store: self.store.clone(),
+            outlines,
+            files: self.files.clone(),
+            dict: OnceLock::new(),
+            opening: Mutex::default(),
+            words: OnceLock::new(),
+            inner: OnceLock::new(),
+            resources: OnceLock::new(),
+            texts: OnceLock::new(),
+            zip: OnceLock::new(),
+            dirs: vec![format!("{stem}.files/"), format!("{dir}res/"), dir],
+        }
     }
 
     /// Builds the index of one dictionary. Long: up to a minute on a phone.
     fn index(&self, id: &str, again: bool) -> Result<Value> {
-        let _one = self.indexing.lock().unwrap_or_else(|e| e.into_inner());
+        let mut work = self.works.begin(id);
         let Some(mut info) = self.slots.read().unwrap().iter().find(|s| s.info.id == id).map(|s| s.info.clone()) else {
             return bad("no such dictionary");
         };
@@ -371,37 +732,76 @@ impl Engine {
         }
         let files = self.files.read().unwrap().clone();
         let mut run = || -> Result<Option<Arc<Live>>> {
-            let dict = formats::open(&*files, &info.path)?;
-            let mut b = Builders { words: Default::default(), inner: Default::default(), resources: Default::default(), has_resources: false };
+            let dict = self.open_dict(&files, &mut info)?;
+            let mut b = Shared { lists: Builders::new(self.store.clone(), LEAST), work: &mut work };
             dict.scan(&mut b)?;
-            // It refers to entries by their numbers.
+            let b = b.lists;
+            // They refer to entries by their numbers.
             self.drop_texts(&info);
+            self.drop_related(&info);
+            self.drop_outlines();
+            // Each is let go of before the next one is sorted.
+            let save = |kind, list: IndexBuilder| self.store.write(&Self::cache_name(&info, kind), &mut |out| list.write(out));
             if b.has_resources {
-                self.store.put(&Self::cache_name(&info, "files"), &b.resources.build())?;
+                save("files", b.resources)?;
             }
-            self.store.put(&Self::cache_name(&info, "inner"), &b.inner.build())?;
+            save("inner", b.inner)?;
             // Written last: its presence means the index is complete.
-            self.store.put(&Self::cache_name(&info, "words"), &b.words.build())?;
-            self.open_indexed(&files, &mut info)
+            save("words", b.words)?;
+            Ok(self.open_indexed(&mut info, dict))
         };
         let live = match run() {
             Ok(Some(l)) => Some(l),
             other => {
-                info.state = State::Error;
-                info.error = other.err().map_or("the index was not saved".into(), |e| e.to_string());
+                Self::fail(&files, &mut info, other.err().map_or("the index was not saved".into(), |e| e.to_string()));
                 None
             }
         };
+        let chosen = self.settings.lock().unwrap().langs.get(id).cloned();
+        info.own = chosen.is_some().then(|| (info.meta.from.clone(), info.meta.to.clone()));
+        if let Some(chosen) = chosen {
+            (info.meta.from, info.meta.to) = chosen;
+        }
+        // Whoever looks at the files now puts back what was there when that began.
+        let look = self.looking.lock().unwrap_or_else(|e| e.into_inner());
         let mut slots = self.slots.write().unwrap();
         if let Some(slot) = slots.iter_mut().find(|s| s.info.id == id) {
             info.enabled = slot.info.enabled;
-            if let Some(chosen) = self.settings.lock().unwrap().langs.get(id) {
-                info.own = Some((info.meta.from.clone(), info.meta.to.clone()));
-                (info.meta.from, info.meta.to) = chosen.clone();
-            }
             *slot = Slot { info: info.clone(), live };
         }
+        drop((slots, look));
+        self.save_catalogue();
         Ok(json!(info))
+    }
+
+    /// What is known about a dictionary from itself or from an `.ann` file next to it, or null.
+    fn about(&self, id: &str, reader: &str) -> Result<Value> {
+        let Some(slot) = self.slots.read().unwrap().iter().find(|s| s.info.id == id).cloned() else { return bad("no such dictionary") };
+        let files = self.files.read().unwrap().clone();
+        let path = &slot.info.path;
+        let beside = || {
+            let file = files.open(&format!("{}.ann", formats::stem(path))).ok()?;
+            formats::annotation(&io::read_all(&*file).ok()?, lang::code(reader))
+        };
+        let inside = || match &slot.live {
+            Some(live) => live.dict().ok()?.about(),
+            None => formats::open(&*files, path).ok()?.about(),
+        };
+        Ok(json!(beside().or_else(inside)))
+    }
+
+    /// When the main files of these dictionaries were changed, by their ids. The system is asked
+    /// about each, and a list of dictionaries can do without that until it is sorted.
+    fn dates(&self, ids: &Value) -> Value {
+        let wanted: HashSet<&str> = ids.as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let all = self.slots.read().unwrap().iter().filter(|s| wanted.contains(&*s.info.id)).map(|s| (s.info.id.clone(), s.info.path.clone())).collect();
+        let files = self.files.read().unwrap().clone();
+        let dates = each(all, |(id, path): (String, String)| {
+            // A folder with recordings is as old as its first one.
+            let file = if path.ends_with('/') { files.real().values().map(|f| &f.0).filter(|f| f.starts_with(&path)).min() } else { Some(&path) };
+            Some((id, json!(self.vfs.changed(file?)?)))
+        });
+        Value::Object(dates.into_iter().flatten().collect())
     }
 
     /// Every file of a dictionary, the main one first.
@@ -410,16 +810,12 @@ impl Engine {
         let Some(slot) = slots.iter().find(|s| s.info.id == id) else { return bad("no such dictionary") };
         let main = &slot.info.path;
         if main.ends_with('/') {
-            let mut all = self.files.read().unwrap().list(true);
+            let mut all = self.files.read().unwrap().list(Look::Known);
             all.retain(|f| f.0.starts_with(main.as_str()));
             return Ok(json!(all.into_iter().map(|f| f.0).collect::<Vec<_>>()));
         }
-        let stem = formats::stem(main).to_lowercase();
         let mut out = vec![main.clone()];
-        let mut rest: Vec<_> = self.files.read().unwrap().real.values().map(|f| f.0.clone()).collect();
-        rest.retain(|p| p != main && p.to_lowercase().strip_prefix(&stem).is_some_and(|tail| formats::is_companion(main, tail)));
-        rest.sort();
-        out.extend(rest);
+        out.extend(Self::companions(&self.files.read().unwrap(), main).into_iter().map(|f| f.0));
         Ok(json!(out))
     }
 
@@ -433,6 +829,7 @@ impl Engine {
             };
             self.store.put("settings.json", &serde_json::to_vec(&*s).unwrap())?;
         }
+        self.start.forget();
         self.apply_settings();
         Ok(self.dicts())
     }
@@ -444,6 +841,7 @@ impl Engine {
             s.off = serde_json::from_value(args["off"].clone()).or_else(|_| bad("off"))?;
             self.store.put("settings.json", &serde_json::to_vec(&*s).unwrap())?;
         }
+        self.start.forget();
         self.apply_settings();
         Ok(self.dicts())
     }
@@ -471,7 +869,7 @@ impl Engine {
         slots.iter().filter(|s| s.info.enabled).filter_map(|s| Some((s.info.clone(), s.live.clone()?))).collect()
     }
 
-    /// Dictionaries to search in: those listed in `dicts`, in that order, or all.
+    /// Dictionaries to search in: those listed in `dicts`, in that order, or all; before them the one in `first`.
     fn chosen(&self, args: &Value) -> Dicts {
         let mut all = self.active();
         if let Some(ids) = args["dicts"].as_array() {
@@ -479,18 +877,18 @@ impl Engine {
             all.retain(|d| place(d).is_some());
             all.sort_by_key(place);
         }
+        // The one whose list the word comes from, also when it is off or not among the others.
+        if let Some(first) = args["first"].as_str().and_then(|id| self.live(id).ok()) {
+            all.retain(|d| d.0.id != first.0.id);
+            all.insert(0, first);
+        }
         all
     }
 
     /// Hunspell dictionaries and how many words each has: none when it cannot be read.
     fn morphology(&self) -> Value {
-        let morphs = self.morphs.read().unwrap().clone();
-        let files = self.files.read().unwrap().clone();
-        let row = |(path, cell): &(String, OnceLock<Option<Morph>>)| {
-            let words = cell.get_or_init(|| Morph::open(&*files, path).ok()).as_ref().map_or(0, Morph::len);
-            json!({ "path": path, "words": words })
-        };
-        json!(morphs.0.iter().map(row).collect::<Vec<_>>())
+        let spellers = self.spellers.read().unwrap().clone();
+        json!(spellers.iter().map(|s| json!({ "path": s.path, "words": self.morph(s).map_or(0, Morph::len) })).collect::<Vec<_>>())
     }
 
     /// Words or phrases this one is a form of, folded, each with the Hunspell dictionary that says so.
@@ -507,14 +905,13 @@ impl Engine {
     }
 
     fn word_stems(&self, word: &str) -> Vec<Stem> {
-        let morphs = self.morphs.read().unwrap().clone();
-        let files = self.files.read().unwrap().clone();
+        let spellers = self.spellers.read().unwrap().clone();
         let mut out: Vec<Stem> = Vec::new();
-        for (path, cell) in &morphs.0 {
-            let Some(m) = cell.get_or_init(|| Morph::open(&*files, path).ok()) else { continue };
+        for speller in &spellers {
+            let Some(m) = self.morph(speller) else { continue };
             for s in m.stems(word).iter().map(|s| fold(s)) {
                 if !out.iter().any(|o| o.0 == s) {
-                    out.push((s, formats::stem(path).rsplit('/').next().unwrap_or("").to_string()));
+                    out.push((s, formats::stem(&speller.path).rsplit('/').next().unwrap_or("").to_string()));
                 }
             }
         }
@@ -524,19 +921,23 @@ impl Engine {
     fn suggest(&self, query: &str, limit: usize, deep: u64, dicts: &Dicts) -> Result<Value> {
         let key = fold(query);
         if let Some(mask) = Mask::new(query) {
-            let found = collect(dicts, &mask.start, limit, |e| mask.fits(&e.fold))?;
+            let found = collect(dicts, &mask.start, limit, Some(&mask))?;
             // A question mark may be just that.
             if !found.is_empty() || !query.trim_end().ends_with('?') {
                 let list: Vec<_> = found.iter().take(limit).map(|((_, w), n)| json!({ "word": w, "dicts": n, "inner": false })).collect();
                 return Ok(json!({ "words": list, "similar": false, "mask": true }));
             }
         }
-        let words = collect(dicts, &key, limit, |_| !key.is_empty())?;
+        // Everything begins with nothing: all the words there are would be read, and none shown.
+        if key.is_empty() {
+            return Ok(json!({ "words": [], "similar": false }));
+        }
+        let words = collect(dicts, &key, limit, None)?;
         let mut inner = if deep > 0 { collect_inner(dicts, &key, limit, deep)? } else { vec![] };
         inner.retain(|w| !words.contains_key(&(fold(&w.0), w.0.clone())));
         let mut similar = false;
         let mut list = Vec::new();
-        if words.is_empty() && inner.is_empty() && !key.is_empty() {
+        if words.is_empty() && inner.is_empty() {
             similar = true;
             list = self.similar(query, &key, dicts, limit.min(20))?;
         }
@@ -553,22 +954,18 @@ impl Engine {
     fn similar(&self, query: &str, key: &str, dicts: &Dicts, limit: usize) -> Result<Vec<Value>> {
         // The other keyboard layout or alphabet: words may go on after what is typed.
         let mut words = Vec::new();
-        for r in readings(query) {
-            let found = collect(dicts, &fold(&r), limit, |_| true)?;
-            words.extend(found.into_iter().map(|((_, w), n)| (w, n)));
+        let list = |found: Found| found.into_iter().map(|((_, w), n)| (w, n));
+        for found in each(readings(query), |r| collect(dicts, &fold(&r), limit, None)) {
+            words.extend(list(found?));
         }
 
+        // Words in the order of the forms, and how many dictionaries have them.
         let exact = |forms: Vec<String>| -> Result<Vec<(String, usize)>> {
-            let mut out: Vec<(String, usize)> = Vec::new();
-            for form in forms {
-                let mut found: BTreeMap<String, usize> = BTreeMap::new();
-                for d in dicts {
-                    let words: HashSet<String> = d.1.words.exact(&form)?.into_iter().map(|e| e.word).collect();
-                    words.into_iter().for_each(|w| *found.entry(w).or_default() += 1);
-                }
-                out.extend(found);
+            let mut found: BTreeMap<(usize, String), usize> = BTreeMap::new();
+            for mine in written(dicts, &forms) {
+                mine?.into_iter().for_each(|w| *found.entry(w).or_default() += 1);
             }
-            Ok(out)
+            Ok(found.into_iter().map(|((_, w), n)| (w, n)).collect())
         };
         let mut forms: Vec<String> = self.stems(query).into_iter().map(|s| s.0).collect();
         forms.extend(base_forms(query));
@@ -580,11 +977,16 @@ impl Engine {
         if words.is_empty() && key.chars().count() >= 5 {
             words = two_mistakes(dicts, key)?;
         }
-        // Drop letters from the end until something matches.
-        let mut short = key;
-        while words.is_empty() && short.chars().count() > 2 {
-            short = &short[..short.char_indices().next_back().unwrap().0];
-            words = collect(dicts, short, limit, |_| true)?.into_iter().map(|((_, w), n)| (w, n)).collect();
+        if words.is_empty() {
+            // Without letters from the end, as many as it takes for something to match.
+            let mut most = 0;
+            for common in each(dicts.iter().collect(), |(_, live)| live.words().common(key)) {
+                most = most.max(common?);
+            }
+            let short: String = key.char_indices().take_while(|(i, c)| i + c.len_utf8() <= most).map(|x| x.1).collect();
+            if short.chars().count() > 1 {
+                words = list(collect(dicts, &short, limit, None)?).collect();
+            }
         }
         let mut seen = HashSet::new();
         words.retain(|w| seen.insert(w.0.clone()));
@@ -596,19 +998,21 @@ impl Engine {
     fn lookup(&self, word: &str, dicts: &Dicts) -> Result<Value> {
         let key = fold(word);
         let stems: Vec<_> = self.stems(word).into_iter().filter(|s| s.0 != key).collect();
+        // The word itself, and after it the base forms.
+        let forms: Vec<_> = std::iter::once(key).chain(stems.iter().map(|s| s.0.clone())).collect();
         let mut found = Vec::new();
         // The base form as it is written in the first dictionary that has it.
         let mut bases: Vec<Option<String>> = vec![None; stems.len()];
-        for (info, live) in dicts {
+        for ((info, _), mine) in dicts.iter().zip(written(dicts, &forms)) {
+            let mut mine = mine?;
+            // Of several entries with the same letters the first one.
+            mine.dedup_by_key(|w| w.0);
+            mine.sort_by_key(|w| w.0);
             let mut words: Vec<String> = Vec::new();
-            if live.words.exact(&key)?.into_iter().next().is_some() {
-                words.push(word.to_string());
-            }
-            for ((stem, _), base) in stems.iter().zip(&mut bases) {
-                if let Some(entry) = live.words.exact(stem)?.into_iter().next() {
-                    base.get_or_insert_with(|| entry.word.clone());
-                    words.push(entry.word);
-                }
+            for (i, form) in mine {
+                let Some(i) = i.checked_sub(1) else { words.push(word.into()); continue };
+                bases[i].get_or_insert_with(|| form.clone());
+                words.push(form);
             }
             if let Some(first) = words.first() {
                 found.push(json!({ "id": info.id, "name": info.meta.name, "format": info.meta.format, "word": first, "words": words }));
@@ -628,26 +1032,31 @@ impl Engine {
             return Ok(vec![]);
         }
         let stems: Vec<_> = words.iter().map(|w| (fold(w), self.word_stems(w))).collect();
-        let known = |at: usize, n: usize| -> Result<Option<String>> {
-            let text = words[at..at + n].join(" ");
-            let mut forms = vec![fold(&text)];
+        let forms = |at: usize, n: usize| -> Vec<String> {
+            let itself = fold(&words[at..at + n].join(" "));
             // Fewer than for a whole query: this runs for every piece of a long text.
-            forms.extend(phrase_stems(&stems[at..at + n], if n == 1 { usize::MAX } else { 6 }).into_iter().map(|s| s.0));
-            for f in &forms {
-                for (_, live) in dicts {
-                    if let Some(e) = live.words.exact(f)?.into_iter().next() {
-                        return Ok(Some(if *f == forms[0] { text } else { e.word }));
-                    }
-                }
-            }
-            Ok(None)
+            let stems = phrase_stems(&stems[at..at + n], if n == 1 { usize::MAX } else { 6 });
+            std::iter::once(itself).chain(stems.into_iter().map(|s| s.0)).collect()
+        };
+        // How long a piece can be that begins there.
+        let longest = |at: usize| (words.len() - at).min(6);
+        // As they are written in the first dictionary that has them. All at once, for there may be hundreds.
+        let all: Vec<_> = (0..words.len()).flat_map(|at| (1..=longest(at)).map(move |n| (at, n))).flat_map(|(at, n)| forms(at, n)).collect();
+        let mut has: HashMap<&str, String> = HashMap::new();
+        for mine in written(dicts, &all) {
+            mine?.into_iter().for_each(|(i, w)| _ = has.entry(&all[i]).or_insert(w));
+        }
+        let known = |at: usize, n: usize| {
+            let forms = forms(at, n);
+            let i = forms.iter().position(|f| has.contains_key(f.as_str()))?;
+            Some(if i == 0 { words[at..at + n].join(" ") } else { has[forms[i].as_str()].clone() })
         };
         let mut out = Vec::new();
         let mut at = 0;
         while at < words.len() {
-            let mut n = (words.len() - at).min(6);
+            let mut n = longest(at);
             let word = loop {
-                let word = known(at, n)?;
+                let word = known(at, n);
                 if word.is_some() || n == 1 {
                     break word;
                 }
@@ -686,21 +1095,57 @@ impl Engine {
         let (mask, key) = (Mask::new(filter), if filter.is_empty() { String::new() } else { fold(filter) });
         let mut words: Vec<String> = Vec::new();
         let mut next = None;
-        live.words.walk(from, |n, e| {
-            let fits = match &mask {
-                Some(m) => m.fits(&e.fold),
-                None => e.fold.contains(&key),
-            };
-            if fits && words.last() != Some(&e.word) {
+        live.words().having(mask.as_ref().map_or(&key, |m| &m.piece), from, |n, e| {
+            if mask.as_ref().is_none_or(|m| m.fits(e.fold)) && words.last().is_none_or(|w| w != e.word) {
                 if words.len() == limit {
                     next = Some(n);
                     return false;
                 }
-                words.push(e.word);
+                words.push(e.word.into());
             }
             true
         })?;
         Ok(json!({ "words": words, "next": next }))
+    }
+
+    /// Words of one dictionary around a word, or from a number on. Every word comes with
+    /// its number among all `count` entries, `at` is the number of the word itself, in
+    /// whatever case it is written there, or of what stands in its place when it is not `found`.
+    fn neighbours(&self, id: &str, word: Option<&str>, from: u32, limit: usize) -> Result<Value> {
+        let (_, live) = self.live(id)?;
+        let mut from = from;
+        let (mut at, mut found) = (None, false);
+        if let Some(word) = word {
+            let key = fold(word);
+            let first = live.words().position(&key)?;
+            // Of words with the same letters the one in the same case: "Polish" and "polish".
+            let mut same = None;
+            live.words().walk(first, |n, e| {
+                let fits = e.fold == key;
+                found |= fits;
+                if fits && e.word == word {
+                    same = Some(n);
+                }
+                fits && same.is_none()
+            })?;
+            let n = same.unwrap_or(first.min(live.words().count.saturating_sub(1)));
+            from = n.saturating_sub(limit as u32 / 2);
+            at = Some(n);
+        }
+        let mut words: Vec<(u32, String)> = Vec::new();
+        let mut next = None;
+        live.words().walk(from, |n, e| {
+            if words.last().is_some_and(|w| w.1 == e.word) {
+                return true;
+            }
+            if words.len() == limit {
+                next = Some(n);
+                return false;
+            }
+            words.push((n, e.word.into()));
+            true
+        })?;
+        Ok(json!({ "words": words, "next": next, "at": at, "found": found, "count": live.words().count }))
     }
 
     fn live(&self, id: &str) -> Result<(Info, Arc<Live>)> {
@@ -724,10 +1169,11 @@ impl Engine {
         let files = self.files.read().unwrap().clone();
         let resolve = |name: &str| live.resource(&files, name);
         let from = match origin {
-            Some(origin) => render::Files::Served(origin, format!("/file/{id}/{}/", letter(&look))),
+            // With the origin, for an article that comes together with its word is a page without an address.
+            Some(origin) => render::Files::Served(origin, format!("{origin}/file/{id}/{}/", letter(&look))),
             None => render::Files::Embedded(&resolve),
         };
-        let kept = |url: &str| self.kept_address(url, origin.is_some(), &look);
+        let kept = |url: &str| Some(format!("{}{}", origin.unwrap_or_default(), self.kept_address(url, origin.is_some(), &look)?));
         Ok(render::page(&info.meta.format, &articles, &look, from, &kept))
     }
 
@@ -745,10 +1191,7 @@ impl Engine {
         let (kind, id, rest) = (parts.next()?, parts.next()?, parts.next()?);
         if kind == "page" {
             let (word, look) = rest.split_once('?').unwrap_or((rest, ""));
-            let look = serde_json::from_str(&render::url_decode(look)).unwrap_or_default();
-            let page = self.page(id, &render::url_decode(word), look, Some(origin));
-            let html = page.unwrap_or_else(|e| format!("<!doctype html><script>parent.postMessage({{type:'failed',text:{}}},'*')</script>", json!(e.to_string())));
-            return Some(("text/html", Arc::new(html.into_bytes())));
+            return Some(("text/html", self.page_expected(id, &render::url_decode(word), &render::url_decode(look), origin)));
         }
         let (letter, name) = rest.split_once('/').filter(|_| kind == "file")?;
         let name = render::url_decode(name.split(['?', '#']).next()?);
@@ -771,11 +1214,18 @@ impl Engine {
         if data.len() < 1 << 20 {
             let mut kept = self.served.lock().unwrap_or_else(|e| e.into_inner());
             kept.push((key, data.clone()));
-            while kept.len() > 40 {
+            while kept.len() > 40 || kept.iter().map(|k| k.1.len()).sum::<usize>() > 4 << 20 {
                 kept.remove(0);
             }
         }
         Some((render::mime(&name), data))
+    }
+
+    /// What `serve` gives for an article. `look` is JSON.
+    fn served_page(&self, id: &str, word: &str, look: &str, origin: &str) -> Arc<Vec<u8>> {
+        let page = self.page(id, word, serde_json::from_str(look).unwrap_or_default(), Some(origin));
+        let html = page.unwrap_or_else(|e| format!("<!doctype html><script>parent.postMessage({{type:'failed',text:{}}},'*')</script>", json!(e.to_string())));
+        Arc::new(html.into_bytes())
     }
 
     fn media(&self, id: &str, name: &str) -> Result<Value> {
@@ -797,13 +1247,30 @@ impl Engine {
         Ok(packed(mime, &data))
     }
 
-    /// The picture of a dictionary: from a file next to it or from inside.
+    /// The picture of a dictionary: from a file next to it or from inside. It is kept, because
+    /// a list of dictionaries should not open them all.
     fn icon(&self, id: &str) -> Result<Value> {
         let (info, live) = self.live(id)?;
-        let files = self.files.read().unwrap().clone();
-        let stem = formats::stem(&info.path);
-        let near = formats::ICONS.iter().find_map(|e| io::read_all(&*files.open(&format!("{stem}{e}")).ok()?).ok());
-        let Some(data) = near.or_else(|| live.dict.icon()) else { return Ok(Value::Null) };
+        if info.picture.is_none() && !formats::may_have_icon(&info.path) {
+            return Ok(Value::Null);
+        }
+        // Another picture has another name or size.
+        let from = info.picture.as_ref().map_or("inside\n".into(), |p| format!("{} {}\n", p.1, p.0));
+        let name = Self::cache_name(&info, "icon");
+        let kept = self.store.get(&name).and_then(|s| io::read_all(&*s).ok()).and_then(|d| Some(d.strip_prefix(from.as_bytes())?.to_vec()));
+        let data = match kept {
+            Some(data) => data,
+            None => {
+                let files = self.files.read().unwrap().clone();
+                let near = info.picture.and_then(|p| io::read_all(&*files.open(&p.0).ok()?).ok());
+                let data = match near {
+                    Some(data) => data,
+                    None => live.dict()?.icon().unwrap_or_default(),
+                };
+                let _ = self.store.put(&name, &[from.as_bytes(), &data].concat());
+                data
+            }
+        };
         let mime = match &data[..] {
             [0x89, b'P', b'N', b'G', ..] => "image/png",
             [b'B', b'M', ..] => "image/bmp",
@@ -842,21 +1309,42 @@ fn packed(mime: &str, data: &[u8]) -> Value {
 type Dicts = Vec<(Info, Arc<Live>)>;
 type Found = BTreeMap<(String, String), usize>;
 
+/// Which of some folded words each dictionary has: the number of the form, and how the word is written there.
+fn written(dicts: &Dicts, forms: &[String]) -> Vec<Result<Vec<(usize, String)>>> {
+    let mut order: Vec<usize> = (0..forms.len()).collect();
+    order.sort_by_key(|i| &forms[*i]);
+    let keys: Vec<&str> = order.iter().map(|i| forms[*i].as_str()).collect();
+    each(dicts.iter().collect(), |(_, live)| {
+        let mut mine: Vec<(usize, String)> = Vec::new();
+        live.words().among(&keys, |at, e| {
+            if mine.last().is_none_or(|w| w.0 != order[at] || w.1 != e.word) {
+                mine.push((order[at], e.word.into()));
+            }
+        })?;
+        Ok(mine)
+    })
+}
+
 /// Words starting with `key` that fit and how many dictionaries have them. The map is
 /// ordered by folded word, so exact matches come first.
-fn collect(dicts: &Dicts, key: &str, limit: usize, fits: impl Fn(&Entry) -> bool) -> Result<Found> {
-    let mut out = Found::new();
-    for (_, live) in dicts {
-        let mut mine: HashSet<(String, String)> = HashSet::new();
-        live.words.prefix(key, |e| {
-            if fits(&e) {
-                mine.insert((e.fold, e.word));
+fn collect(dicts: &Dicts, key: &str, limit: usize, mask: Option<&Mask>) -> Result<Found> {
+    let all = each(dicts.iter().collect(), |(_, live)| -> Result<_> {
+        let mut mine: Vec<(String, String)> = Vec::new();
+        let mut take = |e: crate::index::Seen| {
+            if mask.is_none_or(|m| m.fits(e.fold)) && mine.last().is_none_or(|w| w.0 != e.fold || w.1 != e.word) {
+                mine.push((e.fold.into(), e.word.into()));
             }
             mine.len() < limit
-        })?;
-        for w in mine {
-            *out.entry(w).or_default() += 1;
+        };
+        match mask {
+            Some(m) if key.is_empty() => live.words().having(&m.piece, 0, |_, e| take(e))?,
+            _ => live.words().prefix(key, take)?,
         }
+        Ok(mine)
+    });
+    let mut out = Found::new();
+    for mine in all {
+        mine?.into_iter().for_each(|w| *out.entry(w).or_default() += 1);
     }
     Ok(out)
 }
@@ -868,20 +1356,23 @@ fn collect_inner(dicts: &Dicts, key: &str, limit: usize, deep: u64) -> Result<Ve
     }
     // By word: how well it fits (whole words first, then closer to the start), dictionaries.
     let mut out: BTreeMap<String, ((bool, u64), usize)> = BTreeMap::new();
-    for (_, live) in dicts {
-        let Some(inner) = &live.inner else { continue };
+    let all = each(dicts.iter().collect(), |(_, live)| -> Result<_> {
         let mut mine: BTreeMap<String, (bool, u64)> = BTreeMap::new();
+        let Some(inner) = live.inner() else { return Ok(mine) };
         let mut looked = 0;
         inner.prefix(key, |e| {
             if e.loc.0 <= deep {
                 let part = e.fold[key.len()..].chars().next().is_some_and(|c| c != ' ');
                 let rank = (part, e.loc.0);
-                mine.entry(e.word).and_modify(|r| *r = rank.min(*r)).or_insert(rank);
+                mine.entry(e.word.into()).and_modify(|r| *r = rank.min(*r)).or_insert(rank);
             }
             looked += 1;
             mine.len() < limit && looked < 5000
         })?;
-        for (w, rank) in mine {
+        Ok(mine)
+    });
+    for mine in all {
+        for (w, rank) in mine? {
             let x = out.entry(w).or_insert((rank, 0));
             *x = (x.0.min(rank), x.1 + 1);
         }
@@ -895,23 +1386,83 @@ fn collect_inner(dicts: &Dicts, key: &str, limit: usize, deep: u64) -> Result<Ve
 fn two_mistakes(dicts: &Dicts, key: &str) -> Result<Vec<(String, usize)>> {
     let want: Vec<char> = key.chars().collect();
     let start = want[0].to_string();
-    let mut found: BTreeMap<String, usize> = BTreeMap::new();
-    for (_, live) in dicts {
+    let all = each(dicts.iter().collect(), |(_, live)| -> Result<_> {
         let mut mine = HashSet::new();
-        live.words.prefix(&start, |e| {
-            if e.fold.chars().count().abs_diff(want.len()) <= 2 && distance(&want, &e.fold) <= 2 {
-                mine.insert(e.word);
+        live.words().prefix(&start, |e| {
+            if near(&want, e.fold) {
+                mine.insert(e.word.to_string());
             }
             true
         })?;
-        mine.into_iter().for_each(|w| *found.entry(w).or_default() += 1);
+        Ok(mine)
+    });
+    let mut found: BTreeMap<String, usize> = BTreeMap::new();
+    for mine in all {
+        mine?.into_iter().for_each(|w| *found.entry(w).or_default() += 1);
     }
     let mut out: Vec<_> = found.into_iter().collect();
     out.sort_by_key(|w| std::cmp::Reverse(w.1));
     Ok(out)
 }
 
+impl Speller {
+    fn new(path: String, sizes: (u64, u64)) -> Arc<Self> {
+        Arc::new(Speller { path, sizes, morph: OnceLock::new() })
+    }
+    /// The name of our own copy.
+    fn saved(&self) -> String {
+        format!("{}-{:x}-{:x}.morph", hash(&self.path), self.sizes.0, self.sizes.1)
+    }
+}
+
 impl Live {
+    fn dict(&self) -> Result<&dyn Dictionary> {
+        if self.dict.get().is_none() {
+            let _one = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+            if self.dict.get().is_none() {
+                let files = self.files.read().unwrap().clone();
+                // When it does not open, the next article tries again: a card may be back by then.
+                let _ = self.dict.set(self.open(&files)?);
+            }
+        }
+        Ok(&**self.dict.get().unwrap())
+    }
+
+    /// Fails when its file is out of reach, say with the card it was on.
+    fn reach(&self) -> Result<()> {
+        let files = self.files.read().unwrap().clone();
+        let file = files.open(&self.path)?;
+        io::read_vec(&*file, 0, file.len().min(1)).map(|_| ())
+    }
+
+    fn index<'a>(&self, cell: &'a OnceLock<Option<Index>>, kind: &str) -> Option<&'a Index> {
+        let open = || {
+            let file = self.store.get(&format!("{}{kind}", self.own))?;
+            let known = self.outlines.as_ref().and_then(|o| o.recall(&*self.store, kind, &self.own, &file));
+            known.or_else(|| Index::open(file).ok())
+        };
+        cell.get_or_init(open).as_ref()
+    }
+    /// When its index is lost, there are none until somebody asks whether it is there.
+    fn words(&self) -> &Index {
+        static NONE: OnceLock<Index> = OnceLock::new();
+        self.index(&self.words, "words").unwrap_or_else(|| NONE.get_or_init(Index::default))
+    }
+    fn is_there(&self) -> bool {
+        self.index(&self.words, "words").is_some()
+    }
+    /// Phrases by their second, third and further words.
+    fn inner(&self) -> Option<&Index> {
+        self.index(&self.inner, "inner")
+    }
+    fn resources(&self) -> Option<&Index> {
+        self.index(&self.resources, "files")
+    }
+    /// Words of articles, when the user asked for that.
+    fn texts(&self) -> Option<&Vec<fulltext::Part>> {
+        self.texts.get_or_init(|| texts::open(&*self.store, &self.own)).as_ref()
+    }
+
     fn collect(
         &self,
         word: &str,
@@ -920,33 +1471,36 @@ impl Live {
         out: &mut Vec<String>,
         depth: u32,
     ) -> Result<()> {
-        let mut entries: Vec<Entry> = self.words.exact(&fold(word))?;
+        let mut entries: Vec<Entry> = self.words().exact(&fold(word))?;
         // "Polish" before "polish" when that is what was asked for.
         entries.sort_by_key(|e| e.word != word);
         if redirected && entries.first().is_some_and(|e| e.word == word) {
             entries.retain(|e| e.word == word);
         }
-        for e in entries {
-            if !seen.insert(e.loc) {
-                continue;
-            }
-            match self.dict.article(&e.word, e.loc)? {
-                Article::Html(h) => out.push(h),
-                Article::Redirect(target) if depth < 8 => {
-                    let before = out.len();
-                    self.collect(&target, true, seen, out, depth + 1)?;
-                    // It may lead to a place in an article.
-                    if let Some((word, place)) = target.split_once('#').filter(|t| out.len() == before && !t.0.is_empty()) {
-                        self.collect(word, true, seen, out, depth + 1)?;
-                        if let Some(first) = out.get_mut(before) {
-                            let mut mark = String::from("<i hidden data-notadict-place=\"");
-                            formats::dsl::escape(&mut mark, place);
-                            first.insert_str(0, &(mark + "\"></i>"));
-                        }
+        entries.iter().try_for_each(|e| self.follow(e, seen, out, depth))
+    }
+
+    /// The article of an entry, or the one it leads to.
+    fn follow(&self, e: &Entry, seen: &mut HashSet<(u64, u64)>, out: &mut Vec<String>, depth: u32) -> Result<()> {
+        if !seen.insert(e.loc) {
+            return Ok(());
+        }
+        match self.dict()?.article(&e.word, e.loc)? {
+            Article::Html(h) => out.push(h),
+            Article::Redirect(target) if depth < 8 => {
+                let before = out.len();
+                self.collect(&target, true, seen, out, depth + 1)?;
+                // It may lead to a place in an article.
+                if let Some((word, place)) = target.split_once('#').filter(|t| out.len() == before && !t.0.is_empty()) {
+                    self.collect(word, true, seen, out, depth + 1)?;
+                    if let Some(first) = out.get_mut(before) {
+                        let mut mark = String::from("<i hidden data-notadict-place=\"");
+                        formats::dsl::escape(&mut mark, place);
+                        first.insert_str(0, &(mark + "\"></i>"));
                     }
                 }
-                Article::Redirect(_) => {}
             }
+            Article::Redirect(_) => {}
         }
         Ok(())
     }
@@ -971,13 +1525,18 @@ impl Live {
                 return io::read_all(&*f).ok();
             }
         }
-        if let Ok(Some(data)) = self.dict.resource(name) {
+        let zip = || Zip::open(files.open(&format!("{}.files.zip", formats::unpacked(&self.path))).ok()?).ok();
+        if let Some(Ok(Some(data))) = self.zip.get_or_init(zip).as_ref().map(|z| z.read(&key)) {
             return Some(data);
         }
-        let e = self.resources.as_ref()?.exact(&key).ok()?.into_iter().next()?;
-        match (self.dict.path_of(e.loc), self.dirs.last()) {
+        let dict = self.dict().ok()?;
+        if let Ok(Some(data)) = dict.resource(name) {
+            return Some(data);
+        }
+        let e = self.resources()?.exact(&key).ok()?.into_iter().next()?;
+        match (dict.path_of(e.loc), self.dirs.last()) {
             (Some(path), Some(dir)) => io::read_all(&*files.open(&format!("{dir}{path}")).ok()?).ok(),
-            _ => self.dict.resource_at(e.loc).ok(),
+            _ => dict.resource_at(e.loc).ok(),
         }
     }
 }
@@ -994,7 +1553,7 @@ pub(crate) mod testing {
         }
     }
     impl Vfs for DirVfs {
-        fn list(&self, _: bool) -> Vec<(String, u64)> {
+        fn list(&self, _: Look) -> Vec<(String, u64)> {
             vec![]
         }
         fn open(&self, path: &str) -> Result<Source> {
@@ -1009,5 +1568,49 @@ pub(crate) mod testing {
             self.0.push((word.into(), loc))
         }
         fn resource(&mut self, _: &str, _: (u64, u64)) {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+    /// Has so much free memory, and counts the files it had to make for the rest.
+    struct Phone(Option<u64>, AtomicUsize);
+    impl Store for Phone {
+        fn get(&self, _: &str) -> Option<Source> {
+            None
+        }
+        fn put(&self, _: &str, _: &[u8]) -> Result<()> {
+            Ok(())
+        }
+        fn remove(&self, _: &str) {}
+        fn free(&self) -> Option<u64> {
+            self.0
+        }
+        fn scratch(&self) -> std::io::Result<Arc<dyn Scratch>> {
+            self.1.fetch_add(1, SeqCst);
+            Ok(Arc::new(tempfile::tempfile()?))
+        }
+    }
+
+    #[test]
+    fn the_disk_helps_only_where_memory_is_short() {
+        let index = |free: Option<u64>| {
+            let phone = Arc::new(Phone(free, AtomicUsize::new(0)));
+            let mut b = Builders::new(phone.clone(), 10_000);
+            for i in 0..5000u64 {
+                b.word(&format!("Word {} of {i}", i * 7919 % 5000), (i, 1));
+                b.resource(&format!("{}.png", i * 7919 % 5000), (i, 1));
+            }
+            (phone.1.load(SeqCst), [b.words, b.inner, b.resources].map(IndexBuilder::build))
+        };
+        let (files, whole) = index(None);
+        assert_eq!(files, 0);
+        // One file for each list, however many parts go there.
+        for (free, files) in [(1 << 30, 0), (100_000, 3), (0, 3)] {
+            assert!(index(Some(free)) == (files, whole.clone()), "{free}");
+        }
     }
 }

@@ -1,6 +1,6 @@
 //! StarDict: `.ifo` + `.idx[.gz]` + `.dict[.dz]` + optional `.syn`, files in `res/`.
 
-use super::{base_name, dsl::{escape, heads_html, url_encode}, xdxf, Abbreviations, Article, Dictionary, Meta, Sink};
+use super::{base_name, dsl::{escape, heads_html, url_encode}, told, xdxf, Abbreviations, Article, Dictionary, Meta, Sink};
 use crate::{bad, engine::Vfs, io, Result, Source};
 use std::collections::HashMap;
 
@@ -12,6 +12,7 @@ pub struct StarDict {
     wide: bool,
     meta: Meta,
     abbr: Abbreviations,
+    about: Option<String>,
 }
 
 impl StarDict {
@@ -23,7 +24,9 @@ impl StarDict {
         Ok(sd)
     }
 
-    fn as_abbreviations(&self) -> Result<Abbreviations> {
+    fn as_abbreviations(mut self) -> Result<Abbreviations> {
+        // All of them are needed: one question to the system instead of hundreds.
+        self.dict = std::sync::Arc::new(io::read_all(&*self.dict)?);
         let data = io::read_all(&*self.idx)?;
         let n = if self.wide { 8 } else { 4 };
         let mut out = Abbreviations::new();
@@ -51,10 +54,19 @@ impl StarDict {
             }
             bad(format!("{} is missing next to the .ifo file", names[0]))
         };
+        // Lists of words are read for the index. Articles do not wait until they are opened.
+        let list = |names: &[&str]| {
+            for ext in names {
+                if let Ok(s) = vfs.later(&format!("{base}{ext}")) {
+                    return Ok(if ext.ends_with('z') { std::sync::Arc::new(io::Later::new(move || io::open_gz(s.clone()))) } else { s });
+                }
+            }
+            bad(format!("{} is missing next to the .ifo file", names[0]))
+        };
         Ok(StarDict {
-            idx: any(&[".idx", ".idx.gz", ".idx.dz"])?,
+            idx: list(&[".idx", ".idx.gz", ".idx.dz"])?,
             dict: any(&[".dict", ".dict.dz"])?,
-            syn: any(&[".syn", ".syn.dz"]).ok(),
+            syn: list(&[".syn", ".syn.dz"]).ok(),
             types: info.get("sametypesequence").unwrap_or(&"").to_string(),
             wide: info.get("idxoffsetbits") == Some(&"64"),
             meta: Meta {
@@ -63,8 +75,26 @@ impl StarDict {
                 ..Meta::default()
             },
             abbr: Abbreviations::new(),
+            about: told(["description", "author", "email", "website", "date"].iter().filter_map(|k| info.get(k).copied())),
         })
     }
+
+    /// The list of words without the `.syn` file.
+    fn words(&self, f: &mut dyn FnMut(&str, (u64, u64))) -> Result<()> {
+        let n = if self.wide { 8 } else { 4 };
+        records(&self.idx, n + 4, &mut |word, nums| f(&String::from_utf8_lossy(word), (be(&nums[..n]), be(&nums[n..]))))
+    }
+}
+
+/// Every string of a file with the `n` bytes after it.
+fn records(src: &Source, n: usize, f: &mut dyn FnMut(&[u8], &[u8])) -> Result<()> {
+    io::in_pieces(&**src, |data, _, _| {
+        let mut rest = data;
+        while let Some((word, nums)) = record(&mut rest, n) {
+            f(word, nums);
+        }
+        Ok(data.len() - rest.len())
+    })
 }
 
 /// Cuts a zero-terminated string and `n` bytes after it.
@@ -84,26 +114,34 @@ impl Dictionary for StarDict {
         &self.meta
     }
 
+    fn about(&self) -> Option<String> {
+        self.about.clone()
+    }
+
     fn scan(&self, sink: &mut dyn Sink) -> Result<()> {
-        let data = io::read_all(&*self.idx)?;
-        let n = if self.wide { 8 } else { 4 };
         let mut locs = Vec::new();
-        let mut rest = &data[..];
-        while let Some((word, nums)) = record(&mut rest, n + 4) {
-            let loc = (be(&nums[..n]), be(&nums[n..]));
-            sink.word(&String::from_utf8_lossy(word), loc);
-            locs.push(loc);
-        }
+        self.words(&mut |word, loc| {
+            sink.word(word, loc);
+            if self.syn.is_some() {
+                locs.push(loc);
+            }
+        })?;
         if let Some(syn) = &self.syn {
-            let data = io::read_all(&**syn)?;
-            let mut rest = &data[..];
-            while let Some((word, num)) = record(&mut rest, 4) {
+            records(syn, 4, &mut |word, num| {
                 if let Some(&loc) = locs.get(be(num) as usize) {
                     sink.word(&String::from_utf8_lossy(word), loc);
                 }
-            }
+            })?;
         }
         Ok(())
+    }
+
+    /// Forms are in the `.syn` file.
+    fn mains(&self, f: &mut dyn FnMut(&str, (u64, u64))) -> Result<bool> {
+        if self.syn.is_some() {
+            self.words(f)?;
+        }
+        Ok(self.syn.is_some())
     }
 
     fn article(&self, word: &str, (at, len): (u64, u64)) -> Result<Article> {
@@ -168,6 +206,10 @@ impl Dictionary for StarDict {
         }
         Ok(Article::Html(html))
     }
+
+    fn packed(&self) -> Option<&io::Gzip> {
+        io::ReadAt::packed(&*self.dict)
+    }
 }
 
 #[cfg(test)]
@@ -179,7 +221,7 @@ mod tests {
     fn index_synonyms_and_fields() {
         let dir = tempfile::tempdir().unwrap();
         let w = |n: &str, d: &[u8]| std::fs::write(dir.path().join(n), d).unwrap();
-        w("a.ifo", b"StarDict's dict ifo file\nversion=2.4.2\nbookname=Test\nsametypesequence=tm\n");
+        w("a.ifo", b"StarDict's dict ifo file\nversion=2.4.2\nbookname=Test\nauthor=Me\ndescription=Two animals<br>and no more\nsametypesequence=tm\n");
         w("a.dict", "kæt\0a <pet>dɔg\0another".as_bytes());
         let mut idx = Vec::new();
         for (word, at, len) in [("cat", 0u32, 12u32), ("dog", 12, 13)] {
@@ -191,6 +233,7 @@ mod tests {
         w("a.idx", &idx);
         w("a.syn", b"hound\0\0\0\0\x01");
         let d = StarDict::open(&DirVfs(dir.path().into()), "a.ifo").unwrap();
+        assert_eq!(d.about().unwrap(), "Two animals\nand no more\nMe");
         let mut words = Words::default();
         d.scan(&mut words).unwrap();
         assert_eq!(words.0, [("cat".into(), (0, 12)), ("dog".into(), (12, 13)), ("hound".to_string(), (12, 13))]);

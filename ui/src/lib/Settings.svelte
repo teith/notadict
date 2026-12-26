@@ -2,8 +2,9 @@
   // Categories and search over them. What there is to set is in options/options.svelte.ts.
   import { t } from './i18n';
   import Icon from './Icon.svelte';
-  import { asked, findOptions, parts, shownIn, type Host, type PartId } from './options/options.svelte.ts';
+  import { findOptions, shownIn, type Host } from './options/options.svelte.ts';
   import Options from './options/Options.svelte';
+  import { asked, parts, type PartId } from './options/parts.svelte.ts';
 
   let { part, wide, onpart, ...host }: { part?: PartId; wide: boolean; onpart: (id: PartId) => void } & Host = $props();
 

@@ -62,8 +62,7 @@
     overscroll-behavior: contain;
     background: var(--m3-surface-container);
     border-radius: 28px 28px 0 0;
-    padding: 0 0 12px;
-    padding: 0 0 calc(12px + env(safe-area-inset-bottom));
+    padding: 0 0 calc(12px + var(--edge-bottom));
     transition: transform 0.18s ease-out;
     animation: rise 0.18s ease-out;
     outline: 0;

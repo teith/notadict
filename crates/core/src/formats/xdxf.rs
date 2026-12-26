@@ -1,7 +1,7 @@
 //! XDXF: one XML file, `.xdxf[.dz]`, with an `<ar>` for every article. Files are
 //! in `.xdxf.files.zip`, in a `.xdxf.files` folder or next to the dictionary.
 
-use super::{base_name, dsl::{escape, heads_html, is_sound, url_encode}, resource_key, zip::Zip, Abbreviations, Article, Dictionary, Meta, Sink};
+use super::{base_name, dsl::{escape, heads_html, is_sound, url_encode}, told, Abbreviations, Article, Dictionary, Meta, Sink};
 use crate::{bad, engine::Vfs, io, text, Result, Source};
 
 pub struct Xdxf {
@@ -10,7 +10,7 @@ pub struct Xdxf {
     abbr: Abbreviations,
     /// The markup describes meaning; line ends in it say nothing.
     logical: bool,
-    zip: Option<Zip>,
+    about: Option<String>,
 }
 
 /// The next element with one of these names from `from` on: where it starts, where
@@ -87,10 +87,20 @@ impl Xdxf {
         if path.to_lowercase().ends_with(".dz") {
             src = io::open_gz(src)?;
         }
-        // Abbreviations are listed before the articles.
-        let mut head = io::read_vec(&*src, 0, src.len().min(1 << 20))?;
-        if let Some(e) = element(&head, &["ar"], 0) {
-            head.truncate(e.0);
+        // Abbreviations are listed before the articles, but mostly there are few or none.
+        let mut size = 1 << 15;
+        let mut head = io::read_vec(&*src, 0, src.len().min(size))?;
+        loop {
+            if let Some(e) = element(&head, &["ar"], 0) {
+                head.truncate(e.0);
+                break;
+            }
+            if head.len() < size as usize || size == 1 << 20 {
+                break;
+            }
+            size *= 2;
+            let more = io::read_vec(&*src, head.len() as u64, src.len().min(size) - head.len() as u64)?;
+            head.extend(more);
         }
         let top = String::from_utf8_lossy(&head[..head.len().min(20_000)]).into_owned();
         let Some(root) = top.find("<xdxf").and_then(|n| top[n..].split('>').next()) else {
@@ -118,7 +128,8 @@ impl Xdxf {
             Some(f) => f == "logical",
             None => attribute(root, "revision").and_then(|r| r.trim().parse().ok()).is_some_and(|r: u32| r >= 34),
         };
-        Ok(Xdxf { src, meta, abbr, logical, zip: Zip::beside(vfs, path)? })
+        let about = element(&head, &["description"], 0).and_then(|e| told([&*String::from_utf8_lossy(&head[e.1..e.2])]));
+        Ok(Xdxf { src, meta, abbr, logical, about })
     }
 }
 
@@ -127,19 +138,27 @@ impl Dictionary for Xdxf {
         &self.meta
     }
 
+    fn about(&self) -> Option<String> {
+        self.about.clone()
+    }
+
     /// `loc` is the place of an `<ar>` with its tags.
     fn scan(&self, sink: &mut dyn Sink) -> Result<()> {
-        let data = io::read_all(&*self.src)?;
-        let mut from = 0;
-        while let Some((at, open, end, next)) = element(&data, &["ar"], from) {
-            for k in all(&data[open..end], &["k"]) {
-                for w in forms(&String::from_utf8_lossy(k)) {
-                    sink.word(&w, (at as u64, (next - at) as u64));
+        let mut found = false;
+        io::in_pieces(&*self.src, |data, start, _| {
+            let mut from = 0;
+            while let Some((at, open, end, next)) = element(data, &["ar"], from) {
+                for k in all(&data[open..end], &["k"]) {
+                    for w in forms(&String::from_utf8_lossy(k)) {
+                        sink.word(&w, (start + at as u64, (next - at) as u64));
+                    }
                 }
+                from = next;
+                found = true;
             }
-            from = next;
-        }
-        if from == 0 { bad("no articles") } else { Ok(()) }
+            Ok(from)
+        })?;
+        if found { Ok(()) } else { bad("no articles") }
     }
 
     fn article(&self, word: &str, (at, len): (u64, u64)) -> Result<Article> {
@@ -164,8 +183,8 @@ impl Dictionary for Xdxf {
         Ok(Article::Html(html))
     }
 
-    fn resource(&self, name: &str) -> Result<Option<Vec<u8>>> {
-        self.zip.as_ref().map_or(Ok(None), |z| z.read(&resource_key(name)))
+    fn packed(&self) -> Option<&io::Gzip> {
+        io::ReadAt::packed(&*self.src)
     }
 }
 
@@ -191,6 +210,22 @@ pub fn without_heading<'a>(text: &'a str, word: &str) -> &'a str {
         .and_then(|t| t.split_once("</k>"))
         .filter(|(k, _)| clean(k) == word.trim())
         .map_or(text, |(_, rest)| rest.trim_start())
+}
+
+/// What a type of a reference is called in classes of other formats: see `related::labels`.
+fn relation(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "syn" => "synonym",
+        "ant" => "antonym",
+        "hpr" => "hypernym",
+        "hpn" => "hyponym",
+        "mer" => "meronym",
+        "hol" => "holonym",
+        "ent" | "rel" => "related",
+        "phr" => "phrases",
+        "spv" => "see",
+        _ => return None,
+    })
 }
 
 /// XDXF is close to HTML; only its own tags need replacing.
@@ -255,7 +290,10 @@ pub fn to_html(out: &mut String, text: &str, abbr: &Abbreviations, logical: bool
                 };
                 out.push_str("<a href=\"");
                 escape(out, &target);
-                out.push_str("\">");
+                match attribute(tag, "type").as_deref().and_then(relation) {
+                    Some(kind) => out.push_str(&format!("\" data-rel=\"{kind}\">")),
+                    None => out.push_str("\">"),
+                }
             }
             ("kref" | "iref", true) => out.push_str("</a>"),
             ("k", false) => out.push_str("<b class=\"k\">"),
@@ -357,9 +395,9 @@ mod tests {
             "<div class=\"heads\"><h3>home</h3></div><div class=\"xd\"><section class=\"def d1\"><span class=\"t\">həum</span> \
              <span class=\"p\">n.</span> <section class=\"def d2\">A house.</section> <section class=\"def d2\">A land.\
              <div class=\"com categ\"><a href=\"entry://Society\">Society</a></div></section> \
-             <div class=\"sr\"> <span class=\"com\">=</span> <a href=\"entry://house\">house</a>, \
-             <a href=\"entry://my%20place\">my place</a> <span class=\"com\">→</span> \
-             <a href=\"entry://home-made\">home-made</a> </div><a class=\"snd\" href=\"sound://home.mp3\"></a> </section></div>"
+             <div class=\"sr\"> <span class=\"com\">=</span> <a href=\"entry://house\" data-rel=\"synonym\">house</a>, \
+             <a href=\"entry://my%20place\" data-rel=\"synonym\">my place</a> <span class=\"com\">→</span> \
+             <a href=\"entry://home-made\" data-rel=\"related\">home-made</a> </div><a class=\"snd\" href=\"sound://home.mp3\"></a> </section></div>"
         );
     }
 
@@ -379,6 +417,19 @@ mod tests {
     fn heading_once() {
         assert_eq!(without_heading("<k>a &amp; b</k>\n<b>c</b>", "a & b"), "<b>c</b>");
         assert_eq!(without_heading("<k>go</k>\nc", "went"), "<k>go</k>\nc");
+    }
+
+    #[test]
+    fn long_head() {
+        let dir = tempfile::tempdir().unwrap();
+        let abbr: String = (0..3000).map(|i| format!("<abr_def><k>a{i}.</k><v>meaning {i}</v></abr_def>")).collect();
+        let file = format!("<xdxf format=\"visual\"><abbreviations>{abbr}</abbreviations><ar><k>a</k><abr>a2999.</abr></ar></xdxf>");
+        std::fs::write(dir.path().join("dict.xdxf"), file).unwrap();
+        let d = Xdxf::open(&DirVfs(dir.path().into()), "dict.xdxf").unwrap();
+        let mut words = Words::default();
+        d.scan(&mut words).unwrap();
+        let Article::Html(html) = d.article("a", words.0[0].1).unwrap() else { panic!() };
+        assert!(html.contains("meaning 2999"), "{html}");
     }
 
     #[test]

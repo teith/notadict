@@ -1,3 +1,19 @@
+<script lang="ts" module>
+  /**
+   * A frame that is there before its article. To make one takes the main thread of Android, which is
+   * busy when a window opens. This one reads what all pages begin with, and then it is as if the
+   * rest of its page was slow to come.
+   */
+  const BLANK = `<!doctype html><script>onmessage = function (e) {
+    if (e.source !== parent) return;
+    if (e.data.type === 'there') parent.postMessage({ type: 'here' }, '*');
+    if (e.data.type !== 'begin') return;
+    document.open();
+    document.write(e.data.html);
+  };
+  parent.postMessage({ type: 'blank' }, '*')<\/script>`;
+</script>
+
 <script lang="ts">
   // One dictionary's articles for a word, in a frame of its own.
   import { backend, native } from './backend';
@@ -5,23 +21,27 @@
   import DictIcon from './DictIcon.svelte';
   import { t } from './i18n';
   import Icon from './Icon.svelte';
+  import { idle } from './later';
   import type { Look } from './settings.svelte.ts';
   import { autoPictures, onPictures, trusted, type Progress } from './pictures';
   import { prefs } from './settings.svelte.ts';
   import { play, playFar } from './sound';
+  import type { Rules, Swipe } from './swipe';
 
   export type FrameMessage =
     | { type: 'lookup'; word: string; place?: string; apart?: boolean; /** The dictionary it comes from. */ from: string }
     | { type: 'open'; url: string }
     | { type: 'pictures'; id: string; word: string; urls: string[] }
-    | { type: 'select'; text: string }
+    | { type: 'select'; text: string; clear: () => void }
     | { type: 'scroll'; top: number; center?: boolean }
     | { type: 'scale'; value: number }
     | { type: 'touch' }
+    /** A finger goes sideways, so far from where it came down. */
+    | ({ type: 'swipe'; id: string } & Swipe)
     | { type: 'found'; id: string; count: number }
     | { type: 'voice'; id: string; name: string };
 
-  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, eager, finding, mark, active, open = $bindable(), onmessage, onsize, onmenu }: {
+  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, wait, eager, finding, mark, active, unseen, swipes, width, open = $bindable(), onmessage, onsize, onready, onmenu }: {
     id: string;
     name: string;
     /** Several are on lines of their own. */
@@ -35,6 +55,8 @@
     zoom?: number;
     /** A colour of its own for the heading. */
     colored: boolean;
+    /** It is not its turn yet. */
+    wait: boolean;
     eager: boolean;
     /** Text to find in the article. */
     finding: string;
@@ -42,9 +64,18 @@
     mark: number;
     /** The page is on the screen. */
     active: boolean;
+    /** Something hides the page until its articles have come. */
+    unseen: boolean;
+    /** Which swipes over the article mean something to the app. */
+    swipes?: Rules;
+    /** In pixels, while it must not take that of the page. */
+    width?: number;
     open: boolean;
     onmessage: (m: FrameMessage) => void;
-    onsize: () => void;
+    /** `line` is where the line that is held has come to. */
+    onsize: (line?: number) => void;
+    /** The article is there, and its height is known. */
+    onready: () => void;
     onmenu: () => void;
   } = $props();
 
@@ -55,11 +86,18 @@
   let near = $state(false);
   let html = $state('');
   let src = $state('');
+  /** The article for a frame that was there before it, without the beginning. */
+  let late = '';
+  /** Its pictures have addresses. */
+  let served = true;
   /** Stays in memory once it was opened. */
   let loaded = $state(false);
   let error = $state('');
   let height = $state(0);
-  let ready = $state(false);
+  /** How many times the article came. A frame that is moved on the page loads it once more and has to be told everything anew. */
+  let ready = $state(0);
+  /** It came while nobody saw it, and is there at once. */
+  let sudden = $state(false);
   /** Loads the article once more. */
   let again = $state(0);
   /** How many times in a row it was left as soon as it came. */
@@ -69,10 +107,17 @@
   let failed = false;
 
   $effect(() => {
+    if (wait) return;
     if (eager) near = true;
     if (near) return;
-    // Far cards wait: a word may be in twenty dictionaries.
-    const seen = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && (near = true), { rootMargin: '1000px' });
+    // Far cards wait: a word may be in twenty dictionaries. The next ones are read when there is
+    // nothing else to do, before somebody scrolls to them.
+    let close = false;
+    const come = () => void (near ||= close);
+    const seen = new IntersectionObserver((e) => {
+      close = e[e.length - 1].isIntersecting;
+      if (close) unseen ? come() : idle(come);
+    }, { root: card.parentElement, rootMargin: '600px' });
     seen.observe(card);
     return () => seen.disconnect();
   });
@@ -86,24 +131,41 @@
     if (!near || !loaded) return;
     const { id, word, look } = JSON.parse(asked);
     let stale = false;
-    ready = false;
+    ready = 0;
     error = '';
     gone = 0;
     failed = false;
-    const page = backend.page?.(id, word, { ...look, scale: untrack(() => scale) });
+    // There is no article yet.
+    if (!word) return void ([src, html] = ['', BLANK]);
+    const how = { ...look, scale: untrack(() => scale) };
+    late = '';
+    served = true;
+    const made = backend.made?.(id, word, how);
+    // When the frame is not ready yet, it will ask.
+    if (made && untrack(() => html) === BLANK) return send({ type: 'rest', html: (late = made) });
+    if (made) return void ([src, html] = ['', backend.blank + made]);
+    const page = backend.page?.(id, word, how);
     // Long styles and scripts of the reader do not fit into an address.
     if (page && page.length < 60000) return void ([src, html] = [page, '']);
-    backend.call('article', { id, word, look: { ...look, scale: untrack(() => scale) } }).then(
+    served = false;
+    backend.call('article', { id, word, look: how }).then(
       (a) => !stale && ([src, html] = ['', a.html]),
       (e) => !stale && (error = String(e)),
     );
     return () => (stale = true);
   });
 
-  const send = (m: object) => frame?.contentWindow?.postMessage(m, '*');
+  function send(m: object) {
+    frame?.contentWindow?.postMessage(m, '*');
+  }
   $effect(() => {
     // In the app the window itself follows two fingers.
     if (ready) send({ type: 'scale', value: scale, pinch: !native });
+  });
+  // Its own edge is a little farther from that of the screen, see the margin of the card.
+  let ruled = $derived(JSON.stringify({ type: 'swipes', rules: swipes ? { ...swipes, zone: swipes.zone && swipes.zone - 12 } : null }));
+  $effect(() => {
+    if (ready) send(JSON.parse(ruled));
   });
   let searched = '';
   $effect(() => {
@@ -124,11 +186,13 @@
   $effect(() => {
     if (!ready) return;
     const { look } = JSON.parse(asked);
-    const served = !!src;
     return onPictures(id, word, {
       picture: (url, state) => {
         if (state !== 'here') return send({ type: 'picture', url, state, still: prefs.reader });
-        void backend.call('picture_address', { url, look, served }).then((address) => address && send({ type: 'picture', url, address }), () => {});
+        void backend.call('picture_address', { url, look, served }).then(
+          (address) => address && send({ type: 'picture', url, address: served ? new URL(address, backend.fontBase).href : address }),
+          () => {},
+        );
       },
       progress: (p) => (loading = p),
     });
@@ -158,12 +222,29 @@
     if (failed) return;
     asking = window.setTimeout(() => {
       gone = soon ? gone + 1 : 1;
-      ready = false;
+      ready = 0;
       if (gone < 3) again++;
       else error = t('jsLeaves');
     }, 1000);
   }
   $effect(() => () => clearTimeout(asking));
+
+  let turn = 0;
+  const waiting = new Map<number, (line?: number) => void>();
+  /** Asks the frame, but does not wait for ever: a script of the dictionary may keep it busy. */
+  function ask(m: object) {
+    if (!ready || !open) return Promise.resolve(undefined);
+    const mine = ++turn;
+    send({ ...m, turn: mine });
+    return new Promise<number | undefined>((done) => {
+      waiting.set(mine, done);
+      setTimeout(() => waiting.delete(mine) && done(undefined), 300);
+    });
+  }
+  /** Remembers the line at this height of the article. Gives its top. */
+  export const hold = (y: number) => ask({ type: 'hold', y });
+  /** Finds out how high the article is now, on the screen or not, and where its line is. */
+  export const measure = () => ask({ type: 'measure' });
 
   /** Whether the reader has just touched this very article: a script could send what it has read to a site. */
   const touched = () => document.activeElement === frame && navigator.userActivation?.isActive !== false;
@@ -176,9 +257,14 @@
     if (m.type === 'size') {
       if (!(m.height > 0)) return;
       height = m.height;
-      onsize();
+      const line = typeof m.line === 'number' ? m.line : undefined;
+      onsize(line);
+      waiting.get(m.turn)?.(line);
+      waiting.delete(m.turn);
     } else if (m.type === 'ready') {
-      ready = true;
+      sudden = unseen;
+      ready++;
+      onready();
       if (m.sound) onmessage({ type: 'voice', id, name: m.sound });
     }
     else if (m.type === 'scroll') onmessage({ type: 'scroll', top: frame.getBoundingClientRect().top + m.y, center: m.center });
@@ -187,6 +273,10 @@
       if (mark >= 0) send({ type: 'mark', index: mark });
     }
     else if (m.type === 'scale' && m.value > 0) onmessage({ type: 'scale', value: Math.min(300, Math.max(50, Math.round((m.value * 20) / zoom) * 5)) });
+    else if (m.type === 'blank') {
+      send({ type: 'begin', html: backend.blank });
+      if (late) send({ type: 'rest', html: late });
+    }
     else if (m.type === 'failed') [error, failed] = [String(m.text), true];
     else if (m.type === 'here') clearTimeout(asking);
     else if (m.type === 'mistake') error = t('jsMistake', String(m.text).slice(0, 300));
@@ -200,10 +290,16 @@
     else if (m.type === 'open') {
       if (typeof m.url === 'string' && touched()) onmessage(m);
     }
+    else if (m.type === 'swipe') {
+      if (typeof m.x === 'number') onmessage({ type: 'swipe', id, x: m.x, speed: +m.speed || 0, end: !!m.end });
+    }
     else if (m.type === 'lookup') {
       if (typeof m.word === 'string') onmessage({ ...m, from: id });
     }
-    else if (m.type === 'select' ? typeof m.text === 'string' : m.type === 'touch') onmessage(m);
+    else if (m.type === 'select') {
+      if (typeof m.text === 'string') onmessage({ type: 'select', text: m.text, clear: () => send({ type: 'unselect' }) });
+    }
+    else if (m.type === 'touch') onmessage(m);
   }
 
   /** Recordings on their way from a site. */
@@ -232,11 +328,11 @@
 
 <svelte:window onmessage={receive} />
 
-<section bind:this={card} data-dict={id}>
+<section bind:this={card} data-dict={id} style:width={width ? `${width}px` : null}>
   <div class="head" style:background={colored ? `hsl(${hue}, ${dark ? '32%, 22%' : '62%, 88%'})` : null}
     style:color={colored ? `hsl(${hue}, ${dark ? '50%, 80%' : '60%, 25%'})` : null}>
     <button class="fold" onclick={() => (open = !open)} aria-expanded={open}>
-      <DictIcon {id} {name} {dark} size={22} />
+      <DictIcon {id} {name} {dark} ready={!!word} size={22} />
       <b dir="auto">{name}</b>
       <i class={{ open }}><Icon name="down" /></i>
     </button>
@@ -253,7 +349,7 @@
     <div class={['body', { open }]} style:height={open ? `${height || 96}px` : '0'}>
       {#if html || src}
         {#key `${again} ${html || src}`}
-          <iframe bind:this={frame} class={{ ready }} title={name} sandbox="allow-scripts" srcdoc={html || undefined} src={src || undefined} {onload}
+          <iframe bind:this={frame} class={{ ready, sudden }} title={name} sandbox="allow-scripts" srcdoc={html || undefined} src={src || undefined} {onload}
             style:height={`${height || 96}px`}></iframe>
         {/key}
       {/if}
@@ -269,6 +365,16 @@
     overflow: hidden;
     box-shadow: var(--shadow);
     transition: background-color 0.26s ease;
+  }
+  /* Beside the list of words. */
+  :global(.beside) section {
+    margin: 0 8px 10px 4px;
+  }
+  :global(.beside) .fold i {
+    display: none;
+  }
+  :global(.beside) .menu {
+    width: 38px;
   }
   .head {
     display: flex;
@@ -330,6 +436,9 @@
   iframe.ready {
     opacity: 1;
     transition: opacity 0.12s;
+  }
+  iframe.sudden {
+    transition: none;
   }
   .loading {
     padding: 0 16px 8px;

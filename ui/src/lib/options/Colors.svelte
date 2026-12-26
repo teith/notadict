@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from '../i18n';
+  import Icon from '../Icon.svelte';
   import Picker from '../Picker.svelte';
   import { activeScheme, painted, prefs, systemDynamic } from '../settings.svelte.ts';
   import ThemeSwitch from './ThemeSwitch.svelte';
@@ -76,7 +77,7 @@
         onclick={() => (prefs.theme = value)}
       >
         {#if prefs.theme === value}
-          <svg class="chk" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7.5" /></svg>
+          <Icon name="check" />
         {/if}
         <span>{t(key)}</span>
       </button>
@@ -103,12 +104,8 @@
         {#each ACCENT_PRESETS as p (p.id)}
           {const selected = $derived(!byHand && p.id === currentPreset?.id)}
           <button type="button" class={['chip', { selected }]} onclick={() => selectPreset(p.id)}>
-            <span class="dot" style:background={p.hex}>
-              {#if selected}
-                <svg class="chk" style:stroke={isLightHex(p.hex) ? '#111' : '#fff'} viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M5 12.5 10 17.5 19 7.5" />
-                </svg>
-              {/if}
+            <span class="dot" style:background={p.hex} style:color={isLightHex(p.hex) ? '#111' : '#fff'}>
+              {#if selected}<Icon name="check" />{/if}
             </span>
             <small>{t(p.labelKey)}</small>
           </button>
@@ -235,15 +232,9 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .chk {
+  .seg :global(svg) {
     width: 16px;
     height: 16px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2.4;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-    flex: none;
   }
   .accent-trigger {
     cursor: pointer;
@@ -293,7 +284,7 @@
     border: 2.5px solid var(--fg);
     transform: scale(1.06);
   }
-  .chip .chk {
+  .dot :global(svg) {
     width: 20px;
     height: 20px;
   }

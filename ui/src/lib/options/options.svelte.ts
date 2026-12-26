@@ -5,8 +5,7 @@ import type { Component } from 'svelte';
 import { native } from '../backend';
 import { t, type Key } from '../i18n';
 import { languages } from '../languages';
-import type { IconName } from '../Icon.svelte';
-import { prefs, type Prefs } from '../settings.svelte.ts';
+import { panelOn, prefs, setList, setPanel, type Prefs } from '../settings.svelte.ts';
 import SiteList from '../SiteList.svelte';
 import BarsLink from './BarsLink.svelte';
 import About from './About.svelte';
@@ -17,6 +16,10 @@ import DictsLink from './DictsLink.svelte';
 import Js from './Js.svelte';
 import HelpLink from './HelpLink.svelte';
 import History from './History.svelte';
+import PanelButton from './PanelButton.svelte';
+import { parts, type PartId } from './parts.svelte.ts';
+import RelatedGroups from './RelatedGroups.svelte';
+import Reset from './Reset.svelte';
 import Scale from './Scale.svelte';
 import TextsLink from './TextsLink.svelte';
 
@@ -35,16 +38,6 @@ export interface Host {
 type Of<T> = { [K in keyof Prefs]: Prefs[K] extends T ? K : never }[keyof Prefs];
 type Choice = string | number;
 
-export const parts = [
-  { id: 'look', icon: 'theme', name: 'setLook', about: 'partLook' },
-  { id: 'article', icon: 'bigger', name: 'setArticle', about: 'partArticle' },
-  { id: 'touch', icon: 'touch', name: 'setTouch', about: 'partTouch' },
-  { id: 'bars', icon: 'bars', name: 'setBars', about: 'partBars' },
-  { id: 'search', icon: 'search', name: 'setSearch', about: 'partSearch' },
-  { id: 'data', icon: 'clock', name: 'setData', about: 'partData' },
-] as const satisfies readonly { id: string; icon: IconName; name: Key; about: Key }[];
-export type PartId = (typeof parts)[number]['id'];
-
 interface Common {
   part: PartId;
   name: Key;
@@ -53,10 +46,12 @@ interface Common {
   find?: Key;
   /** Not everywhere there is something to set. */
   when?: () => boolean;
+  /** The name above its card. Options in a row with the same one share the card. */
+  head?: Key;
 }
 export type Option = Common &
   (
-    | { kind: 'toggle'; key: Of<boolean> }
+    | { kind: 'toggle'; key: Of<boolean>; /** What is in force, when more than this one key decides. */ now?: () => boolean; set?: (on: boolean) => void }
     | { kind: 'choose'; key: Of<Choice>; choices: () => (readonly [Choice, string])[]; /** What is in force, when it is not what was chosen. */ now?: () => Choice }
     /** Draws itself: one row of a card, or with `block` a card of its own under its name. */
     | { kind: 'view'; /* Takes `host: Host` if it needs the app. */ view: Component<any>; block?: boolean }
@@ -87,6 +82,15 @@ export const options: Option[] = [
   { part: 'article', name: 'customCss', about: 'customCssAbout', find: 'findCss', kind: 'view', view: Css, block: true },
   { part: 'article', name: 'customJs', about: 'customJsAbout', find: 'findJs', kind: 'view', view: Js, block: true },
 
+  { part: 'panel', name: 'setPanel', about: 'partPanel', find: 'findSwipe', kind: 'toggle', key: 'panel', now: panelOn, set: setPanel },
+  { part: 'panel', head: 'panelOpen', name: 'setSwipe', about: () => ({ page: 'setSwipeAbout', edge: 'setSwipeEdge', bar: 'setSwipeBar', '': 'setSwipeOff' } as const)[prefs.swipe], find: 'findSwipe', when: () => panelOn() && !prefs.reader, kind: 'choose', key: 'swipe', choices: () => [['page', t('swipePage')], ['edge', t('swipeEdge')], ['bar', t('swipeBar')], ['', t('off')]] },
+  { part: 'panel', head: 'panelOpen', name: 'setSwipeFar', about: 'setSwipeFarAbout', find: 'findSwipe', when: () => panelOn() && !!prefs.swipe && !prefs.reader, kind: 'choose', key: 'swipeFar', choices: () => [[0, t('swipeShort')], [1, t('swipeUsual')], [2, t('swipeLong')]] },
+  { part: 'panel', head: 'panelOpen', name: 'panelButton', about: 'panelButtonAbout', find: 'findBars', when: panelOn, kind: 'view', view: PanelButton },
+  { part: 'panel', head: 'panelLists', name: 'kindWords', about: 'panelWordsAbout', when: panelOn, kind: 'toggle', key: 'panelWords', set: (on) => setList('panelWords', on) },
+  { part: 'panel', head: 'panelLists', name: 'related', about: 'panelTiedAbout', find: 'findRelated', when: panelOn, kind: 'toggle', key: 'panelTied', set: (on) => setList('panelTied', on) },
+  { part: 'panel', head: 'panelLists', name: 'panelFirst', when: () => panelOn() && prefs.panelWords && prefs.panelTied, kind: 'choose', key: 'panelFirst', choices: () => [['words', t('kindWords')], ['related', t('related')], ['', t('panelLast')]] },
+  { part: 'panel', name: 'setRelated', find: 'findRelated', when: () => panelOn() && prefs.panelTied, kind: 'view', view: RelatedGroups, block: true },
+
   { part: 'touch', name: 'setTap', about: 'setTapAbout', find: 'findTap', kind: 'toggle', key: 'tapWord' },
   { part: 'touch', name: 'setHoldTab', about: () => (prefs.holdTab ? 'setHoldTabOn' : 'setHoldTabOff'), find: 'findHold', kind: 'toggle', key: 'holdTab' },
   { part: 'touch', name: 'help', find: 'findHelp', kind: 'view', view: HelpLink },
@@ -100,6 +104,7 @@ export const options: Option[] = [
 
   { part: 'search', name: 'groupsManage', find: 'findDicts', kind: 'view', view: DictsLink },
   { part: 'search', name: 'texts', about: 'textsHow', find: 'findTexts', kind: 'view', view: TextsLink },
+  { part: 'search', name: 'setKeyboard', find: 'findKeyboard', when: android, kind: 'toggle', key: 'keyboard' },
   { part: 'search', name: 'setDeep', about: 'setDeepAbout', kind: 'choose', key: 'deep', choices: () => [[0, t('no')], ...numbers(1, 2, 3, 4, 5, 6, 7, 8, 9)] },
   { part: 'search', name: 'setMatches', find: 'findMatches', kind: 'choose', key: 'matches', choices: () => numbers(20, 50, 100, 200, 500) },
   { part: 'search', name: 'setPopupFull', about: 'setPopupFullAbout', find: 'findPopup', when: android, kind: 'toggle', key: 'popupFull' },
@@ -109,13 +114,11 @@ export const options: Option[] = [
   { part: 'data', name: 'history', find: 'findHistory', kind: 'view', view: History },
   { part: 'data', name: 'setStats', about: 'setStatsAbout', kind: 'toggle', key: 'stats' },
   { part: 'data', name: 'backup', about: 'backupAbout', find: 'findBackup', kind: 'view', view: Backup, block: true },
+  { part: 'data', name: 'resetAll', about: 'resetAllAbout', find: 'findReset', kind: 'view', view: Reset },
   { part: 'data', name: 'aboutApp', find: 'findAbout', kind: 'view', view: About, block: true },
 ];
 export const aboutOf = (o: Option) => (typeof o.about === 'function' ? o.about() : o.about);
 export const shownIn = (part: PartId) => options.filter((o) => o.part === part && (o.when?.() ?? true));
-
-/** What is typed in the search of settings. */
-export const asked = $state({ query: '' });
 
 // Case, accents and the dots of ё do not matter.
 const plain = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\u0131/g, 'i');

@@ -1,34 +1,37 @@
 <script lang="ts">
   // Dictionaries, their order and the groups they make up.
   import { backend, type Dict, type Folder } from './backend';
+  import { changed, learnDates } from './dates.svelte.ts';
   import DictIcon from './DictIcon.svelte';
   import { favorites } from './favorites.svelte.ts';
   import { newId, sortOut } from './groups.svelte';
-  import { count, formatName, t } from './i18n';
+  import { count, date, formatName, t } from './i18n';
   import Icon from './Icon.svelte';
   import { pairName } from './lang';
+  import { language } from './language.svelte';
+  import { ask, isAsked } from './prepare.svelte.ts';
+  import Prepared from './Prepared.svelte';
   import { prefs, type Group } from './settings.svelte.ts';
   import Pull from './Pull.svelte';
+  import Rows from './Rows.svelte';
   import Sortable from './Sortable.svelte';
 
-  let { dicts = $bindable(), chosen = $bindable(), dark, working, busy, building, onadd, oninfo, onfolders, onrefresh, onbuild, onsay }: {
+  let { dicts = $bindable(), chosen = $bindable(), dark, working, busy, onadd, oninfo, onfolders, onrefresh, onindex, onsay }: {
     dicts: Dict[];
     /** Id of the group on the screen; empty for all dictionaries. */
     chosen: string;
     dark: boolean;
-    /** Id of the dictionary being indexed. */
+    /** Ids of the dictionaries being indexed, with commas between them. */
     working: string;
     busy: string;
-    /** The text of articles is being indexed. */
-    building: boolean;
     onadd: (files?: File[]) => void;
     oninfo: (d: Dict) => void;
     /** A folder is no longer used. */
     onfolders: () => void;
     /** Looks for new and changed dictionaries. */
     onrefresh: () => Promise<void>;
-    /** Indexes the text of articles; `again` also where it is indexed. */
-    onbuild: (ids: string[], again: boolean) => void;
+    /** Indexes new dictionaries. */
+    onindex: () => void;
     onsay: (text: string) => void;
   } = $props();
 
@@ -52,8 +55,20 @@
   let filter = $state('');
   const fits = (d: Dict) => !filter.trim() || `${d.name} ${d.format}`.toLowerCase().includes(filter.trim().toLowerCase());
   let members = $derived(group ? group.dicts.flatMap((id) => dicts.find((d) => d.id === id) ?? []) : dicts);
-  let shown = $derived(members.filter(fits));
-  let others = $derived(group ? dicts.filter((d) => !group.dicts.includes(d.id) && fits(d)) : []);
+  /** A browser keeps copies, and those do not have the dates of the files. */
+  let by = $derived(backend.copies && prefs.dictsBy === 'date' ? '' : prefs.dictsBy);
+  $effect(() => {
+    if (by === 'date') void learnDates(dicts);
+  });
+  let names = $derived(new Intl.Collator(language.code, { numeric: true, sensitivity: 'base' }));
+  /** Only for the eyes: the order of search stays. */
+  function sorted(list: Dict[]) {
+    if (!by) return list;
+    const byName = (a: Dict, b: Dict) => names.compare(a.name, b.name) || names.compare(a.format, b.format);
+    return [...list].sort((a, b) => (by === 'date' ? (changed(b) ?? 0) - (changed(a) ?? 0) : 0) || byName(a, b));
+  }
+  let shown = $derived(sorted(members.filter(fits)));
+  let others = $derived(sorted(group ? dicts.filter((d) => !group.dicts.includes(d.id) && fits(d)) : []));
 
   const save = () =>
     backend.call('arrange', { order: dicts.map((d) => d.id), off: dicts.filter((d) => !d.enabled).map((d) => d.id) });
@@ -125,7 +140,7 @@
     const them = again ? readable : unread;
     const size = String(Math.max(1, Math.round(them.reduce((n, d) => n + d.size, 0) / 2e6)));
     // Doing it anew takes no more space than before.
-    if (confirm(again ? t('textsAgain') : `${count('textsMissing', them.length)}\n\n${t('textsWhy', size)}`)) onbuild(them.map((d) => d.id), again);
+    if (confirm(again ? t('textsAgain') : `${count('textsMissing', them.length)}\n\n${t('textsWhy', size)}`)) ask(them.map((d) => d.id), again);
   }
 
   const picked = (e: Event) => {
@@ -133,16 +148,18 @@
     onadd([...(input.files ?? [])]);
     input.value = '';
   };
+  let atWork = $derived(new Set(working.split(',')));
   const status = (d: Dict) =>
-    d.id === working ? t('indexing') : d.state === 'new' ? t('waiting') : d.state === 'error' ? d.error : count('words', d.words);
+    atWork.has(d.id) ? t('indexing') : d.state === 'new' ? t(working ? 'waiting' : 'notIndexed') : d.state === 'error' ? d.error : count('words', d.words);
+  let fresh = $derived(dicts.filter((d) => d.state === 'new' && d.enabled).length);
 </script>
 
 {#snippet line(d: Dict, on: boolean)}
   <button class={['text', { off: !d.enabled }]} onclick={() => oninfo(d)}>
     <DictIcon id={d.id} name={d.name} {dark} ready={d.state === 'ready'} size={26} />
-    <span><b dir="auto">{d.name}</b><small class={{ bad: d.state === 'error' }}>{formatName(d.format)}{#if d.from || d.to}&ensp;{pairName(d.from, d.to, '?')}{/if}&ensp;{status(d)}</small></span>
+    <span><b dir="auto">{d.name}</b><small class={{ bad: d.state === 'error' }}>{#if by === 'date' && changed(d)}{date(new Date(changed(d)!), { day: 'numeric', month: 'short', year: 'numeric' })}&ensp;{/if}{formatName(d.format)}{#if d.from || d.to}&ensp;{pairName(d.from, d.to, '?')}{/if}&ensp;{status(d)}</small></span>
   </button>
-  {#if d.id === working}<span class="bar"></span>{/if}
+  {#if atWork.has(d.id)}<span class="bar"></span>{/if}
   <input type="checkbox" role="switch" aria-label={d.name} checked={on} onchange={(e) => toggle(d, e.currentTarget.checked)} />
 {/snippet}
 
@@ -184,17 +201,33 @@
       <button class="do bad" onclick={() => remove(group!)}><Icon name="trash" />{t('remove')}</button>
     </div>
   {/if}
-  {#if dicts.length > 9}
-    <input class="filter" bind:value={filter} type="text" placeholder={t('dictsFilter')} aria-label={t('dictsFilter')} autocomplete="off" autocapitalize="off" spellcheck="false" />
+  {#if fresh}
+    <div class="fresh">
+      <span>{count('unindexed', fresh)}</span>
+      {#if working}<span class="bar"></span>{:else}<button class="primary" onclick={onindex}>{t('index')}</button>{/if}
+    </div>
   {/if}
-  {#if shown.length}
+  {#if !group && dicts.some((d) => d.enabled && d.state === 'ready')}<Prepared {dicts} />{/if}
+  {#if dicts.length > 1}
+    <div class="find">
+      {#if dicts.length > 9}<input class="filter" bind:value={filter} type="text" placeholder={t('dictsFilter')} aria-label={t('dictsFilter')} autocomplete="off" autocapitalize="off" spellcheck="false" />{/if}
+      <select aria-label={t('sort')} title={t('sort')} value={by} onchange={(e) => (prefs.dictsBy = e.currentTarget.value as typeof by)}>
+        <option value="">{t('sortOwn')}</option>
+        <option value="name">{t('sortName')}</option>
+        {#if !backend.copies}<option value="date">{t('sortDate')}</option>{/if}
+      </select>
+    </div>
+  {/if}
+  {#if shown.length && by}
+    <ul class="grouped"><Rows items={shown} id={(d) => d.id}>{#snippet row(d)}<li>{@render line(d, group ? true : d.enabled)}</li>{/snippet}</Rows></ul>
+  {:else if shown.length}
     <Sortable items={shown} onmove={move} ondone={() => !group && save()}>
       {#snippet row(d)}{@render line(d, group ? true : d.enabled)}{/snippet}
     </Sortable>
   {/if}
   {#if group && others.length}
     <h2 class="rest">{t(members.length ? 'groupOthers' : 'groupChoose')}</h2>
-    <ul class="grouped">{#each others as d (d.id)}<li>{@render line(d, false)}</li>{/each}</ul>
+    <ul class="grouped"><Rows items={others} id={(d) => d.id}>{#snippet row(d)}<li>{@render line(d, false)}</li>{/snippet}</Rows></ul>
   {/if}
   {#if !shown.length && !others.length}<p class="busy">{t('nothing')}</p>{/if}
 {/if}
@@ -211,8 +244,8 @@
     <button class={dicts.length ? 'plain' : 'primary'} disabled={!!busy} onclick={() => onadd()}>{t(folders.length ? 'addMore' : 'addFolder')}</button>
   {/if}
 </div>
-{#if readable.length}
-  <p class="auto"><button disabled={building || !!working} onclick={readTexts}>{t(unread.length ? 'textsBuildOne' : 'textsAgain')}</button></p>
+{#if readable.length && (group || !unread.length)}
+  <p class="auto"><button disabled={readable.some((d) => isAsked(d.id)) || !!working} onclick={readTexts}>{t(unread.length ? 'textsBuildOne' : 'textsAgain')}</button></p>
 {/if}
 {#if dicts.length > 1}
   <p class="auto">{t('groupsAuto')}<button onclick={() => auto('languages')}>{t('groupsLanguages')}</button><button onclick={() => auto('folders')}>{t('groupsFolders')}</button></p>
@@ -338,11 +371,22 @@
     color: var(--fg);
     font: inherit;
   }
-  .filter {
-    display: block;
-    width: calc(100% - 24px);
-    height: 44px;
+  .find {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
     margin: 0 12px 10px;
+  }
+  .filter {
+    flex: 1;
+    min-width: 0;
+    height: 44px;
+  }
+  .find select {
+    flex: none;
+    max-width: 50%;
+    height: 44px;
   }
   .rest {
     margin: 18px 24px 6px;
@@ -418,6 +462,30 @@
   }
   input[role='switch'] {
     margin: 0 12px 0 4px;
+  }
+  .fresh {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-height: 60px;
+    margin: 0 12px 10px;
+    padding: 0 8px 0 18px;
+    border-radius: var(--group-outer);
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
+    font-size: 15px;
+  }
+  .fresh span:first-child {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 10px 8px 0;
+  }
+  .fresh button {
+    min-height: 44px;
+  }
+  .fresh .bar {
+    left: 18px;
+    right: 18px;
   }
   .bar {
     position: absolute;

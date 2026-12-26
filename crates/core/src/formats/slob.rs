@@ -2,20 +2,21 @@
 //! compressed bins. Everything is big-endian. Layout as described by its author
 //! at https://github.com/itkach/slob.
 
-use super::{base_name, dsl::{escape, heads_html}, resource_key, Article, Dictionary, Meta, Sink};
+use super::{base_name, dsl::{escape, heads_html}, resource_key, told, Article, Dictionary, Meta, Sink};
 use crate::{bad, engine::Vfs, io::{read_vec, ReadAt}, Error, Result, Source};
-use std::{collections::HashMap, io::Read, sync::{Arc, Mutex}};
+use std::{collections::HashMap, io::Read, sync::Arc};
 
 pub struct Slob {
     src: Source,
     meta: Meta,
+    about: Option<String>,
     packing: String,
     /// Kinds of content, such as `text/html;charset=utf-8`.
     types: Vec<String>,
     keys: Table,
     bins: Table,
     /// The bins opened last: neighbours are often needed together.
-    cache: Mutex<Vec<(u64, Arc<Vec<u8>>)>>,
+    cache: crate::io::Parts,
 }
 
 /// A count, that many positions, and the things at those positions.
@@ -103,8 +104,10 @@ impl Slob {
             name = base_name(path).into();
         }
         let meta = Meta { name, format: "Slob".into(), ..Meta::default() };
+        let about = ["description", "copyright", "source", "uri", "license.name", "license.url", "created.by", "created.at"];
+        let about = told(about.iter().filter_map(|k| tags.get(*k)).map(String::as_str));
         let (keys, bins) = (Table::open(&*src, keys_at)?, Table::open(&*src, bins_at)?);
-        Ok(Slob { src, meta, packing, types, keys, bins, cache: Mutex::default() })
+        Ok(Slob { src, meta, about, packing, types, keys, bins, cache: Default::default() })
     }
 
     /// Where the kinds of items of a bin are, and how many items it has.
@@ -114,27 +117,20 @@ impl Slob {
     }
 
     fn bin(&self, n: u64) -> Result<Arc<Vec<u8>>> {
-        let mut cache = self.cache.lock().unwrap();
-        if let Some(b) = cache.iter().find(|b| b.0 == n) {
-            return Ok(b.1.clone());
-        }
-        let (at, count) = self.kinds(n)?;
-        let len = number(&read_vec(&*self.src, at + count, 4)?);
-        let packed = read_vec(&*self.src, at + count + 4, len)?;
-        let mut out = Vec::new();
-        match self.packing.as_str() {
-            "" => out = packed,
-            "zlib" => drop(flate2::read::ZlibDecoder::new(&packed[..]).read_to_end(&mut out)?),
-            "bz2" => drop(bzip2::read::BzDecoder::new(&packed[..]).read_to_end(&mut out)?),
-            "lzma2" => lzma_rs::lzma2_decompress(&mut &packed[..], &mut out).or_else(|e| bad(format!("{e:?}")))?,
-            p => return Err(Error::Unsupported(format!("slob compression {p}"))),
-        }
-        let out = Arc::new(out);
-        if cache.len() == 3 {
-            cache.remove(0);
-        }
-        cache.push((n, out.clone()));
-        Ok(out)
+        self.cache.get(n, || {
+            let (at, count) = self.kinds(n)?;
+            let len = number(&read_vec(&*self.src, at + count, 4)?);
+            let packed = read_vec(&*self.src, at + count + 4, len)?;
+            let mut out = Vec::new();
+            match self.packing.as_str() {
+                "" => out = packed,
+                "zlib" => drop(flate2::read::ZlibDecoder::new(&packed[..]).read_to_end(&mut out)?),
+                "bz2" => drop(bzip2::read::BzDecoder::new(&packed[..]).read_to_end(&mut out)?),
+                "lzma2" => lzma_rs::lzma2_decompress(&mut &packed[..], &mut out).or_else(|e| bad(format!("{e:?}")))?,
+                p => return Err(Error::Unsupported(format!("slob compression {p}"))),
+            }
+            Ok(out)
+        })
     }
 
     /// An item and its kind.
@@ -157,6 +153,10 @@ impl Slob {
 impl Dictionary for Slob {
     fn meta(&self) -> &Meta {
         &self.meta
+    }
+
+    fn about(&self) -> Option<String> {
+        self.about.clone()
     }
 
     /// `loc` is the number of a bin and of an item in it.
@@ -214,6 +214,10 @@ impl Dictionary for Slob {
             html.clear();
         }
         Ok(Article::Html(html + &text))
+    }
+
+    fn heavy(&self) -> bool {
+        self.packing == "lzma2"
     }
 
     fn resource_at(&self, loc: (u64, u64)) -> Result<Vec<u8>> {

@@ -1,12 +1,13 @@
 // Which buttons the bars hold, and in what order.
 import type { Key } from './i18n';
-import type { IconName } from './Icon.svelte';
+import type { IconName } from './icons';
 import { prefs } from './settings.svelte.ts';
 
 /** Every button there is: its picture, what it does, and a caption short enough to stand under it. */
 export const buttons = {
   search: ['search', 'search', 'searchShort'],
   toc: ['contents', 'dictsHere', 'tocShort'],
+  words: ['words', 'setPanel', 'panelShort'],
   speak: ['speak', 'speak', 'speakShort'],
   prev: ['undo', 'wordBack', 'wordBackShort'],
   next: ['redo', 'wordForward', 'wordForwardShort'],
@@ -52,13 +53,13 @@ export const places: Record<Place, {
     start: ['groups', 'star'],
     most: 3,
     locked: [],
-    offer: ['groups', 'star', 'speak', 'toc', 'prev', 'next', 'note', 'find', 'copy', 'copyArticle', 'share', 'newTab', 'tabs', 'smaller', 'bigger', 'theme'],
+    offer: ['groups', 'star', 'speak', 'words', 'toc', 'prev', 'next', 'note', 'find', 'copy', 'copyArticle', 'share', 'newTab', 'tabs', 'smaller', 'bigger', 'theme'],
   },
   bottom: {
     start: ['search', 'toc', 'speak', 'prev', 'more'],
     most: 6,
     locked: ['more'],
-    offer: ['search', 'toc', 'speak', 'prev', 'next', 'star', 'note', 'find', 'copy', 'copyArticle', 'share', 'groups', 'newTab', 'tabs', 'pageDown', 'pageUp', 'nextDict', 'prevDict',
+    offer: ['search', 'words', 'toc', 'speak', 'prev', 'next', 'star', 'note', 'find', 'copy', 'copyArticle', 'share', 'groups', 'newTab', 'tabs', 'pageDown', 'pageUp', 'nextDict', 'prevDict',
       'smaller', 'bigger', 'theme', 'paste', 'random', 'favorites', 'progress', 'dicts', 'settings', 'more'],
   },
   main: {

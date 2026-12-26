@@ -3,12 +3,16 @@ export interface Step {
   scroll: number;
   /** Id of the dictionary whose link led here. */
   from?: string;
+  /** Not a link: the word was chosen among all words of that dictionary. */
+  listed?: boolean;
 }
 export interface Tab extends Step {
   id: number;
   /** Words read before in this tab, and those after going back. */
   back?: Step[];
   next?: Step[];
+  /** The word was taken from the list of a dictionary, and the one before the list is a step back. */
+  leafed?: boolean;
   /** How the first article begins, and whose it is. */
   gist?: string;
   dict?: string;
@@ -16,15 +20,18 @@ export interface Tab extends Step {
 /** Words a tab remembers. */
 const LONG = 40;
 
-/** Puts another word into a tab. */
-export function turn(tab: Tab, word: string, from?: string) {
-  if (tab.word === word) {
-    if (from) tab.from = from;
-    return;
-  }
-  tab.back = [...(tab.back ?? []), hereIn(tab)].slice(-LONG);
+/** The word of a tab is opened once more, maybe in another way: by a link of a dictionary, or from the search, where nothing of the link is left. */
+export function reopen(tab: Tab, from?: string, listed = false) {
+  tab.listed = listed;
+  if (tab.from !== from) Object.assign(tab, { from, scroll: 0, gist: undefined, dict: undefined });
+}
+/** Puts another word into a tab. Leafing through a list is one step back, however long it was. */
+export function turn(tab: Tab, word: string, from?: string, leafed = false, listed = false) {
+  if (tab.word === word) return reopen(tab, from, listed);
+  if (!leafed || !tab.leafed) tab.back = [...(tab.back ?? []), hereIn(tab)].slice(-LONG);
   tab.next = [];
-  set(tab, { word, scroll: 0, from });
+  set(tab, { word, scroll: 0, from, listed });
+  tab.leafed = leafed;
 }
 /** To the previous word of a tab, or to the next one. */
 export function step(tab: Tab, by: -1 | 1) {
@@ -36,5 +43,5 @@ export function step(tab: Tab, by: -1 | 1) {
   else (tab.back ??= []).push(here);
   set(tab, to);
 }
-const hereIn = ({ word, scroll, from }: Tab): Step => ({ word, scroll, from });
-const set = (tab: Tab, to: Step) => Object.assign(tab, { from: undefined }, to, { gist: undefined, dict: undefined });
+const hereIn = ({ word, scroll, from, listed }: Tab): Step => ({ word, scroll, from, listed });
+const set = (tab: Tab, to: Step) => Object.assign(tab, { from: undefined, listed: false, leafed: false }, to, { gist: undefined, dict: undefined });

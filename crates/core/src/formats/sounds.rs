@@ -2,7 +2,7 @@
 //! archive, which GoldenDict wants to be called `.zips`.
 
 use super::{base_name, dsl::{escape, heads_html, is_sound, url_encode}, resource_key, zip, Article, Dictionary, Meta, Sink};
-use crate::{bad, engine::Vfs, Result, Source};
+use crate::{bad, engine::{Look, Vfs}, Result, Source};
 use std::collections::{BTreeMap, HashMap};
 
 /// Formats whose recordings serve all other dictionaries.
@@ -63,7 +63,7 @@ fn article(word: &str, path: &str) -> Article {
 
 /// Folders with recordings, with `/` at the end, and the size of what they hold.
 /// `mains` are the files of real dictionaries: what lies next to them is theirs.
-pub fn folders(files: &[(String, u64)], mains: &[(String, u64)]) -> Vec<(String, u64)> {
+pub fn folders<'a>(files: impl IntoIterator<Item = &'a (String, u64)>, mains: &[(String, u64)]) -> Vec<(String, u64)> {
     // Folders by the number of dictionaries: right in them, and with those deeper.
     let mut dicts: HashMap<&str, (usize, usize)> = HashMap::new();
     for (path, _) in mains {
@@ -74,8 +74,14 @@ pub fn folders(files: &[(String, u64)], mains: &[(String, u64)]) -> Vec<(String,
         }
     }
     let own = |dir: &str| dir.ends_with(".files/") || dir == "res/" || dir.ends_with("/res/");
+    // What is in one folder shares its fate, and there may be tens of thousands.
+    let mut sounds: HashMap<&str, (usize, u64)> = HashMap::new();
+    for (path, size) in files.into_iter().filter(|f| is_sound(&f.0)) {
+        let d = sounds.entry(&path[..path.rfind('/').map_or(0, |n| n + 1)]).or_default();
+        *d = (d.0 + 1, d.1 + size);
+    }
     let mut out: BTreeMap<&str, (usize, u64)> = BTreeMap::new();
-    for (path, size) in files.iter().filter(|f| is_sound(&f.0)) {
+    for (path, (count, size)) in sounds {
         let mut top = None;
         for (n, _) in path.match_indices('/') {
             let dir = &path[..n + 1];
@@ -91,7 +97,7 @@ pub fn folders(files: &[(String, u64)], mains: &[(String, u64)]) -> Vec<(String,
         }
         if let Some(dir) = top {
             let d = out.entry(dir).or_default();
-            *d = (d.0 + 1, d.1 + size);
+            *d = (d.0 + count, d.1 + size);
         }
     }
     out.into_iter().filter(|d| d.1 .0 >= ENOUGH).map(|(dir, d)| (dir.to_string(), d.1)).collect()
@@ -112,7 +118,7 @@ impl Folder {
     pub fn open(vfs: &dyn Vfs, path: &str) -> Result<Self> {
         let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or(path);
         let files: HashMap<_, _> = vfs
-            .list(true)
+            .list(Look::Known)
             .into_iter()
             .filter_map(|f| f.0.strip_prefix(path).filter(|p| is_sound(p)).map(|p| (mark(p), p.to_string())))
             .collect();

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Settings in cards. Those that draw a card of their own come under their names.
+  // Settings in cards. Those that draw a card of their own come under their names, some others under a common one.
   import { t } from '../i18n';
   import Picker from '../Picker.svelte';
   import { prefs } from '../settings.svelte.ts';
@@ -12,7 +12,7 @@
     const all: Option[][] = [];
     for (const o of options) {
       const last = all[all.length - 1];
-      if (last && !isBlock(o) && !isBlock(last[0])) last.push(o);
+      if (last && !isBlock(o) && !isBlock(last[0]) && o.head === last[0].head) last.push(o);
       else all.push([o]);
     }
     return all;
@@ -21,7 +21,8 @@
 </script>
 
 {#each cards as card (card[0].name)}
-  {#if isBlock(card[0])}<h3>{t(card[0].name)}</h3>{/if}
+  {const head = $derived(isBlock(card[0]) ? card[0].name : card[0].head)}
+  {#if head}<h3>{t(head)}</h3>{/if}
   <section class="grouped">
     {#each card as o (o.name)}
       {#if o.kind === 'view'}
@@ -37,7 +38,7 @@
       {:else}
         <label class="option">
           <span>{t(o.name)}{#if aboutOf(o)}<small>{t(aboutOf(o)!)}</small>{/if}</span>
-          <input type="checkbox" role="switch" checked={prefs[o.key]} onchange={(e) => set(o.key, e.currentTarget.checked)} />
+          <input type="checkbox" role="switch" checked={o.now?.() ?? prefs[o.key]} onchange={(e) => (o.set ?? ((on) => set(o.key, on)))(e.currentTarget.checked)} />
         </label>
       {/if}
     {/each}

@@ -4,6 +4,7 @@
   import type { Snippet } from 'svelte';
   import { t } from './i18n';
   import Icon from './Icon.svelte';
+  import { rows } from './lists.svelte';
   import { prefs } from './settings.svelte.ts';
 
   let { items, row, onmove, ondone }: {
@@ -14,6 +15,8 @@
     ondone?: () => void;
   } = $props();
 
+  // Whoever drags one may want to go anywhere.
+  const ready = rows(() => items.length, true);
   let list: HTMLElement;
   /** The row with buttons. */
   let picked = $state('');
@@ -75,7 +78,10 @@
     if (from < 0 || landing) return;
     if (box) {
       const b = box.getBoundingClientRect();
-      const by = lastY < b.top + 56 ? lastY - b.top - 56 : lastY > b.bottom - 56 ? lastY - b.bottom + 56 : 0;
+      // Bars lie over the ends of a page, where it has room for them.
+      const { paddingTop, paddingBottom } = getComputedStyle(box);
+      const top = b.top + parseFloat(paddingTop) + 48, bottom = b.bottom - parseFloat(paddingBottom) - 48;
+      const by = lastY < top ? lastY - top : lastY > bottom ? lastY - bottom : 0;
       if (by) {
         box.scrollTop += by / 5;
         place();
@@ -146,7 +152,7 @@
 </script>
 
 <ul bind:this={list} class={{ grouped: true, still, carrying: from >= 0 && moved }}>
-  {#each items as item, i (item.id)}
+  {#each items.slice(0, ready()) as item, i (item.id)}
     <li data-row={item.id} class={{ dragged: i === from && moved, landing: i === from && landing, picked: picked === item.id }} style:transform={slide(i)}>
       <button class="grip" aria-label={t('drag')} aria-expanded={picked === item.id} onpointerdown={(e) => down(e, i)} onpointermove={move}
         onpointerup={(e) => up(e, item.id)} onpointercancel={(e) => up(e, item.id)} onkeydown={(e) => key(e, i)}><Icon name="drag" /></button>

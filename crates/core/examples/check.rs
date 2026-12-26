@@ -2,7 +2,7 @@
 //! `check <folder> <output folder> [samples per dictionary]`.
 //! Writes report.json without texts of articles, and pages of a few articles to look at.
 
-use dict_core::{Engine, Error, Result, Source, Store, Vfs};
+use dict_core::{Engine, Error, Look, Result, Source, Store, Vfs};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::{Path, PathBuf}, sync::Arc, time::Instant};
 
@@ -18,7 +18,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, u64)>) {
     }
 }
 impl Vfs for Dir {
-    fn list(&self, _: bool) -> Vec<(String, u64)> {
+    fn list(&self, _: Look) -> Vec<(String, u64)> {
         let mut out = vec![];
         walk(&self.0, &self.0, &mut out);
         out

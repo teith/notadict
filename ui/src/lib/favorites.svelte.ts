@@ -1,24 +1,38 @@
 // Words the reader keeps, in folders. The first folder is always there.
 import { newId } from './groups.svelte';
 import { t } from './i18n';
+import { later } from './later';
 import { load, store } from './settings.svelte.ts';
 
-export interface Folder {
+export class Folder {
   id: string;
-  name: string;
-  /** Newest first. */
-  words: string[];
+  name = $state('');
+  /** Newest first. There may be thousands, so nobody watches them one by one: a change needs a new list. */
+  words: readonly string[] = $state.raw([]);
+  constructor(id: string, name: string, words: readonly string[] = []) {
+    this.id = id;
+    this.name = name;
+    this.words = words;
+  }
+  toJSON() {
+    return { id: this.id, name: this.name, words: this.words };
+  }
 }
 interface Favorites {
   folders: Folder[];
   /** The folder that new words go to. */
   active: string;
 }
-const read = () => load<Favorites>('favorites', { folders: [{ id: 'main', name: t('favorites'), words: [] }], active: 'main' });
+function read(): Favorites {
+  const { folders, active } = load('favorites', { folders: [{ id: 'main', name: t('favorites'), words: [] as string[] }], active: 'main' });
+  return { folders: folders.map((f) => new Folder(f.id, f.name, f.words)), active };
+}
 
 export const favorites: Favorites = $state(read());
-$effect.root(() => {
-  $effect(() => store('favorites', favorites));
+later(() => {
+  $effect.root(() => {
+    $effect(() => store('favorites', favorites));
+  });
 });
 // The popup may add words while the app is open.
 window.addEventListener('storage', (e) => {
@@ -35,7 +49,7 @@ export function drop(word: string) {
   for (const f of favorites.folders) if (f.words.includes(word)) f.words = f.words.filter((w) => w !== word);
 }
 export function addFolder(name: string) {
-  const f = { id: newId(), name, words: [] };
+  const f = new Folder(newId(), name);
   favorites.folders.push(f);
   return f;
 }
@@ -54,16 +68,23 @@ export function toXml() {
 /** Adds words from GoldenDict or from a plain list. Returns how many were new. */
 export function take(text: string, into: string) {
   let added = 0;
+  const lists = new Map<Folder, Set<string>>();
   const put = (word: string, f: Folder) => {
     word = word.trim();
-    if (!word || f.words.includes(word)) return;
-    f.words.push(word);
+    const list = lists.get(f) ?? new Set(f.words);
+    lists.set(f, list);
+    if (!word || list.has(word)) return;
+    list.add(word);
     added++;
+  };
+  const end = () => {
+    for (const [f, list] of lists) f.words = [...list];
+    return added;
   };
   const target = favorites.folders.find((f) => f.id === into) ?? favorites.folders[0];
   if (!/^\s*(<\?xml|<root)/.test(text)) {
     for (const line of text.split(/\r?\n/)) put(line, target);
-    return added;
+    return end();
   }
   const doc = new DOMParser().parseFromString(text, 'text/xml');
   if (doc.querySelector('parsererror')) throw new Error('XML');
@@ -77,5 +98,5 @@ export function take(text: string, into: string) {
     }
   };
   walk(doc.documentElement, []);
-  return added;
+  return end();
 }

@@ -11,7 +11,7 @@ pub fn plain(html: &str) -> String {
     let mut out = String::with_capacity(html.len() / 2);
     let mut rest = html;
     loop {
-        let at = rest.find(['<', '&']).unwrap_or(rest.len());
+        let at = memchr::memchr2(b'<', b'&', rest.as_bytes()).unwrap_or(rest.len());
         put(&mut out, &rest[..at]);
         rest = &rest[at..];
         if rest.is_empty() {
@@ -40,17 +40,18 @@ pub fn plain(html: &str) -> String {
             rest = &rest[1..];
             continue;
         }
-        let name = tag[..tag.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(tag.len())].to_ascii_lowercase();
+        let name = &tag[..tag.bytes().position(|b| !b.is_ascii_alphanumeric()).unwrap_or(tag.len())];
+        let is = |n: &&str| n.eq_ignore_ascii_case(name);
         let opens = !rest.starts_with("</");
-        rest = rest.split_once('>').map_or("", |t| t.1);
-        if name == "script" || name == "style" {
+        rest = memchr::memchr(b'>', rest.as_bytes()).map_or("", |i| &rest[i + 1..]);
+        if ["script", "style"].iter().any(is) {
             if !opens {
                 continue;
             }
             let end = format!("</{name}");
             let low = rest.as_bytes().windows(end.len()).position(|w| w.eq_ignore_ascii_case(end.as_bytes()));
             rest = low.map_or("", |i| &rest[i..]);
-        } else if !INLINE.contains(&name.as_str()) {
+        } else if !INLINE.iter().any(is) {
             while out.ends_with(' ') {
                 out.pop();
             }
@@ -65,7 +66,23 @@ pub fn plain(html: &str) -> String {
 
 /// Runs of spaces are one space, as on the page.
 fn put(out: &mut String, text: &str) {
-    for c in text.chars() {
+    let bytes = text.as_bytes();
+    // Nothing is copied yet from here on.
+    let mut from = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        let as_it_is = match bytes[at] {
+            b' ' => at > from && bytes[at - 1] != b' ',
+            // How other spaces and signs that nobody sees may begin.
+            ..b' ' | 0x7f | 0xc2 | 0xe1..=0xe3 => false,
+            _ => true,
+        };
+        if as_it_is {
+            at += 1;
+            continue;
+        }
+        out.push_str(&text[from..at]);
+        let c = text[at..].chars().next().unwrap_or(' ');
         if c.is_whitespace() {
             if !out.is_empty() && !out.ends_with([' ', '\n']) {
                 out.push(' ');
@@ -73,7 +90,10 @@ fn put(out: &mut String, text: &str) {
         } else if !c.is_control() && c != '\u{ad}' {
             out.push(c);
         }
+        at += c.len_utf8();
+        from = at;
     }
+    out.push_str(&text[from..]);
 }
 
 /// The character of `amp;…` and what follows it.

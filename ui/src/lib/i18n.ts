@@ -3,7 +3,8 @@
 // not have yet is shown in English. See docs/TRANSLATING.md.
 import { follow, language } from './language.svelte';
 import { languages, system } from './languages';
-import { prefs } from './settings.svelte.ts';
+import { later } from './later';
+import { cache, load, prefs } from './settings.svelte.ts';
 
 const ru = {
   search: 'Поиск слова',
@@ -28,6 +29,9 @@ const ru = {
   indexing: 'Индексация…',
   copying: 'Копирование: {0}',
   waiting: 'В очереди',
+  notIndexed: 'Не проиндексирован',
+  unindexed: '{0} словарь ждёт индексации|{0} словаря ждут индексации|{0} словарей ждут индексации',
+  index: 'Индексировать',
   back: 'Назад',
   forward: 'Вперёд',
   speak: 'Произнести',
@@ -102,9 +106,41 @@ const ru = {
   saveList: 'Сохранить список',
   saveAll: 'Сохранить всё для GoldenDict',
   allWords: 'Все слова',
+  related: 'Близкие',
+  relSyn: 'Синонимы',
+  relAnt: 'Антонимы',
+  relNear: 'Близкие по смыслу',
+  relSame: 'С тем же переводом',
+  relBroader: 'Общее название',
+  relNarrower: 'Виды',
+  relPart: 'Части',
+  relWhole: 'Целое',
+  relFamily: 'Однокоренные',
+  relPhrase: 'Выражения',
+  relTopic: 'По теме',
+  relCard: 'В той же статье',
+  relSee: 'См. также',
+  relLink: 'Ссылки статьи',
+  relMore: 'ещё {0}',
+  relMoreParts: 'Ещё значений: {0}',
+  relAbsent: 'Этого слова в словаре нет',
+  relNothing: 'Близких слов здесь не нашлось',
+  relHidden: 'Группы, которые здесь есть, выключены в настройках',
+  relReading: 'Читаю словарь, слов станет больше',
+  relRead: 'Найти больше',
+  relMinutes: 'займёт около {0} мин',
   filter: 'Фильтр, можно с * и ?',
   kindWords: 'Слова',
   texts: 'В тексте статей',
+  prepRelated: 'Близкие слова',
+  prepRelatedAbout: 'Синонимы, однокоренные и выражения рядом со статьёй',
+  prepTexts: 'Поиск по тексту статей',
+  prepTextsAbout: 'Находит слова и фразы в примерах и толкованиях. Займёт около {0} МБ',
+  prepNow: 'Готовлю, {0}',
+  prepReady: 'Готово словарей: {0}',
+  prepAll: 'Готово для всех словарей',
+  prepWaits: 'Ждёт очереди',
+  prepFailed: 'Остальные прочитать не удалось',
   textsHow: 'Находит слово или фразу внутри статей: в примерах, толкованиях и переводах.',
   textsAny: 'слова в любом месте статьи',
   textsPhrase: 'в кавычках: слова подряд',
@@ -141,6 +177,10 @@ const ru = {
   infoFormat: 'Формат',
   infoWords: 'Слов',
   infoFile: 'Файл',
+  infoDate: 'Дата файла',
+  infoAbout: 'Описание',
+  infoNoAbout: 'Описания нет',
+  copyPath: 'Скопировать путь',
   infoError: 'Ошибка',
   reindex: 'Индексировать заново',
   refresh: 'Обновить словари',
@@ -159,6 +199,7 @@ const ru = {
   findAside: 'Найти в новой вкладке',
   setPopupFull: 'Слова из других приложений на весь экран',
   setPopupFullAbout: 'Если выключено, перевод открывается в небольшом окне поверх приложения',
+  setKeyboard: 'Клавиатура сразу при запуске',
   settings: 'Настройки',
   menu: 'Меню',
   history: 'История',
@@ -213,6 +254,31 @@ const ru = {
   linkUsual: 'как обычно',
   setTap: 'Перевод по касанию',
   setTapAbout: 'Коснитесь любого слова в статье, чтобы найти его',
+  setSwipe: 'Открывать свайпом',
+  setSwipeAbout: 'Вправо открывает панель, влево закрывает',
+  setSwipeEdge: 'Начинайте в левой трети экрана, но не у самого края: там жест «Назад»',
+  setSwipeBar: 'Проведите вправо по кнопкам внизу. Влево закрывает панель.',
+  setSwipeOff: 'Панель открывает только кнопка',
+  swipePage: 'по всей статье',
+  swipeEdge: 'от левого края',
+  swipeBar: 'по нижней панели',
+  setSwipeFar: 'Сколько вести пальцем',
+  setSwipeFarAbout: 'Если панель открывается случайно, выберите «далеко»',
+  swipeShort: 'чуть-чуть',
+  swipeUsual: 'обычно',
+  swipeLong: 'далеко',
+  swipeTold: 'Свайп влево закроет панель',
+  swipeSet: 'Настроить',
+  setRelated: 'Группы близких слов',
+  panelOpen: 'Как открывать',
+  panelLists: 'Что в ней',
+  panelWordsAbout: 'Все слова словаря по алфавиту',
+  panelTiedAbout: 'Однокоренные, синонимы и другие связанные со словом',
+  panelFirst: 'Открывать первым',
+  panelLast: 'последний список',
+  panelShort: 'Панель',
+  panelButton: 'Кнопка панели',
+  panelButtonAbout: 'Её можно поставить внизу или вверху экрана. Без этого она в меню «Ещё».',
   setAutoplay: 'Озвучивать сразу',
   setAutoplayAbout: 'Если в словаре есть запись произношения',
   setWikiPictures: 'Загружать картинки из вики сразу',
@@ -268,6 +334,10 @@ const ru = {
   // 0.4
   addMore: 'Добавить папку',
   dictsFilter: 'Найти словарь',
+  sort: 'Как показать список',
+  sortOwn: 'Мой порядок',
+  sortName: 'По имени',
+  sortDate: 'По дате',
   groupsManage: 'Настроить группы и словари',
   moveTop: 'В начало',
   moveUp: 'Выше',
@@ -329,6 +399,10 @@ const ru = {
   backupLoad: 'Загрузить',
   backupAsk: 'Заменить нынешние настройки, избранное, заметки и статистику теми, что в файле?',
   backupBad: 'Это не резервная копия',
+  resetAll: 'Сброс настроек',
+  resetAllAbout: 'Словари, группы, избранное, заметки, история и статистика останутся',
+  resetAllAsk: 'Вернуть все настройки к начальным? Пропадут и свои CSS и JavaScript, список сайтов, кнопки на панелях и вид отдельных словарей. Сохранить их можно в резервной копии.',
+  resetAllDone: 'Настройки сброшены',
   // Navigation
   tocShort: 'К словарю',
   speakShort: 'Слушать',
@@ -365,6 +439,7 @@ const ru = {
   barTake: 'Убрать',
   barMore: 'Можно добавить',
   barGroups: 'Видна, когда есть хотя бы одна группа',
+  barPanelOff: 'Видна, когда включена боковая панель',
   barFull: 'Место закончилось. Чтобы добавить кнопку, уберите другую.',
   barLocked: '«{0}» можно переставить, но не убрать',
   barReset: 'Вернуть как было',
@@ -388,11 +463,13 @@ const ru = {
   // settings
   setFind: 'Найти настройку',
   setNothing: 'Такой настройки нет. Попробуйте другое слово.',
+  setPanel: 'Боковая панель',
   setTouch: 'Касания и кнопки',
   setBars: 'Вкладки и панели',
   setData: 'История и данные',
   partLook: 'Тема, цвета, режим для читалки',
   partArticle: 'Размер и вид текста, озвучка, свой CSS',
+  partPanel: 'Слова рядом со статьёй и свайп к ним',
   partTouch: 'Что делает касание слова',
   partBars: 'Кнопки и вид вкладок',
   partSearch: 'Словари, подсказки, фразы, сайты',
@@ -410,6 +487,8 @@ const ru = {
   findCss: 'стили шрифт',
   findJs: 'скрипт js код',
   findTap: 'нажатие тап клик искать слово',
+  findSwipe: 'свайп жест смахнуть провести панель список случайно чувствительность',
+  findRelated: 'синонимы антонимы однокоренные похожие тезаурус связи темы фильтр',
   findHold: 'удержание лонгтап нажатие выделение копировать',
   findArrows: 'кнопки листать',
   findHideBars: 'полный экран скрывать меню',
@@ -417,6 +496,7 @@ const ru = {
   findTexts: 'полнотекстовый поиск примеры индекс',
   findMatches: 'количество список результаты',
   findPopup: 'всплывающее окно попап',
+  findKeyboard: 'поиск ввод печатать старт открытие',
   findSites: 'википедия викисловарь google интернет ссылки',
   findHistory: 'недавние удалить стереть экспорт',
   aboutApp: 'О программе',
@@ -425,6 +505,7 @@ const ru = {
   aboutLicences: 'Тексты лицензий',
   findAbout: 'версия лицензия gpl github',
   findBackup: 'бэкап экспорт импорт перенос восстановить',
+  findReset: 'вернуть по умолчанию исходные заводские очистить',
   oldWebView: 'Для работы нужен более новый компонент «Android System WebView». Обновите его в магазине приложений и откройте словарь снова.',
   // Articles and forms of words
   formBy: 'морфология {0}',
@@ -479,6 +560,9 @@ const en: typeof ru = {
   indexing: 'Indexing…',
   copying: 'Copying: {0}',
   waiting: 'Waiting',
+  notIndexed: 'Not indexed',
+  unindexed: '{0} dictionary is not indexed yet|{0} dictionaries are not indexed yet',
+  index: 'Index',
   back: 'Back',
   forward: 'Forward',
   speak: 'Pronounce',
@@ -553,9 +637,41 @@ const en: typeof ru = {
   saveList: 'Save the list',
   saveAll: 'Save all for GoldenDict',
   allWords: 'All words',
+  related: 'Related',
+  relSyn: 'Synonyms',
+  relAnt: 'Antonyms',
+  relNear: 'Close in meaning',
+  relSame: 'Same translation',
+  relBroader: 'Broader',
+  relNarrower: 'Narrower',
+  relPart: 'Parts',
+  relWhole: 'Whole',
+  relFamily: 'Word family',
+  relPhrase: 'Phrases',
+  relTopic: 'Same subject',
+  relCard: 'In the same article',
+  relSee: 'See also',
+  relLink: 'Links in the article',
+  relMore: '{0} more',
+  relMoreParts: 'More meanings: {0}',
+  relAbsent: 'This word is not in the dictionary',
+  relNothing: 'No related words here',
+  relHidden: 'The groups found here are turned off in the settings',
+  relReading: 'Reading the dictionary, there will be more words',
+  relRead: 'Find more',
+  relMinutes: 'takes about {0} min',
   filter: 'Filter, * and ? work',
   kindWords: 'Words',
   texts: 'In articles',
+  prepRelated: 'Related words',
+  prepRelatedAbout: 'Synonyms, words of one root and phrases beside an article',
+  prepTexts: 'Search in articles',
+  prepTextsAbout: 'Finds words and phrases in examples and definitions. Takes about {0} MB',
+  prepNow: 'Preparing, {0}',
+  prepReady: 'Dictionaries ready: {0}',
+  prepAll: 'Ready for all dictionaries',
+  prepWaits: 'Waits for its turn',
+  prepFailed: 'The others could not be read',
   textsHow: 'Finds a word or a phrase inside articles: in examples, definitions and translations.',
   textsAny: 'the words anywhere in an article',
   textsPhrase: 'in quotes: the words side by side',
@@ -592,6 +708,10 @@ const en: typeof ru = {
   infoFormat: 'Format',
   infoWords: 'Words',
   infoFile: 'File',
+  infoDate: 'File date',
+  infoAbout: 'Description',
+  infoNoAbout: 'No description',
+  copyPath: 'Copy the path',
   infoError: 'Error',
   reindex: 'Index again',
   refresh: 'Update dictionaries',
@@ -610,6 +730,7 @@ const en: typeof ru = {
   findAside: 'Look up in a new tab',
   setPopupFull: 'Words from other apps on the full screen',
   setPopupFullAbout: 'When off, they open in a small window over the app',
+  setKeyboard: 'Keyboard right at the start',
   settings: 'Settings',
   menu: 'Menu',
   history: 'History',
@@ -664,6 +785,31 @@ const en: typeof ru = {
   linkUsual: 'as usual',
   setTap: 'Look up by tapping',
   setTapAbout: 'Tap any word in an article to look it up',
+  setSwipe: 'Open with a swipe',
+  setSwipeAbout: 'To the right opens the panel, to the left closes it',
+  setSwipeEdge: 'Begin in the left third of the screen, but not at the very edge: "back" of the system is there',
+  setSwipeBar: 'Swipe right over the buttons at the bottom. To the left closes the panel.',
+  setSwipeOff: 'Only the button opens the panel',
+  swipePage: 'anywhere in an article',
+  swipeEdge: 'from the left edge',
+  swipeBar: 'on the bottom bar',
+  setSwipeFar: 'How far to swipe',
+  setSwipeFarAbout: 'If the panel opens by accident, choose "far"',
+  swipeShort: 'a little',
+  swipeUsual: 'as usual',
+  swipeLong: 'far',
+  swipeTold: 'Swipe left to close the panel',
+  swipeSet: 'Set up',
+  setRelated: 'Groups of related words',
+  panelOpen: 'How it opens',
+  panelLists: 'What is in it',
+  panelWordsAbout: 'All words of the dictionary in alphabetical order',
+  panelTiedAbout: 'Words of the same root, synonyms and others that belong to the word',
+  panelFirst: 'Open first',
+  panelLast: 'the last list',
+  panelShort: 'Panel',
+  panelButton: 'Button of the panel',
+  panelButtonAbout: 'It can be put at the bottom or the top of the screen. Otherwise it is in the "More" menu.',
   setAutoplay: 'Pronounce at once',
   setAutoplayAbout: 'When a dictionary has a recording',
   setWikiPictures: 'Load pictures from wikis at once',
@@ -719,6 +865,10 @@ const en: typeof ru = {
   // 0.4
   addMore: 'Add a folder',
   dictsFilter: 'Find a dictionary',
+  sort: 'How to show the list',
+  sortOwn: 'My order',
+  sortName: 'By name',
+  sortDate: 'By date',
   groupsManage: 'Manage groups and dictionaries',
   moveTop: 'To the top',
   moveUp: 'Up',
@@ -780,6 +930,10 @@ const en: typeof ru = {
   backupLoad: 'Load',
   backupAsk: 'Replace the present settings, favourites, notes and statistics with those in the file?',
   backupBad: 'This is not a backup',
+  resetAll: 'Reset settings',
+  resetAllAbout: 'Dictionaries, groups, favourites, notes, history and statistics stay',
+  resetAllAsk: 'Set all settings back to the initial ones? Your own CSS and JavaScript, the list of sites, the buttons on the bars and the look of single dictionaries will be lost too. A backup can keep them.',
+  resetAllDone: 'The settings were reset',
   // Navigation
   tocShort: 'Contents',
   speakShort: 'Listen',
@@ -816,6 +970,7 @@ const en: typeof ru = {
   barTake: 'Remove',
   barMore: 'You can add',
   barGroups: 'Shown once there is a group',
+  barPanelOff: 'Shown while the side panel is on',
   barFull: 'There is no more room. Remove a button to add another.',
   barLocked: '“{0}” can be moved but not removed',
   barReset: 'Back to the original',
@@ -839,11 +994,13 @@ const en: typeof ru = {
   // settings
   setFind: 'Find a setting',
   setNothing: 'There is no such setting. Try another word.',
+  setPanel: 'Side panel',
   setTouch: 'Touch and buttons',
   setBars: 'Tabs and bars',
   setData: 'History and data',
   partLook: 'Theme, colours, e-reader mode',
   partArticle: 'Size and look of text, sound, your CSS',
+  partPanel: 'Words beside an article and the swipe to them',
   partTouch: 'What touching a word does',
   partBars: 'Buttons and the look of tabs',
   partSearch: 'Dictionaries, suggestions, phrases, sites',
@@ -860,6 +1017,8 @@ const en: typeof ru = {
   findCss: 'styles font',
   findJs: 'script js code',
   findTap: 'touch click press word',
+  findSwipe: 'swipe gesture slide panel list accident sensitivity',
+  findRelated: 'synonyms antonyms thesaurus root family similar topics filter',
   findHold: 'long press tap select copy',
   findArrows: 'buttons scroll page',
   findHideBars: 'fullscreen toolbar',
@@ -867,6 +1026,7 @@ const en: typeof ru = {
   findTexts: 'full-text fulltext examples index',
   findMatches: 'number list results',
   findPopup: 'popup floating window',
+  findKeyboard: 'search type typing launch open',
   findSites: 'wikipedia wiktionary google internet links web',
   findHistory: 'recent delete erase export',
   aboutApp: 'About the app',
@@ -875,6 +1035,7 @@ const en: typeof ru = {
   aboutLicences: 'Texts of licences',
   findAbout: 'version license licence gpl github',
   findBackup: 'export import restore transfer',
+  findReset: 'default defaults restore initial factory clear',
   // Shown by index.html, before anything else can work.
   oldWebView: 'This app needs a newer “Android System WebView”. Update it in your app store, then open the dictionary again.',
   // Articles and forms of words
@@ -916,12 +1077,24 @@ let asked = '';
 async function use(next: string) {
   asked = next;
   const own: Table | undefined = { ru, en }[next];
+  if (own) return set(next, own);
+  // The file would hold up the start. A newer version of the app may have other texts in it.
+  const last = load<{ code: string; table: Table } | null>('texts', null);
+  if (last?.code !== next) return read(next);
+  set(next, last.table);
+  later(() => void read(next, JSON.stringify(last.table)));
+}
+async function read(code: string, last = '{}') {
   // English is better than nothing when the file cannot be read.
-  const table: Table = own ?? (await fetch(`./locales/${next}.json`).then((r) => r.json()).catch(() => ({})));
+  const table: Table = await fetch(`./locales/${code}.json`).then((r) => r.json()).catch(() => JSON.parse(last));
   // Another one may have been chosen meanwhile.
-  if (asked !== next) return;
-  language.set(next, table);
-  document.documentElement.lang = next;
+  if (asked !== code || (language.code === code && JSON.stringify(table) === last)) return;
+  set(code, table);
+  cache('texts', { code, table });
+}
+function set(code: string, table: Table) {
+  language.set(code, table);
+  document.documentElement.lang = code;
   document.documentElement.dir = language.rtl ? 'rtl' : 'ltr';
 }
 const wanted = () => (languages.some((l) => l.code === prefs.lang) ? prefs.lang : system());
@@ -947,8 +1120,14 @@ export const formatName = (format: string) => (format === 'Sounds' || format ===
 
 /** A number as it is written in the language, always with the digits 0 to 9. */
 export const number = (n: number) => n.toLocaleString(`${language.code}-u-nu-latn`);
-/** A date, with the same digits. */
-export const date = (d: Date, how: Intl.DateTimeFormatOptions) => d.toLocaleDateString(`${language.code}-u-nu-latn`, how);
+const formats = new Map<string, Intl.DateTimeFormat>();
+/** A date, with the same digits. The browser needs as long to find out how a language writes them as for fifty dates. */
+export function date(d: Date, how: Intl.DateTimeFormatOptions) {
+  const key = language.code + JSON.stringify(how);
+  let format = formats.get(key);
+  if (!format) formats.set(key, (format = new Intl.DateTimeFormat(`${language.code}-u-nu-latn`, how)));
+  return format.format(d);
+}
 /** Text with a form for each kind of number: "one|few|many". */
 export function count(key: Key, n: number) {
   const own = (language.table as Table)[key];
