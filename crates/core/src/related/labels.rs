@@ -540,7 +540,7 @@ pub fn class(value: &str) -> Option<Class> {
                 Class::Example
             }
             "pron" | "prons" | "phon" | "phons" | "phonetic" | "phonetics" | "pronunciation" | "transcription" | "ipa" | "tr" | "sound" | "audio" | "speaker" | "btn" | "button" | "etym" | "etymology" | "origin" | "wordorigin"
-            | "verbforms" | "inflections" | "inflection" | "conjugation" | "declension" | "hyphenation" | "translations" => Class::Skip,
+            | "verbforms" | "inflections" | "inflection" | "conjugation" | "declension" | "hyphenation" | "translations" | "thumbcaption" => Class::Skip,
             // Boxes of learners' dictionaries: words that go with this one or look like it, and notes.
             "snippet" | "mlt" | "homophone" | "homophones" | "cult" | "langbank" | "whichword" | "moreabout" | "britishamerican" | "express" => Class::Skip,
             "pos" | "gr" | "gram" | "grammar" | "gramgrp" | "partofspeech" | "wordclass" => Class::Pos,

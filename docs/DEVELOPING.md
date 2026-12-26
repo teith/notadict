@@ -90,6 +90,10 @@ Wikis also link the words of a phrase one by one. Links side by side in a list a
 
 Definitions name words too: "called also glad", "opposed to sad", "a kind of bread", "то же, что". Such formulas are one table in `labels.rs` (`FORMULAS`), each with where it may stand. A word after one counts when it is a link, or when all of the piece is headwords: "a kind of bread" is told, "a breed of large and powerful dogs" is not. In a bilingual dictionary a word of the definition is of the other language, even if it looks like a headword ("city" in an Italian dictionary), so there only formulas about the form of the word are read (`Custom::foreign`).
 
+Articles have entries inside: "**Emerald green**, a pigment, called also Paris green" stands under "green". A line that begins with a phrase apart from the text after it, and the lines set deeper under it, tell of that phrase (`Reader::is_inner`), so nothing they say of synonyms goes to the word itself.
+
+Links out of the dictionary, under pictures and in tables with headings (forms of verbs) are not shown, unless a caption makes them synonyms or the like.
+
 A link that leads nowhere and has a bracket in its text is one phrase or several words (`Reader::unfold`): "Zorn(es)ausbruch", but "cyganić (imperfective) ocyganić".
 
 Words that differ by marks or by a capital letter alone are different words: "schon" and "schön", "Mutter" and "mutter". `fold` makes them one, so each pair in `.ties` keeps how the text was written (`spelled`). Lists with small letters only have it from their articles (`capitals`). The number of a homonym is no part of the word (`bare`): "bank 1", "LIVRE.2" and "buy_1" are answered as "bank", "LIVRE" and "buy", but "March 17" is not "march".

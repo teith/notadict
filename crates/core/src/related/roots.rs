@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{bad, io::read_vec, Result, Source};
 
-pub const VERSION: &str = "DICTKN06";
+pub const VERSION: &str = "DICTKN07";
 const HEAD: usize = 8 + 9 + 32;
 const BLOCK: usize = 32;
 

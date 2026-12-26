@@ -322,7 +322,7 @@ struct Look {
     /// Number of the element that says the kind.
     by: u32,
     role: Role,
-    /// In a table of grammar only what captions name is of use.
+    /// In a table of forms only what captions name is of use.
     table: bool,
     /// Number of the link, from 1; [`BRACES`] for a word in braces.
     link: u32,
@@ -416,6 +416,8 @@ struct Reader<'k> {
     section: Option<Section>,
     /// A list that the line before did not finish.
     carry: Option<Scope>,
+    /// How deep the line stands that has begun to tell of a phrase, see `is_inner`.
+    inner: Option<u16>,
     sense: u32,
     line: u32,
     /// Brackets that the line has left open.
@@ -456,7 +458,7 @@ pub fn opening(html: &str, word: &str, most: usize) -> Vec<String> {
 /// `gather`: how many of the first words are wanted. `only`: nothing after them is of interest.
 fn go(html: &str, word: &str, custom: Custom, known: &mut dyn FnMut(&str) -> bool, gather: usize, only: bool) -> Facts {
     let affix = word.starts_with(['-', '‑', '–']) || word.ends_with(['-', '‑', '–']);
-    let mut r = Reader { known, custom, own: crate::fold(word), affix, facts: Facts::default(), text: String::new(), runs: vec![], links: vec![], atoms: vec![], section: None, carry: None, sense: 0, line: 0, deep: 0, pos: None, part: 0, sentence: 0, number: false, counted: 0, headed: false, shut: 0, gather: if only { usize::MAX } else { gather } };
+    let mut r = Reader { known, custom, own: crate::fold(word), affix, facts: Facts::default(), text: String::new(), runs: vec![], links: vec![], atoms: vec![], section: None, carry: None, inner: None, sense: 0, line: 0, deep: 0, pos: None, part: 0, sentence: 0, number: false, counted: 0, headed: false, shut: 0, gather: if only { usize::MAX } else { gather } };
     let mut stack: Vec<Open> = Vec::new();
     let mut look = Look::default();
     let mut elements = 0;
@@ -582,6 +584,11 @@ fn go(html: &str, word: &str, custom: Custom, known: &mut dyn FnMut(&str) -> boo
         // Senses are items of a list with numbers, and what is no item tells of something else.
         if is(name, &["li"]) && innermost(&stack, |o| is(o.name, &["ul", "ol"])).is_some_and(|i| is(stack[i].name, &["ol"])) {
             (r.number, r.facts.numbered) = (true, true);
+        }
+        // A table with names of its rows and columns shows forms and data.
+        if is(name, &["th"]) {
+            look.table = true;
+            stack.iter_mut().rev().take_while(|o| !is(o.name, &["table"])).for_each(|o| o.look.table = true);
         }
         stack.push(Open { name, look, block: shape == Shape::Block, indent, pre });
         if is(name, &["pre"]) || attrs.contains("class=\"pre\"") || attrs.contains("pre-wrap") {
@@ -866,7 +873,7 @@ fn apply(name: &str, attrs: &str, number: u32, look: &mut Look, indent: &mut u16
     if is(name, &["abbr", "acronym"]) && look.role == Role::Text {
         look.role = Role::Label;
     }
-    if is(name, &["sup", "rt", "rp"]) {
+    if is(name, &["sup", "rt", "rp", "figcaption"]) {
         look.role = Role::Skip;
     }
     if attrs.is_empty() {
@@ -1115,8 +1122,42 @@ impl Reader<'_> {
 
     fn walk(&mut self, atoms: &[Atom], head: u8, indent: u16) {
         let text = std::mem::take(&mut self.text);
+        let (had, goes_on) = (self.facts.rels.len(), self.carry.is_some());
         self.walk_text(&text, atoms, head, indent);
+        if !goes_on {
+            self.inner = self.inner.filter(|under| indent > *under && head == 0).or_else(|| self.is_inner(&text, atoms).then_some(indent));
+        }
+        if self.inner.is_some() && self.facts.rels.len() > had {
+            // Its links are still links of the article.
+            let links: Vec<String> = self.links.iter().map(|l| crate::fold(l)).collect();
+            for r in self.facts.rels.split_off(had) {
+                match r.kind {
+                    Kind::Phrase | Kind::Family => self.facts.rels.push(r),
+                    _ if links.contains(&crate::fold(&r.word)) => self.facts.links.push(Link { word: r.word, inside: true, after: String::new() }),
+                    _ => {}
+                }
+            }
+        }
         self.text = text;
+    }
+
+    /// "<b>Head money</b>, a kind of tax": this line, and those set deeper under it, tell of a
+    /// phrase with the word, not of the word itself.
+    fn is_inner(&self, text: &str, atoms: &[Atom]) -> bool {
+        let [a, next, ..] = atoms else { return false };
+        let apart = a.look.link > 0 || (a.look.style != 0 && a.look.style != next.look.style);
+        if !apart || a.depth > 0 || a.look.role != Role::Text || a.look.kind.is_some() || self.section.is_some() || a.to - a.from > 100 {
+            return false;
+        }
+        let phrase = crate::fold(&text[a.from..a.to]);
+        // "<b>See glad</b> [web]"
+        if phrase.split(' ').next().is_some_and(|w| mark(w).is_some()) {
+            return false;
+        }
+        let words = |s: &'_ str| s.split(' ').filter(|w| !labels::article(w) && !is_object(w)).map(str::to_string).collect::<Vec<_>>();
+        let (parts, own) = (words(&phrase), words(&self.own));
+        // Longer ones are sentences: examples.
+        (own.len() + 1..=6.max(own.len() + 1)).contains(&parts.len()) && !own.is_empty() && own.iter().all(|o| parts.iter().any(|p| p == o || (o.chars().count() > 2 && begins(p, o))))
     }
 
     fn walk_text(&mut self, text: &str, atoms: &[Atom], head: u8, indent: u16) {
@@ -1382,7 +1423,8 @@ impl Reader<'_> {
                     match kind {
                         Some(_) if phrase => self.facts.links.push(Link { word, inside: true, after: String::new() }),
                         Some(kind) => self.facts.rels.push(Rel { kind, word, sense: self.sense }),
-                        None if a.look.table => {}
+                        // What leads out of the dictionary is no word of it, unless a caption says so.
+                        None if a.look.table || target.is_empty() => {}
                         None => {
                             let inside = in_sentence(atoms, n);
                             let after = if self.facts.links.len() < 12 { last_words(&text[..a.from]) } else { String::new() };
@@ -1637,11 +1679,6 @@ impl Reader<'_> {
     /// has nothing to do with "house".
     fn of_phrase(&self, before: &str, to: &str) -> bool {
         let to = crate::fold(to);
-        // With another ending: "отказать от дома" has "дом".
-        let begins = |w: &str, of: &str| {
-            let (same, long) = (w.chars().zip(of.chars()).take_while(|(a, b)| a == b).count(), of.chars().count());
-            same >= if long < 3 { long } else { (long - 1).min(3) } && same * 2 >= long
-        };
         if to.contains(' ') || akin(&to, &self.own) {
             return false;
         }
@@ -1700,6 +1737,15 @@ impl Reader<'_> {
             }
             let address = if b.look.link == BRACES { part.to_string() } else { self.links[b.look.link as usize - 1].clone() };
             return Some((kind, vec![self.target(&address, part)?], at + 1));
+        }
+        // "A type of light <a>perfume</a>", "abbreviation of English <i>Sandawe</i>": the words go together.
+        let goes_on = |c: &&Atom| b.look.style == 0 && b.after == Sep::Look && c.look.role == Role::Text && (c.look.link > 0 || c.look.style != 0);
+        if let Some(c) = atoms.get(at + 1).filter(goes_on) {
+            let rest = &text[c.from..c.to];
+            if rest.starts_with(is_letter) && pos(rest).is_none() && mark(rest).is_none() {
+                let word = self.item(&text[from.max(b.from)..c.to])?;
+                return Some((kind, vec![word], at + 2));
+            }
         }
         let digit = |s: &str| s.contains(|c: char| c.is_ascii_digit());
         let mut words = if way == labels::FORM { self.items(kind, part) } else { self.every(part)? };
@@ -2110,6 +2156,12 @@ fn of_origin(before: &str) -> bool {
     last.trim_start_matches(['(', '[', '«']).strip_prefix('*').is_some_and(|form| form.starts_with(is_letter))
 }
 
+/// Whether a word in a phrase is this one with another ending: "отказать от дома" has "дом".
+fn begins(word: &str, of: &str) -> bool {
+    let (same, long) = (word.chars().zip(of.chars()).take_while(|(a, b)| a == b).count(), of.chars().count());
+    same >= if long < 3 { long } else { (long - 1).min(3) } && same * 2 >= long
+}
+
 /// The "J" of "J. Fletcher".
 fn is_initial(text: &str) -> bool {
     let mut chars = text.chars();
@@ -2481,6 +2533,59 @@ mod tests {
         for html in ["\\Le`ga*tu\"ra\\ (l[asl]`g[.a]*t[=oo]\"r[.a]), n. [It. See ligature.]", "<i>/los'*j/</i> n. See ligature", "*Glad, merry. See ligature"] {
             assert_eq!(rels(html, "ligature"), "See:ligature", "{html}");
         }
+    }
+
+    /// What an article says of a phrase inside it is not about its word.
+    #[test]
+    fn entries_inside_an_entry() {
+        let line = |level: u8, text: &str| format!("<div class=\"m{level}\">{text}</div>");
+        let [green, plant, syn] = [
+            "<a href=\"entry://emerald%20green\">Emerald green</a> (Chem.), a pigment; -- called also <a href=\"entry://glad\">glad</a>. See <a href=\"entry://joy\">Joy</a>.",
+            "(b) A plant; -- called also <a href=\"entry://merry\">merry</a>.",
+            "Syn: Jolly.",
+        ];
+        let words = "glad joy merry jolly emerald_green";
+        let of = |html: String, own: &str| {
+            let words: Vec<String> = words.split(' ').map(|w| w.replace('_', " ")).collect();
+            let f = read(&html, own, Custom::default(), &mut |w| words.contains(&crate::fold(w)));
+            let list = |all: Vec<String>| all.join(" ");
+            (list(f.rels.iter().map(|r| format!("{:?}:{}", r.kind, r.word)).collect()), list(f.links.iter().map(|l| l.word.clone()).collect()))
+        };
+        let all = line(1, "Green, a. Having the color of grass.") + &line(1, green) + &line(2, plant) + &line(1, syn);
+        assert_eq!(of(all, "green"), ("Syn:Jolly".into(), "Emerald green glad Joy merry".into()));
+        // The same lines tell of the phrase when it has an article of its own, and a word may stand with its article.
+        assert_eq!(of(line(1, green), "emerald green").0, "Syn:glad See:Joy");
+        assert_eq!(of(line(1, "<b>to green</b>, to make green. Syn.: jolly"), "green").0, "Syn:jolly");
+        assert_eq!(of(line(1, "<b>See merry</b> [web]"), "merri").0, "See:merry");
+        // A list of synonyms may begin with a phrase.
+        assert_eq!(of(line(1, "Syn:") + &line(1, "<a href=\"entry://emerald%20green\">emerald green</a>, <a href=\"entry://glad\">glad</a>"), "green").0, "Syn:emerald green Syn:glad");
+    }
+
+    /// Words of one phrase may look different, and the first of them alone is not meant.
+    #[test]
+    fn formulas_before_two_words() {
+        for (html, want) in [
+            ("a type of light <a href=\"entry://perfume_1\">perfume</a>", ""),
+            ("Abbreviation of English <i><b>Sa</b>n<b>d</b>awe</i>.", ""),
+            ("a type of eau <i>de cologne</i>", "Broader:eau de cologne"),
+            ("Plural of light <i>n.</i>", "Family:light"),
+        ] {
+            assert_eq!(rels(html, "light perfume english eau_de_cologne eau"), want, "{html}");
+        }
+    }
+
+    /// Links that say nothing of the word: out of the dictionary, under pictures, in tables of forms.
+    #[test]
+    fn links_of_no_use() {
+        let links = |html: &str| read(html, "verkrustet", Custom::default(), &mut |_| true).links.into_iter().map(|l| l.word).collect::<Vec<_>>().join(" ");
+        let link = |to: &str, word: &str| format!("<a href=\"{to}\">{word}</a>");
+        let [salt, tense, person] = [link("Salz", "Salz"), link("http://de.wiktionary.org/wiki/Hilfe:Tempus", "Zeitform"), link("Person", "Person")];
+        assert_eq!(links(&format!("Mit {salt} bedeckt, siehe {tense}.")), "Salz");
+        assert_eq!(links(&format!("<figure><img><figcaption>Mit {salt} bedeckt</figcaption></figure><p>In {person}</p>")), "Person");
+        let table = |cell: &str| format!("<table><tr><{cell}>{person}</{cell}><td>{salt}</td></tr><tr><td>{salt}</td></tr></table>");
+        assert_eq!((links(&table("th")), links(&table("td"))), (String::new(), "Person Salz Salz".into()));
+        assert_eq!(links(&format!("{}<p>{salt}</p>", table("th"))), "Salz");
+        assert_eq!(rels(&format!("Syn.: {tense}"), "zeitform"), "Syn:Zeitform");
     }
 
     /// A link that leads to no page has its words in its text.
