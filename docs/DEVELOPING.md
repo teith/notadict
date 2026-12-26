@@ -29,7 +29,7 @@ The browser inside the app takes a second or so of the main thread on a slow pho
 - what the page would ask for before its own first frame comes inside it, as `window.first`;
 - whatever the first frame can do without waits in `later()`.
 
-Until the page is there, the window shows the first screen as `cover.ts` has described it the last time and `Sketch.kt` draws it. The description is taken from the screen itself, so changes of styles need nothing. Two things do: a kind of drawing that `trace` does not know, such as a picture or a second shadow, for then there is no cover and the console tells why, and another part of the screen that depends on something new, which has to be added to `of` in `cover()`.
+Until the page is there, the window shows the first screen as `cover.ts` has described it the last time and `Sketch.kt` draws it. A popup shows its word and all that is around the article. The description is taken from the screen itself, so changes of styles need nothing. Two things do: a kind of drawing that `trace` does not know, such as a picture or a second shadow, for then there is no cover and the console tells why, and another part of the screen that depends on something new, which has to be added to `of` in `cover()` or `coverWord()`.
 
 The page of a popup outlives its window (`Spare.kt`). It loads itself anew, with `null` for `window.first`, and the next popup hands it the word. Until then `main.ts` must not run anything that depends on settings, dictionaries or the window. For Android and for Rust such a page still belongs to the closed window that it was made for: a command of the plugin finds the one where the page is now with `window(invoke)`, not with `invoke.activity`.
 

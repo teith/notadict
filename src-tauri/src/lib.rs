@@ -124,15 +124,18 @@ async fn shown(window: WebviewWindow) -> Answer<()> {
 }
 /// What the next start shows until there is a page, see Sketch.kt. Empty when nothing would be right.
 #[tauri::command]
-async fn cover(window: WebviewWindow, night: bool, text: String) -> Answer<()> {
+async fn cover(window: WebviewWindow, name: String, text: String) -> Answer<()> {
+    if !["day", "night", "word-day", "word-night"].contains(&&*name) {
+        return Err("no such cover".into());
+    }
     on_host(window, move |_, w| {
         let cache = Cache(w.path().app_cache_dir().map_err(|e| e.to_string())?);
-        let name = if night { "cover-night" } else { "cover-day" };
+        let name = format!("cover-{name}");
         if text.is_empty() {
-            cache.remove(name);
+            cache.remove(&name);
             return Ok(());
         }
-        cache.put(name, text.as_bytes()).map_err(|e| e.to_string())
+        cache.put(&name, text.as_bytes()).map_err(|e| e.to_string())
     })
     .await
 }

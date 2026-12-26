@@ -114,6 +114,9 @@ export interface Start {
 /** The picture of a dictionary; null when it has none. */
 export type Picture = { mime: string; data: string } | null;
 
+/** Covers for the light and for the dark system: of the app, and of the popup with a word. */
+export type CoverName = 'day' | 'night' | 'word-day' | 'word-night';
+
 /** What the app puts into the page while that is loading, so that the first frame waits for no answers. */
 export interface First {
   start: Start;
@@ -158,7 +161,7 @@ export interface Backend {
   /** The page has everything of its first frame. */
   shown?(): void;
   /** Keeps what a start shows until the browser is there, see cover.ts. Where it starts at once nobody needs that. */
-  cover?(night: boolean, text: string): void;
+  cover?(name: CoverName, text: string): void;
   /** Words sent while the window is already there. */
   onQuery(f: (text: string) => void): void;
   /** Whether the system is dark, for browsers that do not know. Called each time the window comes back. */
@@ -257,7 +260,7 @@ const app: Backend = {
   onSystemFont: (f) => void (tellSystemFont = heard('systemFont', f)),
   start: async () => tell(await invoke<Start>('take_query')),
   shown: () => void invoke('shown'),
-  cover: first?.start.mark ? (night, text) => void invoke('cover', { night, text }) : undefined,
+  cover: first?.start.mark ? (name, text) => void invoke('cover', { name, text }) : undefined,
   popupFull: (full) => void invoke('popup_full', { full }),
   dock: (top, smooth) => void invoke('dock', { top, smooth }),
   volumeKeys: (on) => void invoke('volume_keys', { on }),

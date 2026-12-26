@@ -7,7 +7,7 @@
   import type { FrameMessage } from './lib/Card.svelte';
   import { bar, buttons, places, type ButtonId, type Place } from './lib/bars.svelte';
   import BarsEdit from './lib/BarsEdit.svelte';
-  import { cover as drawCover } from './lib/cover';
+  import { cover as drawCover, coverWord } from './lib/cover';
   import DictIcon from './lib/DictIcon.svelte';
   import DictInfo from './lib/DictInfo.svelte';
   import Dicts from './lib/Dicts.svelte';
@@ -1101,12 +1101,15 @@
 
   /** What the next start shows before there is a page, see cover.ts. */
   function foresee() {
-    const plain = screen.at === 'home' && loaded && !overlay && !query && !notice && !typing && !wide && !popup && !muted.ids.length;
-    void [recent, waiting, bare, width, JSON.stringify([prefs, painted, edges, language.code, tabs.map((x) => x.word)])];
+    const plain = loaded && !overlay && !notice && !typing && !wide && !muted.ids.length;
+    const home = plain && screen.at === 'home' && !query && !popup;
+    const word = plain && popup && reading && bars && !under.length && !now?.back?.length && !now?.next?.length && !focused && !selection;
+    void [recent, waiting, bare, width, JSON.stringify([prefs, painted, edges, language.code, tabs.map((x) => x.word), favorites.folders.map((f) => f.words)])];
     let done = false;
     const draw = () => {
       done = true;
-      drawCover(recent, popup ? load('tabs', []) : tabs, bare, plain && !opened.length ? painted.theme : undefined);
+      drawCover(recent, popup ? load('tabs', []) : tabs, bare, home && !opened.length ? painted.theme : undefined);
+      coverWord(bare, word && !opened.length ? painted.theme : undefined);
     };
     const wait = setTimeout(draw, 700);
     // There may be no later.

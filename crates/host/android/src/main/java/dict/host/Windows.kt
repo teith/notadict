@@ -33,6 +33,7 @@ import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.hypot
 
 internal fun settings(context: Context) = context.getSharedPreferences("host", Context.MODE_PRIVATE)
@@ -84,8 +85,11 @@ private fun paper(activity: Activity): Int {
 fun cover(activity: Activity, id: (() -> Int)?): Boolean {
     val paper = paper(activity)
     activity.window.setBackgroundDrawable(ColorDrawable(paper))
-    // A window for a word has other things to show.
-    coverWith(activity, paper, if (activity is Popup || textOf(activity.intent) != null) null else Sketch.of(activity, paper), id)
+    val text = textOf(activity.intent)
+    // A long text is laid out word by word, see `take` in App.svelte, and what becomes of line ends only the page knows.
+    val ask = text?.takeIf { activity is Popup && it.length <= 80 && it.count(Char::isWhitespace) < 8 && it.none(Char::isISOControl) }?.let { Ask(it, side(activity)) }
+    // The app itself, opened for a word, has other things to show.
+    coverWith(activity, paper, if (ask != null || (text == null && activity !is Popup)) Sketch.of(activity, paper, ask) else null, id)
     return ColorUtils.calculateLuminance(paper) < 0.4
 }
 
@@ -364,9 +368,11 @@ fun shape(activity: Activity) {
         told && wanted > 0 -> minOf(wanted + (edge ?: 0) - away, (screen.height * MOST).toInt())
         else -> half
     }
+    // The page counts in larger pixels, and the first screen is drawn from the lower edge up, see Sketch.kt.
+    val whole = floor(floor(height.coerceAtLeast((220 * dp).toInt()).coerceAtMost(room) / dp) * dp).toInt()
     val width = intent.getIntExtra("EXTRA_WIDTH", 0).takeIf { told && it > 0 } ?: minOf(screen.width - 2 * margin, (560 * dp).toInt())
     val across = (intent.getIntExtra("EXTRA_GRAVITY", 0) and Gravity.HORIZONTAL_GRAVITY_MASK).takeIf { told && it != 0 } ?: Gravity.CENTER_HORIZONTAL
-    window.setLayout(minOf(width, screen.width), height.coerceAtLeast((220 * dp).toInt()).coerceAtMost(room))
+    window.setLayout(minOf(width, screen.width), whole)
     window.attributes = window.attributes.apply {
         gravity = across or if (top) Gravity.TOP else Gravity.BOTTOM
         x = when (across) {

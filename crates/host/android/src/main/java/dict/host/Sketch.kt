@@ -25,13 +25,19 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.round
+
+/** The word that a popup is opened for, and the end of the screen that it stands at, see `side`. */
+internal class Ask(val word: String, val top: Boolean?)
+
+private typealias Part = (Canvas) -> Unit
 
 /**
  * The first screen as the page has described it for the time before there is a browser. What the
  * numbers mean is in cover.ts. Whatever is not as it was then, there is no sketch: an empty screen
- * is better than one that changes a moment later.
+ * is better than one that changes a moment later. With `ask` it is the popup, as far as it is known.
  */
-internal class Sketch private constructor(private val file: JSONObject) {
+internal class Sketch private constructor(private val file: JSONObject, private val ask: Ask?) {
     private val scale = file.getDouble("scale").toFloat()
     private val step = file.getDouble("step").toFloat()
     /** On electronic ink nothing fades. */
@@ -39,63 +45,95 @@ internal class Sketch private constructor(private val file: JSONObject) {
     /** The letters of the page for each weight, told by the width of its texts: the system may have been given others, which not every browser follows. */
     private val faces = texts().groupBy { it.getInt(5) }.mapValues { (weight, all) ->
         val some = all.sortedByDescending { it.getDouble(7) }.take(3)
-        candidates(weight).first { face -> some.all { abs(widthOf(it, face) / scale - it.getDouble(7)) < max(0.2, it.getDouble(7) * 0.003) } }
+        candidates(weight).first { face -> some.all { abs(widthOf(it.getString(3), paint(it, face)) / scale - it.getDouble(7)) < max(0.2, it.getDouble(7) * 0.003) } }
     }
-    private val parts = mutableListOf<(Canvas) -> Unit>()
+    private val parts: List<Part>
+    /** Those that are measured from the lower edge, and where that is, in pixels of the screen. */
+    private val feet: List<Part>
+    private var low = 0f
 
     init {
-        val now = Calendar.getInstance().run { get(Calendar.YEAR) * 10000 + get(Calendar.MONTH) * 100 + 100 + get(Calendar.DAY_OF_MONTH) }
-        val today = file.getJSONArray("days").arrays().last { it.getInt(0) <= now }
-        // The list stands lower on days when there is something above it.
-        add(file.getJSONArray("list"), today.getDouble(1).toFloat())
-        add(today.getJSONArray(2), 0f)
-        add(file.getJSONArray("bars"), 0f)
+        if (ask == null) {
+            val now = Calendar.getInstance().run { get(Calendar.YEAR) * 10000 + get(Calendar.MONTH) * 100 + 100 + get(Calendar.DAY_OF_MONTH) }
+            val today = file.getJSONArray("days").arrays().last { it.getInt(0) <= now }
+            // The list stands lower on days when there is something above it.
+            parts = parts(file.getJSONArray("list"), today.getDouble(1).toFloat()) + parts(today.getJSONArray(2)) + parts(file.getJSONArray("bars"))
+            feet = emptyList()
+        } else {
+            val words = file.getJSONArray("kept")
+            val kept = (0 until words.length()).any { words.getString(it) == ask.word }
+            val star = file.getJSONArray("stars").getJSONObject(if (kept) 1 else 0)
+            val grip = ask.top?.let { listOf(part(file.getJSONArray("grip").getJSONArray(if (it) 1 else 0))) }.orEmpty()
+            parts = parts(file.getJSONArray("head")) + parts(star.getJSONArray("head")) + grip
+            feet = parts(file.getJSONArray("foot")) + parts(star.getJSONArray("foot"))
+        }
     }
 
-    fun draw(canvas: Canvas) = parts.forEach { it(canvas) }
+    fun draw(canvas: Canvas) {
+        parts.forEach { it(canvas) }
+        canvas.save()
+        canvas.translate(0f, low)
+        feet.forEach { it(canvas) }
+        canvas.restore()
+    }
 
     /** Whether it was made for such a window. The page knows its own size in whole pixels, which are larger. */
-    fun fits(width: Int, height: Int, edges: Edges?) =
-        abs(width - file.getInt("width") * scale) < scale && abs(height - file.getInt("height") * scale) < scale &&
-            edges?.top == file.getInt("top") && edges.bottom == file.getInt("bottom")
+    fun fits(width: Int, height: Int, edges: Edges?): Boolean {
+        val known = file.getDouble("height").toFloat() * scale
+        low = when {
+            abs(height - known) < scale -> known
+            !file.optBoolean("free") -> return false
+            step == 1f -> round(height / scale) * scale
+            else -> height.toFloat()
+        }
+        return abs(width - file.getInt("width") * scale) < scale && edges?.top == file.getInt("top") && edges.bottom == file.getInt("bottom")
+    }
 
     /** The browser puts boxes and lines of text on whole pixels, and so does this, or they would jump. */
     private fun snap(v: Float) = floor(v / step + 0.501f) * step * scale
 
-    private fun add(shapes: JSONArray, down: Float) {
-        for (s in shapes.arrays()) {
-            fun at(i: Int) = s.getDouble(i).toFloat()
-            val x = snap(at(1))
-            val y = snap(at(2) + down)
-            when (s.getString(0)) {
-                "text" -> addText(s, y)
-                "icon" -> addIcon(s, x, y, snap(at(1) + at(3)) - x)
-                "box" -> addBox(s, RectF(x, y, snap(at(1) + at(3)), snap(at(2) + down + at(4))))
-                "fade" -> {
-                    val paint = Paint().apply { shader = LinearGradient(0f, y + at(5) * scale, 0f, y + at(7) * scale, Color.parseColor(s.getString(6)), Color.parseColor(s.getString(8)), Shader.TileMode.CLAMP) }
-                    val area = RectF(x, y, snap(at(1) + at(3)), snap(at(2) + down + at(4)))
-                    parts += { it.drawRect(area, paint) }
-                }
-            }
-        }
+    private fun parts(shapes: JSONArray, down: Float = 0f) = shapes.arrays().map { part(it, down) }
+
+    private fun part(s: JSONArray, down: Float = 0f): Part {
+        fun at(i: Int) = s.getDouble(i).toFloat()
+        val x = snap(at(1))
+        val y = snap(at(2) + down)
+        val kind = s.getString(0)
+        if (kind == "text") return text(s, y)
+        if (kind == "word") return word(s, y)
+        val right = snap(at(1) + at(3))
+        if (kind == "icon") return icon(s, x, y, right - x)
+        val area = RectF(x, y, right, snap(at(2) + down + at(4)))
+        if (kind == "box") return box(s, area)
+        val paint = Paint().apply { shader = LinearGradient(0f, y + at(5) * scale, 0f, y + at(7) * scale, Color.parseColor(s.getString(6)), Color.parseColor(s.getString(8)), Shader.TileMode.CLAMP) }
+        return { it.drawRect(area, paint) }
     }
 
-    private fun addText(s: JSONArray, y: Float) {
+    private fun text(s: JSONArray, y: Float): Part {
         val x = s.getDouble(1).toFloat() * scale
-        val paint = paint(s, faces[s.getInt(5)]).apply { color = Color.parseColor(s.getString(6)) }
+        val paint = paint(s, faces[s.getInt(5)])
         val room = s.getDouble(8).toFloat() * scale
+        if (room < 0) return cut(s.getString(3), x, y, paint, x, x - room)
         val text = if (room > 0) TextUtils.ellipsize(s.getString(3), paint, room, TextUtils.TruncateAt.END).toString() else s.getString(3)
-        parts += {
-            if (room < 0) {
-                it.save()
-                it.clipRect(x, 0f, x - room, it.height.toFloat())
-            }
-            it.drawText(text, x, y, paint)
-            if (room < 0) it.restore()
-        }
+        return { it.drawText(text, x, y, paint) }
     }
 
-    private fun addIcon(s: JSONArray, x: Float, y: Float, size: Float) {
+    private fun word(s: JSONArray, y: Float): Part {
+        val word = ask!!.word
+        val x = s.getDouble(1).toFloat() * scale
+        val paint = paint(s, faces[s.getInt(5)])
+        val room = s.getDouble(8).toFloat() * scale
+        return if (room > 0) cut(word, x, y, paint, x, x + room) else cut(word, x - widthOf(word, paint), y, paint, x + room, x)
+    }
+
+    private fun cut(text: String, x: Float, y: Float, paint: Paint, left: Float, right: Float): Part = {
+        it.save()
+        it.clipRect(left, 0f, right, it.height.toFloat())
+        it.drawText(text, x, y, paint)
+        it.restore()
+    }
+
+    private fun icon(s: JSONArray, x: Float, y: Float, size: Float): Part {
         // All of them are drawn on 24 by 24.
         val part = size / 24
         val path = PathParser.createPathFromPathData(s.getString(4))
@@ -107,7 +145,7 @@ internal class Sketch private constructor(private val file: JSONObject) {
             strokeJoin = Paint.Join.ROUND
         }
         val mirrored = s.getInt(8) == 1
-        parts += {
+        return {
             it.save()
             it.translate(if (mirrored) x + size else x, y)
             it.scale(if (mirrored) -part else part, part)
@@ -117,7 +155,7 @@ internal class Sketch private constructor(private val file: JSONObject) {
         }
     }
 
-    private fun addBox(s: JSONArray, area: RectF) {
+    private fun box(s: JSONArray, area: RectF): Part {
         val round = s.getDouble(5).toFloat() * scale
         val fill = paint(s.getString(6))
         val thick = s.getDouble(8).toFloat() * scale
@@ -125,16 +163,17 @@ internal class Sketch private constructor(private val file: JSONObject) {
             style = Paint.Style.STROKE
             strokeWidth = thick
         }
-        paint(s.getString(9))?.let { addShade(it, area, round, s.getJSONArray(10)) }
+        val shade = paint(s.getString(9))?.let { shade(it, area, round, s.getJSONArray(10)) }
         val inner = RectF(area).apply { inset(thick / 2, thick / 2) }
-        parts += {
+        return {
+            shade?.invoke(it)
             fill?.let { p -> it.drawRoundRect(area, round, round, p) }
             line?.let { p -> it.drawRoundRect(inner, round - thick / 2, round - thick / 2, p) }
         }
     }
 
     /** The shadow of a box. The hardware cannot blur, so it is drawn in advance. */
-    private fun addShade(paint: Paint, box: RectF, round: Float, shadow: JSONArray) {
+    private fun shade(paint: Paint, box: RectF, round: Float, shadow: JSONArray): Part {
         val (dx, dy, blur, spread) = List(4) { shadow.getDouble(it).toFloat() * scale }
         // Half of the blur of a page is what others call sigma, and Android makes that from a radius in its own way.
         val radius = (blur / 2 - 0.5f) / 0.57735f
@@ -146,7 +185,7 @@ internal class Sketch private constructor(private val file: JSONObject) {
         val left = floor(area.left - edge)
         val top = floor(area.top - edge)
         Canvas(image).drawRoundRect(RectF(area).apply { offset(-left, -top) }, round + spread, round + spread, black)
-        parts += { it.drawBitmap(image, left, top, paint) }
+        return { it.drawBitmap(image, left, top, paint) }
     }
 
     /** Null for no colour. */
@@ -155,36 +194,39 @@ internal class Sketch private constructor(private val file: JSONObject) {
     private fun paint(text: JSONArray, face: Typeface?) = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
         textSize = text.getDouble(4).toFloat() * scale
         typeface = face
+        color = Color.parseColor(text.getString(6))
     }
 
     /** measureText would round it up. */
-    private fun widthOf(text: JSONArray, face: Typeface): Float {
-        val letters = FloatArray(text.getString(3).length)
-        paint(text, face).getTextWidths(text.getString(3), letters)
+    private fun widthOf(text: String, paint: Paint): Float {
+        val letters = FloatArray(text.length)
+        paint.getTextWidths(text, letters)
         return letters.sum()
     }
 
-    private fun texts() = listOf("list", "bars").flatMap { file.getJSONArray(it).arrays() }.filter { it.getString(0) == "text" }
+    private fun texts() = listOf("list", "bars", "head", "foot").mapNotNull(file::optJSONArray).flatMap { it.arrays() }.filter { it.getString(0) == "text" || it.getString(0) == "word" }
 
     /** What the browser may have taken for this weight, the most likely first. */
     private fun candidates(weight: Int) = sequence {
+        // Where there is nothing between 500 and 700, it takes the heavier one for 600, and Android the lighter one.
+        val like = if (weight == 600 && Build.VERSION.SDK_INT < 31) 700 else weight
         for (family in listOf(Typeface.create("sans-serif", Typeface.NORMAL), Typeface.DEFAULT)) {
-            if (Build.VERSION.SDK_INT >= 28) for (w in listOf(weight, 700, 500)) yield(Typeface.create(family, w, false))
+            if (Build.VERSION.SDK_INT >= 28) for (w in listOf(like, 700, 500)) yield(Typeface.create(family, w, false))
             else yield(if (weight < 500) family else if (weight == 500) Typeface.create("sans-serif-medium", Typeface.NORMAL) else Typeface.create(family, Typeface.BOLD))
         }
     }
 
     companion object {
-        private fun file(context: Context): File {
+        private fun file(context: Context, word: Boolean): File {
             val mode = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
             // The names are known to src-tauri/src/lib.rs too.
-            return File(context.cacheDir, if (mode == Configuration.UI_MODE_NIGHT_YES) "cover-night" else "cover-day")
+            return File(context.cacheDir, "cover-" + (if (word) "word-" else "") + if (mode == Configuration.UI_MODE_NIGHT_YES) "night" else "day")
         }
 
         /** Takes a few milliseconds, which the main thread does not have. */
-        fun of(activity: Activity, paper: Int) = FutureTask {
-            val file = JSONObject(file(activity).readText())
-            if (file.getString("mark") == mark(activity) && Color.parseColor(file.getString("paper")) == paper) Sketch(file) else null
+        fun of(activity: Activity, paper: Int, ask: Ask?) = FutureTask {
+            val file = JSONObject(file(activity, ask != null).readText())
+            if (file.getString("mark") == mark(activity) && Color.parseColor(file.getString("paper")) == paper) Sketch(file, ask) else null
         }.also { work(it::run) }
     }
 }
