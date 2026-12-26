@@ -31,6 +31,7 @@ const LOOKS: usize = 8;
 /// An answer that is made once, whoever comes first: the one who asks or the one who has guessed the question.
 type Answer<T> = Arc<OnceLock<T>>;
 type Page = Arc<Vec<u8>>;
+type Found = Answer<std::result::Result<Value, String>>;
 
 #[derive(Default)]
 pub(super) struct Start {
@@ -45,7 +46,7 @@ struct Expected {
     since: Instant,
     word: String,
     dicts: Value,
-    found: Option<Answer<std::result::Result<Value, String>>>,
+    found: Option<Found>,
     /// By dictionary, word and look.
     pages: Vec<([String; 3], Answer<Page>)>,
 }
@@ -124,7 +125,8 @@ impl Engine {
         let mut first = json!({ "dicts": dicts });
         let Some(word) = word.filter(|w| is_word(w)) else { return first };
         let args = json!({ "dicts": self.habits().dicts });
-        if let Ok(answer) = self.lookup_expected(word, &args) {
+        // Whoever does not wait for the end of this will ask for the same.
+        if let Ok(answer) = self.answer(word, &args, |found| found.clone()) {
             let mut room = ICONS;
             let ids: Vec<_> = answer["dicts"].as_array().into_iter().flatten().filter_map(|d| d["id"].as_str()).take(SEEN).collect();
             let icons: serde_json::Map<_, _> = ids
@@ -211,11 +213,14 @@ impl Engine {
 
     pub(super) fn lookup_expected(&self, word: &str, args: &Value) -> Result<Value> {
         let dicts = &args["dicts"];
+        self.learn(|h| h.dicts != *dicts && { h.dicts = dicts.clone(); true });
+        self.answer(word, args, Option::take)
+    }
+    fn answer(&self, word: &str, args: &Value, get: impl FnOnce(&mut Option<Found>) -> Option<Found>) -> Result<Value> {
         let ready = match &mut *self.start.expected() {
-            Some(e) if e.word == word && e.dicts == *dicts => e.found.take(),
+            Some(e) if e.word == word && e.dicts == args["dicts"] => get(&mut e.found),
             _ => None,
         };
-        self.learn(|h| h.dicts != *dicts && { h.dicts = dicts.clone(); true });
         match ready {
             Some(found) => found.get_or_init(|| self.lookup(word, &self.chosen(args)).map_err(|e| e.to_string())).clone().or_else(bad),
             None => self.lookup(word, &self.chosen(args)),

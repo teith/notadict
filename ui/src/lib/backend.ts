@@ -107,6 +107,8 @@ export interface Start {
   edges?: Edges;
   dynamicColors?: SystemDynamicColors;
   systemFont?: SystemFontInfo;
+  /** What the system does to all texts, and which version of the app this is. */
+  mark?: string;
 }
 
 /** The picture of a dictionary; null when it has none. */
@@ -153,6 +155,10 @@ export interface Backend {
   theme(dark: boolean, color: string): void;
   /** Why the window was opened: a word from another app, over that app or not. */
   start(): Promise<Start>;
+  /** The page has everything of its first frame. */
+  shown?(): void;
+  /** Keeps what a start shows until the browser is there, see cover.ts. Where it starts at once nobody needs that. */
+  cover?(night: boolean, text: string): void;
   /** Words sent while the window is already there. */
   onQuery(f: (text: string) => void): void;
   /** Whether the system is dark, for browsers that do not know. Called each time the window comes back. */
@@ -250,6 +256,8 @@ const app: Backend = {
   onSystemColors: (f) => void (tellSystemColors = heard('dynamicColors', f)),
   onSystemFont: (f) => void (tellSystemFont = heard('systemFont', f)),
   start: async () => tell(await invoke<Start>('take_query')),
+  shown: () => void invoke('shown'),
+  cover: first?.start.mark ? (night, text) => void invoke('cover', { night, text }) : undefined,
   popupFull: (full) => void invoke('popup_full', { full }),
   dock: (top, smooth) => void invoke('dock', { top, smooth }),
   volumeKeys: (on) => void invoke('volume_keys', { on }),

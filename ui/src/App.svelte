@@ -7,6 +7,7 @@
   import type { FrameMessage } from './lib/Card.svelte';
   import { bar, buttons, places, type ButtonId, type Place } from './lib/bars.svelte';
   import BarsEdit from './lib/BarsEdit.svelte';
+  import { cover as drawCover } from './lib/cover';
   import DictIcon from './lib/DictIcon.svelte';
   import DictInfo from './lib/DictInfo.svelte';
   import Dicts from './lib/Dicts.svelte';
@@ -38,7 +39,7 @@
   import SideArrows from './lib/SideArrows.svelte';
   import Sheet from './lib/Sheet.svelte';
   import { opened } from './lib/opened';
-  import { cache, load, look, paint, prefs, setSystemDynamic, setSystemFont, store } from './lib/settings.svelte.ts';
+  import { cache, load, look, paint, painted, prefs, setSystemDynamic, setSystemFont, store } from './lib/settings.svelte.ts';
   import { play } from './lib/sound';
   import { countDict, countWord } from './lib/stats.svelte';
   import TabCards from './lib/TabCards.svelte';
@@ -1083,7 +1084,27 @@
   later(() => void $effect.root(() => {
     $effect(() => backend.popupFull(prefs.popupFull));
     $effect(() => backend.volumeKeys(prefs.volumeKeys && (screen.at === 'word' || prefs.reader)));
+    if (backend.cover) $effect(foresee);
   }));
+
+  /** What the next start shows before there is a page, see cover.ts. */
+  function foresee() {
+    const plain = screen.at === 'home' && loaded && !overlay && !query && !notice && !typing && !wide && !popup && !muted.ids.length;
+    void [recent, waiting, bare, width, JSON.stringify([prefs, painted, edges, language.code, tabs.map((x) => x.word)])];
+    let done = false;
+    const draw = () => {
+      done = true;
+      drawCover(recent, popup ? load('tabs', []) : tabs, bare, plain && !opened.length ? painted.theme : undefined);
+    };
+    const wait = setTimeout(draw, 700);
+    // There may be no later.
+    const leave = () => document.visibilityState === 'hidden' && !done && draw();
+    document.addEventListener('visibilitychange', leave);
+    return () => {
+      clearTimeout(wait);
+      document.removeEventListener('visibilitychange', leave);
+    };
+  }
 </script>
 
 <svelte:window {onpopstate} {ondrop} ondragover={(e) => e.preventDefault()} {onresize} {onkeydown}

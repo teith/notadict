@@ -781,6 +781,7 @@ version = "0.7.3"
 dependencies = [
  "dict-core",
  "dict-host",
+ "jni",
  "serde_json",
  "tauri",
  "tauri-build",
@@ -814,6 +815,7 @@ name = "dict-host"
 version = "0.7.3"
 dependencies = [
  "arboard",
+ "jni",
  "rfd",
  "serde",
  "serde_json",

@@ -210,6 +210,8 @@ function schemeOf(dark: boolean) {
   // Another version may count in another way.
   return { config, theme: dark ? 'dark' : 'light', of: JSON.stringify([__APP_VERSION__, config, prefs.useDynamicColor && systemDynamic]) };
 }
+/** What the colours of a theme come from. */
+export const tint = (dark: boolean) => schemeOf(dark).of;
 const learnColors = async () => void (build ??= (await import('./scheme')).buildColorScheme);
 /** The app starts when it has colours for both themes. */
 export const colored = [true, false].every((dark) => counted[schemeOf(dark).theme]) ? Promise.resolve() : learnColors().then(() => [true, false].forEach(activeScheme));

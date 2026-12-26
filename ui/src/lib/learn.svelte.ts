@@ -23,6 +23,17 @@ export function due() {
   const day = (w: string) => states[w]?.[1] ?? today;
   return wanted().filter((w) => day(w) <= today).sort((a, b) => day(a) - day(b));
 }
+/** How many there are today, and from which days on there will be more. */
+export function ahead(): [day: number, count: number][] {
+  const today = dayOf(new Date());
+  const all: [number, number][] = [[today, 0]];
+  const days = wanted().map((w) => Math.max(today, states[w]?.[1] ?? today)).sort((a, b) => a - b);
+  days.forEach((day, i) => {
+    if (day > all[all.length - 1][0]) all.push([day, 0]);
+    all[all.length - 1][1] = i + 1;
+  });
+  return all;
+}
 export function answer(word: string, remembered: boolean) {
   const all = read();
   const step = all[word]?.[0] ?? 0;
