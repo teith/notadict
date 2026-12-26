@@ -9,26 +9,31 @@ export interface Note {
   /** When it was written. */
   at: number;
 }
-export const notes: { all: Record<string, Note> } = $state({ all: load('notes', {}) });
+let all = $state.raw(load<Record<string, Note>>('notes', {}));
+export const notes = {
+  get all() {
+    return all;
+  },
+};
 // The popup may add some while the app is open.
 window.addEventListener('storage', (e) => {
-  if (e.key === 'notes') notes.all = load('notes', {});
+  if (e.key === 'notes') all = load('notes', {});
 });
 
 const key = (word: string) => word.trim().toLowerCase();
-export const noteOf = (word: string): Note | undefined => notes.all[key(word)];
+export const noteOf = (word: string): Note | undefined => all[key(word)];
 export function setNote(word: string, mine: string, text: string) {
-  const all = load<Record<string, Note>>('notes', {});
-  if (mine.trim() || text.trim()) all[key(word)] = { word: word.trim(), mine: mine.trim(), text: text.trim(), at: Date.now() };
-  else delete all[key(word)];
-  store('notes', all);
-  notes.all = all;
+  const next = load<Record<string, Note>>('notes', {});
+  if (mine.trim() || text.trim()) next[key(word)] = { word: word.trim(), mine: mine.trim(), text: text.trim(), at: Date.now() };
+  else delete next[key(word)];
+  store('notes', next);
+  all = next;
 }
-export const newest = () => Object.values(notes.all).sort((a, b) => b.at - a.at);
+export const newest = () => Object.values(all).sort((a, b) => b.at - a.at);
 /** Words with notes that begin like this. */
 export function noted(start: string) {
   const k = key(start);
-  return k ? Object.keys(notes.all).filter((w) => w.startsWith(k)).map((w) => notes.all[w]).slice(0, 5) : [];
+  return k ? Object.keys(all).filter((w) => w.startsWith(k)).map((w) => all[w]).slice(0, 5) : [];
 }
 
 /** Word, translation, remark: Anki and spreadsheets read this. */

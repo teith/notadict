@@ -18,6 +18,8 @@ export class WordPage {
   seen = 0;
   /** What the core has found, in the usual order. */
   answer = $state.raw<Found>();
+  /** That it is being looked for. */
+  asked?: Promise<Found | undefined>;
   /** The same with the dictionary of the link in front. */
   found = $derived.by(() => {
     const at = this.link ? (this.answer?.dicts.findIndex((d) => d.id === this.link) ?? -1) : -1;

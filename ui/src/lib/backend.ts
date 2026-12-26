@@ -109,7 +109,18 @@ export interface Start {
   systemFont?: SystemFontInfo;
 }
 
+/** What the app puts into the page while that is loading, so that the first frame waits for no answers. */
+export interface First {
+  start: Start;
+  /** Missing when they were not known yet. */
+  dicts?: Dict[];
+  /** About the word that the window was opened for. */
+  found?: { word: string; dicts: string[] | null; answer: Found };
+}
+
 export interface Backend {
+  /** Missing when nothing has come with the page. Tells about the system what `start` would. */
+  first?(): First | undefined;
   /** Apps read a folder in place; a browser has to copy files into its storage. */
   copies: boolean;
   call<M extends keyof Methods>(method: M, args: Methods[M][0]): Promise<Methods[M][1]>;
@@ -181,13 +192,29 @@ export async function fetchPicture(url: string): Promise<string> {
   }
 }
 
+const first = (window as { first?: First }).first;
+/** The answer that has come with the page. It is good for one time. */
+function known(method: string, args: { word?: string; dicts?: string[] }): Promise<any> | undefined {
+  const found = first?.found;
+  if (method !== 'lookup' || !found || found.word !== args.word || String(found.dicts ?? '') !== String(args.dicts ?? '')) return;
+  delete first.found;
+  return Promise.resolve(found.answer);
+}
+
 let tellNight: (night: boolean) => void = () => {};
 let tellSystemColors: (colors: SystemDynamicColors) => void = () => {};
 let tellSystemFont: (font: SystemFontInfo) => void = () => {};
+function tell(s: Start) {
+  if (s.night !== undefined) tellNight(s.night);
+  if (s.dynamicColors) tellSystemColors(s.dynamicColors);
+  if (s.systemFont) tellSystemFont(s.systemFont);
+  return s;
+}
 
 const app: Backend = {
+  first: () => first && { ...first, start: tell(first.start) },
   copies: false,
-  call: (method, args) => invoke('call', { method, args }),
+  call: (method, args: object) => known(method, args) ?? invoke('call', { method, args }),
   page: (id, word, look) => `${convertFileSrc('', 'dict')}page/${id}/${encodeURIComponent(word)}?${encodeURIComponent(JSON.stringify(look))}`,
   add: () => invoke('add_folder'),
   remove: (paths) => invoke('delete_files', { paths }),
@@ -212,13 +239,7 @@ const app: Backend = {
   onNight: (f) => (tellNight = f),
   onSystemColors: (f) => (tellSystemColors = f),
   onSystemFont: (f) => (tellSystemFont = f),
-  start: async () => {
-    const s = await invoke<Start>('take_query');
-    if (s.night !== undefined) tellNight(s.night);
-    if (s.dynamicColors) tellSystemColors(s.dynamicColors);
-    if (s.systemFont) tellSystemFont(s.systemFont);
-    return s;
-  },
+  start: async () => tell(await invoke<Start>('take_query')),
   popupFull: (full) => void invoke('popup_full', { full }),
   dock: (top, smooth) => void invoke('dock', { top, smooth }),
   volumeKeys: (on) => void invoke('volume_keys', { on }),

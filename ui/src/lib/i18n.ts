@@ -3,7 +3,8 @@
 // not have yet is shown in English. See docs/TRANSLATING.md.
 import { follow, language } from './language.svelte';
 import { languages, system } from './languages';
-import { prefs } from './settings.svelte.ts';
+import { later } from './later';
+import { cache, load, prefs } from './settings.svelte.ts';
 
 const ru = {
   search: 'Поиск слова',
@@ -956,12 +957,24 @@ let asked = '';
 async function use(next: string) {
   asked = next;
   const own: Table | undefined = { ru, en }[next];
+  if (own) return set(next, own);
+  // The file would hold up the start. A newer version of the app may have other texts in it.
+  const last = load<{ code: string; table: Table } | null>('texts', null);
+  if (last?.code !== next) return read(next);
+  set(next, last.table);
+  later(() => void read(next, JSON.stringify(last.table)));
+}
+async function read(code: string, last = '{}') {
   // English is better than nothing when the file cannot be read.
-  const table: Table = own ?? (await fetch(`./locales/${next}.json`).then((r) => r.json()).catch(() => ({})));
+  const table: Table = await fetch(`./locales/${code}.json`).then((r) => r.json()).catch(() => JSON.parse(last));
   // Another one may have been chosen meanwhile.
-  if (asked !== next) return;
-  language.set(next, table);
-  document.documentElement.lang = next;
+  if (asked !== code || (language.code === code && JSON.stringify(table) === last)) return;
+  set(code, table);
+  cache('texts', { code, table });
+}
+function set(code: string, table: Table) {
+  language.set(code, table);
+  document.documentElement.lang = code;
   document.documentElement.dir = language.rtl ? 'rtl' : 'ltr';
 }
 const wanted = () => (languages.some((l) => l.code === prefs.lang) ? prefs.lang : system());

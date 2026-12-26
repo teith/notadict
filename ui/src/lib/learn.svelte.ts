@@ -10,9 +10,9 @@ const PAUSES = [1, 3, 7, 16, 35, 90, 180];
 /** How many times in a row it was remembered, and the day it comes again. */
 type State = [number, number];
 const read = () => load<Record<string, State>>('learn', {});
-const learn: { all: Record<string, State> } = $state({ all: read() });
+let states = $state.raw(read());
 window.addEventListener('storage', (e) => {
-  if (e.key === 'learn') learn.all = read();
+  if (e.key === 'learn') states = read();
 });
 
 /** Everything with a star or a note. */
@@ -20,7 +20,7 @@ export const wanted = () => [...new Set([...favorites.folders.flatMap((f) => f.w
 /** Those whose day has come: the longest waiting first, then the new ones. */
 export function due() {
   const today = dayOf(new Date());
-  const day = (w: string) => learn.all[w]?.[1] ?? today;
+  const day = (w: string) => states[w]?.[1] ?? today;
   return wanted().filter((w) => day(w) <= today).sort((a, b) => day(a) - day(b));
 }
 export function answer(word: string, remembered: boolean) {
@@ -31,7 +31,7 @@ export function answer(word: string, remembered: boolean) {
   const alive = new Set(wanted());
   for (const w of Object.keys(all)) if (!alive.has(w)) delete all[w];
   store('learn', all);
-  learn.all = all;
+  states = all;
 }
 /** Remembered through a month or more. */
-export const known = () => wanted().filter((w) => (learn.all[w]?.[0] ?? 0) >= 5).length;
+export const known = () => wanted().filter((w) => (states[w]?.[0] ?? 0) >= 5).length;

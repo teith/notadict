@@ -26,7 +26,10 @@ const plainScopes: Plugin = {
 const plainScript: Plugin = {
   name: 'plain-script',
   apply: 'build',
-  generateBundle() {
+  generateBundle(_, files) {
+    // Nearly everything is called by the time the app is drawn. Otherwise browsers read each function
+    // twice, and the second time when it is called, one by one. Works from Chrome 136 on.
+    for (const f of Object.values(files)) if (f.type === 'chunk') f.code = `//# allFunctionsCalledOnLoad\n${f.code}`;
     const read = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\/\/# sourceMappingURL.*/, '');
     this.emitFile({ type: 'asset', fileName: 'old.js', source: read('../node_modules/core-js-bundle/minified.js') + '\n' + read('./old.js') });
   },

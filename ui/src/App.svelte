@@ -22,6 +22,7 @@
   import Help from './lib/Help.svelte';
   import Icon from './lib/Icon.svelte';
   import { learnNames } from './lib/lang';
+  import { later } from './lib/later';
   import NoteEdit from './lib/NoteEdit.svelte';
   import { loadPictures } from './lib/pictures';
   import { noted, noteOf } from './lib/notes.svelte';
@@ -31,12 +32,13 @@
   import Progress from './lib/Progress.svelte';
   import Reading from './lib/Reading.svelte';
   import Review from './lib/Review.svelte';
+  import Rows from './lib/Rows.svelte';
   import { due } from './lib/learn.svelte';
   import Settings from './lib/Settings.svelte';
   import SideArrows from './lib/SideArrows.svelte';
   import Sheet from './lib/Sheet.svelte';
   import { opened } from './lib/opened';
-  import { load, look, paint, prefs, setSystemDynamic, setSystemFont, store } from './lib/settings.svelte.ts';
+  import { cache, load, look, paint, prefs, setSystemDynamic, setSystemFont, store } from './lib/settings.svelte.ts';
   import { play } from './lib/sound';
   import { countDict, countWord } from './lib/stats.svelte';
   import TabCards from './lib/TabCards.svelte';
@@ -105,7 +107,11 @@
   let dark = $derived(prefs.theme ? prefs.theme === 'dark' : systemDark);
   // Before anything is drawn, or it would fade in from other colours.
   untrack(() => paint(dark));
-  $effect(() => backend.theme(dark, paint(dark)));
+  $effect(() => {
+    const [night, color] = [dark, paint(dark)];
+    // The system still has those of the last time.
+    later(() => backend.theme(night, color));
+  });
   let looks = $derived(look(dark));
   const flip = () => (prefs.theme = dark ? 'light' : 'dark');
 
@@ -225,7 +231,9 @@
 
   async function fill(p: WordPage) {
     if (p.found) return p.found;
-    const r = await backend.call('lookup', { word: p.word, ...within(dicts) }).catch(fail);
+    // A word that is opened comes here twice.
+    const r = await (p.asked ??= backend.call('lookup', { word: p.word, ...within(dicts) }).catch(fail));
+    p.asked = undefined;
     if (!r) return;
     p.answer = r;
     p.current = p.shown[0]?.id ?? '';
@@ -288,8 +296,11 @@
     }
     show(next, 0);
   }
+  /** Where the list of words is going to be. */
+  let depth = $state(0);
   function show(next: Screen, scroll: number) {
     screen = next;
+    depth = scroll;
     still();
     if (next.at !== 'search') input?.blur();
     if (next.at !== 'search' && next.at !== 'word') query = '';
@@ -883,35 +894,6 @@
     }
   }
 
-  // ---- start
-
-  void backend.start().catch(() => ({}) as Start).then(async (start) => {
-    if (start.edges) setEdges(start.edges);
-    if (start.popup) {
-      popup = true;
-      side = start.side;
-      tabs = [];
-      tab = 0;
-    }
-    await learnNames().catch(() => {});
-    // What was known last time is enough to begin with.
-    await refresh(true);
-    if (start.query) {
-      // A word from another app does not take the place of one being read.
-      if (!popup) tab = 0;
-      take(start.query);
-      // In the popup there is nothing to go back to before that word.
-      if (popup) under = [];
-    } else if (popup) input?.focus();
-    backend.onQuery((word) => {
-      if (!popup) tab = 0;
-      take(word);
-    });
-    if (!popup && native) await refresh();
-  });
-  $effect(() => backend.popupFull(prefs.popupFull));
-  $effect(() => backend.volumeKeys(prefs.volumeKeys && (screen.at === 'word' || prefs.reader)));
-
   let width = $state(innerWidth);
   let broad = $state(innerWidth >= 900);
   /** The on-screen keyboard takes a part of the window. */
@@ -938,6 +920,8 @@
   let full = $derived(!['home', 'search', 'word'].includes(screen.at));
   /** Nothing to search in yet. */
   let bare = $derived(loaded && !dicts.length);
+  /** Words to repeat today. */
+  let waiting = $derived(due().length);
   let showList = $derived((screen.at === 'search' || screen.at === 'home' || (wide && !full)) && !bare);
   /** Sections have their own names on them, and nothing of theirs to look up above. */
   let head = $derived<'' | 'title' | 'search'>(
@@ -958,9 +942,13 @@
   let above = $state(66), below = $state(78);
   /** The same for articles. Those that wait behind other screens keep theirs, or they would lose their place. */
   let around = $state({ above: 66, below: 78 });
+  // svelte-ignore state_referenced_locally
+  ({ above, below } = load('covered', around));
   function cover(at: 'above' | 'below', height: number) {
     if (at === 'above') above = height; else below = height;
     if (screen.at === 'word') around[at] = height;
+    // The next start will be there, and need not put everything in its place twice.
+    if (screen.at === 'home' && !popup) cache('covered', { above, below });
   }
 
   /** The popup has one word and no sections. */
@@ -1025,8 +1013,8 @@
   }
   function fitted(el: HTMLElement) {
     // Whatever changes the room for captions.
-    void [width, bar('main'), bar('bottom'), prefs.captions, language.code];
-    fit(el);
+    void [bar('main'), bar('bottom'), prefs.captions, language.code];
+    fit(el, width);
   }
   let helped = $state(load('helped', false));
   function helpDone() {
@@ -1047,6 +1035,55 @@
     else return;
     e.preventDefault();
   }
+
+  // ---- start
+
+  function begin(start: Start) {
+    if (start.edges) setEdges(start.edges);
+    if (!start.popup) return;
+    popup = true;
+    side = start.side;
+    tabs = [];
+    tab = 0;
+  }
+  /** The window was opened for this word, or for typing one. */
+  function bring(word?: string) {
+    if (!word) return void (popup && tick().then(() => input?.focus()));
+    // A word from another app does not take the place of one being read.
+    if (!popup) tab = 0;
+    take(word);
+    // In the popup there is nothing to go back to before that word.
+    if (popup) under = [];
+  }
+  // What has come with the page is in its first frame. The popup needs a dictionary to begin with.
+  const first = untrack(() => backend.first?.());
+  if (first) begin(first.start);
+  if (first?.dicts && (!first.start.popup || first.dicts.some((d) => d.state === 'ready'))) {
+    dicts = first.dicts;
+    loaded = true;
+    untrack(() => bring(first.start.query));
+  }
+  async function rest() {
+    if (!loaded) {
+      const start = first?.start ?? (await backend.start().catch(() => ({}) as Start));
+      if (!first) begin(start);
+      // What was known last time is enough to begin with.
+      await refresh(true);
+      bring(start.query);
+    }
+    backend.onQuery((word) => {
+      if (!popup) tab = 0;
+      take(word);
+    });
+    // Somebody may have put new dictionaries into the folders.
+    if (!popup) later(() => void refresh());
+  }
+  void rest();
+  later(() => void learnNames().catch(() => {}));
+  later(() => void $effect.root(() => {
+    $effect(() => backend.popupFull(prefs.popupFull));
+    $effect(() => backend.volumeKeys(prefs.volumeKeys && (screen.at === 'word' || prefs.reader)));
+  }));
 </script>
 
 <svelte:window {onpopstate} {ondrop} ondragover={(e) => e.preventDefault()} {onresize} {onkeydown}
@@ -1068,12 +1105,12 @@
     <button class="word deeper" onclick={inTexts}><Icon name="search" /><span>{t('textsFind', query.trim())}</span></button>
   {:else}
     <!-- Nothing here waits for the dictionaries, or it would jump in a moment after the start. -->
-    {#if due().length && !popup && !bare}
-      <div class="ideas"><button onclick={() => go({ at: 'review' })}><Icon name="note" />{t('reviewStart')}<small>{due().length}</small></button></div>
+    {#if waiting && !popup && !bare}
+      <div class="ideas"><button onclick={() => go({ at: 'review' })}><Icon name="note" />{t('reviewStart')}<small>{waiting}</small></button></div>
     {/if}
     {#if recent.length}
       <p class="hint"><span>{t('recent')}</span>{#if !popup}<button class="dice" aria-label={t('random')} title={t('random')} onclick={random}><Icon name="shuffle" /></button>{/if}<button onclick={clearHistory}>{t('clear')}</button></p>
-      {#each recent as w (w)}{@render item(w)}{/each}
+      <Rows words={recent} {depth} row={item} />
     {:else if loaded}
       <p class="start">{t(native ? 'startApp' : 'startWeb')}</p>
       {#if !popup}
