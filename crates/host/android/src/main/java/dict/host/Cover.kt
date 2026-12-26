@@ -50,6 +50,14 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
     private var page: WebView? = null
     /** Touches are for the page now. */
     private var gone = false
+    /** Who waits for the first frame has been told about it. */
+    private var told = false
+    private val tell = Runnable {
+        if (!told && id != null) {
+            told = true
+            drawn(activity, id.invoke(), true)
+        }
+    }
 
     init {
         cold = false
@@ -58,16 +66,26 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
         if (!first && id != null) main.post { drawn(activity, id.invoke(), false) }
     }
 
+    // The system shows a window when the main thread has told it that the first frame is there, and the
+    // main thread learns that from the one that draws. After that the browser may take it for itself.
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        // These versions tell the system and those who asked for it in one go, one after another.
+        if (first && id != null && isHardwareAccelerated && Build.VERSION.SDK_INT in 29..32) viewTreeObserver.registerFrameCommitCallback(tell)
+    }
+
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(paper)
         seen = sketch?.takeIf { it.fits(width, height, edgesOf(ViewCompat.getRootWindowInsets(this))) }
         seen?.draw(canvas)
-        // The system shows a window when the main thread has told it that the first frame is there, and
-        // the main thread learns that from the one that draws. By the second frame this has been done, and
-        // the browser may take the main thread for itself.
         frames++
-        if (first && frames == 1) postInvalidateOnAnimation()
-        if (first && frames == 2 && id != null) main.postAtFrontOfQueue { drawn(activity, id.invoke(), true) }
+        if (first && !told) when {
+            frames > 1 -> main.post(tell)
+            // A frame that comes to nothing is never told of.
+            isHardwareAccelerated && Build.VERSION.SDK_INT in 29..32 -> main.postDelayed(tell, 1500)
+            // By the second frame it has been told.
+            else -> postInvalidateOnAnimation()
+        }
         // A page that is there already takes part from the second frame on, see Spare.kt.
         if (id == null && frames == 1) main.postAtFrontOfQueue { pages[activity]?.view?.setWillNotDraw(false) }
     }

@@ -258,11 +258,12 @@ fn open(app: &AppHandle, window: &str, builder: WebviewWindowBuilder<'_, Wry, Ap
 pub fn run() {
     #[cfg(target_os = "android")]
     android::threads();
-    #[cfg(target_os = "android")]
-    let window = android::drawn(None);
-    let builder = tauri::Builder::default();
+    let (context, builder) = (tauri::generate_context!(), tauri::Builder::default());
     #[cfg(target_os = "android")]
     let builder = builder.invoke_system(include_str!("bridge.js"));
+    // So far the main thread is not needed.
+    #[cfg(target_os = "android")]
+    let window = android::drawn(None);
     builder
         .plugin(dict_host::init())
         .register_asynchronous_uri_scheme_protocol("dict", |ctx, request, responder| {
@@ -297,7 +298,7 @@ pub fn run() {
             call, add_folder, folders, forget_folder, delete_files, speak, open_url, picture, paste, copy, share, language_names, save, take_query, shown, cover, theme, popup_full,
             dock, volume_keys, open_main, close
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("the app could not start")
         .run(|_app, _event| {
             #[cfg(target_os = "android")]

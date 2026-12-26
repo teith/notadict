@@ -4,13 +4,17 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.graphics.HardwareRenderer
 import android.net.Uri
+import android.os.Build
 import android.os.Process
 import android.util.Log
 import android.webkit.WebSettings
 import androidx.profileinstaller.ProfileInstaller
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewStartUpConfig
+import app.tauri.AppPlugin
+import app.tauri.PathPlugin
 import app.tauri.plugin.PluginManager
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
@@ -95,6 +99,9 @@ fun begin(context: Context, library: String) {
         Native.begin(Direct::class.java, app.applicationInfo.dataDir, app.cacheDir.path)
         synchronized(jobs) { early.also { early = null } }?.forEach(::work)
     }
+    // With the first of these comes the thread that draws. The system would make it in front of the first
+    // window, and the main thread would stand still for that, see `work`. This one is for nothing else.
+    if (Build.VERSION.SDK_INT >= 29) work { HardwareRenderer() }
     // The first window asks for them at once.
     work { settings(app) }
     work { readAhead(app) }
@@ -123,10 +130,10 @@ internal fun isMissing(word: String) = synchronized(jobs) { early == null } && N
 internal fun drawn(activity: Activity, window: Int, first: Boolean) {
     Native.drawn(window, first)
     if (!first) return
-    // Rust asks for it next. Hundreds of small classes, and the first frame had better things to do.
+    // Rust asks for them next, on the main thread. Hundreds of small classes, and the first frame had better things to do.
     work {
         PluginManager.activity
-        HostPlugin::class.java.declaredMethods
+        for (plugin in arrayOf(PathPlugin::class, AppPlugin::class)) plugin.java.declaredMethods
     }
     // Starts the browser, which takes long, while Rust prepares the window. That is the way of WebViewCompat too.
     runCatching { WebSettings.getDefaultUserAgent(activity.applicationContext) }
