@@ -127,7 +127,7 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
     }
 
     @Command
-    fun takeQuery(invoke: Invoke) = invoke.resolve(startOf(window(invoke)))
+    fun takeQuery(invoke: Invoke) = invoke.resolve(window(invoke).run { startOf(this).withLooks(applicationContext) })
 
     @Command
     fun popupFull(invoke: Invoke) {

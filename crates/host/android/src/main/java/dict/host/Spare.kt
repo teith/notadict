@@ -5,11 +5,14 @@ import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.os.Bundle
+import android.view.View.MeasureSpec
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 
 // A popup spends most of its time on making a page, and the page on reading itself. So the page of
 // a closed popup is not thrown away: it loads itself anew, without a word yet, and the next popup
@@ -51,7 +54,8 @@ class Spare internal constructor(internal val page: WebView, private val name: S
     private val owner = page.context as Popup
     /** The page has read itself. */
     private var ready = false
-    private var word: String? = null
+    /** What it will be told about its word. */
+    private var word: Future<String>? = null
 
     private val load = Runnable {
         waiting[name] = this
@@ -64,35 +68,56 @@ class Spare internal constructor(internal val page: WebView, private val name: S
         main.postDelayed(load, REST)
     }
 
-    /** Puts the page into its new window. */
-    fun moveIn(activity: ComponentActivity) {
+    /**
+     * Asks for the word of a new window: the page draws it while that window is only being made. To be
+     * called before onCreate of WryActivity, but after `cover`, which has to see the word too.
+     */
+    fun ask(activity: Activity) {
         owner.heir = activity
+        main.removeCallbacks(load)
         // As WryActivity does with a page of its own.
         page.onResume()
+        val start = startOf(activity)
+        val context = activity.applicationContext
+        if (name !in waiting) {
+            // There was no time to load it without a word.
+            starts[name] = start.withLooks(context).toString()
+            page.reload()
+        } else if (starts[name] == NOTHING && starts.replace(name, NOTHING, start.withLooks(context).toString())) {
+            // It has asked for nothing yet and will get the word in the usual way.
+            waiting.remove(name)
+        } else {
+            val answer = FutureTask {
+                val told = start.withLooks(context).toString()
+                runCatching { Native.first(told) }.getOrNull() ?: "{\"start\":$told}"
+            }
+            word = answer
+            work {
+                answer.run()
+                // Nothing else gets to the main thread before the first frame of the window.
+                main.postAtFrontOfQueue(::tell)
+            }
+        }
+    }
+
+    /** Puts the page into its new window, whose size has to be known. */
+    fun moveIn(activity: ComponentActivity) {
+        val size = activity.window.attributes
+        // Another size a moment later would be more work for the page.
+        if (size.width > 0 && size.height > 0) {
+            page.measure(MeasureSpec.makeMeasureSpec(size.width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(size.height, MeasureSpec.EXACTLY))
+            page.layout(0, 0, size.width, size.height)
+        }
+        tell()
         activity.lifecycle.addObserver(LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) page.onResume()
             if (event == Lifecycle.Event.ON_PAUSE) page.onPause()
         })
         join(activity, page, name)
+        // The browser would hold up the first frame, and the window is not seen before that is drawn, see Cover.kt.
+        page.setWillNotDraw(true)
         activity.setContentView(page)
-        main.removeCallbacks(load)
-        val start = startOf(activity).toString()
-        if (name !in waiting) {
-            // There was no time to load it without a word.
-            starts[name] = start
-            page.reload()
-        } else if (starts.replace(name, NOTHING, start)) {
-            // It has asked for nothing yet and will get the word in the usual way.
-            waiting.remove(name)
-        } else {
-            work {
-                val first = Native.first(start) ?: "{\"start\":$start}"
-                main.postAtFrontOfQueue {
-                    word = first
-                    tell()
-                }
-            }
-        }
+        tell()
     }
 
     internal fun told() {
@@ -101,10 +126,10 @@ class Spare internal constructor(internal val page: WebView, private val name: S
     }
 
     private fun tell() {
-        val word = word
-        if (!ready || word == null) return
+        val answer = word?.takeIf { ready && it.isDone } ?: return
+        word = null
         waiting.remove(name)
-        page.evaluateJavascript("arrive($word)", null)
+        page.evaluateJavascript("arrive(${answer.get()})", null)
     }
 
     internal fun drop() {
@@ -139,7 +164,7 @@ internal fun told(name: String): Boolean {
 
 /**
  * To be called before onCreate of WryActivity. The page that is there for a new popup, if there
- * is one: moveIn has to follow, and WryActivity must not ask for another one.
+ * is one: ask and moveIn have to follow, and WryActivity must not ask for another one.
  */
 fun adopt(activity: Activity, state: Bundle?): Spare? {
     // The system makes a window again with the number that it had.

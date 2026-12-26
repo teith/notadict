@@ -28,6 +28,7 @@ class PopupActivity : TauriActivity(), Popup {
     expect(this)
     val spare = adopt(this, savedInstanceState)
     cover(this, if (spare == null) ({ id }) else null)
+    spare?.ask(this)
     super.onCreate(savedInstanceState)
     shape(this)
     spare?.moveIn(this)

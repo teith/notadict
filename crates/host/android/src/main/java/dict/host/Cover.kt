@@ -65,6 +65,8 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
         frames++
         if (first && frames == 1) postInvalidateOnAnimation()
         if (first && frames == 2 && id != null) main.postAtFrontOfQueue { drawn(activity, id.invoke(), true) }
+        // A page that is there already takes part from the second frame on, see Spare.kt.
+        if (id == null && frames == 1) main.postAtFrontOfQueue { pages[activity]?.view?.setWillNotDraw(false) }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -89,6 +91,7 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
         // Another moment does no harm, a touch that ends nowhere does.
         if (finger != null || gone) return
         gone = true
+        page.setWillNotDraw(false)
         val remove = Runnable { (parent as? ViewGroup)?.removeView(this) }
         if (sketch?.still == false) animate().alpha(0f).setDuration(FADE).withLayer().withEndAction(remove) else remove.run()
         val at = tap ?: return

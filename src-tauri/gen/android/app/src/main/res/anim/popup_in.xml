@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The word is there in the first frame. The system would let it ride in from the edge of the screen for a third of a second, and nobody can read a moving text. -->
+<alpha xmlns:android="http://schemas.android.com/apk/res/android"
+    android:duration="90"
+    android:fromAlpha="0"
+    android:interpolator="@android:interpolator/linear_out_slow_in"
+    android:toAlpha="1" />

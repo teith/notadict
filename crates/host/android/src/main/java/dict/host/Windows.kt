@@ -119,17 +119,24 @@ private fun bottomOf(insets: WindowInsetsCompat, keyboard: Int) =
 /** What the page is told about its window, see `Start` in backend.ts. */
 internal fun startOf(activity: Activity): JSObject {
     val start = JSObject().put("popup", activity is Popup)
-    side(activity)?.let { start.put("side", if (it) "top" else "bottom") }
-    edges[activity]?.let { start.put("edges", JSObject().put("top", it.top).put("bottom", it.bottom).put("buttons", it.buttons)) }
+    val side = side(activity)
+    side?.let { start.put("side", if (it) "top" else "bottom") }
+    // There are no bars of the system in a small window.
+    val covered = edges[activity] ?: side?.let { Edges(0, 0, false) }
+    covered?.let { start.put("edges", JSObject().put("top", it.top).put("bottom", it.bottom).put("buttons", it.buttons)) }
     // Old WebViews do not tell the page about the theme of the system.
     val mode = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
     start.put("night", mode == Configuration.UI_MODE_NIGHT_YES)
-    val looks = looks(activity.applicationContext)
-    start.put("dynamicColors", looks.colors)
-    start.put("systemFont", looks.font)
     start.put("mark", mark(activity))
     takeText(activity.intent)?.let { start.put("query", it) }
     return start
+}
+
+/** The rest of it, for which any thread will do. */
+internal fun JSObject.withLooks(context: Context) = apply {
+    val looks = looks(context)
+    put("dynamicColors", looks.colors)
+    put("systemFont", looks.font)
 }
 
 private fun barsOf(insets: WindowInsetsCompat) = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
@@ -158,7 +165,7 @@ private fun place(activity: Activity, content: View, insets: WindowInsetsCompat)
 /** What every window with the interface needs. `name` is the one that Tauri gave to it. */
 fun prepare(activity: Activity, webView: WebView, name: String) {
     join(activity, webView, name)
-    starts[name] = startOf(activity).toString()
+    starts[name] = startOf(activity).withLooks(activity.applicationContext).toString()
 }
 
 /** Brings a window and its page together. */
@@ -188,7 +195,7 @@ internal fun join(activity: Activity, webView: WebView, name: String) {
     }
     // The window is there already, and the page should not have to move in it.
     val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
-    if (insets != null) place(activity, content, insets) else if (side(activity) != null) edges[activity] = Edges(0, 0, false)
+    if (insets != null) place(activity, content, insets)
     // The system may have left room for the keyboard already, so only the whole window hears of it.
     if (activity is Popup) ViewCompat.setOnApplyWindowInsetsListener(activity.window.decorView) { v, insets ->
         val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom > insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom

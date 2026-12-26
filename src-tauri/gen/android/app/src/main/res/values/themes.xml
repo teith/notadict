@@ -17,5 +17,21 @@
         <item name="android:windowCloseOnTouchOutside">true</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@style/Animation.dict_app.Popup</item>
+    </style>
+    <!-- Whether the popup is in the task of the reader or in one of its own, that depends on the reader. What is behind stays as it is. -->
+    <style name="Animation.dict_app.Popup" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/popup_in</item>
+        <item name="android:activityOpenExitAnimation">@null</item>
+        <item name="android:activityCloseEnterAnimation">@null</item>
+        <item name="android:activityCloseExitAnimation">@anim/popup_out</item>
+        <item name="android:taskOpenEnterAnimation">@anim/popup_in</item>
+        <item name="android:taskOpenExitAnimation">@null</item>
+        <item name="android:taskCloseEnterAnimation">@null</item>
+        <item name="android:taskCloseExitAnimation">@anim/popup_out</item>
+        <item name="android:taskToFrontEnterAnimation">@anim/popup_in</item>
+        <item name="android:taskToFrontExitAnimation">@null</item>
+        <item name="android:taskToBackEnterAnimation">@null</item>
+        <item name="android:taskToBackExitAnimation">@anim/popup_out</item>
     </style>
 </resources>

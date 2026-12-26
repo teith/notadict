@@ -15,7 +15,7 @@ internal class Looks(context: Context) {
     val font = systemFontInfo(context)
 }
 
-private var early: FutureTask<Looks>? = null
+@Volatile private var early: FutureTask<Looks>? = null
 
 /** Takes a few milliseconds where there is something to tell, so the first window should not wait for it. */
 internal fun beginLooks(context: Context) {

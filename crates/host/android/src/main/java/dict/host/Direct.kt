@@ -78,7 +78,8 @@ internal object Direct {
     /** The page of a window has drawn itself, or it is ready for the word that it waits for. */
     @JvmStatic
     fun shown(window: String): String? {
-        main.post { if (!told(window)) uncover(window) }
+        // Nobody else has anything more urgent, and a message in the queue waits for the next frame.
+        main.postAtFrontOfQueue { if (!told(window)) uncover(window) }
         return null
     }
 }
