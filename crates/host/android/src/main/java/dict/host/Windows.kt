@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Color
@@ -124,6 +125,23 @@ fun renew(activity: Activity) {
     tellWord(activity)
 }
 
+/**
+ * Somebody has not waited for the page and chosen a word on the picture of it, or with null something else. The
+ * page opens with that word then, as if it had been there.
+ */
+internal fun choose(activity: Activity, choice: Choice?) {
+    activity.intent = Intent(Intent.ACTION_MAIN).apply { choice?.let { putExtra(WORD, it.word).putExtra(TAB, it.tab) } }
+    expect(activity)
+    // The browser may have to come yet, or be on its way to the page.
+    val name = pages[activity]?.name ?: return
+    val told = starts[name]
+    if (told != null && starts.replace(name, told, startOf(activity).withLooks(activity.applicationContext).toString())) return
+    activity.intent.removeExtra(TAKEN)
+    tellWord(activity)
+}
+/** Whether the page has taken that word and left its first screen. */
+internal fun hasLeft(activity: Activity) = textOf(activity.intent) == null && pages[activity]?.let { starts.containsKey(it.name) } == false
+
 /** The page has drawn itself. */
 internal fun uncover(name: String) {
     val activity = coming[name]?.get() ?: return
@@ -132,8 +150,8 @@ internal fun uncover(name: String) {
     if (typing[activity] == true) tellKeyboard(activity, true)
     if (textOf(activity.intent) != null) {
         tellWord(activity)
-        // A popup draws itself once more for another word.
-        if (activity is Popup) return
+        // Then the page draws itself once more.
+        if (activity is Popup || activity.intent.hasExtra(TAB)) return
     }
     val page = pages[activity]?.view
     if (page != null && coverOf(activity)?.give(page) == true) return
@@ -178,7 +196,10 @@ internal fun startOf(activity: Activity): JSObject {
     val mode = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
     start.put("night", mode == Configuration.UI_MODE_NIGHT_YES)
     start.put("mark", mark(activity))
-    takeText(activity.intent)?.let { start.put("query", it) }
+    takeText(activity.intent)?.let {
+        start.put("query", it)
+        if (activity.intent.hasExtra(TAB)) start.put("tab", activity.intent.getIntExtra(TAB, 0))
+    }
     return start
 }
 
@@ -326,7 +347,7 @@ internal fun join(activity: Activity, webView: WebView, name: String) {
     coming[name] = WeakReference(activity)
     uncoverLater(activity, webView)
     touches(activity, webView)
-    takeBack(activity, webView)
+    takeBack(activity)
 }
 
 /**
@@ -334,13 +355,13 @@ internal fun join(activity: Activity, webView: WebView, name: String) {
  * WebView: that one skips pages opened without a touch. Tauri has a handler of
  * its own, for a single window; nobody tells it about the history, so it is off.
  */
-private fun takeBack(activity: Activity, webView: WebView) {
+private fun takeBack(activity: Activity) {
+    fun leave() {
+        if (activity is Popup) activity.finish() else activity.moveTaskToBack(true)
+    }
     (activity as ComponentActivity).onBackPressedDispatcher.addCallback(activity, object : OnBackPressedCallback(true) {
-        override fun handleOnBackPressed() = webView.evaluateJavascript("window.goBack ? goBack() : false") {
-            if (it != "true") {
-                if (activity is Popup) activity.finish() else activity.moveTaskToBack(true)
-            }
-        }
+        // Between two pages there is none, see `lost` in Spare.kt.
+        override fun handleOnBackPressed() = pages[activity]?.view?.evaluateJavascript("window.goBack ? goBack() : false") { if (it != "true") leave() } ?: leave()
     })
 }
 

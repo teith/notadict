@@ -444,6 +444,34 @@ fn two_who_ask_at_the_start_leave_dictionaries_alone() {
 }
 
 #[test]
+fn dictionaries_are_indexed_several_at_a_time() {
+    let one_by_one = Arc::new(Mem::default());
+    engine(one_by_one.clone());
+    let together = Arc::new(Mem::default());
+    let e = Engine::new(Arc::new(Fixtures), together.clone());
+    let ids: Vec<Value> = e.call("refresh", &Value::Null).unwrap().as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+    // Four who all want the same, and one of the dictionaries has gone.
+    std::thread::scope(|s| {
+        for i in 0..4 {
+            let (e, mut ids) = (&e, ids.clone());
+            s.spawn(move || {
+                let part = ids.len() / 4;
+                ids.rotate_left(i * part);
+                ids.insert(i, json!("gone"));
+                let done = e.call("index_all", &json!({ "ids": ids })).unwrap();
+                let done: Vec<_> = done.as_array().unwrap().iter().map(|d| (&d["id"], &d["state"])).collect();
+                let ready = json!("ready");
+                assert_eq!(done, ids.iter().filter(|id| *id != "gone").map(|id| (id, &ready)).collect::<Vec<_>>());
+            });
+        }
+    });
+    let files = |store: &Mem| store.0.lock().unwrap().iter().map(|(name, data)| (name.clone(), data.clone())).collect::<std::collections::BTreeMap<_, _>>();
+    let (a, b) = (files(&one_by_one), files(&together));
+    assert_eq!(a.keys().collect::<Vec<_>>(), b.keys().collect::<Vec<_>>());
+    a.keys().for_each(|name| assert!(a[name] == b[name], "{name}"));
+}
+
+#[test]
 fn a_word_from_another_app_is_ready_when_asked_for() {
     let (files, store, dicts) = watched();
     let id = dicts[0]["id"].as_str().unwrap();
@@ -488,6 +516,19 @@ fn a_word_from_another_app_is_ready_when_asked_for() {
     let read = store.1.load(SeqCst);
     assert_eq!(e.call("suggest", &like).unwrap(), guess);
     assert_eq!(store.1.load(SeqCst), read);
+    // So they are while somebody types, and still when that is sent off.
+    let reads = |ready: bool| {
+        let before = store.1.load(SeqCst);
+        assert_eq!(e.call("suggest", &like).unwrap(), guess);
+        assert_eq!(store.1.load(SeqCst) == before, ready);
+    };
+    e.expect("cats", "http://x");
+    reads(false);
+    e.guess("cs");
+    e.guess("cst");
+    reads(true);
+    e.expect("cst", "http://x");
+    reads(true);
     // Without a word, or with a text to be read, there is nothing to find.
     let read = "a long text ".repeat(9);
     e.expect(&read, "http://x");

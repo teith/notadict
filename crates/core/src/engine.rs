@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    sync::{Arc, Mutex, OnceLock, RwLock},
+    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, RwLock},
     time::{Duration, Instant},
 };
 
@@ -118,6 +118,81 @@ struct Slot {
     live: Option<Arc<Live>>,
 }
 
+/// So much memory the words of all dictionaries take that are indexed at the same time, unless one alone needs more.
+const TOGETHER: usize = 64 << 20;
+/// Whenever a dictionary has taken so much more, the others hear of it.
+const PORTION: usize = 1 << 20;
+
+/// Dictionaries whose indexes are being made, in the order they began, and how much memory each takes.
+#[derive(Default)]
+struct Works {
+    now: Mutex<Vec<(String, usize)>>,
+    over: Condvar,
+}
+impl Works {
+    fn now(&self) -> MutexGuard<'_, Vec<(String, usize)>> {
+        self.now.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    /// Several windows may want the same index, and then the second one finds it ready.
+    fn begin(&self, id: &str) -> Work<'_> {
+        let mut now = self.over.wait_while(self.now(), |now| now.iter().any(|w| w.0 == id)).unwrap_or_else(PoisonError::into_inner);
+        now.push((id.into(), 0));
+        Work { all: self, id: id.into(), told: 0 }
+    }
+}
+struct Work<'a> {
+    all: &'a Works,
+    id: String,
+    told: usize,
+}
+impl Work<'_> {
+    /// When there is no room left, only the dictionary that began first goes on, and the others wait with what they
+    /// have. How much that will be, no size of a file tells.
+    fn takes(&mut self, memory: usize) {
+        if memory < self.told + PORTION {
+            return;
+        }
+        self.told = memory;
+        let mut now = self.all.now();
+        now.iter_mut().filter(|w| w.0 == self.id).for_each(|w| w.1 = memory);
+        let _now = self.all.over.wait_while(now, |now| now[0].0 != self.id && now.iter().map(|w| w.1).sum::<usize>() > TOGETHER);
+    }
+}
+impl Drop for Work<'_> {
+    fn drop(&mut self) {
+        self.all.now().retain(|w| w.0 != self.id);
+        self.all.over.notify_all();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn dictionaries_indexed_together_share_the_memory() {
+    let (works, most) = (Works::default(), Mutex::new(0));
+    // Some are small, some would fill the memory alone, and everybody comes twice.
+    let size = |id: usize| if id % 3 == 0 { TOGETHER + 9 * PORTION } else { 4 * PORTION };
+    std::thread::scope(|s| {
+        for i in 0..24 {
+            let (works, most) = (&works, &most);
+            s.spawn(move || {
+                let id = i % 12;
+                let mut work = works.begin(&id.to_string());
+                for memory in (0..=size(id)).step_by(PORTION / 2) {
+                    work.takes(memory);
+                    let now = works.now();
+                    assert_eq!(now.iter().filter(|w| w.0 == work.id).count(), 1);
+                    let others: usize = now[1..].iter().map(|w| w.1).sum();
+                    let mut most = most.lock().unwrap();
+                    *most = others.max(*most);
+                }
+            });
+        }
+    });
+    assert!(works.now().is_empty());
+    // Each may take one portion more than there is room for.
+    assert!(most.into_inner().unwrap() <= TOGETHER + 24 * PORTION);
+}
+
 /// A dictionary to search in. Words need only our own index of them. The rest is opened when it
 /// is asked for: the files of the user are behind a slow door on Android, and there may be a
 /// hundred of them, while a reader who has just come needs none.
@@ -170,8 +245,7 @@ pub struct Engine {
     start: start::Start,
     /// Several windows may look for dictionaries at once.
     looking: Mutex<()>,
-    /// Several windows may want the same index.
-    indexing: Mutex<()>,
+    works: Works,
     job: Mutex<Option<texts::Job>>,
     related: related::State,
     /// Files that `serve` gave last.
@@ -203,6 +277,28 @@ impl Sink for Builders {
     fn resource(&mut self, path: &str, loc: (u64, u64)) {
         self.has_resources = true;
         self.resources.add_as(path, path, loc)
+    }
+}
+
+/// Lists that others are made beside.
+struct Shared<'a, 'b> {
+    lists: Builders,
+    work: &'a mut Work<'b>,
+}
+impl Shared<'_, '_> {
+    fn grown(&mut self) {
+        let lists = &self.lists;
+        self.work.takes([&lists.words, &lists.inner, &lists.resources].iter().map(|l| l.taken()).sum());
+    }
+}
+impl Sink for Shared<'_, '_> {
+    fn word(&mut self, word: &str, loc: (u64, u64)) {
+        self.lists.word(word, loc);
+        self.grown();
+    }
+    fn resource(&mut self, path: &str, loc: (u64, u64)) {
+        self.lists.resource(path, loc);
+        self.grown();
     }
 }
 
@@ -269,7 +365,7 @@ impl Engine {
             spellers: RwLock::default(),
             start: start::Start::default(),
             looking: Mutex::default(),
-            indexing: Mutex::default(),
+            works: Works::default(),
             job: Mutex::default(),
             related: Default::default(),
             served: Mutex::default(),
@@ -284,6 +380,8 @@ impl Engine {
             "refresh" => self.refresh(args["quick"].as_bool().unwrap_or(false), args["again"].as_bool().unwrap_or(false)),
             "dicts" => Ok(self.dicts()),
             "index" => self.index(s("id"), args["again"].as_bool().unwrap_or(false)),
+            // Those that have gone meanwhile are left out.
+            "index_all" => Ok(args["ids"].as_array().into_iter().flatten().filter_map(|id| self.index(id.as_str()?, false).ok()).collect()),
             "arrange" => self.arrange(args),
             "codes" => Ok(json!(lang::codes().collect::<Vec<_>>())),
             "morphology" => Ok(self.morphology()),
@@ -525,7 +623,7 @@ impl Engine {
 
     /// Builds the index of one dictionary. Long: up to a minute on a phone.
     fn index(&self, id: &str, again: bool) -> Result<Value> {
-        let _one = self.indexing.lock().unwrap_or_else(|e| e.into_inner());
+        let mut work = self.works.begin(id);
         let Some(mut info) = self.slots.read().unwrap().iter().find(|s| s.info.id == id).map(|s| s.info.clone()) else {
             return bad("no such dictionary");
         };
@@ -535,8 +633,9 @@ impl Engine {
         let files = self.files.read().unwrap().clone();
         let mut run = || -> Result<Option<Arc<Live>>> {
             let dict = self.open_dict(&files, &mut info)?;
-            let mut b = Builders { words: Default::default(), inner: Default::default(), resources: Default::default(), has_resources: false };
+            let mut b = Shared { lists: Builders { words: Default::default(), inner: Default::default(), resources: Default::default(), has_resources: false }, work: &mut work };
             dict.scan(&mut b)?;
+            let b = b.lists;
             // They refer to entries by their numbers.
             self.drop_texts(&info);
             self.drop_related(&info);

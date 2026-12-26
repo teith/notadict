@@ -5,12 +5,14 @@ import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.View.MeasureSpec
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import java.util.concurrent.Future
 import java.util.concurrent.FutureTask
 
@@ -194,7 +196,7 @@ fun leave(activity: Activity): Boolean {
     val drawn = coming.remove(page.name) == null
     // It is let go when the system runs short, see `trim`. A phone with little of it needs it most.
     val memory = ActivityManager.MemoryInfo().also((activity.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)::getMemoryInfo)
-    if (activity.isFinishing && drawn && spare == null && !memory.lowMemory) {
+    if (activity is Popup && activity.isFinishing && drawn && spare == null && !memory.lowMemory) {
         (page.view.context as Popup).heir = null
         spare = Spare(page.view, page.name, activity)
         return own
@@ -211,10 +213,58 @@ fun trim(level: Int) {
     spare = null
 }
 
-/** The process that draws pages has died. True when that was needed for nothing but the next popup. */
+// When memory is short, the system takes the process that draws pages away from an app that nobody looks at. A browser
+// that is told nothing else ends the app then, and the next start is a cold one, or, worse, the app is gone just when
+// somebody comes back to it. So a window that has lost its page gets another one when it is looked at again.
+
+/** A window that gets another page while it is there. */
+interface Lasting {
+    /** Has Rust make another page. */
+    fun again()
+}
+
+/** When a window has lost its page before somebody's eyes. */
+private var lostAt = -60_000L
+
+/** The process that draws pages has died. The browser asks about every page and ends the app after the first false. */
 fun lost(page: WebView): Boolean {
-    val found = spare?.takeIf { it.page === page } ?: return false
-    spare = null
-    found.drop()
+    spare?.takeIf { it.page === page }?.let {
+        spare = null
+        it.drop()
+        return true
+    }
+    // Otherwise its window is closed, and it is about to go itself.
+    val activity = pages.entries.find { it.value.view === page }?.key ?: return true
+    val seen = (activity as ComponentActivity).lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+    if (seen) {
+        val since = SystemClock.uptimeMillis() - lostAt
+        // Two windows may be seen and lose their pages together. But when the next page goes the same way, it is not the system.
+        if (since >= 60_000) lostAt += since else if (since > 500) return false
+    }
+    val name = pages.remove(activity)!!.name
+    starts.remove(name)
+    // A popup has nothing but its word, and in the app that may not have been shown yet.
+    if (coming.remove(name) != null || activity is Popup) activity.intent.removeExtra(TAKEN)
+    (page.parent as? ViewGroup)?.removeView(page)
+    if (page.context === activity) destroy(page) else drop(page, name)
+    if (seen) again(activity) else activity.lifecycle.addObserver(object : LifecycleEventObserver {
+        override fun onStateChanged(source: LifecycleOwner, event: Lifecycle.Event) {
+            if (event != Lifecycle.Event.ON_START) return
+            source.lifecycle.removeObserver(this)
+            again(activity)
+        }
+    })
     return true
+}
+
+private fun again(activity: Activity) {
+    if (activity.isFinishing) return
+    // A popup may have had the page of another one.
+    if (activity !is Lasting) activity.recreate()
+    else if (coverOf(activity) != null) activity.again()
+    else {
+        cover(activity, null)
+        // The page comes after the first frame of it.
+        activity.window.decorView.postOnAnimation { main.post { if (!activity.isDestroyed) activity.again() } }
+    }
 }

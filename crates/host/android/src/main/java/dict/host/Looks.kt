@@ -19,10 +19,12 @@ internal class Looks(context: Context) {
 
 /** Takes a few milliseconds where there is something to tell, so the first window should not wait for it. */
 internal fun beginLooks(context: Context) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) early = FutureTask { Looks(context) }.also { work(it::run) }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+    early = FutureTask { Looks(context) }.also { work(it::run) }
+    main.postDelayed({ early = null }, SOON)
 }
 
-/** They may change while the app is there, so what was made in advance is good for one time. */
+/** They may change while the app is there, so what was made in advance is good for one time, and not for long. */
 internal fun looks(context: Context): Looks = early?.also { early = null }?.let { runCatching { it.get() }.getOrNull() } ?: Looks(context)
 
 /** Reads Android 12+ Material You (Monet) dynamic palette directly from system resources. */

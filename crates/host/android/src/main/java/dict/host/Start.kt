@@ -2,12 +2,14 @@ package dict.host
 
 import android.app.Activity
 import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.graphics.HardwareRenderer
 import android.net.Uri
 import android.os.Build
 import android.os.Process
+import android.os.SystemClock
 import android.system.Os
 import android.util.Log
 import android.webkit.WebSettings
@@ -20,6 +22,7 @@ import org.chromium.support_lib_boundary.util.BoundaryInterfaceReflectionUtil
 import java.io.FileDescriptor
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 // A start goes like this. The main thread makes the window and draws a frame without a page, see
@@ -33,14 +36,20 @@ internal object Native {
     @JvmStatic external fun windows()
     /** Opens what is known about the dictionaries. The class is Direct. */
     @JvmStatic external fun begin(direct: Class<*>, data: String, cache: String)
+    /** Makes the threads that look for a word in many dictionaries. */
+    @JvmStatic external fun gather()
     /** Another app has sent this text, and a window for it is on its way. */
     @JvmStatic external fun expect(text: String)
+    /** Somebody has typed so much of a word. */
+    @JvmStatic external fun guess(letters: String)
     /** Whether it is known that no dictionary has this word, which was expected. */
     @JvmStatic external fun missing(text: String): Boolean
     /** What a page is given together with its start, for one that is there already. Null when that has failed. */
     @JvmStatic external fun first(start: String): String?
     /** Reads what the first search would otherwise wait for. */
     @JvmStatic external fun warm()
+    /** Opens all dictionaries for a new version of the app. */
+    @JvmStatic external fun renew()
     /** The first frame of a window is on the screen, so its page may be made. `first` is the window that the process began with. */
     @JvmStatic external fun drawn(window: Int, first: Boolean)
     /** From now on the main thread does what Rust asks it for. */
@@ -48,6 +57,10 @@ internal object Native {
 }
 
 private val started = AtomicBoolean()
+/** When that was. */
+private var since = 0L
+/** A window comes within this time, in milliseconds, or else the process has been started for something else. */
+internal const val SOON = 10_000L
 private val warm = AtomicBoolean()
 private val settled = AtomicBoolean()
 
@@ -94,7 +107,12 @@ private fun hand(more: Int) {
  * its activities: the system does not create the application when it restores a backup.
  */
 fun begin(context: Context, library: String) {
-    if (started.getAndSet(true)) return
+    if (started.getAndSet(true)) {
+        // The first window comes late, and other apps may have needed the memory meanwhile.
+        if (cold && SystemClock.uptimeMillis() - since > SOON) work { readAhead(Direct.context) }
+        return
+    }
+    since = SystemClock.uptimeMillis()
     val app = context.applicationContext ?: context
     Direct.context = app
     // The table of open files grows at the 64th, the 128th, the 256th, and whoever opens that one, the main thread
@@ -106,6 +124,7 @@ fun begin(context: Context, library: String) {
         work(Native::windows)
         Native.begin(Direct::class.java, app.applicationInfo.dataDir, app.cacheDir.path)
         synchronized(jobs) { early.also { early = null } }?.forEach(::work)
+        work(Native::gather)
     }
     // With the first of these comes the thread that draws. The system would make it in front of the first
     // window, and the main thread would stand still for that, see `work`. This one is for nothing else.
@@ -126,10 +145,19 @@ fun beginBrowser(app: Application) {
 
 /** Finds the word that a window is opened for while the window is only being made. */
 fun expect(activity: Activity) {
-    val text = textOf(activity.intent) ?: return
+    expect(textOf(activity.intent) ?: return)
+}
+internal fun expect(text: String) {
     warm.set(true)
     workWithRust { Native.expect(text) }
 }
+
+/** The same for a word that is being typed. Only its last letters count. */
+internal fun guess(letters: String) {
+    warm.set(true)
+    if (typed.getAndSet(letters) == null) workWithRust { typed.getAndSet(null)?.let(Native::guess) }
+}
+private val typed = AtomicReference<String?>()
 
 /** Whether it is known by now that no dictionary has the word of a window. */
 internal fun isMissing(word: String) = synchronized(jobs) { early == null } && Native.missing(word)
@@ -165,6 +193,11 @@ internal fun settle() {
         // Android compiles what a start goes through, sooner or later.
         work { ProfileInstaller.writeProfile(Direct.context) }
     }, 3000)
+    warmUp()
+}
+
+/** Somebody is going to look for a word. */
+internal fun warmUp() {
     if (warm.getAndSet(true)) return
     workWithRust {
         // Not as important as what the reader does now.
@@ -177,9 +210,36 @@ internal fun settle() {
     }
 }
 
+/** Whoever has updated the app to open it at once does so within this time, in milliseconds. */
+private const val AT_ONCE = 5_000L
+/** The system waits a minute for the end of this. What is not done sooner goes on without that. */
+private const val LONG = 30_000L
+
+/**
+ * There is a new version of the app. It opens every dictionary once, for it may read their names in another way, and
+ * with hundreds of them that takes seconds. So it is done before somebody waits for it. When the app is open already,
+ * its page does that as soon as nothing else is to be done.
+ */
+class Updated : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val broadcast = AtomicReference(goAsync())
+        val end = { broadcast.getAndSet(null)?.finish() ?: Unit }
+        main.postDelayed(end, LONG)
+        main.postDelayed({
+            if (cold) workWithRust {
+                Native.renew()
+                end()
+            } else end()
+        }, AT_ONCE)
+    }
+}
+
 /** For the app itself, from the popup. */
 internal const val WORD = "word"
-private const val TAKEN = "taken"
+/** The number of the tab with that word, or 0, when it was chosen on the first screen before there was a page. */
+internal const val TAB = "tab"
+internal const val TAKEN = "taken"
 
 /** The text that another app has sent, until the page has taken it. */
 internal fun textOf(intent: Intent?): String? {

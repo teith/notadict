@@ -17,7 +17,7 @@
     /** Id of the group on the screen; empty for all dictionaries. */
     chosen: string;
     dark: boolean;
-    /** Id of the dictionary being indexed. */
+    /** Ids of the dictionaries being indexed, with commas between them. */
     working: string;
     busy: string;
     /** The text of articles is being indexed. */
@@ -136,12 +136,13 @@
     onadd([...(input.files ?? [])]);
     input.value = '';
   };
+  let atWork = $derived(new Set(working.split(',')));
   const status = (d: Dict) =>
-    d.id === working ? t('indexing') : d.state === 'new' ? t(working ? 'waiting' : 'notIndexed') : d.state === 'error' ? d.error : count('words', d.words);
+    atWork.has(d.id) ? t('indexing') : d.state === 'new' ? t(working ? 'waiting' : 'notIndexed') : d.state === 'error' ? d.error : count('words', d.words);
   let fresh = $derived(dicts.filter((d) => d.state === 'new' && d.enabled).length);
   /** The dictionary is read for its related words. Its row tells that in words when it takes longer than a moment. */
   const read = (d: Dict) => {
-    const work = d.id === working ? undefined : works.get(d.id);
+    const work = atWork.has(d.id) ? undefined : works.get(d.id);
     return work && !work.waits ? { part: part(work), said: work.left !== undefined } : undefined;
   };
 </script>
@@ -152,7 +153,7 @@
     <DictIcon id={d.id} name={d.name} {dark} ready={d.state === 'ready'} size={26} />
     <span><b dir="auto">{d.name}</b><small class={{ bad: d.state === 'error' }}>{#if now?.said}{t('relAhead', `${Math.round(now.part * 100)}%`)}{:else}{formatName(d.format)}{#if d.from || d.to}&ensp;{pairName(d.from, d.to, '?')}{/if}&ensp;{status(d)}{/if}</small></span>
   </button>
-  {#if d.id === working}<span class="bar"></span>{:else if now}<span class="read" style:transform={`scaleX(${now.part})`}></span>{/if}
+  {#if atWork.has(d.id)}<span class="bar"></span>{:else if now}<span class="read" style:transform={`scaleX(${now.part})`}></span>{/if}
   <input type="checkbox" role="switch" aria-label={d.name} checked={on} onchange={(e) => toggle(d, e.currentTarget.checked)} />
 {/snippet}
 

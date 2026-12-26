@@ -73,6 +73,8 @@ interface Methods {
   refresh: [{ quick?: boolean; again?: boolean }, Dict[]];
   dicts: [{}, Dict[]];
   index: [{ id: string; again?: boolean }, Dict];
+  /** Those that are new among them. Several calls at a time get their work done sooner. */
+  index_all: [{ ids: string[] }, Dict[]];
   arrange: [{ order: string[]; off: string[] }, Dict[]];
   suggest: [{ query: string; limit?: number; deep?: number } & Within, Suggestions];
   lookup: [{ word: string } & Within, Found];
@@ -116,6 +118,8 @@ interface Methods {
 
 export interface Start {
   query?: string;
+  /** That word was chosen on the first screen before the page was there: in the tab of this number, or, with 0, among recent words. */
+  tab?: number;
   popup?: boolean;
   /** Where the popup stands; missing when it takes the whole screen. */
   side?: 'top' | 'bottom';

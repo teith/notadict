@@ -1,6 +1,6 @@
 # These go into classes that wry writes for Android.
 [env]
-# A page that only waits for the next popup may die without the app, see Spare.kt.
+# A page may die without the app, see Spare.kt.
 WRY_RUSTWEBVIEWCLIENT_CLASS_EXTENSION = "override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = dict.host.lost(view)"
 # A new page gets its address before all else, see Windows.kt.
 WRY_RUSTWEBVIEW_CLASS_EXTENSION = "override fun post(action: Runnable) = dict.host.keep(this, action) || super.post(action)"

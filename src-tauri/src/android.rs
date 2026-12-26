@@ -197,10 +197,23 @@ extern "system" fn Java_dict_host_Native_begin(mut env: JNIEnv, _: JClass, direc
 }
 
 #[unsafe(no_mangle)]
+extern "system" fn Java_dict_host_Native_gather(_: JNIEnv, _: JClass) {
+    guard(|| ENGINE.wait().gather());
+}
+
+#[unsafe(no_mangle)]
 extern "system" fn Java_dict_host_Native_expect(mut env: JNIEnv, _: JClass, word: JString) {
     guard(|| {
         let word = text(&mut env, &word);
         ENGINE.wait().expect(&word, ORIGIN);
+    });
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dict_host_Native_guess(mut env: JNIEnv, _: JClass, letters: JString) {
+    guard(|| {
+        let letters = text(&mut env, &letters);
+        ENGINE.wait().guess(&letters);
     });
 }
 
@@ -228,6 +241,16 @@ extern "system" fn Java_dict_host_Native_first(mut env: JNIEnv, _: JClass, start
 #[unsafe(no_mangle)]
 extern "system" fn Java_dict_host_Native_warm(_: JNIEnv, _: JClass) {
     guard(|| ENGINE.wait().wake());
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_dict_host_Native_renew(_: JNIEnv, _: JClass) {
+    guard(|| {
+        let engine = ENGINE.wait();
+        // That is how the page asks for it.
+        let _ = engine.call("refresh", &json!({}));
+        engine.wake();
+    });
 }
 
 #[unsafe(no_mangle)]

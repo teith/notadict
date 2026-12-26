@@ -67,7 +67,7 @@
   let suggestions = $state.raw<Suggestions & { query: string }>();
   let dicts = $state<Dict[]>([]);
   let loaded = $state(false);
-  /** Id of the dictionary being indexed. */
+  /** Ids of the dictionaries being indexed, with commas between them. */
   let working = $state('');
   let busy = $state('');
   interface Action { label: string; run: () => void }
@@ -409,6 +409,7 @@
       });
       void suggest().then(async () => {
         if (sent) onsubmit();
+        if (sent && screen.at === 'word') return hide(true);
         await tick();
         backend.shown?.();
       });
@@ -880,11 +881,13 @@
     if (next && JSON.stringify(next) !== JSON.stringify(dicts)) dicts = next;
     return next;
   }
-  /** One by one, so that finished dictionaries can be used right away. */
+  /** So many dictionaries are indexed at the same time. A browser has one thread for all of them, and a phone needs one for the reader. */
+  const hands = backend.copies ? 1 : Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
+  /** Finished dictionaries can be used right away. */
   async function index(look = false) {
     // It takes along those that have come meanwhile.
     if (working) return;
-    const tried: string[] = [];
+    const tried = new Set<string>();
     // Whatever is left when the app is closed in the middle has to be offered again.
     store('offered', '');
     if (look) {
@@ -892,13 +895,34 @@
       working = dicts.find(isNew)?.id ?? '';
       await scan();
     }
-    for (let d; (d = dicts.find((d) => isNew(d) && !tried.includes(d.id))); ) {
-      tried.push((working = d.id));
-      const done = await backend.call('index', { id: working }).catch(fail);
-      const i = dicts.findIndex((x) => x.id === working);
-      if (done && i >= 0) dicts[i] = { ...done, enabled: dicts[i].enabled };
-      if (page?.answer && !page.answer.dicts.length) void renew(page);
-    }
+    /** Small ones together, for the list is drawn anew whenever some are ready. The size is that of the main file, which may say little. */
+    const next = () => {
+      const ids: string[] = [];
+      let size = 0;
+      for (const d of dicts) {
+        if (!isNew(d) || tried.has(d.id)) continue;
+        if (ids.length === 8 || ((size += d.size) > 4e6 && ids.length)) break;
+        ids.push(d.id);
+        tried.add(d.id);
+      }
+      return ids;
+    };
+    const now = new Set<string>();
+    const work = async () => {
+      for (let ids; (ids = next()).length; ) {
+        ids.forEach((id) => now.add(id));
+        working = [...now].join();
+        const done = await backend.call('index_all', { ids }).catch(fail);
+        ids.forEach((id) => now.delete(id));
+        for (const d of done ?? []) {
+          const i = dicts.findIndex((x) => x.id === d.id);
+          if (i >= 0) dicts[i] = { ...d, enabled: dicts[i].enabled };
+        }
+        if (page?.answer && !page.answer.dicts.length) void renew(page);
+      }
+      working = [...now].join();
+    };
+    await Promise.all(Array.from({ length: hands }, work));
     working = '';
     settled = true;
     again();
@@ -1137,8 +1161,10 @@
     screen = { at: 'home' };
   }
   /** The window was opened for this word, or for typing one. */
-  function bring(word?: string) {
+  function bring({ query: word, tab: chosen }: Start) {
     if (!word) return void (popup && tick().then(() => input?.focus()));
+    // Chosen on this very screen, only that it was not there yet.
+    if (chosen !== undefined) return tabs.some((x) => x.id === chosen) ? openTab(chosen) : open(word);
     // A word from another app does not take the place of one being read.
     if (!popup) tab = 0;
     take(word);
@@ -1154,7 +1180,7 @@
     if (!loaded) return;
     dicts = all;
     if (waits) stand();
-    else bring(first.start.query);
+    else bring(first.start);
   }
   /** Nearly everything is there before the word is: bars, cards, and frames for articles. */
   function stand() {
@@ -1171,15 +1197,15 @@
       if (!first) begin(start);
       // What was known last time is enough to begin with.
       await scan({ quick: true });
-      bring(start.query);
+      bring(start);
       // The popup leaves indexing to the app, unless there is nothing to show without it.
       if (popup && !dicts.some((d) => d.state === 'ready')) void index();
     }
     backend.onQuery((start) => {
       begin(start);
-      bring(start.query);
-      // Android has covered a popup until the new word is there.
-      if (popup) hide();
+      bring(start);
+      // Android has covered the window until the new word is there.
+      if (popup || start.tab !== undefined) hide(true);
     });
     // The system goes through every file for that, so whatever the reader has come for is first.
     if (popup) return;
@@ -1187,19 +1213,24 @@
   }
   /** The window has shown itself. In a browser nothing hides it. */
   let seen = $state(!backend.shown);
+  /** Without the articles of a word there would be nothing to see. */
+  let awaited = $state(!!backend.first?.start.query);
+  let patience = 0;
   function whole() {
     if (!seen) backend.shown?.();
     seen = true;
   }
-  function hide() {
+  function hide(word: boolean) {
+    awaited = word;
     seen = !backend.shown;
     // Some articles take long.
-    setTimeout(whole, 500);
+    clearTimeout(patience);
+    patience = window.setTimeout(whole, 500);
   }
   function start() {
     land();
     void rest();
-    hide();
+    hide(!!first?.start.query);
   }
   untrack(() => {
     if (!waits) return start();
@@ -1214,7 +1245,7 @@
   });
   // At once, or together with the articles that it was opened for, so that nothing appears bit by bit.
   $effect(() => {
-    if (!seen && !waits && !lacking && (!first?.start.query || !['home', 'word'].includes(screen.at))) untrack(whole);
+    if (!seen && !waits && !lacking && (!awaited || !['home', 'word'].includes(screen.at))) untrack(whole);
   });
   $effect(() => {
     if (lacking) void read();
@@ -1442,7 +1473,7 @@
     <p class="notice" role="status">{t('textsBuilding', dicts.find((d) => d.id === building?.id)?.name)} {Math.round(building.part * 100)}%</p>
   {/if}
   {#if working && screen.at !== 'dicts'}
-    <button class="notice" onclick={() => section('dicts')}>{t('indexing')} {dicts.find((d) => d.id === working)?.name}</button>
+    <button class="notice" onclick={() => section('dicts')}>{t('indexing')} {dicts.find((d) => d.id === working.split(',', 1)[0])?.name}</button>
   {/if}
 
   {#if edges.buttons}<div class="fade buttons"></div>{/if}

@@ -66,6 +66,11 @@ impl IndexBuilder {
         self.rows.push(Row { start, fold: folded.len() as u32, word: shown.len() as u32, loc });
     }
 
+    /// How much memory the entries take.
+    pub fn taken(&self) -> usize {
+        self.text.capacity() + self.rows.capacity() * size_of::<Row>()
+    }
+
     pub fn build(mut self) -> Vec<u8> {
         let text = &self.text;
         let key = |r: &Row| &text[r.start..r.start + r.fold as usize];
