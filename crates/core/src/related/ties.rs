@@ -10,7 +10,7 @@
 
 use crate::{bad, io::read_vec, Result, Source};
 
-const MAGIC: &[u8; 8] = b"DICTTI01";
+const MAGIC: &[u8; 8] = b"DICTTI02";
 const HEAD: u64 = 16;
 /// Pairs in a part.
 const PART: usize = 2_000_000;

@@ -977,7 +977,7 @@ impl Manner for Nothing {
         false
     }
     fn known(&self, _: &str) -> rel::Known {
-        rel::Known::Headword
+        rel::Known::No
     }
 }
 

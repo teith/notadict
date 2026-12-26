@@ -55,6 +55,7 @@ pub struct Piece {
     pub whole: bool,
     /// How far the line is from the edge of the page.
     pub indent: u16,
+    pub line: u32,
     /// Pieces between the same two semicolons or full stops have one number.
     pub part: u32,
     /// So have those of one sentence.
@@ -79,6 +80,8 @@ pub struct Facts {
     pub topics: Vec<String>,
     pub pos: Vec<Pos>,
     pub pieces: Vec<Piece>,
+    /// Lines where pieces stand among longer phrases, by their numbers.
+    pub mixed: Vec<(u32, String)>,
     /// Senses have numbers.
     pub numbered: bool,
     /// How many words have no look of their own.
@@ -169,7 +172,16 @@ impl Facts {
         };
         // Examples are in the language of the word: "to be happy" is not a translation.
         let foreign = !own && (of.apart() || self.pieces.iter().filter(|p| writing(&p.text) != mine).count() * 2 >= self.pieces.len());
+        // "Człowiek, który pracuje w piekarni": the meaning is told in the language of the word.
         let word = crate::fold(word);
+        let mut native: Vec<u32> = Vec::new();
+        for (line, text) in self.mixed.iter().filter(|_| !own && !foreign) {
+            let words = || crate::fulltext::words(text).map(|w| w.0).filter(|w| w.chars().count() > 1 && *w != word);
+            let known = words().filter(|w| of.known(w) != Known::No).count();
+            if known >= 2 && known * 100 >= words().count() * 35 {
+                native.push(*line);
+            }
+        }
         // Quotations are often in a colour of their own, or further from the edge.
         let edge = self.pieces.iter().map(|p| p.indent).min().unwrap_or(0);
         let defines = |p: &Piece| p.alone && p.place <= (if self.numbered { Place::Sense } else { Place::Line }) && (p.plain || self.plain < 4) && p.indent < edge + 2;
@@ -192,7 +204,7 @@ impl Facts {
             if out.len() == MEANINGS {
                 break;
             }
-            if (own && !(defines(p) && !clause(p.part))) || (writing(&p.text) != mine) != foreign || (!p.text.contains(' ') && object(&p.text)) {
+            if (own && !(defines(p) && !clause(p.part))) || (writing(&p.text) != mine) != foreign || (!p.text.contains(' ') && object(&p.text)) || (!p.alone && native.contains(&p.line)) {
                 continue;
             }
             let key = crate::fold(&p.text);
@@ -345,6 +357,8 @@ struct Reader<'k> {
     sentence: u32,
     /// The line before had only the number of a sense.
     number: bool,
+    /// The word has been named, with something about it.
+    headed: bool,
     /// Words are wanted, not relations.
     gather: bool,
 }
@@ -362,7 +376,7 @@ pub fn opening(html: &str, word: &str) -> Vec<String> {
 }
 
 fn go(html: &str, word: &str, wrapped: bool, known: &mut dyn FnMut(&str) -> bool, gather: bool) -> Facts {
-    let mut r = Reader { known, own: crate::fold(word), facts: Facts::default(), text: String::new(), runs: vec![], links: vec![], atoms: vec![], section: None, carry: None, sense: 0, line: 0, deep: 0, pos: None, part: 0, sentence: 0, number: false, gather };
+    let mut r = Reader { known, own: crate::fold(word), facts: Facts::default(), text: String::new(), runs: vec![], links: vec![], atoms: vec![], section: None, carry: None, sense: 0, line: 0, deep: 0, pos: None, part: 0, sentence: 0, number: false, headed: false, gather };
     let mut stack: Vec<Open> = Vec::new();
     let mut look = Look::default();
     let mut indent = 0u16;
@@ -1448,7 +1462,9 @@ impl Reader<'_> {
         // The last piece ended where a bracket opened.
         let mut open = false;
         // "HAPPY, happier, happiest, adj.": forms of the word, up to the first full stop.
-        let mut head = atoms.iter().find(|a| a.look.role == Role::Text).is_some_and(|a| self.is_own(&text[a.from..a.to]));
+        let mut head = !self.headed && atoms.iter().find(|a| a.look.role == Role::Text).is_some_and(|a| self.is_own(&text[a.from..a.to]));
+        // A translation may be the same word: "cadence: cadence, rhythm".
+        self.headed |= self.line <= 2 && !self.is_own(text) && crate::fold(text).strip_prefix(self.own.as_str()).is_some_and(|t| t.is_empty() || t.starts_with(' '));
         // "1", "II", "1°"
         let counts = |s: &str| s.len() <= 4 && s.chars().all(|c| c.is_ascii_digit() || matches!(c, 'I' | 'V' | 'X' | '°'));
         while i < atoms.len() {
@@ -1462,6 +1478,8 @@ impl Reader<'_> {
             let marked = matches!(last.after, Sep::Stop | Sep::Bracket | Sep::Colon) || last.look.style != 0 || text[..last.to].ends_with('°');
             let number = marked && counts(part);
             let letter = part.chars().count() == 1;
+            // "/kˈɒp/"
+            let sound = part.contains(['ˈ', 'ˌ', 'ː']) || (last.to - atoms[i].from > part.len() + 1 && text[atoms[i].from..].starts_with('/') && text[..last.to].ends_with('/'));
             // A full stop in the middle of a sentence: "книжн. радостный".
             let short_form = text[last.to..].starts_with('.') && text[last.to + 1..].trim_start_matches(|c: char| !is_word(c)).starts_with(char::is_lowercase);
             if atoms[i].depth == 0 {
@@ -1477,7 +1495,7 @@ impl Reader<'_> {
                 alone &= !cited && !head && !(open && atoms[i].before == Sep::Bracket);
                 open = last.after == Sep::Bracket && plain(i) && !number && !letter;
             }
-            if atoms[i].depth == 0 && plain(i) && !number && !letter {
+            if atoms[i].depth == 0 && plain(i) && !number && !letter && !sound {
                 let count = part.split_whitespace().count();
                 // "Give sth. to sb." has two words of its own.
                 let objects = if count > 1 { part.split_whitespace().filter(|w| object(w)).count() } else { 0 };
@@ -1490,7 +1508,7 @@ impl Reader<'_> {
                 self.facts.count += if head || cited { 0 } else { count as u32 };
                 if short && !mark {
                     let cut = objects > 0 && text[last.to..].starts_with('.') && object(part);
-                    self.facts.pieces.push(Piece { text: if cut { format!("{part}.") } else { part.to_string() }, pos: self.pos, alone: true, place, plain: !look, whole: true, indent, part: self.part, sentence: self.sentence });
+                    self.facts.pieces.push(Piece { text: if cut { format!("{part}.") } else { part.to_string() }, pos: self.pos, alone: true, place, plain: !look, whole: true, indent, line: self.line, part: self.part, sentence: self.sentence });
                 } else if !mark && part.chars().any(is_letter) {
                     (alone, whole) = (false, false);
                 }
@@ -1527,6 +1545,9 @@ impl Reader<'_> {
             }
         }
         self.number = place == Place::Sense && from == had && !said;
+        if self.facts.pieces[had..].iter().any(|p| !p.alone) {
+            self.facts.mixed.push((self.line, text.to_string()));
+        }
         let one = atoms.iter().filter(|a| a.depth == 0).count() == 1 && self.facts.pieces.len() == had + 1;
         self.facts.tail = one && atoms.last().is_some_and(|a| a.before == Sep::Bracket && a.after == Sep::End);
     }
@@ -1632,6 +1653,10 @@ mod tests {
         assert_eq!(of("счастливый; happy man; ради кого-л.; что-л., книжн. удачный", "happy", false), "счастливый|удачный");
         assert_eq!(of("heureux, content; happy birthday", "happy", false), "heureux|content");
         assert_eq!(of("vlk, krk; jmd", "Wolf", false), "vlk|krk");
+        assert_eq!(of("carve sth. out; provide for sb.; sth. new; give sth. to sb.", "schnitzen", false), "carve sth. out|provide for sb.|new|give sth. to sb.");
+        assert_eq!(of("Glad, bien sûr! /ɡlˈad/<br>heureux", "glad bien sur", false), "heureux");
+        assert_eq!(of("Happy /hˈapi/<br>happy, joyeux", "happy", false), "joyeux");
+        assert_eq!(of("baker<br>glad, merry wood that is of metal", "happy", false), "baker");
         assert_eq!(of("heureux<br>Note: content", "happy", false), "heureux");
         assert_eq!(of("glad, merry; a thing of wood, metal", "happy", true), "glad|merry");
         assert_eq!(of("of the kind of; as, glad, merry", "happy", true), "");
@@ -1658,6 +1683,7 @@ mod tests {
             ("Веселье. (см. радость)", "радость", "See:радость"),
             ("[syn: {felicitous}, {happy}] [ant: {unhappy}]", "felicitous happy unhappy", "Syn:felicitous Syn:happy Ant:unhappy"),
             ("adj 1: showing joy [syn: <a href=\"entry://felicitous\">felicitous</a>] [ant: <a href=\"entry://unhappy\">unhappy</a>]", "felicitous unhappy joy", "Syn:felicitous Ant:unhappy"),
+            ("power grids, nets Synonyms: <a href=\"entry://glad\">glad</a>, <a href=\"entry://merry\">merry</a>", "glad merry nets", "Syn:glad Syn:merry"),
             // A caption on a line of its own.
             ("<p><b>Synonymes</b></p><ol><li>béat</li><li>bienheureux</li></ol><p><b>Traductions</b></p><ol><li>happy</li></ol>", "beat bienheureux happy", "Syn:béat Syn:bienheureux"),
             (
