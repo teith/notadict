@@ -98,6 +98,11 @@ fun cover(activity: Activity): Boolean {
 private fun bottomOf(insets: WindowInsetsCompat, keyboard: Int) =
     if (Build.VERSION.SDK_INT >= 30) keyboard else insets.systemWindowInsetBottom
 
+/** The page cannot know it from its height: a small window grows when the keyboard comes, see `shape`. */
+private fun tellKeyboard(activity: Activity, up: Boolean) {
+    pages[activity]?.evaluateJavascript("window.setKeyboard && setKeyboard($up)", null)
+}
+
 /** What every window with the interface needs. */
 fun prepare(activity: Activity, webView: WebView) {
     // Sounds start after a tap in an article frame, which the page itself
@@ -123,7 +128,9 @@ fun prepare(activity: Activity, webView: WebView) {
         val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
         if (side(activity) == null) {
             // What the page leaves for the bar at the bottom stays behind the keyboard.
-            v.setPadding(b.left, 0, b.right, maxOf(0, bottomOf(insets, keyboard) - b.bottom))
+            val covered = maxOf(0, bottomOf(insets, keyboard) - b.bottom)
+            v.setPadding(b.left, 0, b.right, covered)
+            tellKeyboard(activity, covered > 0)
             // The thin line for gestures lets touches through, buttons do not.
             val buttons = b.bottom > 0 && insets.getInsets(WindowInsetsCompat.Type.tappableElement()).bottom > 0
             edges[activity] = Edges(b.top, b.bottom, buttons)
@@ -139,6 +146,8 @@ fun prepare(activity: Activity, webView: WebView) {
         val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom > insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
         if (keyboard != (typing[activity] ?: false)) {
             typing[activity] = keyboard
+            // A small window: on the whole screen the listener above tells it.
+            if (side(activity) != null) tellKeyboard(activity, keyboard)
             v.post { shape(activity) }
         }
         ViewCompat.onApplyWindowInsets(v, insets)
