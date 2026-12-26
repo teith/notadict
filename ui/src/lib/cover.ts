@@ -41,7 +41,7 @@ interface Plan {
   width: number;
   height: number;
   scale: number;
-  /** The browser puts boxes and lines of text on whole pixels: of the screen, or, before 2021 or so, of its own. */
+  /** The same as `step` below. */
   step: number;
   edges: [top: number, bottom: number];
   /** Where the list begins when there are no tabs. */
@@ -53,13 +53,13 @@ interface Plan {
   /** The button for words to repeat. Their number is its last text. */
   idea?: Piece & Sample;
   hint?: Piece;
-  row?: Sample & { height: number; pad: number; line: number; room: number };
-  strip?: Sample & { height: number; chip: Box; side: number; gap: number; most: number; plus: Shape[] };
+  row?: Sample & { height: number; pad: number; room: number };
+  strip?: Sample & { top: number; height: number; chip: Box; side: number; gap: number; most: number; plus: Shape[] };
   /** In place of recent words when there are none. */
   empty?: Shape[];
 }
 /** Grows with every change of what is kept. */
-const FORMAT = 1;
+const FORMAT = 2;
 
 const px = (css: string) => parseFloat(css) || 0;
 const short = (n: number) => Math.round(n * 1e4) / 1e4;
@@ -85,6 +85,10 @@ function fades(css: string, x: number, y: number, w: number, h: number): Fade[] 
 
 /** Large letters chosen in the system make every size larger, also those that were measured. */
 let zoom = 1;
+/** The browser puts boxes and lines of text on whole pixels: of the screen, or, before 2021 or so, of its own. */
+let step = 1;
+/** A line around a box is drawn with whole ones too, whatever room it has. */
+const thickness = (css: string) => px(css) && short(Math.max(1, Math.floor(px(css) / step + 0.01)) * step);
 const fontOf = (s: CSSStyleDeclaration) => `${s.fontWeight} ${px(s.fontSize) / zoom}px/${px(s.lineHeight) / px(s.fontSize) || 'normal'} ${s.fontFamily}`;
 const fonts = new Map<string, { low: number; tall: number }>();
 /** How far below the top of a text its baseline is, and how high the text is. */
@@ -123,7 +127,7 @@ function write(node: Text, s: CSSStyleDeclaration, pale = 1): Label[] {
     ['text', short(r.left), short(r.top + low), text.replace(/\s+/g, ' ').trim(), px(s.fontSize), px(s.fontWeight), ink(s.color, pale), short(r.width), 0];
   const all = rectOf(node), el = node.parentElement!;
   if (all.height < tall * 1.5) {
-    const room = el.clientWidth - px(s.paddingLeft) - px(s.paddingRight), cut = s.textOverflow === 'ellipsis' && all.width > room + 0.5;
+    const room = el.getBoundingClientRect().width - px(s.paddingLeft) - px(s.paddingRight) - 2 * px(s.borderLeftWidth), cut = s.textOverflow === 'ellipsis' && all.width > room + 0.5;
     return [[...label(node.data, all).slice(0, 8), cut ? short(room) : 0] as Label];
   }
   const lines: { from: number; to: number; top: number }[] = [];
@@ -148,7 +152,7 @@ function trace(el: Element, pale = 1): Shape[] {
     return [['icon', x, y, w, path.getAttribute('d')!, ink(p.stroke, pale), px(p.strokeWidth), ink(p.fill, pale), s.transform.startsWith('matrix(-1') ? 1 : 0]];
   }
   const shapes: Shape[] = [];
-  const fill = ink(s.backgroundColor, pale), thick = px(s.borderTopWidth), line = thick ? ink(s.borderTopColor, pale) : '';
+  const fill = ink(s.backgroundColor, pale), thick = thickness(s.borderTopWidth), line = thick ? ink(s.borderTopColor, pale) : '';
   const [, shade = '', ...shadow] = s.boxShadow.match(/^(rgba?\([^)]*\)) (-?[\d.]+)px (-?[\d.]+)px (-?[\d.]+)px (-?[\d.]+)px$/) ?? [];
   if (s.boxShadow !== 'none' && !shade) throw new Error(s.boxShadow);
   if (fill || line || shade) {
@@ -160,13 +164,17 @@ function trace(el: Element, pale = 1): Shape[] {
   if (s.backgroundImage !== 'none') shapes.push(...fades(s.backgroundImage, x, y, w, h));
   if (el instanceof HTMLInputElement) {
     const { low, tall } = letters(fontOf(s)), start = px(s.paddingLeft), end = px(s.paddingRight);
-    const [text] = lay([el.placeholder], { label: ['text', 0, 0, '', 0, 0, ink(getComputedStyle(el, '::placeholder').color, pale), 0, 0], font: fontOf(s) });
+    // As in App.svelte. Older browsers give the colour of the input itself when asked for `::placeholder`.
+    const pen = hidden();
+    pen.style.color = 'var(--dim)';
+    const [{ lines: [text] }] = lay([el.placeholder], { label: ['text', 0, 0, '', 0, 0, ink(getComputedStyle(pen).color, pale), 0, 0], font: fontOf(s) });
+    pen.remove();
     const room = w - start - end;
-    text[0][1] = language.rtl ? short(x + w - px(s.paddingRight) - Math.min(room, text[0][7])) : short(x + start);
-    text[0][2] = short(y + (h - tall) / 2 + low);
+    text[1] = language.rtl ? short(x + w - px(s.paddingRight) - Math.min(room, text[7])) : short(x + start);
+    text[2] = short(y + (h - tall) / 2 + low);
     // Here the end is simply not seen.
-    if (text[0][7] > room) text[0][8] = -short(room);
-    shapes.push(text[0]);
+    if (text[7] > room) text[8] = -short(room);
+    shapes.push(text);
   }
   for (const child of Array.from(el.childNodes)) {
     if (child instanceof Element) shapes.push(...trace(child, pale));
@@ -177,8 +185,8 @@ function trace(el: Element, pale = 1): Shape[] {
 
 const moved = (shapes: Shape[], x: number, y: number) => shapes.map((s) => [s[0], short(s[1] + x), short(s[2] + y), ...s.slice(3)] as unknown as Shape);
 
-/** Texts that look as the sample does, from their own corner: only the browser knows where it breaks them. */
-function lay(texts: string[], { label, font }: Sample, room = 0) {
+/** Texts that look as the sample does, from their own corner: only the browser knows where it breaks them, and how high that is. */
+function lay(texts: string[], { label, font }: Sample, room = 0): { lines: Label[]; height: number }[] {
   const sheet = hidden();
   for (const text of texts) {
     const el = sheet.appendChild(document.createElement('div'));
@@ -187,8 +195,8 @@ function lay(texts: string[], { label, font }: Sample, room = 0) {
     el.textContent = text;
   }
   const all = Array.from(sheet.children).map((el) => {
-    const { top } = el.getBoundingClientRect();
-    return write(el.firstChild as Text, getComputedStyle(el)).map((l) => [...l.slice(0, 2), short(l[2] - top), ...l.slice(3, 6), label[6], ...l.slice(7)] as unknown as Label);
+    const { top, height } = el.getBoundingClientRect(), lines = write(el.firstChild as Text, getComputedStyle(el));
+    return { height, lines: lines.map((l) => [...l.slice(0, 2), short(l[2] - top), ...l.slice(3, 6), label[6], ...l.slice(7)] as unknown as Label) };
   });
   sheet.remove();
   return all;
@@ -198,9 +206,10 @@ function lay(texts: string[], { label, font }: Sample, room = 0) {
 function look(of: string, place: string, before?: Plan): Plan {
   fonts.clear();
   const probe = hidden(), s = getComputedStyle(probe);
-  probe.style.cssText += 'font-size:100px;border-top:1.5px solid';
+  probe.style.cssText += `font-size:100px;width:${1.5 / 64}px`;
   zoom = px(s.fontSize) / 100;
-  const whole = s.borderTopWidth === '1px';
+  // It counts in 64ths of what it takes for a pixel.
+  step = Math.abs(probe.getBoundingClientRect().width - 1 / 64) < 1e-5 ? 1 : 1 / devicePixelRatio;
   probe.remove();
 
   const app = document.querySelector('.app')!, list = app.querySelector('.list')!, strip = app.querySelector('.strip');
@@ -219,7 +228,7 @@ function look(of: string, place: string, before?: Plan): Plan {
     width: innerWidth,
     height: innerHeight,
     scale: devicePixelRatio,
-    step: whole ? 1 : 1 / devicePixelRatio,
+    step,
     edges: [edges.top, edges.bottom],
     top: 0,
     under: all('.top > .fade', 0),
@@ -234,7 +243,7 @@ function look(of: string, place: string, before?: Plan): Plan {
     const s = getComputedStyle(row), text = row.firstElementChild!;
     plan.row = {
       ...sample(text, box(text).top),
-      height: px(s.minHeight), pad: px(s.paddingTop) + px(s.paddingBottom), line: px(s.lineHeight), room: short(box(text).width),
+      height: px(s.minHeight), pad: px(s.paddingTop) + px(s.paddingBottom), room: short(box(text).width),
     };
     plan.row.label[1] = short(box(text).left);
   } else {
@@ -242,14 +251,14 @@ function look(of: string, place: string, before?: Plan): Plan {
   }
   if (strip) {
     const [tab, next] = Array.from(strip.children).map(box), corner = strip.scrollLeft, plus = strip.querySelector('.new')!;
-    const text = strip.querySelector('.open')!, s = getComputedStyle(strip.children[0]), { height } = box(strip);
-    const [chip] = moved(trace(strip.children[0]), corner, -box(strip).top) as [Box];
+    const text = strip.querySelector('.open')!, s = getComputedStyle(strip.children[0]), { top: from, height } = box(strip);
+    const [chip] = moved(trace(strip.children[0]), corner, -from) as [Box];
     plan.strip = {
-      ...sample(text, box(strip).top), chip, height,
+      ...sample(text, from), chip, top: short(from), height,
       side: px(s.borderLeftWidth) + px(getComputedStyle(text).paddingLeft),
       gap: short(language.rtl ? tab.left - next.right : next.left - tab.right),
       most: px(s.maxWidth),
-      plus: moved(trace(plus), -box(plus).left, -box(strip).top),
+      plus: moved(trace(plus), -box(plus).left, -from),
     };
     top -= height;
     plan.under = plan.under.map((s) => lower(s, -height));
@@ -269,7 +278,7 @@ function stripOf(words: string[], { chip, side, gap, most, plus, ...sample }: No
     if (at < width) shapes.push(...what(rtl ? width - at - w : at));
     at += w + gap;
   };
-  for (const [text] of lay(words.slice(0, Math.ceil(width / (2 * side + gap))), sample)) {
+  for (const { lines: [text] } of lay(words.slice(0, Math.ceil(width / (2 * side + gap))), sample)) {
     const w = Math.min(most, text[7] + 2 * side), room = w - 2 * side;
     put(w, (x) => [[...chip.slice(0, 1), short(x), chip[2], short(w), ...chip.slice(4)] as unknown as Box, [...text.slice(0, 1), short(x + side), label[2], ...text.slice(3, 8), text[7] > room + 0.5 ? room : 0] as unknown as Label]);
   }
@@ -278,7 +287,7 @@ function stripOf(words: string[], { chip, side, gap, most, plus, ...sample }: No
 }
 /** The button with another number on it. */
 function ideaOf(count: number, { shapes, ...sample }: NonNullable<Plan['idea']>): Shape[] {
-  const [[text]] = lay([String(count)], sample), more = short(text[7] - sample.label[7]), back = language.rtl ? more : 0;
+  const [{ lines: [text] }] = lay([String(count)], sample), more = short(text[7] - sample.label[7]), back = language.rtl ? more : 0;
   return shapes.map((s, i) => (i === shapes.length - 1 ? [s[0], s[1] - back, s[2], ...text.slice(3)] : i ? s : [s[0], s[1] - back, s[2], (s as Box)[3] + more, ...s.slice(4)]) as unknown as Shape);
 }
 /** More changes of the number than this are not foreseen. */
@@ -292,18 +301,17 @@ function drawing(plan: Plan, recent: string[], tabs: string[], signs: object) {
   if (extra === undefined || !(recent.length ? hint : empty)) return '';
   const from = plan.top + extra, list = moved(recent.length ? hint!.shapes : empty!, 0, from);
   if (recent.length) {
-    const { height, pad, line, room, label } = row!;
+    const { height, pad, room, label } = row!;
     let y = from + hint!.height;
-    for (const lines of lay(recent.slice(0, Math.ceil((plan.height - y) / height)), row!, room)) {
-      const own = lines.length * whole(line), all = Math.max(height, own + pad);
+    for (const { lines, height: own } of lay(recent.slice(0, Math.ceil((plan.height - y) / height)), row!, room)) {
+      const all = Math.max(height, own + pad);
       list.push(...moved(lines, label[1], y + whole((all - own) / 2)));
       y += all;
     }
   }
   const bars = [
     ...plan.under.map((s) => lower(s, extra)), ...plan.head,
-    // Between it and the list there are the 8 pixels of `.list`.
-    ...(extra ? moved(stripOf(tabs, strip!, plan.width), 0, from - 8 - extra) : []),
+    ...(extra ? moved(stripOf(tabs, strip!, plan.width), 0, strip!.top) : []),
     ...moved(plan.foot, 0, plan.height),
   ];
   // The number of words to repeat grows with every day that nobody repeats them. The list stands lower when there are any.
