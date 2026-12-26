@@ -30,6 +30,7 @@
 - A small window over another app keeps its bar at the bottom after the keyboard was used in it.
 - "Keyboard right at the start" (Settings → Search) opens the app ready for typing. Off by default.
 - "Reset settings" (Settings → History and data) sets everything back to how it came. Dictionaries, their groups, favourites, notes, history and statistics stay.
+- Buttons of dictionaries whose scripts remember their settings work, such as "Examples", "Thesaurus" and "Collocations" in Longman 6 (`lm6.js`). Before, such a script stopped at its first line, because an article may not store anything. What it remembers lasts as long as the article is open.
 - Phrases are found by the forms of their words, through the same Hunspell dictionaries as single words: `took out → take out`. This also works inside a longer selected text.
 
 ## 0.7.3
