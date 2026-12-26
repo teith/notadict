@@ -67,6 +67,9 @@ internal val coming = mutableMapOf<String, WeakReference<Activity>>()
 internal class Edges(val top: Int, val bottom: Int, val buttons: Boolean)
 internal val edges = WeakHashMap<Activity, Edges>()
 
+/** What is being read in the app, and in which tab: a page that is lost cannot be asked any more. */
+internal val reading = WeakHashMap<Activity, Pair<String, Int>>()
+
 /** Whether the volume keys turn pages. */
 internal var volumeKeys = false
 
@@ -131,7 +134,7 @@ fun renew(activity: Activity) {
  * page opens with that word then, as if it had been there.
  */
 internal fun choose(activity: Activity, choice: Choice?) {
-    activity.intent = Intent(Intent.ACTION_MAIN).apply { choice?.let { putExtra(WORD, it.word).putExtra(TAB, it.tab) } }
+    activity.intent = if (choice != null) opened(choice.word, choice.tab) else Intent(Intent.ACTION_MAIN)
     expect(activity)
     // The browser may have to come yet, or be on its way to the page.
     val name = pages[activity]?.name ?: return
@@ -140,6 +143,8 @@ internal fun choose(activity: Activity, choice: Choice?) {
     activity.intent.removeExtra(TAKEN)
     tellWord(activity)
 }
+/** For the app to open this word in this tab. */
+internal fun opened(word: String, tab: Int) = Intent(Intent.ACTION_MAIN).putExtra(WORD, word).putExtra(TAB, tab)
 /** Whether the page has taken that word and left its first screen. */
 internal fun hasLeft(activity: Activity) = textOf(activity.intent) == null && pages[activity]?.let { starts.containsKey(it.name) } == false
 

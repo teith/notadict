@@ -169,6 +169,10 @@ impl<R: Runtime> Host<R> {
         Ok(())
     }
 
+    pub fn reading(&self, _: &WebviewWindow<R>, _word: &str, _tab: u32) -> Result<(), String> {
+        Ok(())
+    }
+
     pub fn volume_keys(&self, _on: bool) -> Result<(), String> {
         Ok(())
     }

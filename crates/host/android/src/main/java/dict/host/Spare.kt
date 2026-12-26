@@ -251,6 +251,8 @@ fun lost(page: WebView): Boolean {
     starts.remove(name)
     // A popup has nothing but its word, and in the app that may not have been shown yet.
     if (coming.remove(name) != null || activity is Popup) activity.intent.removeExtra(TAKEN)
+    // The next page of the app goes on with the article, unless another word has come.
+    if (activity !is Popup && textOf(activity.intent) == null) reading[activity]?.let { (word, tab) -> activity.intent = opened(word, tab) }
     (page.parent as? ViewGroup)?.removeView(page)
     if (page.context === activity) destroy(page) else drop(page, name)
     if (seen) again(activity) else activity.lifecycle.addObserver(object : LifecycleEventObserver {
@@ -265,6 +267,7 @@ fun lost(page: WebView): Boolean {
 
 private fun again(activity: Activity) {
     if (activity.isFinishing) return
+    if (activity is Lasting) expect(activity)
     // A popup may have had the page of another one.
     if (activity !is Lasting) activity.recreate()
     else if (coverOf(activity) != null) activity.again()

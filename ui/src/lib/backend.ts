@@ -227,6 +227,8 @@ export interface Backend {
   dock(top: boolean, smooth: boolean): void;
   /** Brings the keyboard for the field that has the focus. A page may not do that before it was touched. */
   keyboard?(): void;
+  /** The word that is being read in this tab, or an empty one on other screens: see `lost` in Spare.kt. */
+  reading(word: string, tab: number): void;
   /** Volume keys turn pages while it is on. */
   volumeKeys(on: boolean): void;
   /** From the popup to the app itself. */
@@ -326,6 +328,7 @@ const app: Backend = {
   popupFull: (full) => void invoke('popup_full', { full }),
   dock: (top, smooth) => void invoke('dock', { top, smooth }),
   keyboard: () => void invoke('keyboard'),
+  reading: (word, tab) => void invoke('reading', { word, tab }),
   volumeKeys: (on) => void invoke('volume_keys', { on }),
   openMain: (word) => void invoke('open_main', { word }),
   close: () => void invoke('close'),

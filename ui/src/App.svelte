@@ -209,7 +209,7 @@
   function pageOf(x: Tab) {
     let p = pages.find((p) => p.tab === x.id && p.word === x.word && p.from === x.from);
     if (!p) {
-      p = new WordPage(x.id, x.word, x.scroll, x.from);
+      p = new WordPage(x.id, x.word, x.scroll, x.from, x.spot);
       pages = [...pages, p];
     }
     p.listed = !!x.listed;
@@ -1284,6 +1284,10 @@
   later(() => void $effect.root(() => {
     $effect(() => backend.popupFull(prefs.popupFull));
     $effect(() => {
+      // Android may take the page away from the app, and the next one goes on here.
+      if (!waits && !popup) backend.reading(screen.at === 'word' ? now?.word ?? '' : '', tab);
+    });
+    $effect(() => {
       if (!waits) backend.volumeKeys(prefs.volumeKeys && (screen.at === 'word' || prefs.reader));
     });
     if (backend.cover) $effect(foresee);
@@ -1452,7 +1456,7 @@
     <div class={['stage', { gone: showList && !wide, moving }]} bind:this={stage} style:transform={moving ? across(pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
       {#each pages as p (p.key)}
         <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} tall={tallest} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
-          onmessage={(m) => onmessage(p, m)} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onwhole={seen || (found && !found.dicts.length && !suggestions) ? undefined : whole} onopen={open}
+          onmessage={(m) => onmessage(p, m)} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) [now.scroll, now.spot] = [p.scroll, p.spot]; }} onwhole={seen || (found && !found.dicts.length && !suggestions) ? undefined : whole} onopen={open}
           onall={() => { muted.ids = []; choose(''); }} onnote={() => note(found?.word ?? p.word)}
           onmenu={(id) => { menuOf = id; raise('article'); }} similar={wide ? undefined : words} />
       {/each}

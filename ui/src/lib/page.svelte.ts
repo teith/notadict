@@ -1,6 +1,7 @@
 // A word on the screen, or one that waits in memory to come back at once.
 import type { Found } from './backend';
 import { prefs } from './settings.svelte.ts';
+import type { Spot } from './tabs';
 
 export interface View {
   jump(id: string): void;
@@ -69,7 +70,7 @@ export class WordPage {
   scroll: number;
   view?: View;
 
-  constructor(readonly tab: number, readonly word: string, scroll = 0, /** Id of the dictionary whose link led here. */ readonly from?: string) {
+  constructor(readonly tab: number, readonly word: string, scroll = 0, /** Id of the dictionary whose link led here. */ readonly from?: string, public spot?: Spot) {
     this.want = this.scroll = scroll;
   }
 }

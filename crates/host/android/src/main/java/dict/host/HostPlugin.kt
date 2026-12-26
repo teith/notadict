@@ -114,6 +114,16 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
         invoke.resolve()
     }
 
+    /** What the reader is reading in the app; no word on other screens. */
+    @Command
+    fun reading(invoke: Invoke) {
+        val args = invoke.getArgs()
+        val word = args.getString("word")
+        val activity = window(invoke)
+        if (word.isEmpty()) reading.remove(activity) else reading[activity] = word to args.getInt("tab")
+        invoke.resolve()
+    }
+
     @Command
     fun openMain(invoke: Invoke) {
         val activity = window(invoke)

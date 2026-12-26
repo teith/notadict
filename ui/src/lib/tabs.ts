@@ -1,6 +1,13 @@
+/** The dictionary at the top of the screen, and how far into its card that is. */
+export interface Spot {
+  id: string;
+  into: number;
+}
 export interface Step {
   word: string;
   scroll: number;
+  /** The same place for a page made anew: articles that are not there yet are not as high as they will be. */
+  spot?: Spot;
   /** Id of the dictionary whose link led here. */
   from?: string;
   /** Not a link: the word was chosen among all words of that dictionary. */
@@ -43,5 +50,5 @@ export function step(tab: Tab, by: -1 | 1) {
   else (tab.back ??= []).push(here);
   set(tab, to);
 }
-const hereIn = ({ word, scroll, from, listed }: Tab): Step => ({ word, scroll, from, listed });
-const set = (tab: Tab, to: Step) => Object.assign(tab, { from: undefined, listed: false, leafed: false }, to, { gist: undefined, dict: undefined });
+const hereIn = ({ word, scroll, spot, from, listed }: Tab): Step => ({ word, scroll, spot, from, listed });
+const set = (tab: Tab, to: Step) => Object.assign(tab, { spot: undefined, from: undefined, listed: false, leafed: false }, to, { gist: undefined, dict: undefined });
