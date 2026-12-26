@@ -1,10 +1,11 @@
 //! Folders come from the system picker, so the app needs no storage permission.
 
+use crate::folders::{Entry, Folders, System};
 use jni::{
     objects::{GlobalRef, JClass, JString, JValue},
     JNIEnv, JavaVM,
 };
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -13,6 +14,7 @@ use std::{
     os::fd::FromRawFd,
     path::PathBuf,
     sync::{Arc, OnceLock, RwLock},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{plugin::{PluginApi, PluginHandle}, AppHandle, Runtime, WebviewWindow};
 
@@ -50,15 +52,29 @@ impl Direct {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct Listing {
-    files: Vec<Item>,
-}
-#[derive(Serialize, Deserialize)]
-struct Item {
-    path: String,
-    uri: String,
-    size: u64,
+impl System for Direct {
+    fn roots(&self) -> Result<Vec<(String, String)>, String> {
+        let all = self.ask("roots", "")?.unwrap_or_default();
+        let mut parts = all.split('\0').map(str::to_string);
+        Ok(std::iter::from_fn(|| parts.next().zip(parts.next())).collect())
+    }
+    fn changed(&self, folder: &str) -> Result<i64, String> {
+        Ok(self.ask("changed", folder)?.and_then(|t| t.parse().ok()).unwrap_or(0))
+    }
+    fn look(&self, folder: &str) -> Result<Vec<Entry>, String> {
+        let all = self.ask("look", folder)?.unwrap_or_default();
+        let mut parts = all.split('\0');
+        let mut out = Vec::new();
+        while let (Some(name), Some(address), Some(size), Some(changed)) = (parts.next(), parts.next(), parts.next(), parts.next()) {
+            // A folder has no size.
+            out.push(Entry { name: name.into(), address: address.into(), size: size.parse().ok(), changed: changed.parse().unwrap_or(0) });
+        }
+        Ok(out)
+    }
+    fn is_exact(&self, folder: &str) -> bool {
+        // The memory of the phone itself. A memory card may have been in a computer.
+        folder.starts_with("content://com.android.externalstorage.documents/tree/primary%3A")
+    }
 }
 
 /// The files of the user. They are there before the window and the plugin.
@@ -77,40 +93,37 @@ impl Files {
         Ok(FILES.get_or_init(|| Arc::new(Files { java, saved: cache.join("files.json"), uris: RwLock::default() })).clone())
     }
 
-    pub fn list(&self, quick: bool) -> Vec<(String, u64)> {
-        let saved = || serde_json::from_slice::<Listing>(&std::fs::read(&self.saved).ok()?).ok();
-        // Asking the system about every folder is slow, and a start cannot wait.
-        let known = if quick { saved() } else { None };
-        let Some(listing) = known.or_else(|| self.look()).or_else(saved) else { return Vec::new() };
-        let list = listing.files.iter().map(|f| (f.path.clone(), f.size)).collect();
-        *self.uris.write().unwrap() = listing.files.into_iter().map(|f| (f.path, f.uri)).collect();
+    fn saved(&self) -> Option<Folders> {
+        serde_json::from_slice(&std::fs::read(&self.saved).ok()?).ok()
+    }
+    fn keep(&self, folders: Folders) -> Vec<(String, u64)> {
+        let files = folders.files();
+        let list = files.iter().map(|f| (f.path.clone(), f.size)).collect();
+        *self.uris.write().unwrap() = files.into_iter().map(|f| (f.path, f.uri)).collect();
         list
     }
-    /// Goes through the folders.
-    fn look(&self) -> Option<Listing> {
-        let all = self.java.call(|env, class| {
-            let all: JString = env.call_static_method(class, "list", "()Ljava/lang/String;", &[])?.l()?.into();
-            let all = env.get_string(&all)?.into();
-            Ok(all)
-        });
-        let all: String = all.ok()?;
-        let mut parts = all.split('\0').map(str::to_string);
-        let mut files = Vec::new();
-        while let (Some(path), Some(uri), Some(size)) = (parts.next(), parts.next(), parts.next()) {
-            files.push(Item { path, uri, size: size.parse().unwrap_or(0) });
+    /// The files as they were the last time: asking the system is slow, and a start cannot wait.
+    pub fn known(&self) -> Vec<(String, u64)> {
+        self.saved().map_or_else(|| self.look(false), |known| self.keep(known))
+    }
+    /// The files as they are now. With `all` folders that seem to be the same are looked into too.
+    pub fn look(&self, all: bool) -> Vec<(String, u64)> {
+        let known = self.saved().unwrap_or_default();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_millis() as i64);
+        let Ok(found) = known.look(&self.java, all, now) else { return self.keep(known) };
+        if found != known {
+            // Through a temporary file: the app may be killed at any moment.
+            let tmp = self.saved.with_extension("tmp");
+            let _ = std::fs::write(&tmp, json!(found).to_string()).and_then(|()| std::fs::rename(&tmp, &self.saved));
         }
-        let listing = Listing { files };
-        // Through a temporary file: the app may be killed at any moment.
-        let tmp = self.saved.with_extension("tmp");
-        let _ = std::fs::write(&tmp, serde_json::to_vec(&listing).ok()?).and_then(|()| std::fs::rename(&tmp, &self.saved));
-        Some(listing)
+        self.keep(found)
     }
 
     fn uri(&self, path: &str) -> io::Result<String> {
         let known = || self.uris.read().unwrap().get(path).cloned();
         let uri = known().or_else(|| {
             // Nobody may have asked for the list yet.
-            self.list(true);
+            self.known();
             known()
         });
         uri.ok_or(io::ErrorKind::NotFound.into())

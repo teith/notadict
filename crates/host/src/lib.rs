@@ -7,6 +7,9 @@ mod imp;
 #[path = "desktop.rs"]
 mod imp;
 
+#[cfg(any(target_os = "android", test))]
+mod folders;
+
 pub use imp::{Files, Host};
 
 pub trait HostExt<R: Runtime> {

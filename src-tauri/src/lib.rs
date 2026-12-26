@@ -1,4 +1,4 @@
-use dict_core::{Engine, Error, Result, Source, Store, Vfs};
+use dict_core::{Engine, Error, Look, Result, Source, Store, Vfs};
 use dict_host::{Files, Host, HostExt};
 use serde_json::{json, Value};
 use std::{path::PathBuf, sync::{mpsc, Arc}, time::Duration};
@@ -9,8 +9,12 @@ mod android;
 
 struct Folders(Arc<Files>);
 impl Vfs for Folders {
-    fn list(&self, quick: bool) -> Vec<(String, u64)> {
-        self.0.list(quick)
+    fn list(&self, how: Look) -> Vec<(String, u64)> {
+        match how {
+            Look::Known => self.0.known(),
+            Look::Changed => self.0.look(false),
+            Look::All => self.0.look(true),
+        }
     }
     fn open(&self, path: &str) -> Result<Source> {
         Ok(Arc::new(self.0.open(path).map_err(Error::Io)?))

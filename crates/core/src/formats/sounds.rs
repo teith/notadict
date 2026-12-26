@@ -2,7 +2,7 @@
 //! archive, which GoldenDict wants to be called `.zips`.
 
 use super::{base_name, dsl::{escape, heads_html, is_sound, url_encode}, resource_key, zip, Article, Dictionary, Meta, Sink};
-use crate::{bad, engine::Vfs, Result, Source};
+use crate::{bad, engine::{Look, Vfs}, Result, Source};
 use std::collections::{BTreeMap, HashMap};
 
 /// Formats whose recordings serve all other dictionaries.
@@ -112,7 +112,7 @@ impl Folder {
     pub fn open(vfs: &dyn Vfs, path: &str) -> Result<Self> {
         let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or(path);
         let files: HashMap<_, _> = vfs
-            .list(true)
+            .list(Look::Known)
             .into_iter()
             .filter_map(|f| f.0.strip_prefix(path).filter(|p| is_sound(p)).map(|p| (mark(p), p.to_string())))
             .collect();

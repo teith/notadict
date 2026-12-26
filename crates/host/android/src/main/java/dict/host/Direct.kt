@@ -5,7 +5,6 @@ import android.content.UriPermission
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
-import android.util.Log
 
 /** Folders that the user gave access to, the oldest first. */
 internal fun granted(context: Context): List<UriPermission> =
@@ -18,38 +17,33 @@ internal fun granted(context: Context): List<UriPermission> =
 internal object Direct {
     lateinit var context: Context
 
-    /** All files in all folders: a path, an address and a size for each, with zeros between them. */
+    /** The folders that the user gave access to: a name and an address for each. Between all of them are zeros, as in `look`. */
     @JvmStatic
-    fun list(): String {
+    fun roots(@Suppress("UNUSED_PARAMETER") none: String): String = granted(context).joinToString("") {
+        val id = DocumentsContract.getTreeDocumentId(it.uri)
+        "${id.substringAfterLast('/').substringAfterLast(':')}\u0000${DocumentsContract.buildDocumentUriUsingTree(it.uri, id)}\u0000"
+    }
+
+    /** When something was put into a folder or taken out of it, if the system knows. */
+    @JvmStatic
+    fun changed(folder: String): String? = context.contentResolver
+        .query(Uri.parse(folder), arrayOf(Document.COLUMN_LAST_MODIFIED), null, null, null)
+        ?.use { if (it.moveToFirst()) it.getString(0) else null }
+
+    /** What is in a folder: a name, an address, a size, which a folder has none of, and the time of the last change for each. */
+    @JvmStatic
+    fun look(folder: String): String {
+        val tree = Uri.parse(folder)
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(tree))
+        val columns = arrayOf(Document.COLUMN_DISPLAY_NAME, Document.COLUMN_DOCUMENT_ID, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
         val out = StringBuilder()
-        for (p in granted(context)) {
-            try {
-                val root = DocumentsContract.getTreeDocumentId(p.uri)
-                walk(p.uri, root, root.substringAfterLast('/').substringAfterLast(':'), out)
-            } catch (e: Exception) {
-                // The folder was deleted, or the memory card was taken out.
-                Log.w("dict", "cannot list ${p.uri}", e)
+        context.contentResolver.query(children, columns, null, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                val size = if (c.getString(2) == Document.MIME_TYPE_DIR) "" else c.getLong(3)
+                for (part in listOf(c.getString(0), DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(1)), size, c.getLong(4))) out.append(part).append('\u0000')
             }
         }
         return out.toString()
-    }
-
-    private fun walk(tree: Uri, dir: String, path: String, out: StringBuilder) {
-        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, dir)
-        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE)
-        val folders = mutableListOf<Pair<String, String>>()
-        context.contentResolver.query(children, columns, null, null, null)?.use { c ->
-            while (c.moveToNext()) {
-                val id = c.getString(0)
-                val name = "$path/${c.getString(1)}"
-                if (c.getString(2) == Document.MIME_TYPE_DIR) {
-                    folders += id to name
-                } else {
-                    out.append(name).append('\u0000').append(DocumentsContract.buildDocumentUriUsingTree(tree, id)).append('\u0000').append(c.getLong(3)).append('\u0000')
-                }
-            }
-        }
-        for ((id, name) in folders) walk(tree, id, name, out)
     }
 
     /** A descriptor of the file, which is then Rust's to close. */

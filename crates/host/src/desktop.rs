@@ -7,7 +7,10 @@ pub struct Files {
     folders: RwLock<Vec<PathBuf>>,
 }
 impl Files {
-    pub fn list(&self, _quick: bool) -> Vec<(String, u64)> {
+    pub fn known(&self) -> Vec<(String, u64)> {
+        self.look(true)
+    }
+    pub fn look(&self, _all: bool) -> Vec<(String, u64)> {
         let mut out = Vec::new();
         self.folders.read().unwrap().iter().for_each(|f| walk(f, &mut out));
         out
