@@ -4,6 +4,7 @@ import android.content.Context
 import android.system.Os
 import android.system.OsConstants
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -98,8 +99,20 @@ private fun joined(pieces: List<Piece>) = pieces.sortedBy { it.from }.fold(mutab
     all
 }
 
+/** What this process has looked at of the memory between two places, page by page, or all of it when the system does not tell. */
+private fun used(begin: Long, end: Long): List<Pair<Long, Long>> = runCatching {
+    val page = Os.sysconf(OsConstants._SC_PAGESIZE)
+    val about = ByteArray(((end - begin) / page * 8).toInt())
+    RandomAccessFile("/proc/self/pagemap", "r").use {
+        it.seek(begin / page * 8)
+        it.readFully(about)
+    }
+    // Eight bytes about a page, and the highest bit of the last one says that it is there.
+    (0 until about.size / 8).filter { about[it * 8 + 7] < 0 }.map { begin + it * page to begin + (it + 1) * page }
+}.getOrDefault(listOf()).ifEmpty { listOf(begin to end) }
+
 /** The files of apps in memory, as /proc/self/maps has them. What the system itself uses is always there. */
-internal fun piecesOf(maps: Sequence<String>, own: String): List<Piece> {
+internal fun piecesOf(maps: Sequence<String>, own: String, used: (Long, Long) -> List<Pair<Long, Long>> = ::used): List<Piece> {
     val found = mutableMapOf<String, MutableList<Piece>>()
     for (line in maps) {
         // 7c1c000000-7c20eeb000 r-xp 00630000 fd:05 1234      /product/app/WebView/WebView.apk
@@ -108,8 +121,12 @@ internal fun piecesOf(maps: Sequence<String>, own: String): List<Piece> {
         val size = File(path).takeIf(File::canRead)?.length() ?: 0
         val (span, _, start) = line.split(' ', limit = 4)
         val (begin, end) = span.split('-').map { it.toLong(16) }
-        val from = start.toLong(16)
-        if (from < size) found.getOrPut(path) { mutableListOf() } += Piece(path, size, from, minOf(size, from + end - begin))
+        // A quarter of our library no start needs: licences, other languages, what to do after an error. In the
+        // files of the browser the process of the pages needs something else, about which we do not know.
+        for ((first, last) in if (own in path) used(begin, end) else listOf(begin to end)) {
+            val from = start.toLong(16) + first - begin
+            if (from < size) found.getOrPut(path) { mutableListOf() } += Piece(path, size, from, minOf(size, from + last - first))
+        }
     }
     // First what is needed first, and the library of the browser, the biggest of all, at the end.
     return found.values.map(::joined).sortedWith(compareBy({ own !in it[0].path }, { pieces -> pieces.sumOf { it.to - it.from } })).flatten()
