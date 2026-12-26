@@ -2,11 +2,15 @@
 
 ## Unreleased
 
+- The app takes the whole screen. Articles and lists go on behind the clock, the search, the tabs and the bar at the bottom, down to the very edge, and melt into the background under the clock. At the beginning and at the end of a page nothing is behind the bars. The bars stay where they are; with the setting "Hide the bars while scrolling" those of an article go away while it is scrolled down, tabs included, and come back when it is scrolled up.
 - The words of a dictionary beside its article. Swipe right over an article, or tap "Words" at the bottom: the list opens at the word being read, a tap opens another one next to it, and a swipe left closes the list. The handle at its edge leads through the whole dictionary and shows the first letters on the way; the name on top changes the dictionary. Words read this way do not go into the history, and "Previous word" leads to the one from which the leafing began.
 - A swipe to that list has to go far and straight enough; otherwise the page scrolls as always. The article gets its new width out of sight, and the line you were reading stays where it was. Settings → Side panel: whether a swipe begins anywhere in an article, near the left edge, on the bar at the bottom or nowhere, and how far a finger has to go.
 - Recordings in Wiktionary and other wikis in Slob files play: a tap loads the recording from the internet, plays it and keeps it, so that the next time it plays without the internet. Nothing is loaded without a tap.
 - Pull the Dictionaries screen down, or tap the arrow beside its title, to find dictionaries that were added, changed or removed in your folders. Only new and changed ones are indexed. A button under the list prepares the search in the text of articles for all dictionaries at once, or does it anew.
 - "Pronounce at once" in the settings plays the recording of a word that is opened. Before, it did nothing.
+- "Only the same dictionary" for links no longer stays with a word: opened from the search later, it has all dictionaries again.
+- Android 10 and older: an article opened from the search no longer keeps to the part of the screen above a keyboard that is gone.
+- A small window over another app keeps its bar at the bottom after the keyboard was used in it.
 - Phrases are found by the forms of their words, through the same Hunspell dictionaries as single words: `took out → take out`. This also works inside a longer selected text.
 
 ## 0.7.3

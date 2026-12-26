@@ -63,7 +63,9 @@
 <style>
   .tools {
     position: sticky;
+    /* The room for the bars, a padding of the page, is counted already. */
     top: 0;
+    z-index: 1;
     display: flex;
     gap: 8px;
     padding: 2px 12px 10px;

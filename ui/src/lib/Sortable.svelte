@@ -75,7 +75,10 @@
     if (from < 0 || landing) return;
     if (box) {
       const b = box.getBoundingClientRect();
-      const by = lastY < b.top + 56 ? lastY - b.top - 56 : lastY > b.bottom - 56 ? lastY - b.bottom + 56 : 0;
+      // Bars lie over the ends of a page, where it has room for them.
+      const { paddingTop, paddingBottom } = getComputedStyle(box);
+      const top = b.top + parseFloat(paddingTop) + 48, bottom = b.bottom - parseFloat(paddingBottom) - 48;
+      const by = lastY < top ? lastY - top : lastY > bottom ? lastY - bottom : 0;
       if (by) {
         box.scrollTop += by / 5;
         place();

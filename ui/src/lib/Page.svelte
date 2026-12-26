@@ -11,11 +11,14 @@
   import Sites from './Sites.svelte';
   import type { Rules } from './swipe';
 
-  let { page, active, dark, looks, aside, dim, led, swipes, finding, mark, onmessage, onmove, onopen, onall, onnote, onmenu, similar }: {
+  let { page, active, dark, looks, above, below, aside, dim, led, swipes, finding, mark, onmessage, onmove, onopen, onall, onnote, onmenu, similar }: {
     page: WordPage;
     active: boolean;
     dark: boolean;
     looks: Omit<Look, 'scale'>;
+    /** How much of the page the bars cover at both ends. */
+    above: number;
+    below: number;
     /** What the list of words takes from the width. */
     aside: number;
     /** How much paler it is, from 0 to 1, and whether a finger decides that. */
@@ -182,19 +185,20 @@
   function onscroll() {
     if (!active) return;
     const at = main.scrollTop;
+    // The page finds its place by itself: that is no reading, and the bars stay.
+    const alone = !!page.want || (!!held && Date.now() < held.until);
     if (Math.abs(at - page.want) < 2) page.want = 0;
     if (!page.want) page.scroll = at;
     if (Math.abs(at - lastTop) > 12) {
-      onmove(at < 80 ? -1 : at - lastTop);
+      onmove(alone ? 0 : at < 80 ? -1 : at - lastTop);
       lastTop = at;
     }
     look();
   }
   function look() {
-    const top = main.getBoundingClientRect().top + 80;
     let id = '';
     for (const c of main.querySelectorAll<HTMLElement>('[data-dict]')) {
-      if (id && c.getBoundingClientRect().top > top) break;
+      if (id && from(c) > 80) break;
       id = c.dataset.dict!;
     }
     const at = main.scrollTop;
@@ -203,7 +207,10 @@
     page.current = id;
   }
   const card = (id: string) => main.querySelector(`[data-dict="${id}"]`);
-  const from = (el: Element) => el.getBoundingClientRect().top - main.getBoundingClientRect().top;
+  /** How far below the bar at the top something is. */
+  const from = (el: Element) => el.getBoundingClientRect().top - main.getBoundingClientRect().top - above;
+  /** The height that is not behind the bars. */
+  const seen = () => main.clientHeight - above - below;
   function bring(id: string, behavior: ScrollBehavior) {
     const c = card(id);
     if (c) main.scrollBy({ top: from(c) - 8, behavior });
@@ -235,7 +242,7 @@
   function flip(by: number) {
     free();
     // A little of what was read stays, so that the eye finds its place.
-    main.scrollBy({ top: by * (main.clientHeight - 48), behavior: how });
+    main.scrollBy({ top: by * Math.max(48, seen() - 48), behavior: how });
   }
   function toggle(id: string, i: number, on: boolean) {
     page.opened[id] = on;
@@ -249,8 +256,8 @@
     if (m.type === 'touch') free();
     else if (m.type === 'found') page.hits[m.id] = m.count;
     else if (m.type === 'scroll') {
-      const box = main.getBoundingClientRect();
-      main.scrollBy({ top: m.top - box.top - (m.center ? box.height / 3 : 8), behavior: m.center ? 'auto' : how });
+      const top = m.top - main.getBoundingClientRect().top - above;
+      main.scrollBy({ top: top - (m.center ? seen() / 3 : 8), behavior: m.center ? 'auto' : how });
     } else {
       if (m.type === 'voice') page.voices[m.id] = m.name;
       onmessage(m);
@@ -258,7 +265,7 @@
   }
 </script>
 
-<main class={{ active, led, veiled, beside: room > 0 }} style:--aside={room ? `${room}px` : null} style:opacity={veiled || (!active && aside !== room) ? 0 : dim ? 1 - dim : null} bind:this={main} {onscroll} onpointerdown={free} onwheel={free} aria-hidden={!active}>
+<main class={{ active, led, veiled, beside: room > 0 }} style:--above={`${above}px`} style:--below={`${below}px`} style:--aside={room ? `${room}px` : null} style:opacity={veiled || (!active && aside !== room) ? 0 : dim ? 1 - dim : null} bind:this={main} {onscroll} onpointerdown={free} onwheel={free} aria-hidden={!active}>
   {#if found}
     <NoteCard word={found.word} onedit={onnote} />
     {#if found.dicts.length}
@@ -299,7 +306,9 @@
     right: 0;
     bottom: 0;
     left: 0;
-    padding-top: 4px;
+    /* Neither end of the page is ever behind a bar. */
+    padding: calc(var(--above) + 8px) 0 calc(var(--below) + 6px);
+    scroll-padding: calc(var(--above) + 8px) 0 calc(var(--below) + 6px);
     overflow-y: auto;
     overflow-x: hidden;
     overscroll-behavior: contain;
@@ -386,8 +395,5 @@
     max-width: 860px;
     margin-left: auto;
     margin-right: auto;
-  }
-  :global(.floating) main {
-    padding: 76px 0 88px;
   }
 </style>

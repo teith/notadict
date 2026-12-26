@@ -72,6 +72,7 @@
 <style>
   .pull {
     position: sticky;
+    /* The room for the bars, a padding of the page, is counted already. */
     top: 0;
     z-index: 3;
     height: 0;

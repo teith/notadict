@@ -6,7 +6,7 @@
   import { t } from './i18n';
   import Icon from './Icon.svelte';
 
-  let { dicts, dict = $bindable(), word, dark, onopen, onapart, onfail }: {
+  let { dicts, dict = $bindable(), word, dark, below, onopen, onapart, onfail }: {
     /** Those that can be leafed through. */
     dicts: Dict[];
     /** Id of the one whose words are here. */
@@ -14,6 +14,8 @@
     /** The one being read, as this dictionary writes it. */
     word: string;
     dark: boolean;
+    /** How much of the list the bar at the bottom covers. */
+    below: number;
     onopen: (word: string) => void;
     /** In a tab of its own. */
     onapart: (word: string, e: Event) => void;
@@ -64,10 +66,12 @@
     // The ends of the dictionary, or a screen taller than one piece.
     void more();
   }
+  /** The height that is not behind the bar at the bottom. */
+  const seen = () => list.clientHeight - below;
   const row = (i: number) => list.children[i] as HTMLElement | undefined;
   function bring(i: number) {
     const el = row(i);
-    if (el) list.scrollTop = el.offsetTop - (list.clientHeight - el.offsetHeight) / 2;
+    if (el) list.scrollTop = el.offsetTop - (seen() - el.offsetHeight) / 2;
   }
   /** Adds words above and below before they are needed. */
   async function more() {
@@ -112,7 +116,7 @@
   /** Tells the handle where the list is. */
   function place() {
     if (held || !words.length) return;
-    const from = words[rowAt(list.scrollTop)][0], to = words[rowAt(list.scrollTop + list.clientHeight)][0];
+    const from = words[rowAt(list.scrollTop)][0], to = words[rowAt(list.scrollTop + seen())][0];
     // Without the height of the screen the end would never be reached.
     part = count > to - from + 1 ? Math.min(1, from / (count - 1 - (to - from))) : 0;
   }
@@ -174,7 +178,7 @@
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     grip = e.clientY - part * room();
     held = true;
-    const near = words[rowAt(list.scrollTop + list.clientHeight / 2)];
+    const near = words[rowAt(list.scrollTop + seen() / 2)];
     hint = near ? [...near[1]].slice(0, 3).join('').trim() : '';
   }
   function move(e: PointerEvent) {
@@ -263,7 +267,7 @@
     position: relative;
     flex: 1;
     min-height: 0;
-    padding: 6px 12px 12px 8px;
+    padding: 6px 12px calc(var(--below) + 12px) 8px;
     overflow-y: auto;
     overflow-x: hidden;
     overscroll-behavior: contain;
@@ -318,7 +322,7 @@
     position: absolute;
     top: 54px;
     right: 0;
-    bottom: 8px;
+    bottom: calc(var(--below) + 8px);
     width: 0;
   }
   /* A finger needs more than what is seen. */

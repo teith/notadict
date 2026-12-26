@@ -29,6 +29,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.util.WeakHashMap
 import kotlin.math.abs
@@ -41,6 +42,10 @@ internal fun settings(context: Context) = context.getSharedPreferences("host", C
 
 /** The page in each window. */
 private val pages = WeakHashMap<Activity, WebView>()
+
+/** How much of the page the bars of the system cover, in pixels; `buttons` when those at the bottom can be pressed. */
+internal class Edges(val top: Int, val bottom: Int, val buttons: Boolean)
+internal val edges = WeakHashMap<Activity, Edges>()
 
 /** Whether the volume keys turn pages. */
 internal var volumeKeys = false
@@ -83,6 +88,21 @@ fun cover(activity: Activity): Boolean {
     return ColorUtils.calculateLuminance(paper) < 0.4
 }
 
+/**
+ * How far up the keyboard reaches in a window on the whole screen, which has to be ADJUST_RESIZE for this.
+ * Before Android 11 the library guesses it from the visible part of the window too, and the system
+ * brings that up to date only after it has told the insets: a keyboard that had just gone would stay
+ * counted, and the page would keep the height it had above it.
+ */
+@Suppress("DEPRECATION")
+private fun bottomOf(insets: WindowInsetsCompat, keyboard: Int) =
+    if (Build.VERSION.SDK_INT >= 30) keyboard else insets.systemWindowInsetBottom
+
+/** The page cannot know it from its height: a small window grows when the keyboard comes, see `shape`. */
+private fun tellKeyboard(activity: Activity, up: Boolean) {
+    pages[activity]?.evaluateJavascript("window.setKeyboard && setKeyboard($up)", null)
+}
+
 /** What every window with the interface needs. */
 fun prepare(activity: Activity, webView: WebView) {
     // Sounds start after a tap in an article frame, which the page itself
@@ -100,14 +120,25 @@ fun prepare(activity: Activity, webView: WebView) {
     webView.setBackgroundColor(paper)
     activity.window.decorView.setBackgroundColor(paper)
 
-    // The window is drawn under the system bars. Older WebViews do not tell
-    // the page about them, so the space is taken here.
+    // The page is drawn under the system bars and leaves room for them itself. Older
+    // WebViews do not tell it about them, so it is told from here.
     val content = activity.findViewById<View>(android.R.id.content)
     ViewCompat.setOnApplyWindowInsetsListener(content) { v, insets ->
-        val b = insets.getInsets(
-            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
-        )
-        v.setPadding(b.left, b.top, b.right, b.bottom)
+        val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+        if (side(activity) == null) {
+            // What the page leaves for the bar at the bottom stays behind the keyboard.
+            val covered = maxOf(0, bottomOf(insets, keyboard) - b.bottom)
+            v.setPadding(b.left, 0, b.right, covered)
+            tellKeyboard(activity, covered > 0)
+            // The thin line for gestures lets touches through, buttons do not.
+            val buttons = b.bottom > 0 && insets.getInsets(WindowInsetsCompat.Type.tappableElement()).bottom > 0
+            edges[activity] = Edges(b.top, b.bottom, buttons)
+        } else {
+            v.setPadding(b.left, b.top, b.right, maxOf(b.bottom, keyboard))
+            edges[activity] = Edges(0, 0, false)
+        }
+        edges[activity]?.let { pages[activity]?.evaluateJavascript("window.setEdges && setEdges(${it.top}, ${it.bottom}, ${it.buttons})", null) }
         WindowInsetsCompat.CONSUMED
     }
     // The system may have left room for the keyboard already, so only the whole window hears of it.
@@ -115,6 +146,8 @@ fun prepare(activity: Activity, webView: WebView) {
         val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom > insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
         if (keyboard != (typing[activity] ?: false)) {
             typing[activity] = keyboard
+            // A small window: on the whole screen the listener above tells it.
+            if (side(activity) != null) tellKeyboard(activity, keyboard)
             v.post { shape(activity) }
         }
         ViewCompat.onApplyWindowInsets(v, insets)
@@ -260,7 +293,13 @@ fun shape(activity: Activity) {
     val window = activity.window
     val intent = activity.intent
     val top = side(activity)
+    // On the whole screen the page leaves room for the system bars itself, as in the app.
+    WindowCompat.setDecorFitsSystemWindows(window, top != null)
+    @Suppress("DEPRECATION")
+    window.setSoftInputMode(if (top == null) WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE else WindowManager.LayoutParams.SOFT_INPUT_ADJUST_UNSPECIFIED)
     if (top == null) {
+        // The page has a shade of its own under the buttons.
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         return
     }

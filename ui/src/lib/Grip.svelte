@@ -19,6 +19,9 @@
 
 <style>
   button {
+    /* Bars that hide go behind it. */
+    position: relative;
+    z-index: 4;
     display: flex;
     align-items: center;
     justify-content: center;

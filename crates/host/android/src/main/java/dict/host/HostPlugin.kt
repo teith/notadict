@@ -109,9 +109,9 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
             // Before Android 8 the buttons on it are always white.
             if (Build.VERSION.SDK_INT >= 26 && activity !is Popup) {
                 @Suppress("DEPRECATION")
-                window.navigationBarColor = bg
+                window.navigationBarColor = Color.TRANSPARENT
                 @Suppress("DEPRECATION")
-                window.statusBarColor = bg
+                window.statusBarColor = Color.TRANSPARENT
             }
             // What the system shows before the app is there.
             if (Build.VERSION.SDK_INT >= 31 && activity !is Popup) runCatching {
@@ -310,6 +310,7 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
         val intent = activity.intent
         val result = JSObject().put("popup", activity is Popup)
         side(activity)?.let { result.put("side", if (it) "top" else "bottom") }
+        edges[activity]?.let { result.put("edges", JSObject().put("top", it.top).put("bottom", it.bottom).put("buttons", it.buttons)) }
         // Old WebViews do not tell the page about the theme of the system.
         val mode = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         result.put("night", mode == Configuration.UI_MODE_NIGHT_YES)

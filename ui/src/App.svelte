@@ -40,8 +40,10 @@
   import { play } from './lib/sound';
   import { countDict, countWord } from './lib/stats.svelte';
   import TabCards from './lib/TabCards.svelte';
-  import { step, turn, type Tab } from './lib/tabs';
+  import { reopen, step, turn, type Tab } from './lib/tabs';
   import TabStrip from './lib/TabStrip.svelte';
+  import { edges, keyboard, setEdges } from './lib/edges.svelte.ts';
+  import { tall } from './lib/tall';
   import { sideways, type Rules, type Swipe } from './lib/swipe';
   import Texts from './lib/Texts.svelte';
   import WordPanel from './lib/WordPanel.svelte';
@@ -142,7 +144,7 @@
     const same = tabs.find((x) => x.word === word);
     if (same && same.id === tab) return;
     const id = same?.id ?? anotherTab();
-    if (same && from) same.from = from;
+    if (same) reopen(same, from);
     if (!same) tabs.splice(tabs.findIndex((x) => x.id === tab) + 1 || tabs.length, 0, { id, word, scroll: 0, from });
     if (!behind) return openTab(id);
     const made = tabs.find((x) => x.id === id)!;
@@ -372,7 +374,7 @@
   function leaf(by: number) {
     if (screen.at === 'word') return page?.view?.flip(by);
     const box = main ?? list;
-    box?.scrollBy({ top: by * (box.clientHeight - 48), behavior: prefs.reader ? 'auto' : 'smooth' });
+    box?.scrollBy({ top: by * Math.max(48, box.clientHeight - above - below - 48), behavior: prefs.reader ? 'auto' : 'smooth' });
   }
 
   // ---- search
@@ -532,8 +534,8 @@
     if (m.type === 'lookup') {
       const word = m.word.trim();
       if (m.place !== undefined) anew(word, m.apart);
-      // A word that was only tapped is looked up everywhere as usual.
-      open(word, m.apart, m.place !== undefined ? m.from : undefined);
+      // A word that was only tapped is looked up everywhere as usual; the one being read stays as it is.
+      open(word, m.apart, m.place !== undefined ? m.from : word === now?.word ? now.from : undefined);
       const to = m.place && (page?.word === word ? page : pages.find((q) => q.word === word));
       if (to) to.place = { name: m.place!, times: to.place.times + 1 };
     }
@@ -884,6 +886,7 @@
   // ---- start
 
   void backend.start().catch(() => ({}) as Start).then(async (start) => {
+    if (start.edges) setEdges(start.edges);
     if (start.popup) {
       popup = true;
       side = start.side;
@@ -912,14 +915,14 @@
   let width = $state(innerWidth);
   let broad = $state(innerWidth >= 900);
   /** The on-screen keyboard takes a part of the window. */
-  let typing = $state(false);
+  let typing = $derived(keyboard.up);
   let tallest = innerHeight, widest = innerWidth;
   function onresize() {
     width = innerWidth;
     broad = innerWidth >= 900;
     tallest = innerWidth === widest ? Math.max(tallest, innerHeight) : innerHeight;
     widest = innerWidth;
-    typing = innerHeight < tallest * 0.8;
+    if (!keyboard.told) keyboard.up = innerHeight < tallest * 0.8;
   }
   let wide = $derived(broad && !popup);
   let panelWidth = $derived(Math.round(Math.min(280, Math.max(148, width * 0.44))));
@@ -947,6 +950,18 @@
     : screen.at === 'tabs' || screen.at === 'review' || screen.at === 'reading' || screen.at === 'bars' ? t(screen.at) : '');
 
   // ---- bars
+
+  /**
+   * How much of the page the bars cover. It stays so when they go away for a time, as for the
+   * keyboard: the end of an article must not get under a bar that comes back.
+   */
+  let above = $state(66), below = $state(78);
+  /** The same for articles. Those that wait behind other screens keep theirs, or they would lose their place. */
+  let around = $state({ above: 66, below: 78 });
+  function cover(at: 'above' | 'below', height: number) {
+    if (at === 'above') above = height; else below = height;
+    if (screen.at === 'word') around[at] = height;
+  }
 
   /** The popup has one word and no sections. */
   const apart: ButtonId[] = ['words', 'newTab', 'tabs', 'note', 'favorites', 'progress', 'dicts', 'settings'];
@@ -1089,8 +1104,12 @@
   {/if}
 {/snippet}
 
-<div class={['app', { wide, floating: prefs.hideBars && screen.at === 'word', away: !bars && !overlay, split: leafing && !wide }]} style:--words={leafing && !wide ? `${panelWidth}px` : null}>
+<div class={['app', { wide, away: screen.at === 'word' && !bare && prefs.hideBars && !bars && !overlay, split: leafing && !wide }]} style:--words={leafing && !wide ? `${panelWidth}px` : null}
+  style:--above={`${above}px`} style:--below={`${below}px`}>
   {#if side}<Grip bind:side />{/if}
+  <div class="top">
+  <div class="fade"></div>
+  <div class="bars" {@attach tall((h) => cover('above', h), screen.at, strip, edges.top)}>
   {#if head || overlay === 'find'}<header>
     {#if overlay === 'find'}
       <form onsubmit={(e) => { e.preventDefault(); seek(1); }} role="search">
@@ -1153,24 +1172,26 @@
   {#if strip && !full && (screen.at !== 'search' || wide)}
     <TabStrip {tabs} tab={screen.at === 'word' ? tab : 0} {wide} onopen={(x) => openTab(x.id)} onclose={closeTab} onnew={newTab} />
   {/if}
+  </div>
+  </div>
 
   <div class="panes" {@attach sideways(swipe, () => onPage)}>
     {#if leafing || moving}
       <div class={['leaves', { still: !moving }]} style:width={wide ? null : `${panelWidth}px`} style:transition={gliding ? `transform ${pace}, opacity ${pace}` : null}
         style:transform={moving ? across((out - 1) * 32) : null} style:opacity={moving ? 0.3 + 0.7 * out : null}>
-        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} {dark} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict); }} onfail={fail} />
+        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} {dark} {below} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict); }} onfail={fail} />
       </div>
     {/if}
     {#if showList && !leafing}<nav class="list" bind:this={list}>{@render words()}</nav>{/if}
     <div class={['stage', { gone: showList && !wide, moving }]} bind:this={stage} style:transform={moving ? across(pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
       {#each pages as p (p.key)}
-        <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
-          onmessage={(m) => onmessage(p, m)} onmove={(by) => { bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onopen={open}
+        <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
+          onmessage={(m) => onmessage(p, m)} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onopen={open}
           onall={() => { muted.ids = []; choose(''); }} onnote={() => note(found?.word ?? p.word)}
           onmenu={(id) => { menuOf = id; raise('article'); }} similar={wide ? undefined : words} />
       {/each}
       {#if full || bare}
-        <main class={{ headless: !head }} bind:this={main}>
+        <main bind:this={main}>
           {#if screen.at === 'settings' || screen.at === 'setting'}
             <Settings part={screen.at === 'setting' ? screen.part : undefined} {wide} onpart={(part) => go({ at: 'setting', part })}
               history={recent.length} onsave={saveHistory} onclear={clearHistory} onsay={say} onbars={() => go({ at: 'bars' })} onhelp={() => raise('help')} ondicts={() => { managed = ''; go({ at: 'dicts' }); }} ontexts={inTexts} />
@@ -1218,11 +1239,13 @@
     <button class="notice" onclick={() => section('dicts')}>{t('indexing')} {dicts.find((d) => d.id === working)?.name}</button>
   {/if}
 
+  {#if edges.buttons}<div class="fade buttons"></div>{/if}
   {#if !typing && overlay !== 'find'}
+    {#if prefs.reader && (screen.at === 'word' || !popup)}<div class="fade paper"></div>{/if}
     {#if screen.at === 'word'}
-      <footer {@attach fitted} {@attach sideways(swipe, () => (prefs.swipe === 'bar' ? swipes : undefined))} class={['tools', { bold: !prefs.captions }]}>{#each fitting('bottom') as id (id)}{@render button(id)}{/each}</footer>
+      <footer {@attach fitted} {@attach tall((h) => cover('below', h), edges.bottom)} {@attach sideways(swipe, () => (prefs.swipe === 'bar' ? swipes : undefined))} class={['tools', { bold: !prefs.captions }]}>{#each fitting('bottom') as id (id)}{@render button(id)}{/each}</footer>
     {:else if !popup}
-      <footer {@attach fitted} class={['sections', { bold: !prefs.captions }]}>{#each bar('main') as id (id)}{@render button(id)}{/each}</footer>
+      <footer {@attach fitted} {@attach tall((h) => cover('below', h), edges.bottom)} class={['sections', { bold: !prefs.captions }]}>{#each bar('main') as id (id)}{@render button(id)}{/each}</footer>
     {/if}
   {/if}
 
@@ -1299,8 +1322,6 @@
     display: flex;
     flex-direction: column;
     position: relative;
-    padding-top: 0;
-    padding-top: env(safe-area-inset-top);
   }
   header {
     padding: 8px 12px 6px;
@@ -1311,7 +1332,7 @@
     height: 52px;
     border-radius: 26px;
     background: var(--m3-surface-high);
-    box-shadow: var(--shadow);
+    box-shadow: var(--bar-shadow);
     color: var(--dim);
     transition: background-color 0.22s ease, box-shadow 0.18s ease;
   }
@@ -1324,7 +1345,7 @@
     height: 38px;
     border-radius: 19px;
     border: 1px solid var(--m3-outline-variant);
-    background: transparent;
+    background: var(--bg);
     overflow: hidden;
   }
   .kinds button {
@@ -1451,9 +1472,6 @@
     color: var(--accent);
     font-weight: 600;
   }
-  .headless {
-    padding-top: 8px;
-  }
   .star.on :global(path) {
     fill: currentColor;
   }
@@ -1517,8 +1535,13 @@
   .stage.moving::before {
     opacity: 1;
   }
-  .floating .leaves {
-    padding: 68px 0 88px;
+  .leaves {
+    padding-top: var(--above);
+    transition: padding-top 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  /* The name of the dictionary takes the place of the bars. */
+  .away .leaves {
+    padding-top: var(--edge-top);
   }
   .wide .leaves {
     position: relative;
@@ -1536,6 +1559,8 @@
   }
   main,
   .list {
+    padding: calc(var(--above) + 8px) 0 calc(var(--below) + 6px);
+    scroll-padding: calc(var(--above) + 8px) 0 calc(var(--below) + 6px);
     overflow-y: auto;
     overscroll-behavior: contain;
     background: var(--bg);
@@ -1630,43 +1655,21 @@
     width: 44px;
     color: var(--dim);
   }
-  .floating header,
-  .floating footer {
-    position: absolute;
-    left: 0;
-    right: 0;
-    z-index: 3;
-    transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
-  .floating header {
-    top: 0;
-    background: var(--bg);
-  }
-  .floating footer {
-    bottom: 0;
-  }
-
-  .floating .list {
-    padding: 68px 0 88px;
-  }
-  .floating.away header {
-    transform: translateY(-100%);
-  }
-  .floating.away footer {
-    transform: translateY(calc(100% + 28px));
-  }
   /* Floating pill bottom navigation bar in APKUpdater Material 3 Expressive style */
   footer {
     display: flex;
     align-items: center;
-    margin: 4px 12px 10px;
-    margin: 4px 12px calc(10px + env(safe-area-inset-bottom));
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 3;
+    margin: 4px 12px calc(10px + var(--edge-bottom));
     padding: 4px 6px;
     min-height: 64px;
     border-radius: 28px;
     background: var(--m3-surface-high);
     box-shadow: var(--bar-shadow);
-    transition: background-color 0.26s ease;
   }
   footer.bold {
     min-height: 56px;
@@ -1840,8 +1843,7 @@
   .notice {
     position: absolute;
     left: 50%;
-    bottom: 88px;
-    bottom: calc(88px + env(safe-area-inset-bottom));
+    bottom: calc(88px + var(--edge-bottom));
     transform: translateX(-50%);
     max-width: calc(100% - 32px);
     margin: 0;
@@ -1904,7 +1906,8 @@
     width: fit-content;
     min-width: 440px;
     max-width: calc(100% - 24px);
-    align-self: center;
+    margin-left: auto;
+    margin-right: auto;
     justify-content: center;
   }
   .wide footer button {
@@ -1913,5 +1916,76 @@
   .wide header {
     max-width: 640px;
     width: 100%;
+  }
+
+  /* Pages go on behind the bars, those of the system too, and melt into the background under the
+     clock. They have as much room at both ends as the bars take, see `tall`. */
+  .top {
+    position: relative;
+    flex: none;
+    height: 0;
+    z-index: 3;
+  }
+  .bars {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    z-index: 3;
+    padding-top: var(--edge-top);
+    /* What is between the bars can be touched. */
+    pointer-events: none;
+  }
+  .bars > :global(*) > :global(*) {
+    pointer-events: auto;
+  }
+  .bars,
+  footer,
+  .fade {
+    transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  /* Two gradients one over the other, so that neither end is seen as a line. */
+  .fade {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    z-index: 2;
+    height: calc(var(--above) + 12px);
+    pointer-events: none;
+    background: linear-gradient(var(--bg) calc(100% - 36px), transparent), linear-gradient(var(--bg) calc(100% - 36px), transparent);
+  }
+  /* Only under buttons of the system: the line for gestures needs nothing behind it. */
+  .fade.buttons {
+    top: auto;
+    bottom: 0;
+    height: calc(var(--edge-bottom) + 12px);
+    background: linear-gradient(transparent, var(--bg)), linear-gradient(transparent, var(--bg) 60%);
+  }
+  /* Greys of electronic ink are pale and leave traces. */
+  :global(.reader) .fade {
+    height: var(--above);
+    background: var(--bg);
+  }
+  :global(.reader) .fade.buttons {
+    height: var(--edge-bottom);
+  }
+  .fade.paper {
+    top: auto;
+    bottom: 0;
+    height: var(--below);
+  }
+  .away .bars {
+    transform: translateY(-100%);
+  }
+  .away footer {
+    transform: translateY(calc(100% + 28px + var(--edge-bottom)));
+  }
+  /* What stays is for the clock. */
+  .away .top .fade {
+    transform: translateY(calc(var(--edge-top) + 20px - 100%));
+  }
+  .away .paper {
+    transform: translateY(100%);
   }
 </style>

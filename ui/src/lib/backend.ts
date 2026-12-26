@@ -2,6 +2,7 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 // Left out of app builds, see vite.config.ts.
 import { browser } from '#browser';
+import type { Edges } from './edges.svelte.ts';
 import type { Look } from './settings.svelte.ts';
 import type { SystemDynamicColors, SystemFontInfo } from './theme';
 
@@ -102,6 +103,8 @@ export interface Start {
   /** Where the popup stands; missing when it takes the whole screen. */
   side?: 'top' | 'bottom';
   night?: boolean;
+  /** What the bars of the system cover. */
+  edges?: Edges;
   dynamicColors?: SystemDynamicColors;
   systemFont?: SystemFontInfo;
 }
