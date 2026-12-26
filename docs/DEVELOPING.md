@@ -20,6 +20,19 @@ Places to know in `ui/src/lib`:
 - `i18n.ts`: texts, see [TRANSLATING.md](TRANSLATING.md);
 - `backend.ts`: the only place that knows whether this is an app or a browser.
 
+## The start on Android
+
+The browser inside the app takes a second or so of the main thread on a slow phone, so everything else goes on beside it. The order is described in `Start.kt` in `crates/host`:
+
+- from the first moment of the process other threads load the library, open the dictionaries (`engine/start.rs`) and read the code of the browser;
+- the window draws its first frame without a page, and only then the browser gets the main thread;
+- what the page would ask for before its own first frame comes inside it, as `window.first`;
+- whatever the first frame can do without waits in `later()`.
+
+Until the page is there, the window shows the first screen as `cover.ts` has described it the last time and `Sketch.kt` draws it. The description is taken from the screen itself, so changes of styles need nothing. Two things do: a kind of drawing that `trace` does not know, such as a picture or a second shadow, for then there is no cover and the console tells why, and another part of the screen that depends on something new, which has to be added to `of` in `cover()`.
+
+To measure a start, stop the app (`adb shell am force-stop`) and open it with `adb shell am start -W`: that tells the time of the first frame, and "Fully drawn" in `adb logcat` that of the page.
+
 ## Building
 
 You need Rust 1.95 or newer, Node 22, and `wasm-bindgen-cli` of the version in `crates/wasm/Cargo.toml`. For Android also JDK 17 or newer, the SDK and the NDK.

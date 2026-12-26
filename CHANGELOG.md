@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The app opens faster, most of all on slow phones. Android draws the first screen itself, before the browser inside the app has started, and a tap on it is not lost. Dictionaries are made ready meanwhile, each opened only when it is needed, and the first search does not wait for them.
+- A word from another app is looked up while its window is still opening, so articles come together with the window.
+- The search field no longer reads all words of all dictionaries when it is tapped.
 - The app takes the whole screen. Articles and lists go on behind the clock, the search, the tabs and the bar at the bottom, down to the very edge, and melt into the background under the clock. At the beginning and at the end of a page nothing is behind the bars. The bars stay where they are; with the setting "Hide the bars while scrolling" those of an article go away while it is scrolled down, tabs included, and come back when it is scrolled up.
 - The words of a dictionary beside its article. Swipe right over an article, or tap "Words" at the bottom: the list opens at the word being read, a tap opens another one next to it, and a swipe left closes the list. The handle at its edge leads through the whole dictionary and shows the first letters on the way; the name on top changes the dictionary. Words read this way do not go into the history, and "Previous word" leads to the one from which the leafing began.
 - A swipe to that list has to go far and straight enough; otherwise the page scrolls as always. The article gets its new width out of sight, and the line you were reading stays where it was. Settings → Side panel: whether a swipe begins anywhere in an article, near the left edge, on the bar at the bottom or nowhere, and how far a finger has to go.
