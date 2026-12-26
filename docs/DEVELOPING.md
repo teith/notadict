@@ -119,7 +119,7 @@ Links out of the dictionary, under pictures and in tables with headings (forms o
 
 A link that leads nowhere and has a bracket in its text is one phrase or several words (`Reader::unfold`): "Zorn(es)ausbruch", but "cyganić (imperfective) ocyganić".
 
-Words that differ by marks or by a capital letter alone are different words: "schon" and "schön", "Mutter" and "mutter". `fold` makes them one, so each pair in `.ties` keeps how the text was written (`spelled`). Lists with small letters only have it from their articles (`capitals`). The number of a homonym is no part of the word (`bare`): "bank 1", "LIVRE.2" and "buy_1" are answered as "bank", "LIVRE" and "buy", but "March 17" is not "march".
+Words that differ by marks or by a capital letter alone are different words: "schon" and "schön", "Mutter" and "mutter". `fold` makes them one, so each pair in `.ties` keeps how the text was written (`spelled`). Lists with small letters only have it from their articles (`capitals`). The number of a homonym is no part of the word (`bare`): "bank 1", "LIVRE.2" and "buy_1" are answered as "bank", "LIVRE" and "buy", but "March 17" is not "march". Neither is the end of another form ("OGIVAL, ALE", `without_end`).
 
 Files are made with little memory whatever the size of the dictionary, and nothing in an answer grows with it: every list that is read has a limit. Try a change on a dictionary with millions of entries too.
 

@@ -1537,7 +1537,8 @@ impl Near<'_> {
             "see" | "link" if !rel::in_phrase(&key, &self.key) => 5,
             _ => 7,
         };
-        if fits && !self.forms.contains(&key) && unnumbered(&key) != unnumbered(&self.key) && word.chars().count() <= 60 && word.split_whitespace().count() <= long && rel::writing(&key) == self.writing {
+        let itself = |key: &str| unnumbered(key) == unnumbered(&self.key);
+        if fits && !self.forms.contains(&key) && !itself(&key) && !rel::without_end(&word).is_some_and(|w| itself(&fold(w))) && word.chars().count() <= 60 && word.split_whitespace().count() <= long && rel::writing(&key) == self.writing {
             self.groups.add(kind, by, word, key);
         }
     }
@@ -1551,6 +1552,9 @@ impl Near<'_> {
         let mut names = vec![self.key.clone()];
         if let Some(bare) = self.without_number(&self.key)? {
             self.key = bare;
+        }
+        if let Some(word) = rel::without_end(&self.shown) {
+            names.push(std::mem::replace(&mut self.key, fold(word)));
         }
         // What belongs to a word belongs to its forms.
         let form = own.html.is_empty() && !own.of.is_empty();

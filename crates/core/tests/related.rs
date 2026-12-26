@@ -598,6 +598,20 @@ fn words_of_one_article() {
     let mut words = vec![of("cliché", "cliché, ée<br>worn out", &["cliché, ée", "clichés"])];
     words.extend(["jeune", "neuf", "usé", "vieux"].map(|w| of(w, w, &[])));
     assert_eq!(stardict("Little fr-en", &words).ready().of("cliché"), "card: clichés");
+
+    // Where that is the headword, others still write the word alone.
+    let words = [
+        of("ogival, ale", "ogival, ale<br>gothique.<br>ogival", &["ogival"]),
+        of("cylindro-ogival", "en cylindre, ogival", &[]),
+        of("gothique", "très ancien ; ogival", &[]),
+        of("neuf, euve.2", "neuf, euve<br>Synonymes : neuf, nouveau", &["neuf.2"]),
+        of("neuf.1", "huit et un", &["neuf"]),
+        of("nouveau", "Synonymes : neuf", &[]),
+    ];
+    let book = stardict("Little fr-fr", &words).ready();
+    assert_eq!(book.of("ogival, ale"), "near: gothique; phrase: cylindro-ogival");
+    assert_eq!(book.of("neuf, euve.2"), "syn: nouveau");
+    assert_eq!(book.of("neuf"), "card: neuf.1; syn: nouveau");
 }
 
 /// Files of dictd: headwords and the article that they lead to.

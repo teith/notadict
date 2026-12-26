@@ -780,6 +780,17 @@ pub fn akin(a: &str, b: &str) -> bool {
     shares(&a, &b, a.len().min(b.len()).div_ceil(2).min(3)) || (a.first() == b.first() && shares(&bare(&a), &bare(&b), 2))
 }
 
+/// "Ogival, ale" and "amigo, ga" have the end of another form behind them, as French and Spanish
+/// dictionaries write adjectives: the word itself.
+pub fn without_end(word: &str) -> Option<&str> {
+    let (word, end) = word.split_once(',')?;
+    let (word, end) = (word.trim(), end.trim().trim_end_matches(|c: char| c == '.' || c.is_ascii_digit()));
+    // It begins with one of the last letters: "accusateur, trice". "Church, Alonzo" is a name.
+    let joins = |c: char| word.chars().rev().take(5).any(|w| w.to_lowercase().eq(c.to_lowercase()));
+    let fits = !word.contains(' ') && end != word && end.chars().count() <= 8 && end.chars().all(is_letter) && end.chars().next().is_some_and(joins);
+    fits.then_some(word)
+}
+
 /// Whether a folded word is in a folded phrase, as it is or with another ending.
 pub fn in_phrase(phrase: &str, word: &str) -> bool {
     let words = |s: &'_ str| s.split(|c: char| !is_word(c)).filter(|w| !w.is_empty()).map(|w| w.chars().collect::<Vec<char>>()).collect::<Vec<_>>();
