@@ -13,7 +13,7 @@ use std::{
     io,
     os::fd::FromRawFd,
     path::PathBuf,
-    sync::{Arc, OnceLock, RwLock},
+    sync::{Arc, Mutex, OnceLock, PoisonError, RwLock},
     time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{plugin::{PluginApi, PluginHandle}, AppHandle, Runtime, WebviewWindow};
@@ -145,8 +145,26 @@ impl Files {
     }
 }
 
+/// The class HostPlugin. Tauri looks through all of its methods on the main thread, while at the
+/// start the page waits for that thread. Nobody wants the plugin before the page has drawn itself,
+/// so whoever comes first makes it.
+struct Plugin<R: Runtime> {
+    api: PluginApi<R, ()>,
+    made: Mutex<Option<PluginHandle<R>>>,
+}
+impl<R: Runtime> Plugin<R> {
+    fn get(&self) -> Result<PluginHandle<R>, String> {
+        let mut made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(made) = &*made {
+            return Ok(made.clone());
+        }
+        let new = self.api.register_android_plugin("dict.host", "HostPlugin").map_err(|e| e.to_string())?;
+        Ok(made.insert(new).clone())
+    }
+}
+
 pub struct Host<R: Runtime> {
-    plugin: PluginHandle<R>,
+    plugin: Arc<Plugin<R>>,
     files: Arc<Files>,
 }
 impl<R: Runtime> Clone for Host<R> {
@@ -155,8 +173,8 @@ impl<R: Runtime> Clone for Host<R> {
     }
 }
 
-pub fn start<R: Runtime, C: DeserializeOwned>(_: &AppHandle<R>, api: PluginApi<R, C>) -> Result<Host<R>, Box<dyn std::error::Error>> {
-    Ok(Host { plugin: api.register_android_plugin("dict.host", "HostPlugin")?, files: FILES.wait().clone() })
+pub fn start<R: Runtime>(_: &AppHandle<R>, api: PluginApi<R, ()>) -> Result<Host<R>, Box<dyn std::error::Error>> {
+    Ok(Host { plugin: Arc::new(Plugin { api, made: Mutex::default() }), files: FILES.wait().clone() })
 }
 
 #[derive(Deserialize)]
@@ -170,16 +188,21 @@ struct Text {
 
 impl<R: Runtime> Host<R> {
     fn run<T: DeserializeOwned>(&self, command: &str, args: Value) -> Result<T, String> {
-        self.plugin.run_mobile_plugin(command, args).map_err(|e| e.to_string())
+        self.plugin.get()?.run_mobile_plugin(command, args).map_err(|e| e.to_string())
     }
 
     /// For what concerns the window the user is looking at.
     fn run_in<T: DeserializeOwned>(&self, w: &WebviewWindow<R>, command: &str, args: Value) -> Result<T, String> {
-        self.plugin.run_mobile_plugin_with_webview(w.as_ref(), command, args).map_err(|e| e.to_string())
+        self.plugin.get()?.run_mobile_plugin_with_webview(w.as_ref(), command, args).map_err(|e| e.to_string())
     }
 
     pub fn files(&self) -> Arc<Files> {
         self.files.clone()
+    }
+
+    /// Has the main thread call `answer` of the class Native as soon as it is free.
+    pub fn answer(&self) -> Result<(), String> {
+        self.files.java.ask("answer", "").map(drop)
     }
 
     /// What the page of a new window is told about it, see `Start` in backend.ts. Given out once.

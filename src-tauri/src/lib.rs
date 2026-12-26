@@ -207,10 +207,14 @@ fn answer_sysfont(host: &Host<Wry>, key: &str) -> http::Response<Vec<u8>> {
 /// about the window.
 fn first(engine: Arc<Engine>, start: Value) -> String {
     let word = start["query"].as_str().map(str::to_string);
-    let (tx, rx) = mpsc::channel();
-    spawn_blocking(move || tx.send(engine.first(word.as_deref(), ORIGIN)));
-    // After an update it may take long. Then the page draws itself without that and asks.
-    let mut first = rx.recv_timeout(Duration::from_millis(150)).unwrap_or_else(|_| json!({}));
+    let mut first = if engine.prompt(word.as_deref()) {
+        engine.first(word.as_deref(), ORIGIN)
+    } else {
+        let (tx, rx) = mpsc::channel();
+        spawn_blocking(move || tx.send(engine.first(word.as_deref(), ORIGIN)));
+        // After an update it may take long. Then the page draws itself without that and asks.
+        rx.recv_timeout(Duration::from_millis(150)).unwrap_or_else(|_| json!({}))
+    };
     first["start"] = start;
     // Neither a tag nor what older browsers take for the end of a line.
     first.to_string().replace('<', "\\u003c").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
@@ -230,6 +234,9 @@ fn find(f: impl FnOnce() + Send + 'static) {
 /// programs are built while the page still reads its script. Nobody sees that behind the cover
 /// that Android draws, see Cover.kt.
 const SAMPLE: &str = include_str!("sample.html");
+/// Before the first text a process looks into every font of the system, and a slow phone needs a good part
+/// of a second for that. So another thread measures a letter while the page still reads its script.
+const FONTS: &str = "<script>try{window.OffscreenCanvas&&new Worker(\"data:text/javascript,new OffscreenCanvas(1,1).getContext('2d').measureText('A');close()\")}catch(e){}</script>";
 static NEW: AtomicBool = AtomicBool::new(cfg!(target_os = "android"));
 
 /// Every window is made here.
@@ -243,10 +250,10 @@ fn open(app: &AppHandle, window: &str, builder: WebviewWindowBuilder<'_, Wry, Ap
         let Some((head, body)) = page.find("<script").map(|at| page.split_at(at)) else { return };
         let Some(start) = handle.host().start(&label) else { return };
         let first = first(handle.state::<Arc<Engine>>().inner().clone(), start);
-        let sample = if NEW.swap(false, Ordering::Relaxed) { SAMPLE } else { "" };
+        let (fonts, sample) = if NEW.swap(false, Ordering::Relaxed) { (FONTS, SAMPLE) } else { ("", "") };
         let app = "<div id=\"app\"></div>";
         let body = body.replacen(app, &[app, sample].concat(), 1);
-        *response.body_mut() = [head, "<script>window.first=", &first, "</script>", &body].concat().into_bytes().into();
+        *response.body_mut() = [head, fonts, "<script>window.first=", &first, "</script>", &body].concat().into_bytes().into();
     });
     // The user may have closed it meanwhile.
     if let Err(e) = builder.build() {
@@ -258,11 +265,11 @@ fn open(app: &AppHandle, window: &str, builder: WebviewWindowBuilder<'_, Wry, Ap
 pub fn run() {
     #[cfg(target_os = "android")]
     android::threads();
-    #[cfg(target_os = "android")]
-    let window = android::drawn(None);
-    let builder = tauri::Builder::default();
+    let (context, builder) = (tauri::generate_context!(), tauri::Builder::default());
     #[cfg(target_os = "android")]
     let builder = builder.invoke_system(include_str!("bridge.js"));
+    #[cfg(target_os = "android")]
+    let deputy = android::Deputy::new();
     builder
         .plugin(dict_host::init())
         .register_asynchronous_uri_scheme_protocol("dict", |ctx, request, responder| {
@@ -285,11 +292,16 @@ pub fn run() {
             app.manage(new_engine(app.host().files(), app.path().app_data_dir()?.join("index")));
             let config = &app.config().app.windows[0];
             let builder = WebviewWindowBuilder::from_config(app.handle(), config)?;
+            // So far the main thread was not needed.
             #[cfg(target_os = "android")]
-            let builder = match window {
+            let builder = match android::drawn(None) {
                 Some(id) => builder.activity_id(id),
                 None => builder,
             };
+            #[cfg(target_os = "android")]
+            if let Some(deputy) = deputy {
+                deputy.leave(app.host().inner());
+            }
             open(app.handle(), &config.label, builder);
             Ok(())
         })
@@ -297,7 +309,7 @@ pub fn run() {
             call, add_folder, folders, forget_folder, delete_files, speak, open_url, picture, paste, copy, share, language_names, save, take_query, shown, cover, theme, popup_full,
             dock, volume_keys, open_main, close
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("the app could not start")
         .run(|_app, _event| {
             #[cfg(target_os = "android")]

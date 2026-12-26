@@ -414,6 +414,7 @@ fn a_word_from_another_app_is_ready_when_asked_for() {
     assert_eq!(found["dicts"][0]["words"], json!(["cat"]));
 
     let e = Engine::new(Arc::new(files.clone()), store.clone());
+    assert!(!e.prompt(None));
     e.expect("cats", "http://x");
     assert_eq!(counted(&mut || assert_eq!((lookup(&e, "cats"), page(&e)), (found.clone(), article.clone()))), 0);
     // Such an answer is good for one time.
@@ -422,7 +423,10 @@ fn a_word_from_another_app_is_ready_when_asked_for() {
     // It may go into the page itself, with the pictures of the dictionaries.
     e.expect("cats", "http://x");
     assert!(!e.missing("cats"));
+    let reads = (files.1.load(SeqCst), store.1.load(SeqCst));
+    assert!(e.prompt(None) && e.prompt(Some("cats")) && !e.prompt(Some("dog")));
     let first = e.first(Some("cats"), "http://x");
+    assert_eq!((files.1.load(SeqCst), store.1.load(SeqCst)), reads);
     assert_eq!(first["dicts"], dicts);
     let (blank, key) = (first["blank"].as_str().unwrap(), format!("{id}\ncat\n{{\"dark\":true}}"));
     let pages = json!({ key: std::str::from_utf8(&article).unwrap().strip_prefix(blank).unwrap() });

@@ -55,6 +55,8 @@ struct Expected {
     guess: Option<((usize, u64), Found)>,
     /// By dictionary, word and look. Missing until it is known where the word is.
     pages: Option<Vec<([String; 3], Answer<Page>)>>,
+    /// All that is seen first, see `first`.
+    whole: Answer<Value>,
 }
 enum Job<'a> {
     Speller(&'a Speller),
@@ -111,7 +113,7 @@ impl Engine {
         let habits = self.habits();
         let found = Answer::default();
         *self.start.missing.lock().unwrap() = None;
-        *self.start.expected() = Some(Expected { since: Instant::now(), word: word.into(), dicts: habits.dicts.clone(), found: Some(found.clone()), guess: None, pages: None });
+        *self.start.expected() = Some(Expected { since: Instant::now(), word: word.into(), dicts: habits.dicts.clone(), found: Some(found.clone()), guess: None, pages: None, whole: Answer::default() });
         self.wake();
         let dicts = self.chosen(&json!({ "dicts": habits.dicts }));
         let Ok(found) = found.get_or_init(|| self.lookup(word, &dicts).map_err(|e| e.to_string())) else { return };
@@ -130,6 +132,7 @@ impl Engine {
         for ([id, word, look], page) in self.opening(word, found) {
             page.get_or_init(|| self.served_page(&id, &word, &look, origin));
         }
+        self.whole(word, origin);
     }
 
     /// Whether it is known by now that no dictionary has the word that was expected. For hosts that
@@ -160,39 +163,55 @@ impl Engine {
     /// make them.
     pub fn first(&self, word: Option<&str>, origin: &str) -> Value {
         let Ok(dicts) = self.refresh(true, false) else { return json!({}) };
-        let blank = render::blank(origin);
-        let mut first = json!({ "dicts": dicts, "blank": blank });
-        let Some(word) = word.filter(|w| is_word(w)) else { return first };
-        let args = json!({ "dicts": self.habits().dicts });
-        // Whoever does not wait for the end of this will ask for the same.
-        if let Ok(answer) = self.answer(word, &args, |found| found.clone()) {
-            let mut room = ICONS;
-            let ids: Vec<_> = answer["dicts"].as_array().into_iter().flatten().filter_map(|d| d["id"].as_str()).take(SEEN).collect();
-            let icons: serde_json::Map<_, _> = ids
-                .into_iter()
-                .filter_map(|id| Some((id.to_string(), self.icon(id).ok()?)))
-                .filter(|(_, icon)| {
-                    let size = icon["data"].as_str().map_or(0, str::len);
-                    let fits = size <= room;
-                    room -= if fits { size } else { 0 };
-                    fits
-                })
-                .collect();
-            let mut pages = serde_json::Map::new();
-            let mut seen = 0;
-            for ([id, word, look], page) in self.opening(word, &answer) {
-                let page = page.get_or_init(|| self.served_page(&id, &word, &look, origin));
-                let Some(page) = page.strip_prefix(blank.as_bytes()).filter(|p| p.len() < LONG) else { break };
-                let page = String::from_utf8_lossy(page);
-                seen += NAME + render::letters(&page);
-                pages.insert([id, word, look].join("\n"), page.into());
-                if seen > LETTERS {
-                    break;
-                }
-            }
-            first["found"] = json!({ "word": word, "dicts": args["dicts"], "answer": answer, "icons": icons, "pages": pages });
+        let mut first = json!({ "dicts": dicts, "blank": render::blank(origin) });
+        let found = word.filter(|w| is_word(w)).map(|w| self.whole(w, origin)).filter(|f| !f.is_null());
+        if let Some(found) = found {
+            first["found"] = found;
         }
         first
+    }
+
+    /// Whether `first` has nothing to do but to put together what is there. Otherwise it may take long.
+    pub fn prompt(&self, word: Option<&str>) -> bool {
+        let there = |w| self.start.expected().as_ref().is_some_and(|e| e.word == w && e.whole.get().is_some());
+        !self.slots.read().unwrap().is_empty() && word.filter(|w| is_word(w)).is_none_or(there)
+    }
+
+    /// Null when nothing could be asked.
+    fn whole(&self, word: &str, origin: &str) -> Value {
+        let ready = self.start.expected().as_ref().filter(|e| e.word == word).map(|e| e.whole.clone()).unwrap_or_default();
+        ready.get_or_init(|| self.make_whole(word, origin)).clone()
+    }
+    fn make_whole(&self, word: &str, origin: &str) -> Value {
+        let args = json!({ "dicts": self.habits().dicts });
+        // Whoever does not wait for the end of this will ask for the same.
+        let Ok(answer) = self.answer(word, &args, |found| found.clone()) else { return Value::Null };
+        let mut room = ICONS;
+        let ids: Vec<_> = answer["dicts"].as_array().into_iter().flatten().filter_map(|d| d["id"].as_str()).take(SEEN).collect();
+        let icons: serde_json::Map<_, _> = ids
+            .into_iter()
+            .filter_map(|id| Some((id.to_string(), self.icon(id).ok()?)))
+            .filter(|(_, icon)| {
+                let size = icon["data"].as_str().map_or(0, str::len);
+                let fits = size <= room;
+                room -= if fits { size } else { 0 };
+                fits
+            })
+            .collect();
+        let blank = render::blank(origin);
+        let mut pages = serde_json::Map::new();
+        let mut seen = 0;
+        for ([id, word, look], page) in self.opening(word, &answer) {
+            let page = page.get_or_init(|| self.served_page(&id, &word, &look, origin));
+            let Some(page) = page.strip_prefix(blank.as_bytes()).filter(|p| p.len() < LONG) else { break };
+            let page = String::from_utf8_lossy(page);
+            seen += NAME + render::letters(&page);
+            pages.insert([id, word, look].join("\n"), page.into());
+            if seen > LETTERS {
+                break;
+            }
+        }
+        json!({ "word": word, "dicts": args["dicts"], "answer": answer, "icons": icons, "pages": pages })
     }
 
     /// Reads what the first search would otherwise wait for.

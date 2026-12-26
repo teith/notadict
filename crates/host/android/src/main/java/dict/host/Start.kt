@@ -4,14 +4,19 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.graphics.HardwareRenderer
 import android.net.Uri
+import android.os.Build
 import android.os.Process
 import android.util.Log
 import android.webkit.WebSettings
+import android.webkit.WebView
 import androidx.profileinstaller.ProfileInstaller
+import androidx.webkit.Profile
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewStartUpConfig
-import app.tauri.plugin.PluginManager
+import androidx.webkit.internal.WebViewGlueCommunicator
+import org.chromium.support_lib_boundary.util.BoundaryInterfaceReflectionUtil
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -37,6 +42,8 @@ internal object Native {
     @JvmStatic external fun warm()
     /** The first frame of a window is on the screen, so its page may be made. `first` is the window that the process began with. */
     @JvmStatic external fun drawn(window: Int, first: Boolean)
+    /** From now on the main thread does what Rust asks it for. */
+    @JvmStatic external fun answer()
 }
 
 private val started = AtomicBoolean()
@@ -95,6 +102,9 @@ fun begin(context: Context, library: String) {
         Native.begin(Direct::class.java, app.applicationInfo.dataDir, app.cacheDir.path)
         synchronized(jobs) { early.also { early = null } }?.forEach(::work)
     }
+    // With the first of these comes the thread that draws. The system would make it in front of the first
+    // window, and the main thread would stand still for that, see `work`. This one is for nothing else.
+    if (Build.VERSION.SDK_INT >= 29) work { HardwareRenderer() }
     // The first window asks for them at once.
     work { settings(app) }
     work { readAhead(app) }
@@ -123,19 +133,37 @@ internal fun isMissing(word: String) = synchronized(jobs) { early == null } && N
 internal fun drawn(activity: Activity, window: Int, first: Boolean) {
     Native.drawn(window, first)
     if (!first) return
-    // Rust asks for it next. Hundreds of small classes, and the first frame had better things to do.
-    work {
-        PluginManager.activity
-        HostPlugin::class.java.declaredMethods
-    }
     // Starts the browser, which takes long, while Rust prepares the window. That is the way of WebViewCompat too.
     runCatching { WebSettings.getDefaultUserAgent(activity.applicationContext) }
+    runCatching { beginPages(activity) }
 }
+
+/**
+ * Pages live in a process of their own. The browser begins it together with the address of the first page, which then
+ * waits for it. Asked at once it is up by the time that the window is ready for its page.
+ */
+private fun beginPages(activity: Activity) {
+    val browser = WebViewGlueCommunicator.getFactory()
+    if (BoundaryInterfaceReflectionUtil.containsFeature(browser.webViewFeatures, "WARM_UP_RENDERER_PROCESS")) {
+        // This is Profile.warmUpRendererProcess of the library, which it has since a version that is not for Android 5 any more.
+        val profile = browser.profileStore.getOrCreateProfile(Profile.DEFAULT_PROFILE_NAME)
+        val face = Class.forName("org.chromium.support_lib_boundary.ProfileBoundaryInterface", false, profile.javaClass.classLoader)
+        profile.invoke(profile, face.getMethod("warmUpRendererProcess"), null)
+    } else if (Build.VERSION.SDK_INT >= 26) {
+        // Before that, version 139 or so, an empty page has to do. Before Android 8 there is no such process.
+        empty = WebView(activity.applicationContext).apply { loadUrl("about:blank") }
+    }
+}
+
+/** See beginPages. */
+private var empty: WebView? = null
 
 /** The first page is on the screen, and nobody waits for anything. */
 internal fun settle() {
     // By then the browser has done what it had put off.
     if (!settled.getAndSet(true)) main.postDelayed({
+        empty?.destroy()
+        empty = null
         work { writeDown(Direct.context) }
         // Android compiles what a start goes through, sooner or later.
         work { ProfileInstaller.writeProfile(Direct.context) }
