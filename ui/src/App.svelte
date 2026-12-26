@@ -25,7 +25,7 @@
   import { dueCount } from './lib/learn.svelte';
   import SideArrows from './lib/SideArrows.svelte';
   import { opened } from './lib/opened';
-  import { cache, load, look, paint, painted, prefs, setSystemDynamic, setSystemFont, store } from './lib/settings.svelte.ts';
+  import { cache, load, look, paint, painted, prefs, setSystemDynamic, setSystemFont, store, tiedOn } from './lib/settings.svelte.ts';
   import { play } from './lib/sound';
   import { countDict, countWord } from './lib/stats.svelte';
   import { reopen, step, turn, type Tab } from './lib/tabs';
@@ -49,8 +49,8 @@
    * quicker; until then nothing is where these belong.
    */
   let more = $state.raw<Partial<typeof import('./lib/more')>>({});
-  let { ArticleMenu, ArticlePick, BarsEdit, DictInfo, Dicts, Favorites, GroupPick, Headwords, Help, NoteEdit,
-    Progress, readAhead, Reading, Review, Settings, Sheet, TabCards, Texts, WordPanel } = $derived(more);
+  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, DictInfo, Dicts, Favorites, goOn, GroupPick, Headwords, Help, NoteEdit,
+    Progress, Reading, Review, Settings, Sheet, TabCards, Texts, wish, WordPanel } = $derived(more);
   const read = () => import('./lib/more').then((all) => void (more = all), () => {});
 
   /** What has come with the page; for one that waits for its word, see Spare.kt, once more with that. */
@@ -561,22 +561,8 @@
     open(h.word, e);
     if (screen.at !== 'word') sought = undefined;
   }
-  let building = $state<{ id: string; part: number }>();
-  async function build(ids: string[], again = false) {
-    for (const id of ids) {
-      building = { id, part: 0 };
-      let anew = again;
-      while (building.part < 1) {
-        const r = await backend.call('index_text', { id, again: anew }).catch(fail);
-        anew = false;
-        if (!r) break;
-        building.part = r.done;
-      }
-      const d = dicts.find((d) => d.id === id);
-      if (d && building.part === 1) d.texts = true;
-    }
-    building = undefined;
-  }
+  /** For all dictionaries, also those to come, or for some. */
+  const makeTexts = (ids: string[]) => (here.dicts ? ask?.(ids) : wish?.('texts', true));
 
   // ---- articles
 
@@ -947,11 +933,18 @@
   }
   /** The start is long over, or its place was taken by the index of words. */
   let settled = $state(false);
-  /** Dictionaries that are to be read for their related words. When there are others, it goes through all of them again. */
+  $effect(() => attend?.({
+    dicts: () => dicts,
+    free: () => !working && !busy,
+    watched: () => screen.at === 'dicts' || screen.at === 'texts',
+    fail,
+  }));
+  /** Dictionaries that are to be prepared for more than looking words up. When there are others, it goes through all of them again. */
   let ripe = $derived(
-    settled && !working && !popup && prefs.relatedAhead ? dicts.filter((d) => d.enabled && d.state === 'ready').map((d) => d.id).sort().join() : '');
+    settled && !working && !popup && (tiedOn() || prefs.textsAhead)
+      ? [tiedOn(), prefs.textsAhead, ...dicts.filter((d) => d.enabled && d.state === 'ready').map((d) => d.id).sort()].join() : '');
   $effect(() => {
-    if (ripe) readAhead?.(() => !working && !building && !busy);
+    if (ripe) goOn && untrack(goOn);
   });
   async function refresh(how?: { again: boolean }) {
     const next = await scan(how);
@@ -1475,9 +1468,9 @@
             {const { id, list } = $derived(screen)}
             {#each dicts.filter((d) => d.id === id) as d (d.id)}<Headwords dict={d} {list} {depth} onopen={(word, e) => open(word, e, d.id, true)} onsay={say} />{/each}
           {:else if screen.at === 'texts'}
-            <Texts query={screen.query} {dicts} within={here} {building} onopen={openHit} onbuild={build} ontry={(q) => { query = q; seekTexts(); }} />
+            <Texts query={screen.query} {dicts} within={here} onopen={openHit} onbuild={makeTexts} ontry={(q) => { query = q; seekTexts(); }} />
           {:else}
-            <Dicts bind:dicts bind:chosen={managed} {dark} {working} {busy} building={!!building} onadd={add} onrefresh={update} onbuild={build} onfolders={() => refresh()} onindex={() => index(true)} onsay={say} oninfo={(d) => { about = d.id; raise('dict'); }} />
+            <Dicts bind:dicts bind:chosen={managed} {dark} {working} {busy} onadd={add} onrefresh={update} onfolders={() => refresh()} onindex={() => index(true)} onsay={say} oninfo={(d) => { about = d.id; raise('dict'); }} />
           {/if}
         </main>
       {/if}
@@ -1496,9 +1489,6 @@
   {/if}
   {#if notice}
     <p class="notice" role="status">{notice.text}{#if notice.action}<button onclick={() => { const run = notice!.action!.run; notice = undefined; run(); }}>{notice.action.label}</button>{/if}</p>
-  {/if}
-  {#if building && screen.at !== 'texts' && !working && !notice}
-    <p class="notice" role="status">{t('textsBuilding', dicts.find((d) => d.id === building?.id)?.name)} {Math.round(building.part * 100)}%</p>
   {/if}
   {#if working && screen.at !== 'dicts'}
     <button class="notice" onclick={() => section('dicts')}>{t('indexing')} {dicts.find((d) => d.id === working.split(',', 1)[0])?.name}</button>
@@ -1561,7 +1551,7 @@
     <Sheet title={chosen.name} onclose={lower}>
       <DictInfo dict={chosen} onchange={(all) => (dicts = all)} onreindex={() => reindex(chosen!)} onremove={() => remove(chosen!)}
         onwords={() => go({ at: 'headwords', id: chosen!.id, list: new WordList() })}
-        onbuild={() => { void build([chosen!.id]); lower(); }} onsay={say} building={!!building} />
+        onsay={say} />
     </Sheet>
   {:else if overlay === 'toc'}
     <Sheet title={t('dictsHere')} onclose={lower}>

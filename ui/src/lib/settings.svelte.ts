@@ -92,8 +92,14 @@ const defaults = {
   panelRelated: false,
   /** Kinds of related words that are not shown. */
   relatedOff: [] as string[],
-  /** Dictionaries are read for them before anybody asks, while the app is open and nobody touches it. */
-  relatedAhead: true,
+  /** There is a side panel, and it has a list of related words. */
+  panel: true,
+  panelTied: true,
+  /** The reader has opened that list, or asked for it. Before that no dictionary is read for it. */
+  tiedUsed: false,
+  /** The search in the text of articles is prepared for all dictionaries, but for those with these ids. */
+  textsAhead: false,
+  textsNot: [] as string[],
   /** Arrows at the sides of the screen: none, between dictionaries, or by a screen. */
   arrows: (eink ? 'pages' : '') as '' | 'dicts' | 'pages',
   /** For electronic ink: no animation, no swipes, plain black on white. */
@@ -152,7 +158,7 @@ const defaults = {
 export type Prefs = typeof defaults;
 
 /** Grows when a default changes for those who already have the app. */
-const VERSION = 8;
+const VERSION = 9;
 const kept = load<Partial<Prefs> & { version?: number }>('prefs', {});
 if ((kept.version ?? 0) < 4) delete kept.tabs;
 if ((kept.version ?? 0) < 5) delete kept.holdTab;
@@ -165,10 +171,17 @@ if ((kept.version ?? 0) < 6) {
   }
 }
 
-// Trial builds turned it on for everybody.
+// Trial builds turned these on for everybody.
 if (kept.version === 7) delete kept.hideBars;
+if ((kept.version ?? 0) < 9) kept.tiedUsed = !!kept.panelRelated;
 
 export const prefs: Prefs & { version: number } = $state({ ...defaults, theme: load('theme', ''), ...kept, version: VERSION });
+/** Whether all dictionaries are to be read for related words. */
+export const tiedOn = () => prefs.panel && prefs.panelTied && prefs.tiedUsed;
+export function setTied(on: boolean) {
+  prefs.panelTied = on;
+  if (on) prefs.panel = prefs.tiedUsed = true;
+}
 /** Everything as it comes with the app, but for what belongs to the dictionaries and to the history. */
 export function resetPrefs() {
   const { groups, group, picturesOffered, swipeTold, historySize } = prefs;

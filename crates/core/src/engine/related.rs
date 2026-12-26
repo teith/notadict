@@ -418,6 +418,11 @@ impl Engine {
         begins().is_some_and(|b| b == made().as_bytes())
     }
 
+    /// Ids of dictionaries that need no work any more.
+    pub(super) fn related_ready(&self) -> Value {
+        self.active().iter().filter(|(info, _)| is_bank(info) || info.words >= MOST || self.complete(info)).map(|(info, _)| info.id.as_str()).collect()
+    }
+
     fn part(&self, info: &Info, i: usize) -> Option<ties::Part> {
         ties::Part::open(self.store.get(&Self::cache_name(info, &format!("ties{i}")))?).ok()
     }

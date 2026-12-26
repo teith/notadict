@@ -509,6 +509,7 @@ impl Engine {
             "headwords" => self.headwords(s("id"), s("filter"), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
             "neighbours" => self.neighbours(s("id"), args["word"].as_str(), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
             "related" => self.related(s("id"), s("word")),
+            "related_ready" => Ok(self.related_ready()),
             "relate" if args["keep"] == true => self.relate_later(),
             "relate" if args["id"].is_null() => self.relate_next(),
             "relate" => self.relate(s("id")),

@@ -97,6 +97,8 @@ interface Methods {
   /** One step of the work that `related` needs to know what other articles say. `done` is of the stage, 1 when all.
       Without `id` the core chooses among dictionaries that lack it and tells which one it was, or none when nothing is
       left. With `keep` nothing goes on, but what was done is there after a start too. */
+  /** Ids of dictionaries for which all of that is done. */
+  related_ready: [{}, string[]];
   relate: [{ id?: string; keep?: boolean }, { id?: string; stage: 'list' | 'read' | 'ready' | 'failed'; done: number }];
   codes: [{}, string[]];
   /** Hunspell dictionaries; one without words could not be read. */

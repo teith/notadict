@@ -293,6 +293,7 @@ fn dictionaries_are_read_ahead() {
     assert_eq!(ahead(), [large, two, one].map(Value::clone));
     assert!([large, two, one].iter().all(|id| done(id)) && !done(off));
     assert!(ahead().is_empty());
+    assert_eq!(call("related_ready", json!({})), json!([large, two, one]));
     let same = &call("related", json!({ "id": large, "word": words[1] }))["groups"][0];
     assert_eq!((&same["kind"], same["parts"][0]["words"].as_array().unwrap().len()), (&json!("same"), 2));
     // Used again, it gets its files too. A new index takes them away.

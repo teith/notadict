@@ -2,13 +2,13 @@
   // Search in the text of articles.
   import { backend, type Dict, type TextHit, type Within } from './backend';
   import { count, t } from './i18n';
+  import { now } from './prepare.svelte.ts';
+  import { prefs } from './settings.svelte.ts';
 
-  let { query, dicts, within, building, onopen, onbuild, ontry }: {
+  let { query, dicts, within, onopen, onbuild, ontry }: {
     query: string;
     dicts: Dict[];
     within: Within;
-    /** How far the index being built is, from 0 to 1. */
-    building?: { id: string; part: number };
     onopen: (hit: TextHit, e?: Event) => void;
     onbuild: (ids: string[]) => void;
     /** Puts an example into the search field. */
@@ -48,22 +48,24 @@
     seen.observe(end);
     return () => seen.disconnect();
   });
-  let bytes = $derived(dicts.filter((d) => missing.includes(d.id)).reduce((n, d) => n + d.size, 0));
+  /** Without those that the reader did not want. */
+  let lacking = $derived(missing.filter((id) => !prefs.textsNot.includes(id)));
+  let bytes = $derived(dicts.filter((d) => lacking.includes(d.id)).reduce((n, d) => n + d.size, 0));
 </script>
 
 <p class="about">{query ? t('textsAbout', query) : t('textsHow')}</p>
 {#if error}<p class="about">{error}</p>{/if}
 
-{#if building}
+{#if now.kind === 'texts'}
   <div class="box">
-    <b>{t('textsBuilding', dicts.find((d) => d.id === building?.id)?.name)}</b>
-    <span class="bar"><i style:width={`${Math.round(building.part * 100)}%`}></i></span>
+    <b>{t('textsBuilding', dicts.find((d) => d.id === now.id)?.name)}</b>
+    <span class="bar"><i style:width={`${Math.round(now.part * 100)}%`}></i></span>
   </div>
-{:else if missing.length}
+{:else if lacking.length}
   <div class="box">
-    <b>{count('textsMissing', missing.length)}</b>
+    <b>{count('textsMissing', lacking.length)}</b>
     <span>{t('textsWhy', String(Math.max(1, Math.round(bytes / 2e6))))}</span>
-    <button class="primary" onclick={() => onbuild(missing)}>{t('textsBuild')}</button>
+    <button class="primary" onclick={() => onbuild(lacking)}>{t('textsBuild')}</button>
   </div>
 {/if}
 

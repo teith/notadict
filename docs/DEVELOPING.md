@@ -84,6 +84,12 @@ Several dictionaries are indexed at a time. When their lists have more than 64 M
 
 Formats read their lists of words in pieces (`in_pieces` in `io.rs`), not whole: such a list may have hundreds of megabytes too.
 
+## What dictionaries are prepared for
+
+Looking words up needs the index of words. Two more things need work of their own: related words, and the search in the text of articles. They do not depend on each other, and neither is made for somebody who does not use it. Each has a switch on the Dictionaries screen (`Prepared.svelte`), where one also sees how far it is; opening "Related" for the first time turns the first one on, and "Prepare" on the screen of the search in texts the second.
+
+`ui/src/lib/prepare.svelte.ts` is the one queue for both. One dictionary is worked on at a time. A dictionary whose related words somebody looks at goes before everything (`prepare`), then the kind that was asked for last, then the other. Neither goes on while words are indexed or within two seconds after a touch, unless the Dictionaries screen or the search in texts is open. Out of sight only texts go on. Nothing of it may happen in the first seconds after a start.
+
 ## Related words
 
 - `related.rs` in the core reads one article: which words it names and what they are to its own word.
@@ -91,7 +97,7 @@ Formats read their lists of words in pieces (`in_pieces` in `io.rs`), not whole:
 - `related/family.rs` learns from a list of headwords how words of one root are made. Endings and prefixes of languages are not built in, and must not be. A pair that it is not sure of needs the help of its two articles (`Near::family` in `engine/related.rs`): one of them has the other word, or both explain alike.
 - `related/roots.rs` and `related/ties.rs` are the two files of a dictionary: `.kin` is made from its headwords, `.ties` from all its articles. When the same dictionary has to get other files after a change, raise `VERSION` in one of them: all dictionaries are then read again.
 - `engine/related.rs` makes these files a step at a time and puts an answer together. Large dictionaries take minutes on slow phones, so what was read is kept with every file that is full and when the app goes out of sight (`Reading::save`, `.tiesat`), and the work goes on from there after a start. Articles are read on several threads (`together`), and the files are the same whatever their number is.
-- `ui/src/lib/related.svelte.ts` tells when: a dictionary that somebody looks at in "Related" goes first (`prepare`), and all others follow after the index of words (`readAhead`), only while the app is on the screen, has nothing else to do and was not touched for two seconds. Nothing of it may happen in the first seconds after a start. Which dictionary is next the core says (`relate_next`): one that was begun, then the others in the order of the reader, those above 64 MB last. One that fails, or with which the app went down five times before anything of it was kept (`try_again`), is left alone.
+- `ui/src/lib/prepare.svelte.ts` tells when, see below. Which dictionary is next the core says (`relate_next`): one that was begun, then the others in the order of the reader, those above 64 MB last. One that fails, or with which the app went down five times before anything of it was kept (`try_again`), is left alone.
 
 Some dictionaries list every form of every word. StarDict keeps forms in `.syn` (`Dictionary::mains`), in others entries that only lead to others are taken for forms when there are many of them (`Habits::leads`). Then only main words are learned from and shown, and a form is answered with what belongs to its main word.
 
