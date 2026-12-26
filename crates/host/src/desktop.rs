@@ -2,24 +2,27 @@ use serde::de::DeserializeOwned;
 use std::{fs::File, io, marker::PhantomData, path::{Path, PathBuf}, sync::{Arc, RwLock}};
 use tauri::{plugin::PluginApi, AppHandle, Manager, Runtime, WebviewWindow};
 
-pub struct Host<R: Runtime> {
-    /// The list of chosen folders, one per line.
-    config: PathBuf,
-    folders: Arc<RwLock<Vec<PathBuf>>>,
-    _r: PhantomData<fn() -> R>,
+/// The files of the user.
+pub struct Files {
+    folders: RwLock<Vec<PathBuf>>,
 }
-impl<R: Runtime> Clone for Host<R> {
-    fn clone(&self) -> Self {
-        Host { config: self.config.clone(), folders: self.folders.clone(), _r: PhantomData }
+impl Files {
+    pub fn known(&self) -> Vec<(String, u64)> {
+        self.look(true)
     }
-}
+    pub fn look(&self, _all: bool) -> Vec<(String, u64)> {
+        let mut out = Vec::new();
+        self.folders.read().unwrap().iter().for_each(|f| walk(f, &mut out));
+        out
+    }
 
-pub fn start<R: Runtime, C: DeserializeOwned>(app: &AppHandle<R>, _: PluginApi<R, C>) -> Result<Host<R>, Box<dyn std::error::Error>> {
-    let dir = app.path().app_config_dir()?;
-    std::fs::create_dir_all(&dir)?;
-    let config = dir.join("folders.txt");
-    let folders = std::fs::read_to_string(&config).unwrap_or_default().lines().map(PathBuf::from).collect();
-    Ok(Host { config, folders: Arc::new(RwLock::new(folders)), _r: PhantomData })
+    pub fn open(&self, path: &str) -> io::Result<File> {
+        File::open(path)
+    }
+
+    pub fn delete(&self, path: &str) -> Result<(), String> {
+        std::fs::remove_file(path).map_err(|e| e.to_string())
+    }
 }
 
 fn walk(dir: &Path, out: &mut Vec<(String, u64)>) {
@@ -33,20 +36,43 @@ fn walk(dir: &Path, out: &mut Vec<(String, u64)>) {
     }
 }
 
+pub struct Host<R: Runtime> {
+    /// The list of chosen folders, one per line.
+    config: PathBuf,
+    files: Arc<Files>,
+    _r: PhantomData<fn() -> R>,
+}
+impl<R: Runtime> Clone for Host<R> {
+    fn clone(&self) -> Self {
+        Host { config: self.config.clone(), files: self.files.clone(), _r: PhantomData }
+    }
+}
+
+pub fn start<R: Runtime, C: DeserializeOwned>(app: &AppHandle<R>, _: PluginApi<R, C>) -> Result<Host<R>, Box<dyn std::error::Error>> {
+    let dir = app.path().app_config_dir()?;
+    std::fs::create_dir_all(&dir)?;
+    let config = dir.join("folders.txt");
+    let folders = std::fs::read_to_string(&config).unwrap_or_default().lines().map(PathBuf::from).collect();
+    Ok(Host { config, files: Arc::new(Files { folders: RwLock::new(folders) }), _r: PhantomData })
+}
+
 impl<R: Runtime> Host<R> {
-    pub fn list(&self, _quick: bool) -> Result<Vec<(String, u64)>, String> {
-        let mut out = Vec::new();
-        self.folders.read().unwrap().iter().for_each(|f| walk(f, &mut out));
-        Ok(out)
+    pub fn files(&self) -> Arc<Files> {
+        self.files.clone()
     }
 
-    pub fn open(&self, path: &str) -> io::Result<File> {
-        File::open(path)
+    /// What the page of a new window is told about it, see `Start` in backend.ts.
+    pub fn start(&self, _window: &str) -> Option<serde_json::Value> {
+        Some(serde_json::json!({ "popup": false }))
+    }
+
+    pub fn shown(&self, _: &WebviewWindow<R>) -> Result<(), String> {
+        Ok(())
     }
 
     pub fn add_folder(&self, _: &WebviewWindow<R>) -> Result<bool, String> {
         let Some(dir) = rfd::FileDialog::new().pick_folder() else { return Ok(false) };
-        let mut folders = self.folders.write().unwrap();
+        let mut folders = self.files.folders.write().unwrap();
         if !folders.contains(&dir) {
             folders.push(dir);
         }
@@ -61,18 +87,14 @@ impl<R: Runtime> Host<R> {
 
     /// `[{ id, name }]`
     pub fn folders(&self) -> Result<serde_json::Value, String> {
-        let folders = self.folders.read().unwrap();
+        let folders = self.files.folders.read().unwrap();
         Ok(folders.iter().map(|f| serde_json::json!({ "id": f, "name": f })).collect())
     }
 
     pub fn forget_folder(&self, id: &str) -> Result<(), String> {
-        let mut folders = self.folders.write().unwrap();
+        let mut folders = self.files.folders.write().unwrap();
         folders.retain(|f| f != Path::new(id));
         self.keep(&folders)
-    }
-
-    pub fn delete(&self, path: &str) -> Result<(), String> {
-        std::fs::remove_file(path).map_err(|e| e.to_string())
     }
 
     pub fn speak(&self, _text: &str, _lang: &str) -> Result<(), String> {
@@ -145,7 +167,7 @@ impl<R: Runtime> Host<R> {
         Ok(())
     }
 
-    pub fn system_font(&self, _key: &str) -> Result<Option<(String, String)>, String> {
-        Ok(None)
+    pub fn system_font(&self, _key: &str) -> Option<(String, String)> {
+        None
     }
 }

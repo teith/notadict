@@ -5,17 +5,20 @@
   import Card, { type FrameMessage } from './Card.svelte';
   import { muted } from './groups.svelte';
   import { arrow, t } from './i18n';
+  import { later } from './later';
   import NoteCard from './NoteCard.svelte';
-  import type { WordPage } from './page.svelte.ts';
+  import { SEATS, type WordPage } from './page.svelte.ts';
   import { closed, lookOf, prefs, store, type Look } from './settings.svelte.ts';
   import Sites from './Sites.svelte';
   import type { Rules } from './swipe';
 
-  let { page, active, dark, looks, above, below, aside, dim, led, swipes, finding, mark, onmessage, onmove, onopen, onall, onnote, onmenu, similar }: {
+  let { page, active, dark, looks, tall, above, below, aside, dim, led, swipes, finding, mark, onmessage, onmove, onwhole, onopen, onall, onnote, onmenu, similar }: {
     page: WordPage;
     active: boolean;
     dark: boolean;
     looks: Omit<Look, 'scale'>;
+    /** The height of the window. */
+    tall: number;
     /** How much of the page the bars cover at both ends. */
     above: number;
     below: number;
@@ -30,6 +33,8 @@
     onmessage: (m: FrameMessage) => void;
     /** The page was scrolled, by so much. */
     onmove: (by: number) => void;
+    /** Every article that is on the screen has come. Missing when nobody waits for that, or when it would not be all. */
+    onwhole?: () => void;
     onopen: (word: string, e?: Event) => void;
     /** Search in all dictionaries instead of the chosen ones. */
     onall: () => void;
@@ -44,6 +49,42 @@
   let found = $derived(page.found);
   let shown = $derived(page.shown);
   const isOpen = (id: string, i: number) => page.opened[id] ?? (!closed[id] && (!prefs.collapseAfter || i < prefs.collapseAfter));
+  let open = $derived(shown.filter((d, i) => isOpen(d.id, i)));
+  /** How high a card is before its article comes. */
+  const height = (d: { id: string }, i: number) => (isOpen(d.id, i) ? 152 : 56);
+  /**
+   * How far down there are cards. A word may be in two hundred dictionaries, and a slow phone needs
+   * a second for so many, so the others come when somebody gets near.
+   */
+  let depth = $derived.by(() => (void page, untrack(() => page.want + tall)));
+  let placed = $derived.by(() => {
+    const [all, far] = [shown, depth];
+    return untrack(() => {
+      let [n, at] = [0, 0];
+      while (n < all.length && (n < SEATS || at < far)) at += height(all[n], n++);
+      return all.slice(0, n);
+    });
+  });
+  /** Brings more cards, so far below the first `n` ones. */
+  const deepen = (n: number, by: number) => (depth = shown.slice(0, n).reduce((sum, d, i) => sum + height(d, i), by));
+  /** What stands after the last card while there are more to come. */
+  let end = $state<HTMLElement>();
+  $effect(() => {
+    const { length } = placed;
+    // What is on the screen comes first.
+    if (!end || turns < Infinity) return;
+    const near = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && deepen(length, 300), { root: main, rootMargin: '2000px' });
+    near.observe(end);
+    return () => near.disconnect();
+  });
+  $effect(() => {
+    if (finding) depth = Infinity;
+  });
+  /** The card of a dictionary may have been there before the word was. */
+  function seat(id: string) {
+    const i = page.seats.indexOf(id);
+    return i < 0 ? id : String(i);
+  }
   let how: ScrollBehavior = $derived(prefs.reader ? 'auto' : 'smooth');
 
   /** Set by a jump: the last cards may be too short to reach the top. */
@@ -73,7 +114,7 @@
   // wrong place. Nobody sees that: the page fades out, changes, and fades in with the line that
   // was being read where it was.
 
-  const frames: Record<string, ReturnType<typeof Card> | undefined> = {};
+  const cards: Record<string, ReturnType<typeof Card> | undefined> = {};
   /** The width that articles are laid out for. Pages in memory wait until they are shown. */
   let room = $state(untrack(() => aside));
   let veiled = $state(false);
@@ -101,12 +142,12 @@
         await hold();
         if (!main) return;
         // Only what is on the screen changes now, or many dictionaries would take their time.
-        late = Object.fromEntries(shown.filter((d) => !onScreen(d.id)).map((d) => [d.id, card(d.id)!.clientWidth]));
-        let next = shown.map((d) => d.id).filter((id) => !(id in late));
+        late = Object.fromEntries(placed.filter((d) => !onScreen(d.id)).map((d) => [d.id, card(d.id)!.clientWidth]));
+        let next = placed.map((d) => d.id).filter((id) => !(id in late));
         room = aside;
         while (next.length) {
           await tick();
-          await Promise.all(next.map((id) => frames[id]?.measure()));
+          await Promise.all(next.map((id) => cards[seat(id)]?.measure()));
           await tick();
           if (!main) return;
           settle();
@@ -119,14 +160,14 @@
       shaping = veiled = false;
     }
     // The others one by one, the nearest first: nobody scrolls there any faster.
-    const here = shown.findIndex((d) => !(d.id in late));
-    const others = shown.map((d, i) => ({ id: d.id, far: Math.abs(i - here) })).filter((o) => o.id in late);
+    const here = placed.findIndex((d) => !(d.id in late));
+    const others = placed.map((d, i) => ({ id: d.id, far: Math.abs(i - here) })).filter((o) => o.id in late);
     for (const { id } of others.sort((a, b) => a.far - b.far)) {
       await new Promise((r) => setTimeout(r, 40));
       if (shaping || !main) return;
       delete late[id];
       await tick();
-      await frames[id]?.measure();
+      await cards[seat(id)]?.measure();
     }
   }
   /** A busy phone begins to fade later, so the page itself is asked, not the clock. */
@@ -145,7 +186,7 @@
     const id = c.dataset.dict!;
     const frame = c.querySelector('iframe');
     const top = frame ? from(frame) : 0;
-    const line = top < 0 ? await frames[id]?.hold(8 - top) : undefined;
+    const line = top < 0 ? await cards[seat(id)]?.hold(8 - top) : undefined;
     // The page may be gone by now.
     if (main) held = { id, top: line === undefined ? from(c) : top + line, line, at: 0, until: 0 };
   }
@@ -164,10 +205,22 @@
     lastTop = main.scrollTop;
   }
 
+  /** When the page was last on its way somewhere, and what waits for the end of that. */
+  let moved = 0;
+  let calm = 0;
+  function settleThen() {
+    clearTimeout(calm);
+    calm = window.setTimeout(() => {
+      calm = 0;
+      if (main) settle();
+    }, 150);
+  }
   // Frames report their heights one by one; keep trying until the place exists.
   function onsize(id: string, line?: number) {
     if (held?.id === id && held.line !== undefined && line !== undefined) held.line = line;
     if (shaping) return;
+    // Whoever interferes with a smooth way does not get to its end.
+    if (pinned && Date.now() - moved < 100) return settleThen();
     if (page.want || pinned || (held && Date.now() < held.until)) return void tick().then(() => main && settle());
     // An article above the screen does not push away what is being read.
     const c = card(id);
@@ -182,8 +235,34 @@
       if (held) held.at += by;
     });
   }
+  const come = new Set<string>();
+  /** How many cards may load. While somebody waits for the page, only those that will be seen: the others would hold them up. */
+  let turns = $derived.by(() => (void page, untrack(() => (onwhole ? Math.max(1, page.made) : Infinity))));
+  $effect(() => {
+    if (!onwhole) later(() => (turns = Infinity));
+  });
+  /** The height of an article that has come may leave no room for the others. */
+  async function whole() {
+    await tick();
+    if (!main || !onwhole) return;
+    // Below short articles there is room for more.
+    const free = end ? main.getBoundingClientRect().bottom - end.getBoundingClientRect().top : 0;
+    if (free > 0) {
+      deepen(placed.length, free);
+      return whole();
+    }
+    const missing = open.filter((d) => !come.has(d.id) && onScreen(d.id));
+    if (!missing.length) onwhole();
+    else turns = Math.max(turns, open.indexOf(missing[missing.length - 1]) + 1);
+  }
+  $effect(() => {
+    // There may be nothing to wait for.
+    if (found && onwhole && !open.length) untrack(onwhole);
+  });
   function onscroll() {
     if (!active) return;
+    moved = Date.now();
+    if (calm) settleThen();
     const at = main.scrollTop;
     // The page finds its place by itself: that is no reading, and the bars stay.
     const alone = !!page.want || (!!held && Date.now() < held.until);
@@ -203,7 +282,7 @@
     }
     const at = main.scrollTop;
     if (pinned) id = pinned;
-    else if (at > 0 && at + main.clientHeight >= main.scrollHeight - 2) id = shown[shown.length - 1]?.id ?? id;
+    else if (at > 0 && !end && at + main.clientHeight >= main.scrollHeight - 2) id = shown[shown.length - 1]?.id ?? id;
     page.current = id;
   }
   const card = (id: string) => main.querySelector(`[data-dict="${id}"]`);
@@ -213,7 +292,9 @@
   const seen = () => main.clientHeight - above - below;
   function bring(id: string, behavior: ScrollBehavior) {
     const c = card(id);
-    if (c) main.scrollBy({ top: from(c) - 8, behavior });
+    if (!c) return;
+    if (behavior === 'smooth') moved = Date.now();
+    main.scrollBy({ top: from(c) - 8, behavior });
   }
   function onScreen(id: string) {
     const c = card(id)?.getBoundingClientRect(), box = main.getBoundingClientRect();
@@ -230,7 +311,9 @@
     if (!isOpen(id, i)) toggle(id, i, true);
     page.want = 0;
     pinned = page.current = id;
-    bring(id, how);
+    if (i < placed.length) return bring(id, how);
+    deepen(i + 1, tall);
+    void tick().then(() => main && bring(id, how));
   }
   function turn(by: number) {
     const i = shown.findIndex((d) => d.id === page.current);
@@ -272,14 +355,18 @@
       {#if found.bases.length}
         {#each found.bases as b (b.word)}<p class="hint"><span><bdi>{page.word}</bdi> {arrow()}</span><button onclick={(e) => onopen(b.word, e)}>{b.word}</button><small>{t('formBy', b.form)}</small></p>{/each}
       {/if}
-      {#each shown as d, i (d.id)}
-        <Card bind:this={() => frames[d.id], (card) => (frames[d.id] = card)} id={d.id} name={d.name} word={d.words.join('\n')} place={() => placeIn(d.id)} look={lookOf(d.id, looks)} scale={prefs.scale} zoom={prefs.views[d.id]?.scale} colored={prefs.colored} {dark} eager={i < 3 || !!finding}
-          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} {active} {swipes} onmessage={receive} width={late[d.id]} onsize={(line) => onsize(d.id, line)} onmenu={() => onmenu(d.id)} />
+      {#each placed as d, i (seat(d.id))}
+        <Card bind:this={() => cards[seat(d.id)], (card) => (cards[seat(d.id)] = card)} id={d.id} name={d.name} word={d.words.join('\n')} place={() => placeIn(d.id)} look={lookOf(d.id, looks)} scale={prefs.scale} zoom={prefs.views[d.id]?.scale} colored={prefs.colored} {dark} wait={open.indexOf(d) >= turns} eager={i < 3 || !!finding}
+          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} {active} unseen={!!onwhole} {swipes} onmessage={receive} width={late[d.id]} onsize={(line) => onsize(d.id, line)} onready={() => { come.add(d.id); whole(); }} onmenu={() => onmenu(d.id)} />
       {/each}
-      {#if shown.length < found.dicts.length}
-        <button class="plain rest" onclick={() => (page.everything = true)}>{t('showMore', String(found.dicts.length - shown.length))}</button>
+      {#if placed.length < shown.length}
+        <div class="end" bind:this={end}></div>
+      {:else}
+        {#if shown.length < found.dicts.length}
+          <button class="plain rest" onclick={() => (page.everything = true)}>{t('showMore', String(found.dicts.length - shown.length))}</button>
+        {/if}
+        <Sites word={found.word} />
       {/if}
-      <Sites word={found.word} />
     {:else}
       <div class="none"><h2>{page.word}</h2><p>{t('notIn')}</p>
         {#if prefs.group || muted.ids.length}<button class="plain" onclick={onall}>{t('searchAll')}</button>{/if}
@@ -351,6 +438,10 @@
     color: var(--accent);
     font-size: 15px;
     font-weight: 600;
+  }
+  /* Older browsers do not see what has no height. */
+  .end {
+    height: 1px;
   }
   .rest {
     display: block;

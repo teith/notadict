@@ -5,6 +5,7 @@
 //! ([`Store`]).
 
 mod adapt;
+mod crew;
 mod engine;
 mod fold;
 pub mod formats;
@@ -21,7 +22,7 @@ mod script;
 mod sound;
 mod text;
 
-pub use engine::{Engine, Store, Vfs};
+pub use engine::{Engine, Look, Store, Vfs};
 pub use fold::fold;
 pub use index::{Index, IndexBuilder};
 pub use io::{ReadAt, Source};

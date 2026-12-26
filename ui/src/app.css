@@ -44,8 +44,13 @@
   --on-accent: var(--m3-on-primary);
   --off: var(--m3-outline);
   --bad: var(--m3-error);
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 2px 6px rgba(0, 0, 0, 0.04);
-  --bar-shadow: 0 3px 12px rgba(0, 0, 0, 0.14);
+  /*
+   * Shadows in steps instead of a blur. For a blurred shadow the graphics chip has to build five more programs
+   * before the first frame, for these one. They look like `0 1px 2px rgba(0, 0, 0, 0.06), 0 2px 6px rgba(0, 0, 0, 0.04)`
+   * and `0 3px 12px rgba(0, 0, 0, 0.14)`. Mind that 0.012 would become 0.01 when the styles are packed.
+   */
+  --shadow: 0 2px 0 3.9px rgba(0, 0, 0, 0.008), 0 1.6px 0 2px rgba(0, 0, 0, 0.008), 0 1.3px 0 1.1px rgba(0, 0, 0, 0.016), 0 1.2px 0 0.2px rgba(0, 0, 0, 0.024), 0 1.6px 0 -0.9px rgba(0, 0, 0, 0.024);
+  --bar-shadow: 0 3px 0 13.2px rgba(0, 0, 0, 0.004), 0 3px 0 9.5px rgba(0, 0, 0, 0.008), 0 3px 0 7.3px rgba(0, 0, 0, 0.008), 0 3px 0 5.8px rgba(0, 0, 0, 0.008), 0 3px 0 4px rgba(0, 0, 0, 0.016), 0 3px 0 2.1px rgba(0, 0, 0, 0.016), 0 3px 0 0.4px rgba(0, 0, 0, 0.016), 0 3px 0 -1.3px rgba(0, 0, 0, 0.016);
   --group-outer: 20px;
   --group-inner: 6px;
   --group-gap: 2px;
@@ -92,7 +97,8 @@
   --m3-on-error-container: #ff9993;
 
   --shadow: none;
-  --bar-shadow: 0 4px 16px rgba(0, 0, 0, 0.42);
+  /* In place of `0 4px 16px rgba(0, 0, 0, 0.42)`. */
+  --bar-shadow: 0 4px 0 12.4px rgba(0, 0, 0, 0.05), 0 4px 0 7.4px rgba(0, 0, 0, 0.05), 0 4px 0 4.5px rgba(0, 0, 0, 0.05), 0 4px 0 2.2px rgba(0, 0, 0, 0.05), 0 4px 0 0.2px rgba(0, 0, 0, 0.05), 0 4px 0 -1.7px rgba(0, 0, 0, 0.05), 0 4px 0 -3.6px rgba(0, 0, 0, 0.05);
   color-scheme: dark;
 }
 @supports (top: env(safe-area-inset-top)) {

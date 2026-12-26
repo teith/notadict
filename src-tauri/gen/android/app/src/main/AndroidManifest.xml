@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <!-- Only for pictures of articles from wikis, when the reader asks for them: see ui/src/lib/pictures.ts. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
@@ -7,15 +7,27 @@
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
     <application
+        android:name=".App"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@style/Theme.dict_app"
-        android:usesCleartextTraffic="${usesCleartextTraffic}">
+        android:usesCleartextTraffic="${usesCleartextTraffic}"
+        tools:remove="android:appComponentFactory">
+        <!-- The browser would ask Google Play services about the address of every page and article, and
+             show nothing before the answer. There is nothing to ask about: all of them come from this app,
+             and nobody else should know which words were looked up. Nor does anybody need its statistics. -->
+        <meta-data android:name="android.webkit.WebView.EnableSafeBrowsing" android:value="false" />
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
+
+        <!-- The name of a window is written here itself: for one in the resources the system would open them once more before the window.
+             resumeWhilePausing: otherwise Android waits until the app before has paused, for up to half a second, and that is just when a
+             reader writes down where one is. Only somebody who needs the camera or the like has to wait until the other one gives it back. -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:launchMode="singleTask"
-            android:label="@string/main_activity_title"
+            android:label="notadict"
             android:name=".MainActivity"
+            android:resumeWhilePausing="true"
             android:windowSoftInputMode="adjustResize"
             android:exported="true">
             <intent-filter>
@@ -27,13 +39,16 @@
         </activity>
 
         <!-- Words from other apps open here: "Look up" in the text selection menu, Share,
-             and readers that know the ColorDict or GoldenDict interface. -->
+             and readers that know the ColorDict or GoldenDict interface. One that is still there gets
+             the next word: with the usual launchMode Android would only show it again, with its old word. -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:excludeFromRecents="true"
             android:exported="true"
-            android:label="@string/app_name"
+            android:label="notadict"
+            android:launchMode="singleTop"
             android:name=".PopupActivity"
+            android:resumeWhilePausing="true"
             android:taskAffinity=""
             android:theme="@style/Theme.dict_app.Popup">
             <intent-filter>
@@ -61,14 +76,10 @@
             </intent-filter>
         </activity>
 
+        <!-- Libraries would start themselves here before the app. What Android should compile it learns later, see Start.kt. -->
         <provider
-          android:name="androidx.core.content.FileProvider"
-          android:authorities="${applicationId}.fileprovider"
-          android:exported="false"
-          android:grantUriPermissions="true">
-          <meta-data
-            android:name="android.support.FILE_PROVIDER_PATHS"
-            android:resource="@xml/file_paths" />
-        </provider>
+          android:name="androidx.startup.InitializationProvider"
+          android:authorities="${applicationId}.androidx-startup"
+          tools:node="remove" />
     </application>
 </manifest>

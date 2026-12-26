@@ -1,6 +1,7 @@
 <script lang="ts">
   // APKUpdater-style DropDownSetting: clean accent value + chevron on the row,
   // opening a Material 3 Expressive bottom sheet with radio-style choices.
+  import Icon from './Icon.svelte';
   import { opened } from './opened';
   import Sheet from './Sheet.svelte';
 
@@ -59,7 +60,7 @@
           <button type="button" role="option" aria-selected={selected} class={['choice', { selected }]} onclick={() => pick(v)}>
             <span>{text}</span>
             {#if selected}
-              <svg class="chk" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7.5" /></svg>
+              <Icon name="check" />
             {/if}
           </button>
         {/each}
@@ -144,14 +145,8 @@
     min-width: 0;
     overflow-wrap: anywhere;
   }
-  .chk {
+  .choice :global(svg) {
     width: 20px;
     height: 20px;
-    flex: none;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2.3;
-    stroke-linecap: round;
-    stroke-linejoin: round;
   }
 </style>

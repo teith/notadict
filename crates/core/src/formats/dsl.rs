@@ -1,7 +1,7 @@
 //! Lingvo DSL sources: `.dsl`, `.dsl.dz`, with files in `.files.zip`, in a
 //! `.files` folder or next to the dictionary.
 
-use super::{base_name, resource_key, zip::Zip, Abbreviations, Article, Dictionary, Meta, Sink};
+use super::{base_name, Abbreviations, Article, Dictionary, Meta, Sink};
 use crate::{bad, engine::Vfs, fold::fold, io, Result, Source};
 use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8, WINDOWS_1250, WINDOWS_1251, WINDOWS_1252};
 use std::borrow::Cow;
@@ -12,7 +12,6 @@ pub struct Dsl {
     /// Where the first card starts.
     body: u64,
     meta: Meta,
-    zip: Option<Zip>,
     abbr: Abbreviations,
 }
 
@@ -75,12 +74,23 @@ impl Dsl {
             }
             body = lines.pos;
         }
-        let zip = Zip::beside(vfs, path)?;
-        Ok(Dsl { src, enc, body, meta, zip, abbr: Abbreviations::new() })
+        Ok(Dsl { src, enc, body, meta, abbr: Abbreviations::new() })
     }
 
     fn decode(&self, raw: &[u8]) -> String {
         self.enc.decode_without_bom_handling(raw).0.into_owned()
+    }
+
+    /// Whether a line is certainly a part of an article, and no headword inside of it: `@ word`. False when only
+    /// the whole line can tell.
+    fn is_text(&self, raw: &[u8]) -> bool {
+        let low = (self.enc == UTF_16BE) as usize;
+        let at = |i: usize| match self.enc == UTF_16LE || self.enc == UTF_16BE {
+            true => raw.get(2 * i..2 * i + 2).map(|c| (c[low] as u32) | (c[1 - low] as u32) << 8),
+            false => raw.get(i).map(|b| *b as u32),
+        };
+        let blank = |c: &u32| *c == b' ' as u32 || *c == b'\t' as u32;
+        at(0).filter(blank).is_some() && (1..).map_while(at).find(|c| !blank(c)).is_some_and(|c| (0x21..0x7f).contains(&c) && c != b'@' as u32)
     }
 }
 
@@ -109,11 +119,17 @@ pub(super) fn detect(head: &[u8]) -> (&'static Encoding, u64) {
     }
 }
 
+/// So much of a file is read at a time.
+const PIECE: usize = 1 << 18;
+
 /// Reads lines with their positions, in one- or two-byte encodings.
 pub(super) struct Lines<'a> {
     src: &'a Source,
+    /// Which byte of two is the lower one.
     wide: Option<usize>,
+    /// The part of the file that was read last: so many bytes from `buf_at` on.
     buf: Vec<u8>,
+    have: usize,
     buf_at: u64,
     pub pos: u64,
 }
@@ -121,40 +137,49 @@ pub(super) struct Lines<'a> {
 impl<'a> Lines<'a> {
     pub fn new(src: &'a Source, enc: &'static Encoding, pos: u64) -> Self {
         let wide = if enc == UTF_16LE { Some(0) } else if enc == UTF_16BE { Some(1) } else { None };
-        Lines { src, wide, buf: vec![], buf_at: pos, pos }
+        Lines { src, wide, buf: vec![], have: 0, buf_at: pos, pos }
+    }
+
+    /// Where the first line of `data` ends, which has none before `at`.
+    fn end(&self, data: &[u8], mut at: usize) -> Option<usize> {
+        while let Some(n) = memchr::memchr(b'\n', &data[at..]) {
+            let i = at + n;
+            match self.wide {
+                None => return Some(i),
+                Some(lo) if i % 2 == lo && data.get(i ^ 1) == Some(&0) => return Some(i & !1),
+                // A part of another character.
+                _ => at = i + 1,
+            }
+        }
+        None
     }
 
     /// The next line without its end, and where it starts.
-    pub fn next(&mut self) -> Result<Option<(u64, Vec<u8>)>> {
+    pub fn next(&mut self) -> Result<Option<(u64, &[u8])>> {
+        let at = self.pos;
         let mut scanned = 0;
         loop {
             let from = (self.pos - self.buf_at) as usize;
-            let have = &self.buf[from.min(self.buf.len())..];
-            let end = match self.wide {
-                None => have[scanned..].iter().position(|&b| b == b'\n').map(|n| (scanned + n, 1)),
-                Some(lo) => have[scanned..]
-                    .chunks_exact(2)
-                    .position(|c| c[lo] == b'\n' && c[1 - lo] == 0)
-                    .map(|n| (scanned + n * 2, 2)),
-            };
-            let at = self.pos;
-            if let Some((n, eol)) = end {
-                let line = have[..n].to_vec();
-                self.pos += (n + eol) as u64;
-                return Ok(Some((at, line)));
-            }
-            let left = self.src.len() - (self.buf_at + self.buf.len() as u64);
-            if left == 0 {
-                let line = have.to_vec();
-                self.pos = self.src.len();
-                return Ok((!line.is_empty()).then_some((at, line)));
+            let have = &self.buf[from..self.have];
+            if let Some(n) = self.end(have, scanned) {
+                self.pos += (n + if self.wide.is_some() { 2 } else { 1 }) as u64;
+                return Ok(Some((at, &self.buf[from..from + n])));
             }
             scanned = have.len() / 2 * 2;
-            self.buf.drain(..from);
+            let left = self.src.len() - (self.buf_at + self.have as u64);
+            if left == 0 {
+                self.pos = self.src.len();
+                return Ok((from < self.have).then(|| (at, &self.buf[from..self.have])));
+            }
+            self.buf.copy_within(from..self.have, 0);
+            self.have -= from;
             self.buf_at = self.pos;
-            let old = self.buf.len();
-            self.buf.resize(old + left.min(1 << 18) as usize, 0);
-            self.src.read_at(self.buf_at + old as u64, &mut self.buf[old..])?;
+            let more = left.min(PIECE as u64) as usize;
+            if self.buf.len() < self.have + more {
+                self.buf.resize(self.have + more, 0);
+            }
+            self.src.read_at(self.buf_at + self.have as u64, &mut self.buf[self.have..][..more])?;
+            self.have += more;
         }
     }
 }
@@ -171,7 +196,13 @@ impl Dictionary for Dsl {
         let mut first: Option<String> = None;
         let (mut start, mut end, mut in_body) = (self.body, self.body, false);
         while let Some((at, raw)) = lines.next()? {
-            let line = self.decode(&raw);
+            // Most lines are texts of articles, and nothing in them matters here.
+            if self.is_text(raw) {
+                in_body |= !words.is_empty();
+                end = lines.pos;
+                continue;
+            }
+            let line = self.decode(raw);
             let blank = line.trim().is_empty();
             if !blank && !line.starts_with([' ', '\t']) {
                 if in_body {
@@ -213,13 +244,6 @@ impl Dictionary for Dsl {
         let main = heads.first().map_or(word, String::as_str);
         Ok(Article::Html(heads_html(&heads) + &to_html(rest, main, &self.abbr)))
     }
-
-    fn resource(&self, name: &str) -> Result<Option<Vec<u8>>> {
-        match &self.zip {
-            Some(z) => z.read(&resource_key(name)),
-            None => Ok(None),
-        }
-    }
 }
 
 /// Headwords above an article.
@@ -242,6 +266,11 @@ pub struct Heading {
 
 impl Heading {
     pub fn parse(line: &str, first: Option<&str>) -> Self {
+        // Most of them have none of the signs below.
+        if !line.contains(['\\', '{', '}', '~', '(']) {
+            let shown = spaced(line);
+            return Heading { forms: if shown.is_empty() { vec![] } else { vec![shown.clone()] }, shown };
+        }
         let mut shown = String::new();
         // Alternating text that is always present and optional text.
         let mut parts: Vec<(bool, String)> = vec![(false, String::new())];
@@ -298,18 +327,30 @@ impl Heading {
                     form.push_str(text);
                 }
             }
-            let form = form.split_whitespace().collect::<Vec<_>>().join(" ");
+            let form = spaced(&form);
             if !form.is_empty() && !forms.contains(&form) {
                 forms.push(form);
             }
         }
-        let shown = shown.split_whitespace().collect::<Vec<_>>().join(" ");
+        let shown = spaced(&shown);
         // The text inside braces is worth finding too when that is all there is.
         if forms.iter().all(|f| fold(f).is_empty()) && !shown.is_empty() {
             forms = vec![shown.clone()];
         }
         Heading { shown, forms }
     }
+}
+
+/// With one space between words and none around them.
+fn spaced(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for word in s.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
 }
 
 pub(crate) fn escape(out: &mut String, s: &str) {
@@ -646,6 +687,28 @@ mod tests {
         assert_eq!(Heading::parse("Abc {[sub]}e{[/sub]}", None).shown, "Abc e");
         assert_eq!(Heading::parse("~ up", Some("get")).shown, "get up");
         assert_eq!(forms("word {{note}}"), ["word"]);
+        assert_eq!(forms(" a \u{a0} b\t"), ["a b"]);
+        assert!(forms("\u{a0}").is_empty());
+    }
+
+    #[test]
+    fn lines_in_every_encoding() {
+        // Letters with the byte of a line's end in them, a line longer than what is read at a time, blank lines, a
+        // word inside of a card, an odd space, and no end at the end.
+        let one = format!("Њива Ċ\r\n \t \r\n\t{}\r\n\t@ sub  word\r\n", "Њ".repeat(PIECE));
+        let two = "\u{a0}two\nthree\n\n\tтекст";
+        let text = format!("\u{feff}#NAME \"x\"\r\n\r\n{one}{two}");
+        let wide = |bytes: fn(u16) -> [u8; 2]| text.encode_utf16().flat_map(bytes).collect::<Vec<_>>();
+        for data in [wide(u16::to_le_bytes), wide(u16::to_be_bytes), text.clone().into_bytes()] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("a.dsl"), data).unwrap();
+            let d = Dsl::open(&DirVfs(dir.path().into()), "a.dsl").unwrap();
+            let mut w = Words::default();
+            d.scan(&mut w).unwrap();
+            let card = |(at, len)| d.decode(&io::read_vec(&*d.src, at, len).unwrap());
+            let cards: Vec<_> = w.0.iter().map(|(word, loc)| (word.as_str(), card(*loc))).collect();
+            assert!(cards == [("Њива Ċ", one.clone()), ("sub word", one.clone()), ("two", two.into()), ("three", two.into())], "{}", d.enc.name());
+        }
     }
 
     #[test]

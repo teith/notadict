@@ -1,15 +1,15 @@
 //! Whole path from files to a page, the way the app uses it.
 
-use dict_core::{Engine, Error, Result, Source, Store, Vfs};
+use dict_core::{Engine, Error, Look, ReadAt, Result, Source, Store, Vfs};
 use serde_json::{json, Value};
-use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex}};
+use std::{collections::HashMap, path::PathBuf, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Arc, Barrier, Mutex}};
 
 struct Fixtures;
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
 impl Vfs for Fixtures {
-    fn list(&self, _: bool) -> Vec<(String, u64)> {
+    fn list(&self, _: Look) -> Vec<(String, u64)> {
         let mut out = vec![];
         for dir in ["lsd", "mdx"] {
             for e in std::fs::read_dir(root().join(dir)).unwrap().flatten() {
@@ -22,11 +22,24 @@ impl Vfs for Fixtures {
         Ok(Arc::new(std::fs::File::open(root().join(path)).map_err(Error::Io)?))
     }
 }
+/// A file that counts how many times it was read.
+struct Read(Source, Arc<AtomicUsize>);
+impl ReadAt for Read {
+    fn len(&self) -> u64 {
+        self.0.len()
+    }
+    fn read_at(&self, pos: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        self.1.fetch_add(1, SeqCst);
+        self.0.read_at(pos, buf)
+    }
+}
+/// Our own files, and how many times they were read.
 #[derive(Default)]
-struct Mem(Mutex<HashMap<String, Vec<u8>>>);
+struct Mem(Mutex<HashMap<String, Vec<u8>>>, Arc<AtomicUsize>);
 impl Store for Mem {
     fn get(&self, name: &str) -> Option<Source> {
-        Some(Arc::new(self.0.lock().unwrap().get(name)?.clone()))
+        let data = self.0.lock().unwrap().get(name)?.clone();
+        Some(Arc::new(Read(Arc::new(data), self.1.clone())))
     }
     fn put(&self, name: &str, data: &[u8]) -> Result<()> {
         self.0.lock().unwrap().insert(name.into(), data.into());
@@ -130,7 +143,7 @@ fn a_lingvo_dictionary_from_file_to_page() {
 
 struct Texts(Vec<(&'static str, &'static str)>);
 impl Vfs for Texts {
-    fn list(&self, _: bool) -> Vec<(String, u64)> {
+    fn list(&self, _: Look) -> Vec<(String, u64)> {
         self.0.iter().map(|f| (f.0.into(), f.1.len() as u64)).collect()
     }
     fn open(&self, path: &str) -> Result<Source> {
@@ -250,6 +263,325 @@ fn languages_phrases_typos_and_forms() {
 }
 
 #[test]
+fn a_broken_dictionary_is_not_indexed_at_every_start() {
+    let store = Arc::new(Mem::default());
+    let mut files = vec![
+        ("a.dsl", "#NAME \"A\"\n\ncat\n\tкошка\n"),
+        ("lacks files.ifo", "StarDict's dict ifo file\nversion=2.4.2\nbookname=B\nwordcount=1\nidxfilesize=12\nsametypesequence=m\n"),
+        ("no articles.xdxf", "<xdxf lang_from=\"ENG\" lang_to=\"RUS\"><full_name>C</full_name></xdxf>"),
+    ];
+    // Opens the app; `again` is what its button does.
+    let open = |files: &[(&'static str, &'static str)], again: bool| {
+        let e = Engine::new(Arc::new(Texts(files.to_vec())), store.clone());
+        e.call("refresh", &json!({ "quick": true })).unwrap();
+        let all = e.call("refresh", &json!({ "again": again })).unwrap().as_array().unwrap().clone();
+        let states = all.iter().map(|d| d["state"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        (e, all, states)
+    };
+    let index = |e: &Engine, d: &Value| e.call("index", &json!({ "id": d["id"] })).unwrap();
+    // What is new waits for as long as the reader likes.
+    assert_eq!(open(&files, false).2, ["new", "error", "new"]);
+    let (e, all, states) = open(&files, false);
+    assert_eq!(states, ["new", "error", "new"]);
+    assert_eq!((index(&e, &all[0])["state"].clone(), index(&e, &all[2])["state"].clone()), (json!("ready"), json!("error")));
+    let (_, all, states) = open(&files, false);
+    assert_eq!(states, ["ready", "error", "error"]);
+    assert_eq!(all[2]["error"], "damaged file: no articles");
+    // Files that it lacked have come.
+    files.extend([("lacks files.idx", "word\0\0\0\0\0\0\0\0\u{4}"), ("lacks files.dict", "text")]);
+    let (e, all, states) = open(&files, false);
+    assert_eq!(states, ["ready", "new", "error"]);
+    assert_eq!(index(&e, &all[1])["state"], "ready");
+    assert_eq!(open(&files, false).2, ["ready", "ready", "error"]);
+    assert_eq!(open(&files, true).2, ["ready", "ready", "new"]);
+}
+
+/// Counts how many times files of the user are listed, opened and read.
+#[derive(Clone)]
+struct Watched(Arc<Texts>, Arc<AtomicUsize>);
+impl Vfs for Watched {
+    fn list(&self, how: Look) -> Vec<(String, u64)> {
+        self.1.fetch_add(1, SeqCst);
+        self.0.list(how)
+    }
+    fn open(&self, path: &str) -> Result<Source> {
+        self.1.fetch_add(1, SeqCst);
+        Ok(Arc::new(Read(self.0.open(path)?, self.1.clone())))
+    }
+}
+/// Two dictionaries, already indexed, and forms of words.
+fn watched() -> (Watched, Arc<Mem>, Value) {
+    let files = Texts(vec![
+        ("a.dsl", "#NAME \"A (En-Ru)\"\n\ncat\n\t[p]n[/p] кошка\n"),
+        ("a_abrv.dsl", "#NAME \"a\"\n\nn\n\tnoun\n"),
+        ("b.dsl", "#NAME \"B\"\n\ncats\n\tмюзикл\n"),
+        ("en.aff", "SET UTF-8\nSFX S Y 1\nSFX S 0 s .\n"),
+        ("en.dic", "1\ncat/S\n"),
+    ]);
+    let (files, store) = (Watched(Arc::new(files), Default::default()), Arc::new(Mem::default()));
+    let e = Engine::new(Arc::new(files.clone()), store.clone());
+    for d in e.call("refresh", &Value::Null).unwrap().as_array().unwrap() {
+        assert_eq!(e.call("index", &json!({ "id": d["id"] })).unwrap()["state"], "ready");
+    }
+    let dicts = e.call("dicts", &Value::Null).unwrap();
+    (files, store, dicts)
+}
+
+#[test]
+fn a_start_leaves_dictionaries_alone() {
+    let (files, store, dicts) = watched();
+    // The answer and how much of the files it took.
+    let ask = |e: &Engine, m: &str, a: Value| {
+        let before = files.1.load(SeqCst);
+        (e.call(m, &a).unwrap(), files.1.load(SeqCst) - before)
+    };
+    let start = || Engine::new(Arc::new(files.clone()), store.clone());
+    let (cats, text) = (json!({ "word": "cats" }), json!({ "id": dicts[0]["id"], "word": "cat" }));
+    let e = start();
+    e.call("refresh", &Value::Null).unwrap();
+    let found = e.call("lookup", &cats).unwrap();
+    assert_eq!((found["dicts"].as_array().unwrap().len(), &found["bases"][0]["word"]), (2, &json!("cat")));
+
+    // What is known is enough to find a word. Only an article needs the file.
+    let e = start();
+    assert_eq!(ask(&e, "refresh", json!({ "quick": true })), (dicts.clone(), 0));
+    assert_eq!(ask(&e, "warm", json!({})).1, 0);
+    assert_eq!(ask(&e, "lookup", cats.clone()), (found.clone(), 0));
+    let (article, looked) = ask(&e, "text", text);
+    assert!(article.as_str().unwrap().contains("кошка") && looked > 0);
+    // One look at the folder does not open what is there already.
+    assert_eq!(ask(&e, "refresh", json!({})), (dicts.clone(), 1));
+    assert_eq!(ask(&e, "lookup", cats), (found, 0));
+    // The search field is touched before anything is typed.
+    let read = store.1.load(SeqCst);
+    assert_eq!(ask(&e, "suggest", json!({ "query": "" })).0, json!({ "words": [], "similar": false }));
+    assert_eq!(store.1.load(SeqCst), read);
+
+    // An index that is lost is made again.
+    let gone = dicts[1]["id"].as_str().unwrap();
+    store.0.lock().unwrap().retain(|name, _| !name.starts_with(gone));
+    let e = start();
+    let states = |v: Value| v.as_array().unwrap().iter().map(|d| d["state"].clone()).collect::<Vec<_>>();
+    // That is not known before the first look, and until then the others are searched.
+    assert_eq!(states(ask(&e, "refresh", json!({ "quick": true })).0), ["ready", "ready"]);
+    assert_eq!(ask(&e, "lookup", json!({ "word": "cat" })).0["dicts"].as_array().unwrap().len(), 1);
+    assert_eq!(states(ask(&e, "refresh", json!({})).0), ["ready", "new"]);
+    ask(&e, "index", json!({ "id": gone }));
+    assert_eq!(ask(&start(), "refresh", json!({ "quick": true })), (dicts, 0));
+}
+
+#[test]
+fn a_start_reads_the_outlines_of_all_indexes_at_once() {
+    let (files, store, dicts) = watched();
+    let start = || Engine::new(Arc::new(files.clone()), store.clone());
+    // What a new process finds, and how much it reads for that.
+    let ask = |e: Engine| {
+        let before = store.1.load(SeqCst);
+        e.wake();
+        let found = ["lookup", "suggest"].map(|m| e.call(m, &json!({ "word": "cats", "query": "ca", "limit": 9, "deep": 1 })).unwrap());
+        (found, store.1.load(SeqCst) - before)
+    };
+    let kinds = ["outlines.words", "outlines.inner"];
+    let saved = || kinds.map(|name| store.0.lock().unwrap().get(name).cloned().unwrap_or_default());
+    // They are not there until somebody has looked at the folders.
+    assert!(saved().iter().all(Vec::is_empty));
+    let (found, reads) = ask(start());
+    start().call("refresh", &json!({})).unwrap();
+    let outlines = saved();
+    let (again, fewer) = ask(start());
+    assert_eq!(again, found);
+    assert!(fewer < reads, "{fewer} {reads}");
+    // It can do without them.
+    let put = |files: &[Vec<u8>]| kinds.iter().zip(files).for_each(|(name, data)| store.put(name, data).unwrap());
+    let [words, inner] = &outlines;
+    for bad in [[words[..words.len() / 2].to_vec(), inner[..inner.len() - 1].to_vec()], [inner.clone(), words.clone()], [b"nonsense".to_vec(), vec![]]] {
+        put(&bad);
+        assert_eq!(ask(start()).0, found);
+    }
+    // Another index under the same name.
+    put(&outlines);
+    let mut texts = files.0 .0.clone();
+    texts[0].1 = "#NAME \"A (En-Ru)\"\n\ncow\n\t[p]n[/p] кошка\n";
+    let files = Arc::new(Texts(texts));
+    let e = Engine::new(files.clone(), store.clone());
+    e.call("refresh", &json!({})).unwrap();
+    e.call("index", &json!({ "id": dicts[0]["id"], "again": true })).unwrap();
+    assert!(saved().iter().all(Vec::is_empty));
+    e.call("refresh", &json!({})).unwrap();
+    assert_ne!(saved(), outlines);
+    let e = Engine::new(files, store.clone());
+    e.wake();
+    let has = |word: &str| e.call("lookup", &json!({ "word": word })).unwrap()["dicts"].as_array().unwrap().iter().any(|d| d["id"] == dicts[0]["id"]);
+    assert!(has("cow") && !has("cat"));
+}
+
+/// Takes a while to read what was found the last time.
+struct Sleepy(Arc<Mem>);
+impl Store for Sleepy {
+    fn get(&self, name: &str) -> Option<Source> {
+        if name == "catalogue.json" {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        self.0.get(name)
+    }
+    fn put(&self, name: &str, data: &[u8]) -> Result<()> {
+        self.0.put(name, data)
+    }
+    fn remove(&self, name: &str) {
+        self.0.remove(name)
+    }
+}
+#[test]
+fn two_who_ask_at_the_start_leave_dictionaries_alone() {
+    let (files, store, dicts) = watched();
+    let e = Engine::new(Arc::new(files.clone()), Arc::new(Sleepy(store)));
+    let before = files.1.load(SeqCst);
+    std::thread::scope(|s| {
+        let both = [(); 2].map(|_| s.spawn(|| e.call("refresh", &json!({ "quick": true })).unwrap()));
+        both.into_iter().for_each(|one| assert_eq!(one.join().unwrap(), dicts));
+    });
+    assert_eq!(files.1.load(SeqCst), before);
+}
+
+/// One more file comes, and whoever opens it has to wait for something.
+struct Late(AtomicUsize, Barrier);
+impl Late {
+    const NAME: &str = "mdx/utf16.mdx";
+}
+impl Vfs for Late {
+    fn list(&self, how: Look) -> Vec<(String, u64)> {
+        Fixtures.list(how).into_iter().filter(|f| self.0.load(SeqCst) > 0 || f.0 != Self::NAME).collect()
+    }
+    fn open(&self, path: &str) -> Result<Source> {
+        if path == Self::NAME && self.0.swap(2, SeqCst) == 1 {
+            self.1.wait();
+            self.1.wait();
+        }
+        Fixtures.open(path)
+    }
+}
+#[test]
+fn a_look_at_the_files_knows_of_indexes_made_meanwhile() {
+    let files = Arc::new(Late(AtomicUsize::new(0), Barrier::new(2)));
+    let e = Engine::new(files.clone(), Arc::new(Mem::default()));
+    let ids: Vec<Value> = e.call("refresh", &Value::Null).unwrap().as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+    files.0.store(1, SeqCst);
+    std::thread::scope(|s| {
+        s.spawn(|| e.call("refresh", &Value::Null).unwrap());
+        files.1.wait();
+        let one = s.spawn(|| e.call("index", &json!({ "id": ids[0] })).unwrap());
+        // It may be over by now, or wait for the other one.
+        for _ in 0..10 {
+            if one.is_finished() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        files.1.wait();
+    });
+    let states: Vec<_> = e.call("dicts", &Value::Null).unwrap().as_array().unwrap().iter().map(|d| (d["id"] == ids[0], d["state"] == "ready")).collect();
+    assert_eq!(states.len(), ids.len() + 1);
+    assert!(states.iter().all(|(indexed, ready)| indexed == ready));
+}
+
+#[test]
+fn dictionaries_are_indexed_several_at_a_time() {
+    let one_by_one = Arc::new(Mem::default());
+    engine(one_by_one.clone());
+    let together = Arc::new(Mem::default());
+    let e = Engine::new(Arc::new(Fixtures), together.clone());
+    let ids: Vec<Value> = e.call("refresh", &Value::Null).unwrap().as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+    // Four who all want the same, and one of the dictionaries has gone.
+    std::thread::scope(|s| {
+        for i in 0..4 {
+            let (e, mut ids) = (&e, ids.clone());
+            s.spawn(move || {
+                let part = ids.len() / 4;
+                ids.rotate_left(i * part);
+                ids.insert(i, json!("gone"));
+                let done = e.call("index_all", &json!({ "ids": ids })).unwrap();
+                let done: Vec<_> = done.as_array().unwrap().iter().map(|d| (&d["id"], &d["state"])).collect();
+                let ready = json!("ready");
+                assert_eq!(done, ids.iter().filter(|id| *id != "gone").map(|id| (id, &ready)).collect::<Vec<_>>());
+            });
+        }
+    });
+    let files = |store: &Mem| store.0.lock().unwrap().iter().map(|(name, data)| (name.clone(), data.clone())).collect::<std::collections::BTreeMap<_, _>>();
+    let (a, b) = (files(&one_by_one), files(&together));
+    assert_eq!(a.keys().collect::<Vec<_>>(), b.keys().collect::<Vec<_>>());
+    a.keys().for_each(|name| assert!(a[name] == b[name], "{name}"));
+}
+
+#[test]
+fn a_word_from_another_app_is_ready_when_asked_for() {
+    let (files, store, dicts) = watched();
+    let id = dicts[0]["id"].as_str().unwrap();
+    let counted = |f: &mut dyn FnMut()| {
+        let before = files.1.load(SeqCst);
+        f();
+        files.1.load(SeqCst) - before
+    };
+    let page = |e: &Engine| e.serve("http://x", &format!("/page/{id}/cat?%7B%22dark%22%3Atrue%7D")).unwrap().1;
+    let lookup = |e: &Engine, word: &str| e.call("lookup", &json!({ "word": word, "dicts": [id] })).unwrap();
+    // The app learns how it is asked.
+    let e = Engine::new(Arc::new(files.clone()), store.clone());
+    e.call("refresh", &Value::Null).unwrap();
+    let (found, article) = (lookup(&e, "cats"), page(&e));
+    assert_eq!(found["dicts"][0]["words"], json!(["cat"]));
+
+    let e = Engine::new(Arc::new(files.clone()), store.clone());
+    assert!(!e.prompt(None));
+    e.expect("cats", "http://x");
+    assert_eq!(counted(&mut || assert_eq!((lookup(&e, "cats"), page(&e)), (found.clone(), article.clone()))), 0);
+    // Such an answer is good for one time.
+    assert!(counted(&mut || assert_eq!((lookup(&e, "cats"), page(&e)), (found.clone(), article.clone()))) > 0);
+    assert_eq!(lookup(&e, "dog")["dicts"], json!([]));
+    // It may go into the page itself, with the pictures of the dictionaries.
+    e.expect("cats", "http://x");
+    assert!(!e.missing("cats"));
+    let reads = (files.1.load(SeqCst), store.1.load(SeqCst));
+    assert!(e.prompt(None) && e.prompt(Some("cats")) && !e.prompt(Some("dog")));
+    let first = e.first(Some("cats"), "http://x");
+    assert_eq!((files.1.load(SeqCst), store.1.load(SeqCst)), reads);
+    assert_eq!(first["dicts"], dicts);
+    let (blank, key) = (first["blank"].as_str().unwrap(), format!("{id}\ncat\n{{\"dark\":true}}"));
+    let pages = json!({ key: std::str::from_utf8(&article).unwrap().strip_prefix(blank).unwrap() });
+    assert_eq!(first["found"], json!({ "word": "cats", "dicts": [id], "answer": found, "icons": { id: null }, "pages": pages }));
+    assert_eq!(counted(&mut || assert_eq!(page(&e), article)), 0);
+    // When there is no such word, those like it are ready instead.
+    let like = json!({ "query": "cst", "limit": 9, "deep": 1, "dicts": [id] });
+    let guess = e.call("suggest", &like).unwrap();
+    assert_eq!((&guess["similar"], &guess["words"][0]["word"]), (&json!(true), &json!("cat")));
+    e.expect("cst", "http://x");
+    assert!(e.missing("cst") && !e.missing("cats"));
+    let read = store.1.load(SeqCst);
+    assert_eq!(e.call("suggest", &like).unwrap(), guess);
+    assert_eq!(store.1.load(SeqCst), read);
+    // So they are while somebody types, and still when that is sent off.
+    let reads = |ready: bool| {
+        let before = store.1.load(SeqCst);
+        assert_eq!(e.call("suggest", &like).unwrap(), guess);
+        assert_eq!(store.1.load(SeqCst) == before, ready);
+    };
+    e.expect("cats", "http://x");
+    reads(false);
+    e.guess("cs");
+    e.guess("cst");
+    reads(true);
+    e.expect("cst", "http://x");
+    reads(true);
+    // Without a word, or with a text to be read, there is nothing to find.
+    let read = "a long text ".repeat(9);
+    e.expect(&read, "http://x");
+    let nothing = json!({ "dicts": dicts, "blank": blank });
+    assert_eq!((e.first(None, "http://x"), e.first(Some(&read), "http://x")), (nothing.clone(), nothing));
+    // And not after a change of settings.
+    e.expect("cats", "http://x");
+    e.call("arrange", &json!({ "order": [], "off": [id] })).unwrap();
+    assert_eq!(lookup(&e, "cats")["dicts"], json!([]));
+}
+
+#[test]
 fn a_card_has_the_word_and_then_its_base_forms() {
     let files = vec![
         ("both.dsl", "#NAME \"Both\"\n\ngo\n\tидти\nwent\n\tпрошедшее\n"),
@@ -306,7 +638,7 @@ fn icons_sounds_and_stray_indexes() {
     let spx = std::fs::read(root().join("sound/tone.spx")).unwrap();
     struct Raw(HashMap<&'static str, Vec<u8>>);
     impl Vfs for Raw {
-        fn list(&self, _: bool) -> Vec<(String, u64)> {
+        fn list(&self, _: Look) -> Vec<(String, u64)> {
             self.0.iter().map(|(n, d)| (n.to_string(), d.len() as u64)).collect()
         }
         fn open(&self, path: &str) -> Result<Source> {
@@ -356,7 +688,7 @@ fn slob(word: &str, html: &str) -> Vec<u8> {
 fn pictures_from_sites_are_kept() {
     struct One(Vec<u8>);
     impl Vfs for One {
-        fn list(&self, _: bool) -> Vec<(String, u64)> {
+        fn list(&self, _: Look) -> Vec<(String, u64)> {
             vec![("wiki.slob".into(), self.0.len() as u64)]
         }
         fn open(&self, _: &str) -> Result<Source> {

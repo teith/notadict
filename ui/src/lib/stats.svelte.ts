@@ -13,7 +13,16 @@ interface Stats {
 const MOST = 12_000;
 
 const read = (): Stats => ({ days: {}, words: {}, dicts: {}, ...load<Partial<Stats>>('stats', {}) });
-export const stats: { now: Stats } = $state({ now: read() });
+let last = $state.raw<Stats>();
+export const stats = {
+  /** Read when somebody looks at them: thousands of words are no part of a start. */
+  get now(): Stats {
+    return last ?? read();
+  },
+  set now(s) {
+    last = s;
+  },
+};
 
 export const dayOf = (d: Date) => d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
 export function daysAgo(n: number) {

@@ -3,6 +3,7 @@
   // the screen; a finger that drags it is followed by the system, see Windows.kt.
   import { backend } from './backend';
   import { t } from './i18n';
+  import { grips } from './icons';
   import { prefs } from './settings.svelte.ts';
 
   let { side = $bindable() }: { side: 'top' | 'bottom' } = $props();
@@ -14,7 +15,7 @@
 </script>
 
 <button aria-label={t(side === 'top' ? 'popupDown' : 'popupUp')} onclick={() => dock(side !== 'top')}>
-  <svg viewBox="0 0 36 10" aria-hidden="true"><path d={side === 'top' ? 'M4 3l14 4 14-4' : 'M4 7l14-4 14 4'} /></svg>
+  <svg viewBox="0 0 36 10" aria-hidden="true"><path d={grips[side]} /></svg>
 </button>
 
 <style>
@@ -39,10 +40,6 @@
   svg {
     width: 36px;
     height: 10px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 4;
-    stroke-linecap: round;
-    stroke-linejoin: round;
+    fill: currentColor;
   }
 </style>

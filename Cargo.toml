@@ -11,5 +11,7 @@ repository = "https://github.com/teith/notadict"
 
 [profile.release]
 opt-level = 3
-lto = "thin"
-strip = "debuginfo"
+# The library for Android gets smaller by an eighth, and a start has less of it to read.
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

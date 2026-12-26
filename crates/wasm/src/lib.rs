@@ -1,7 +1,7 @@
 //! The core for browsers. Runs in a worker, because file access there is
 //! synchronous. The worker supplies a `Host` object, see ui/src/lib/worker.ts.
 
-use dict_core::{Engine, Error, ReadAt, Result, Source, Store, Vfs};
+use dict_core::{Engine, Error, Look, ReadAt, Result, Source, Store, Vfs};
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 
@@ -58,7 +58,7 @@ impl Files {
     }
 }
 impl Vfs for Files {
-    fn list(&self, _: bool) -> Vec<(String, u64)> {
+    fn list(&self, _: Look) -> Vec<(String, u64)> {
         serde_json::from_str(&self.0 .0.list()).unwrap_or_default()
     }
     fn open(&self, path: &str) -> Result<Source> {

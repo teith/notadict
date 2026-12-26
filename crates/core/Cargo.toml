@@ -12,6 +12,7 @@ flate2 = "1"
 gif = { version = "0.14", default-features = false, features = ["std"] }
 lewton = { version = "0.10", default-features = false }
 lzokay = { version = "2.0.1", default-features = false, features = ["decompress"] }
+memchr = "2"
 miniz_oxide = "0.9"
 ogg = "0.8"
 oxideav-speex = "0.0.13"
@@ -23,6 +24,9 @@ unicode-normalization = "0.1"
 base64 = "0.22"
 lzma-rs = "0.3"
 bzip2 = "0.6"
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

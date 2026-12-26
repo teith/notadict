@@ -81,12 +81,22 @@ pub enum Files<'a> {
 /// Finds the address for the page of a picture that was loaded from the internet.
 pub type Kept<'a> = dyn Fn(&str) -> Option<String> + 'a;
 
-pub fn page(format: &str, articles: &[String], look: &Look, files: Files, kept: &Kept) -> String {
-    let origin = if let Files::Served(origin, _) = &files { origin } else { "" };
+/// What every page begins with. A frame may have read this long before there is an article for it.
+pub fn blank(origin: &str) -> String {
     let policy = format!(
         "default-src 'none'; style-src 'unsafe-inline' {origin}; script-src 'unsafe-inline' {origin}; \
          img-src data: {origin}; font-src data: {origin}; media-src data:"
     );
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\">\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">\
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+         <style>{FRAME_CSS}</style><script>{FRAME_JS}</script>"
+    )
+}
+
+pub fn page(format: &str, articles: &[String], look: &Look, files: Files, kept: &Kept) -> String {
+    let mut page = blank(if let Files::Served(origin, _) = &files { origin } else { "" });
     let mut inliner = Inliner { files, kept, left: EMBED_LIMIT, adapt: look.adapt(), pictures: look.light_pictures(), dark: look.dark, depth: 0 };
     let mut body = String::new();
     for a in articles {
@@ -111,18 +121,25 @@ pub fn page(format: &str, articles: &[String], look: &Look, files: Files, kept: 
         css => format!("<style>{}</style>", adapt::scheme(css, look.dark).replace("</", "<\\/")),
     };
     let zoom = look.scale.clamp(25, 500);
-    let mut page = format!(
-        "<!doctype html><html {attrs}><head><meta charset=\"utf-8\">\
-         <meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">\
-         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <style>{FRAME_CSS}{markup}</style><script>{FRAME_JS}</script></head><body style=\"zoom:{zoom}%\">{body}{user}"
-    );
+    // The root is there already, and gets what it lacks from the second tag.
+    page.push_str(&format!("<html {attrs}><style>{markup}</style></head><body style=\"zoom:{zoom}%\">{body}{user}"));
     for js in look.js.iter().filter(|js| !js.trim().is_empty()) {
         // The name tells the page whose mistakes to show, and where the script begins.
         let above = page.matches('\n').count() + 1;
         page.push_str(&own_script(js, above));
     }
     page + "</body></html>"
+}
+
+/// About how many letters a page shows.
+pub fn letters(page: &str) -> usize {
+    let mut tag = false;
+    let mut seen = |c: char| {
+        tag = c == '<' || tag && c != '>';
+        !tag && c != '>' && !c.is_whitespace()
+    };
+    let body = page.find("<body").unwrap_or(0);
+    page[body..].chars().filter(|&c| seen(c)).count()
 }
 
 /// Shadows made by the parser are hidden from the guard in frame.js.

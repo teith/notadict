@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Color
@@ -11,37 +12,55 @@ import android.graphics.Outline
 import android.graphics.Point
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.webkit.WebView
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.annotation.RequiresApi
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnLayout
+import app.tauri.plugin.JSObject
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.hypot
-
-/** Marks the activity that shows words over other apps. */
-interface Popup
 
 internal fun settings(context: Context) = context.getSharedPreferences("host", Context.MODE_PRIVATE)
 
+/** A page, and the name of the window that Tauri has made for it. */
+internal class Page(val view: WebView, val name: String) {
+    /** It has only been asked for: there is nothing to draw, and nobody to tell anything. */
+    var empty = false
+    /** Sends the browser for it. */
+    var ask: Runnable? = null
+
+    fun tell(script: String) {
+        if (!empty) view.evaluateJavascript(script, null)
+    }
+}
+
 /** The page in each window. */
-private val pages = WeakHashMap<Activity, WebView>()
+internal val pages = WeakHashMap<Activity, Page>()
+
+/** What pages that are being made will be told, by their names. */
+internal val starts = ConcurrentHashMap<String, String>()
+/** Windows whose pages have not drawn themselves yet, by the names of the pages. */
+internal val coming = mutableMapOf<String, WeakReference<Activity>>()
 
 /** How much of the page the bars of the system cover, in pixels; `buttons` when those at the bottom can be pressed. */
 internal class Edges(val top: Int, val bottom: Int, val buttons: Boolean)
@@ -60,19 +79,9 @@ fun turnPage(activity: Activity, event: KeyEvent): Boolean {
         else -> return false
     }
     val page = pages[activity] ?: return false
-    if (event.action == KeyEvent.ACTION_DOWN) page.evaluateJavascript("window.flipPage && flipPage($by)", null)
+    if (event.action == KeyEvent.ACTION_DOWN) page.tell("window.flipPage && flipPage($by)")
     // The release is taken too, or the system would beep.
     return true
-}
-
-/** Nobody else frees a closed page, and a reader may open hundreds of them. */
-fun release(activity: Activity) {
-    val page = pages.remove(activity) ?: return
-    // Tauri still says goodbye to it.
-    Handler(Looper.getMainLooper()).postDelayed({
-        (page.parent as? ViewGroup)?.removeView(page)
-        page.destroy()
-    }, 500)
 }
 
 /** The colour of the page as it was last time. */
@@ -81,11 +90,88 @@ private fun paper(activity: Activity): Int {
     return settings(activity).getInt(key, Color.parseColor(if (key == "paperNight") "#0a0f0e" else "#f6faf8"))
 }
 
-/** Before there is a page: the theme of the app may differ from that of the system, and resources know only the latter. True when it is dark. */
-fun cover(activity: Activity): Boolean {
+/**
+ * Before there is a page: the theme of the app may differ from that of the system, and resources
+ * know only the latter. True when it is dark. `id` is that of WryActivity, asked for later; null
+ * when the page is not to be made.
+ */
+fun cover(activity: Activity, id: (() -> Int)?): Boolean {
     val paper = paper(activity)
     activity.window.setBackgroundDrawable(ColorDrawable(paper))
+    val text = textOf(activity.intent)
+    // A long text is laid out word by word, see `take` in App.svelte, and what becomes of line ends only the page knows.
+    val ask = text?.takeIf { activity is Popup && it.length <= 80 && it.count(Char::isWhitespace) < 8 && it.none(Char::isISOControl) }?.let { Ask(it, side(activity)) }
+    // The app itself, opened for a word, has other things to show.
+    coverWith(activity, paper, if (ask != null || (text == null && activity !is Popup)) Sketch.of(activity, paper, ask) else null, id)
     return ColorUtils.calculateLuminance(paper) < 0.4
+}
+
+/**
+ * To be called from onNewIntent: another app has sent a word to a window that is there already. A popup that
+ * was left with the home button comes back for it, and nobody should see its old word again.
+ */
+fun renew(activity: Activity) {
+    expect(activity)
+    val page = pages[activity] ?: return
+    if (activity is Popup) {
+        if (page.name !in coming) {
+            cover(activity, null)
+            coming[page.name] = WeakReference(activity)
+            uncoverLater(activity, page.view)
+        }
+        // As in onCreate, after `cover`: its background would be seen in the corners.
+        shape(activity)
+    }
+    tellWord(activity)
+}
+
+/**
+ * Somebody has not waited for the page and chosen a word on the picture of it, or with null something else. The
+ * page opens with that word then, as if it had been there.
+ */
+internal fun choose(activity: Activity, choice: Choice?) {
+    activity.intent = Intent(Intent.ACTION_MAIN).apply { choice?.let { putExtra(WORD, it.word).putExtra(TAB, it.tab) } }
+    expect(activity)
+    // The browser may have to come yet, or be on its way to the page.
+    val name = pages[activity]?.name ?: return
+    val told = starts[name]
+    if (told != null && starts.replace(name, told, startOf(activity).withLooks(activity.applicationContext).toString())) return
+    activity.intent.removeExtra(TAKEN)
+    tellWord(activity)
+}
+/** Whether the page has taken that word and left its first screen. */
+internal fun hasLeft(activity: Activity) = textOf(activity.intent) == null && pages[activity]?.let { starts.containsKey(it.name) } == false
+
+/** The page has drawn itself. */
+internal fun uncover(name: String) {
+    val activity = coming[name]?.get() ?: return
+    // They may have come before the page could hear of them.
+    tellEdges(activity)
+    if (typing[activity] == true) tellKeyboard(activity, true)
+    if (textOf(activity.intent) != null) {
+        tellWord(activity)
+        // Then the page draws itself once more.
+        if (activity is Popup || activity.intent.hasExtra(TAB)) return
+    }
+    val page = pages[activity]?.view
+    if (page != null && coverOf(activity)?.give(page) == true) return
+    coming.remove(name)
+    page?.let { uncover(activity, it) }
+}
+
+/** The page asks for a word whenever its window comes to the front, and sees no difference here. */
+private fun tellWord(activity: Activity) {
+    pages[activity]?.tell("dispatchEvent(new Event('focus'))")
+}
+
+private fun tellEdges(activity: Activity) {
+    val now = edges[activity] ?: return
+    pages[activity]?.tell("window.setEdges && setEdges(${now.top}, ${now.bottom}, ${now.buttons})")
+}
+
+/** The page cannot know it from its height: a small window grows when the keyboard comes, see `shape`. */
+private fun tellKeyboard(activity: Activity, up: Boolean) {
+    pages[activity]?.tell("window.setKeyboard && setKeyboard($up)")
 }
 
 /**
@@ -98,13 +184,126 @@ fun cover(activity: Activity): Boolean {
 private fun bottomOf(insets: WindowInsetsCompat, keyboard: Int) =
     if (Build.VERSION.SDK_INT >= 30) keyboard else insets.systemWindowInsetBottom
 
-/** The page cannot know it from its height: a small window grows when the keyboard comes, see `shape`. */
-private fun tellKeyboard(activity: Activity, up: Boolean) {
-    pages[activity]?.evaluateJavascript("window.setKeyboard && setKeyboard($up)", null)
+/** What the page is told about its window, see `Start` in backend.ts. */
+internal fun startOf(activity: Activity): JSObject {
+    val start = JSObject().put("popup", activity is Popup)
+    val side = side(activity)
+    side?.let { start.put("side", if (it) "top" else "bottom") }
+    // There are no bars of the system in a small window.
+    val covered = edges[activity] ?: side?.let { Edges(0, 0, false) }
+    covered?.let { start.put("edges", JSObject().put("top", it.top).put("bottom", it.bottom).put("buttons", it.buttons)) }
+    // Old WebViews do not tell the page about the theme of the system.
+    val mode = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+    start.put("night", mode == Configuration.UI_MODE_NIGHT_YES)
+    start.put("mark", mark(activity))
+    takeText(activity.intent)?.let {
+        start.put("query", it)
+        if (activity.intent.hasExtra(TAB)) start.put("tab", activity.intent.getIntExtra(TAB, 0))
+    }
+    return start
 }
 
-/** What every window with the interface needs. */
-fun prepare(activity: Activity, webView: WebView) {
+/** The rest of it, for which any thread will do. */
+internal fun JSObject.withLooks(context: Context) = apply {
+    val looks = looks(context)
+    put("dynamicColors", looks.colors)
+    put("systemFont", looks.font)
+}
+
+private fun barsOf(insets: WindowInsetsCompat) = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+
+/** How far the bars reach into a window that takes the whole screen. */
+internal fun edgesOf(insets: WindowInsetsCompat?) = insets?.let {
+    val b = barsOf(it)
+    // The thin line for gestures lets touches through, buttons do not.
+    Edges(b.top, b.bottom, b.bottom > 0 && it.getInsets(WindowInsetsCompat.Type.tappableElement()).bottom > 0)
+}
+
+/** Keeps the page out of the way of the bars of the system, and tells it how high they are. */
+private fun place(activity: Activity, content: View, insets: WindowInsetsCompat) {
+    val b = barsOf(insets)
+    val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+    if (side(activity) == null) {
+        // What the page leaves for the bar at the bottom stays behind the keyboard.
+        val covered = maxOf(0, bottomOf(insets, keyboard) - b.bottom)
+        content.setPadding(b.left, 0, b.right, covered)
+        typing[activity] = covered > 0
+        tellKeyboard(activity, covered > 0)
+        edges[activity] = edgesOf(insets)!!
+    } else {
+        content.setPadding(b.left, b.top, b.right, maxOf(b.bottom, keyboard))
+        edges[activity] = Edges(0, 0, false)
+    }
+}
+
+/**
+ * Lets the page go behind the bars of the system. enableEdgeToEdge does the same, but it also sets the colours of
+ * the bars, and Android tells its own process about every one while the main thread waits. Ours are in the theme, and
+ * so is it that they get no shade.
+ */
+@RequiresApi(29)
+fun edges(activity: Activity, dark: Boolean) {
+    val window = activity.window
+    WindowCompat.setDecorFitsSystemWindows(window, false)
+    WindowCompat.getInsetsController(window, window.decorView).apply {
+        isAppearanceLightStatusBars = !dark
+        isAppearanceLightNavigationBars = !dark
+    }
+    window.attributes.layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) {
+        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+    } else {
+        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+    }
+}
+
+/** What every window with the interface needs. `name` is the one that Tauri gave to it. */
+fun prepare(activity: Activity, webView: WebView, name: String) {
+    join(activity, webView, name)
+    starts[name] = startOf(activity).withLooks(activity.applicationContext).toString()
+    pages.getValue(activity).empty = true
+    webView.setWillNotDraw(true)
+}
+
+/**
+ * The page of a window has begun to come. For its first frame the browser sets up the graphics, and the main thread
+ * waits for that. It may do so now, while the page reads itself, but not before it has asked for the page.
+ */
+fun arrived(activity: Activity) {
+    val page = pages[activity] ?: return
+    if (!page.empty) return
+    page.empty = false
+    page.view.setWillNotDraw(false)
+}
+
+/**
+ * wry sends a new page its address through the queue of the page, which goes on when that is in a window, behind all
+ * that has gathered there. So the address waits here until the page can do with it. True when it is one.
+ */
+fun keep(page: WebView, ask: Runnable): Boolean {
+    val own = pages.values.find { it.view === page && it.empty && it.ask == null } ?: return false
+    own.ask = ask
+    return true
+}
+
+/** Where the page of a window stands. */
+class Room(private val activity: Activity) : FrameLayout(activity) {
+    /** Everything that a page needs before it gets its address is there. */
+    fun take(page: View) {
+        // The page knows its size from the beginning.
+        if (width > 0 && height > 0) {
+            page.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+            page.layout(0, 0, width, height)
+        }
+        // The rest can be done while the browser is on its way.
+        pages[activity]?.ask?.run()
+        addView(page, 0, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        // They may have been handed out before the page was ready.
+        ViewCompat.requestApplyInsets(this)
+    }
+}
+
+/** Brings a window and its page together. */
+internal fun join(activity: Activity, webView: WebView, name: String) {
     // Sounds start after a tap in an article frame, which the page itself
     // does not count as its own user gesture.
     webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -112,35 +311,27 @@ fun prepare(activity: Activity, webView: WebView) {
     // Whatever a script of a dictionary finds to get around the policy of its page, it stays here.
     val debug = activity.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     webView.settings.blockNetworkLoads = !debug
+    // The page scrolls inside of itself. These would never be seen, but fade out a second after every
+    // start, and the whole page is drawn again for each step of that.
+    webView.isVerticalScrollBarEnabled = false
+    webView.isHorizontalScrollBarEnabled = false
     // Android darkens the whole page after a key on a real keyboard.
     if (Build.VERSION.SDK_INT >= 26) webView.defaultFocusHighlightEnabled = false
 
     // Until the page is drawn there would be a white flash.
-    val paper = paper(activity)
-    webView.setBackgroundColor(paper)
-    activity.window.decorView.setBackgroundColor(paper)
+    webView.setBackgroundColor(paper(activity))
 
     // The page is drawn under the system bars and leaves room for them itself. Older
     // WebViews do not tell it about them, so it is told from here.
     val content = activity.findViewById<View>(android.R.id.content)
     ViewCompat.setOnApplyWindowInsetsListener(content) { v, insets ->
-        val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-        val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-        if (side(activity) == null) {
-            // What the page leaves for the bar at the bottom stays behind the keyboard.
-            val covered = maxOf(0, bottomOf(insets, keyboard) - b.bottom)
-            v.setPadding(b.left, 0, b.right, covered)
-            tellKeyboard(activity, covered > 0)
-            // The thin line for gestures lets touches through, buttons do not.
-            val buttons = b.bottom > 0 && insets.getInsets(WindowInsetsCompat.Type.tappableElement()).bottom > 0
-            edges[activity] = Edges(b.top, b.bottom, buttons)
-        } else {
-            v.setPadding(b.left, b.top, b.right, maxOf(b.bottom, keyboard))
-            edges[activity] = Edges(0, 0, false)
-        }
-        edges[activity]?.let { pages[activity]?.evaluateJavascript("window.setEdges && setEdges(${it.top}, ${it.bottom}, ${it.buttons})", null) }
+        place(activity, v, insets)
+        tellEdges(activity)
         WindowInsetsCompat.CONSUMED
     }
+    // The window is there already, and the page should not have to move in it.
+    val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
+    if (insets != null) place(activity, content, insets)
     // The system may have left room for the keyboard already, so only the whole window hears of it.
     if (activity is Popup) ViewCompat.setOnApplyWindowInsetsListener(activity.window.decorView) { v, insets ->
         val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom > insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
@@ -152,30 +343,26 @@ fun prepare(activity: Activity, webView: WebView) {
         }
         ViewCompat.onApplyWindowInsets(v, insets)
     }
-    // They may have been handed out before the page was ready.
-    ViewCompat.requestApplyInsets(activity.window.decorView)
-    pages[activity] = webView
+    pages[activity] = Page(webView, name)
+    coming[name] = WeakReference(activity)
+    uncoverLater(activity, webView)
     touches(activity, webView)
-    takeBack(activity, webView)
+    takeBack(activity)
 }
 
 /**
  * The back button asks the page, which knows its own history better than the
- * WebView: that one skips pages opened without a touch. Called again whenever
- * the history changes, because the last handler added wins, and Tauri's own one
- * works with a single window only.
+ * WebView: that one skips pages opened without a touch. Tauri has a handler of
+ * its own, for a single window; nobody tells it about the history, so it is off.
  */
-fun takeBack(activity: Activity, webView: WebView) {
-    (webView.tag as? OnBackPressedCallback)?.remove()
-    val handler = object : OnBackPressedCallback(true) {
-        override fun handleOnBackPressed() = webView.evaluateJavascript("window.goBack ? goBack() : false") {
-            if (it != "true") {
-                if (activity is Popup) activity.finish() else activity.moveTaskToBack(true)
-            }
-        }
+private fun takeBack(activity: Activity) {
+    fun leave() {
+        if (activity is Popup) activity.finish() else activity.moveTaskToBack(true)
     }
-    webView.tag = handler
-    (activity as ComponentActivity).onBackPressedDispatcher.addCallback(activity, handler)
+    (activity as ComponentActivity).onBackPressedDispatcher.addCallback(activity, object : OnBackPressedCallback(true) {
+        // Between two pages there is none, see `lost` in Spare.kt.
+        override fun handleOnBackPressed() = pages[activity]?.view?.evaluateJavascript("window.goBack ? goBack() : false") { if (it != "true") leave() } ?: leave()
+    })
 }
 
 /**
@@ -220,7 +407,7 @@ private const val SIDE = "side"
 /** The largest part of the screen that a popup takes at a reader's request. */
 private const val MOST = 0.7
 
-/** Popups that stand by the keyboard: while it is there, they take all the room above it. */
+/** Windows with the keyboard in them. Popups take all the room above it then. */
 private val typing = WeakHashMap<Activity, Boolean>()
 
 /** Whether the user or the reader wants words from other apps on the whole screen. */
@@ -263,14 +450,24 @@ internal fun side(activity: Activity): Boolean? = when {
 /** The screen with its bars: at the top with the clock, at the bottom with the buttons. */
 private class Screen(val width: Int, val height: Int, val top: Int, val bottom: Int)
 
-@Suppress("DEPRECATION")
+/** As they were when the activities had these configurations: the system has to be asked for most of it. */
+private val screens = WeakHashMap<Activity, Pair<Configuration, Screen>>()
+
 private fun screen(activity: Activity): Screen {
+    val now = activity.resources.configuration
+    screens[activity]?.let { (then, screen) -> if (then == now) return screen }
+    return measure(activity).also { screens[activity] = Configuration(now) to it }
+}
+
+@Suppress("DEPRECATION")
+private fun measure(activity: Activity): Screen {
     if (Build.VERSION.SDK_INT >= 30) {
-        val m = activity.windowManager.currentWindowMetrics
+        val manager = activity.windowManager
+        val whole = manager.maximumWindowMetrics
         // Not those of the window: a small one has no bars over it.
-        val bars = activity.windowManager.maximumWindowMetrics.windowInsets
-            .getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-        return Screen(m.bounds.width(), m.bounds.height(), bars.top, bars.bottom)
+        val bars = whole.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+        val bounds = (if (activity.isInMultiWindowMode) manager.currentWindowMetrics else whole).bounds
+        return Screen(bounds.width(), bounds.height(), bars.top, bars.bottom)
     }
     val res = activity.resources
     fun bar(name: String) = res.getIdentifier(name, "dimen", "android").let { if (it > 0) res.getDimensionPixelSize(it) else 0 }
@@ -320,9 +517,11 @@ fun shape(activity: Activity) {
         told && wanted > 0 -> minOf(wanted + (edge ?: 0) - away, (screen.height * MOST).toInt())
         else -> half
     }
+    // The page counts in larger pixels, and the first screen is drawn from the lower edge up, see Sketch.kt.
+    val whole = floor(floor(height.coerceAtLeast((220 * dp).toInt()).coerceAtMost(room) / dp) * dp).toInt()
     val width = intent.getIntExtra("EXTRA_WIDTH", 0).takeIf { told && it > 0 } ?: minOf(screen.width - 2 * margin, (560 * dp).toInt())
     val across = (intent.getIntExtra("EXTRA_GRAVITY", 0) and Gravity.HORIZONTAL_GRAVITY_MASK).takeIf { told && it != 0 } ?: Gravity.CENTER_HORIZONTAL
-    window.setLayout(minOf(width, screen.width), height.coerceAtLeast((220 * dp).toInt()).coerceAtMost(room))
+    window.setLayout(minOf(width, screen.width), whole)
     window.attributes = window.attributes.apply {
         gravity = across or if (top) Gravity.TOP else Gravity.BOTTOM
         x = when (across) {
@@ -335,8 +534,11 @@ fun shape(activity: Activity) {
         dimAmount = 0.2f
     }
     window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+    // A window has corners of its own only while its background can be seen through, so the colour comes after that.
     window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-    activity.setFinishOnTouchOutside(true)
+    window.decorView.setBackgroundColor(paper(activity))
+    // Before it has a size, every touch is outside of it.
+    window.decorView.doOnLayout { activity.setFinishOnTouchOutside(true) }
     window.decorView.outlineProvider = object : ViewOutlineProvider() {
         override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, 24 * dp)
     }

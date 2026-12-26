@@ -11,13 +11,19 @@ export interface View {
   free(): void;
 }
 
+/** How many cards a page has before there is a word for it, as many as are loaded at once. */
+export const SEATS = 3;
+
 let last = 0;
 export class WordPage {
-  readonly key = ++last;
+  /** Another page with the same key takes its place and its cards. */
+  key = ++last;
   /** For throwing away the page not seen for the longest time. */
   seen = 0;
   /** What the core has found, in the usual order. */
   answer = $state.raw<Found>();
+  /** That it is being looked for. */
+  asked?: Promise<Found | undefined>;
   /** The same with the dictionary of the link in front. */
   found = $derived.by(() => {
     const at = this.link ? (this.answer?.dicts.findIndex((d) => d.id === this.link) ?? -1) : -1;
@@ -33,6 +39,10 @@ export class WordPage {
     if (prefs.linkDict === 'only' && this.link && dicts[0]?.id === this.link) return dicts.slice(0, 1);
     return prefs.stopAfter ? dicts.slice(0, prefs.stopAfter) : dicts;
   });
+  /** The dictionaries that have got the cards which were there before the word. */
+  seats: string[] = [];
+  /** How many articles have come together with the answer. */
+  made = 0;
   /** The dictionary being read. */
   current = $state('');
   /** Cards opened or closed on this page only. */

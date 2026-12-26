@@ -1,38 +1,182 @@
 //! Folders come from the system picker, so the app needs no storage permission.
 
+use crate::folders::{Entry, Folders, System};
+use jni::{
+    objects::{GlobalRef, JClass, JString, JValue},
+    JNIEnv, JavaVM,
+};
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
-use std::{collections::HashMap, fs::File, io, os::fd::FromRawFd, sync::{Arc, RwLock}};
+use std::{
+    collections::HashMap,
+    fs::File,
+    io,
+    os::fd::FromRawFd,
+    path::PathBuf,
+    sync::{Arc, Mutex, OnceLock, PoisonError, RwLock},
+    time::{SystemTime, UNIX_EPOCH},
+};
 use tauri::{plugin::{PluginApi, PluginHandle}, AppHandle, Runtime, WebviewWindow};
 
-pub struct Host<R: Runtime> {
-    plugin: PluginHandle<R>,
-    uris: Arc<RwLock<HashMap<String, String>>>,
+/// The class dict.host.Direct: unlike commands of the plugin, its methods do not wait for the
+/// main thread, which is busy with the window when the dictionaries are wanted first.
+struct Direct {
+    vm: JavaVM,
+    class: GlobalRef,
 }
-impl<R: Runtime> Clone for Host<R> {
-    fn clone(&self) -> Self {
-        Host { plugin: self.plugin.clone(), uris: self.uris.clone() }
+impl Direct {
+    /// What goes wrong in Java comes back as text.
+    fn call<T>(&self, f: impl FnOnce(&mut JNIEnv, &GlobalRef) -> jni::errors::Result<T>) -> Result<T, String> {
+        // Java knows the thread until it ends, for one thread opens many files.
+        let mut env = self.vm.attach_current_thread_permanently().map_err(|e| e.to_string())?;
+        env.with_local_frame(8, |env| f(env, &self.class)).map_err(|e| {
+            let told = env.exception_occurred().and_then(|told| {
+                env.exception_clear()?;
+                let mut text: JString = env.call_method(&told, "getMessage", "()Ljava/lang/String;", &[])?.l()?.into();
+                if text.is_null() {
+                    text = env.call_method(&told, "toString", "()Ljava/lang/String;", &[])?.l()?.into();
+                }
+                let text = env.get_string(&text)?.into();
+                Ok(text)
+            });
+            told.unwrap_or_else(|_| e.to_string())
+        })
+    }
+    /// For methods that take one text and return another one or null.
+    fn ask(&self, method: &str, arg: &str) -> Result<Option<String>, String> {
+        self.call(|env, class| {
+            let arg = env.new_string(arg)?;
+            let text: JString = env.call_static_method(class, method, "(Ljava/lang/String;)Ljava/lang/String;", &[JValue::from(&arg)])?.l()?.into();
+            Ok(if text.is_null() { None } else { Some(env.get_string(&text)?.into()) })
+        })
     }
 }
 
-pub fn start<R: Runtime, C: DeserializeOwned>(_: &AppHandle<R>, api: PluginApi<R, C>) -> Result<Host<R>, Box<dyn std::error::Error>> {
-    Ok(Host { plugin: api.register_android_plugin("dict.host", "HostPlugin")?, uris: Default::default() })
+impl System for Direct {
+    fn roots(&self) -> Result<Vec<(String, String)>, String> {
+        let all = self.ask("roots", "")?.unwrap_or_default();
+        let mut parts = all.split('\0').map(str::to_string);
+        Ok(std::iter::from_fn(|| parts.next().zip(parts.next())).collect())
+    }
+    fn changed(&self, folder: &str) -> Result<i64, String> {
+        Ok(self.ask("changed", folder)?.and_then(|t| t.parse().ok()).unwrap_or(0))
+    }
+    fn look(&self, folder: &str) -> Result<Vec<Entry>, String> {
+        let all = self.ask("look", folder)?.unwrap_or_default();
+        let mut parts = all.split('\0');
+        let mut out = Vec::new();
+        while let (Some(name), Some(address), Some(size), Some(changed)) = (parts.next(), parts.next(), parts.next(), parts.next()) {
+            // A folder has no size.
+            out.push(Entry { name: name.into(), address: address.into(), size: size.parse().ok(), changed: changed.parse().unwrap_or(0) });
+        }
+        Ok(out)
+    }
+    fn is_exact(&self, folder: &str) -> bool {
+        // The memory of the phone itself. A memory card may have been in a computer.
+        folder.starts_with("content://com.android.externalstorage.documents/tree/primary%3A")
+    }
 }
 
-#[derive(Deserialize)]
-struct Listing {
-    files: Vec<Item>,
+/// The files of the user. They are there before the window and the plugin.
+pub struct Files {
+    java: Direct,
+    /// The list as it was the last time.
+    saved: PathBuf,
+    uris: RwLock<HashMap<String, String>>,
 }
-#[derive(Deserialize)]
-struct Item {
-    path: String,
-    uri: String,
-    size: u64,
+static FILES: OnceLock<Arc<Files>> = OnceLock::new();
+
+impl Files {
+    /// To be called from Java, with the class dict.host.Direct and the folder for caches.
+    pub fn begin(env: &JNIEnv, direct: &JClass, cache: PathBuf) -> jni::errors::Result<Arc<Files>> {
+        let java = Direct { vm: env.get_java_vm()?, class: env.new_global_ref(direct)? };
+        Ok(FILES.get_or_init(|| Arc::new(Files { java, saved: cache.join("files.json"), uris: RwLock::default() })).clone())
+    }
+
+    fn saved(&self) -> Option<Folders> {
+        serde_json::from_slice(&std::fs::read(&self.saved).ok()?).ok()
+    }
+    fn keep(&self, folders: Folders) -> Vec<(String, u64)> {
+        let files = folders.files();
+        let list = files.iter().map(|f| (f.path.clone(), f.size)).collect();
+        *self.uris.write().unwrap() = files.into_iter().map(|f| (f.path, f.uri)).collect();
+        list
+    }
+    /// The files as they were the last time: asking the system is slow, and a start cannot wait.
+    pub fn known(&self) -> Vec<(String, u64)> {
+        self.saved().map_or_else(|| self.look(false), |known| self.keep(known))
+    }
+    /// The files as they are now. With `all` folders that seem to be the same are looked into too.
+    pub fn look(&self, all: bool) -> Vec<(String, u64)> {
+        let known = self.saved().unwrap_or_default();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_millis() as i64);
+        let Ok(found) = known.look(&self.java, all, now) else { return self.keep(known) };
+        if found != known {
+            // Through a temporary file: the app may be killed at any moment.
+            let tmp = self.saved.with_extension("tmp");
+            let _ = std::fs::write(&tmp, json!(found).to_string()).and_then(|()| std::fs::rename(&tmp, &self.saved));
+        }
+        self.keep(found)
+    }
+
+    fn uri(&self, path: &str) -> io::Result<String> {
+        let known = || self.uris.read().unwrap().get(path).cloned();
+        let uri = known().or_else(|| {
+            // Nobody may have asked for the list yet.
+            self.known();
+            known()
+        });
+        uri.ok_or(io::ErrorKind::NotFound.into())
+    }
+
+    pub fn open(&self, path: &str) -> io::Result<File> {
+        let uri = self.uri(path)?;
+        let fd = self.java.call(|env, class| {
+            let uri = env.new_string(uri)?;
+            env.call_static_method(class, "open", "(Ljava/lang/String;)I", &[JValue::from(&uri)])?.i()
+        });
+        // Java has let go of the descriptor, so it is ours to close.
+        Ok(unsafe { File::from_raw_fd(fd.map_err(io::Error::other)?) })
+    }
+
+    pub fn delete(&self, path: &str) -> Result<(), String> {
+        let uri = self.uri(path).map_err(|_| "the file is gone")?;
+        self.java.ask("delete", &uri)?.map_or(Ok(()), Err)
+    }
 }
-#[derive(Deserialize)]
-struct Fd {
-    fd: i32,
+
+/// The class HostPlugin. Tauri looks through all of its methods on the main thread, while at the
+/// start the page waits for that thread. Nobody wants the plugin before the page has drawn itself,
+/// so whoever comes first makes it.
+struct Plugin<R: Runtime> {
+    api: PluginApi<R, ()>,
+    made: Mutex<Option<PluginHandle<R>>>,
 }
+impl<R: Runtime> Plugin<R> {
+    fn get(&self) -> Result<PluginHandle<R>, String> {
+        let mut made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(made) = &*made {
+            return Ok(made.clone());
+        }
+        let new = self.api.register_android_plugin("dict.host", "HostPlugin").map_err(|e| e.to_string())?;
+        Ok(made.insert(new).clone())
+    }
+}
+
+pub struct Host<R: Runtime> {
+    plugin: Arc<Plugin<R>>,
+    files: Arc<Files>,
+}
+impl<R: Runtime> Clone for Host<R> {
+    fn clone(&self) -> Self {
+        Host { plugin: self.plugin.clone(), files: self.files.clone() }
+    }
+}
+
+pub fn start<R: Runtime>(_: &AppHandle<R>, api: PluginApi<R, ()>) -> Result<Host<R>, Box<dyn std::error::Error>> {
+    Ok(Host { plugin: Arc::new(Plugin { api, made: Mutex::default() }), files: FILES.wait().clone() })
+}
+
 #[derive(Deserialize)]
 struct Picked {
     picked: bool,
@@ -41,35 +185,34 @@ struct Picked {
 struct Text {
     text: String,
 }
-#[derive(Deserialize)]
-struct FontFile {
-    found: bool,
-    path: Option<String>,
-    mime: Option<String>,
-}
 
 impl<R: Runtime> Host<R> {
     fn run<T: DeserializeOwned>(&self, command: &str, args: Value) -> Result<T, String> {
-        self.plugin.run_mobile_plugin(command, args).map_err(|e| e.to_string())
+        self.plugin.get()?.run_mobile_plugin(command, args).map_err(|e| e.to_string())
     }
 
     /// For what concerns the window the user is looking at.
     fn run_in<T: DeserializeOwned>(&self, w: &WebviewWindow<R>, command: &str, args: Value) -> Result<T, String> {
-        self.plugin.run_mobile_plugin_with_webview(w.as_ref(), command, args).map_err(|e| e.to_string())
+        self.plugin.get()?.run_mobile_plugin_with_webview(w.as_ref(), command, args).map_err(|e| e.to_string())
     }
 
-    pub fn list(&self, quick: bool) -> Result<Vec<(String, u64)>, String> {
-        let l: Listing = self.run("list", json!({ "quick": quick }))?;
-        let out = l.files.iter().map(|f| (f.path.clone(), f.size)).collect();
-        *self.uris.write().unwrap() = l.files.into_iter().map(|f| (f.path, f.uri)).collect();
-        Ok(out)
+    pub fn files(&self) -> Arc<Files> {
+        self.files.clone()
     }
 
-    pub fn open(&self, path: &str) -> io::Result<File> {
-        let uri = self.uris.read().unwrap().get(path).cloned().ok_or(io::ErrorKind::NotFound)?;
-        let fd: Fd = self.run("open", json!({ "uri": uri })).map_err(io::Error::other)?;
-        // The plugin detached the descriptor, so it is ours to close.
-        Ok(unsafe { File::from_raw_fd(fd.fd) })
+    /// Has the main thread call `answer` of the class Native as soon as it is free.
+    pub fn answer(&self) -> Result<(), String> {
+        self.files.java.ask("answer", "").map(drop)
+    }
+
+    /// What the page of a new window is told about it, see `Start` in backend.ts. Given out once.
+    pub fn start(&self, window: &str) -> Option<Value> {
+        serde_json::from_str(&self.files.java.ask("start", window).ok()??).ok()
+    }
+
+    /// The page has drawn itself, and whatever stood in its place may go.
+    pub fn shown(&self, w: &WebviewWindow<R>) -> Result<(), String> {
+        self.files.java.ask("shown", w.label()).map(drop)
     }
 
     pub fn add_folder(&self, w: &WebviewWindow<R>) -> Result<bool, String> {
@@ -83,11 +226,6 @@ impl<R: Runtime> Host<R> {
 
     pub fn forget_folder(&self, id: &str) -> Result<(), String> {
         self.run::<Value>("forgetFolder", json!({ "uri": id })).map(drop)
-    }
-
-    pub fn delete(&self, path: &str) -> Result<(), String> {
-        let uri = self.uris.read().unwrap().get(path).cloned().ok_or("the file is gone")?;
-        self.run::<Value>("delete", json!({ "uri": uri })).map(drop)
     }
 
     pub fn speak(&self, text: &str, lang: &str) -> Result<(), String> {
@@ -134,10 +272,10 @@ impl<R: Runtime> Host<R> {
         self.run_in::<Value>(w, "theme", json!({ "dark": dark, "color": color })).map(drop)
     }
 
-    /// Resolves the Android system font file path & mime for the requested weight/script key.
-    pub fn system_font(&self, key: &str) -> Result<Option<(String, String)>, String> {
-        let f: FontFile = self.run("systemFont", json!({ "key": key }))?;
-        Ok(if f.found { Some((f.path.unwrap_or_default(), f.mime.unwrap_or_else(|| "font/ttf".into()))) } else { None })
+    /// The file of a font of the system, by weight and script, and its type.
+    pub fn system_font(&self, key: &str) -> Option<(String, String)> {
+        let found = self.files.java.ask("font", key).ok()??;
+        found.split_once('\0').map(|(path, mime)| (path.into(), mime.into()))
     }
 
     /// Whether words from other apps open on the whole screen.
