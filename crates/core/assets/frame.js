@@ -5,6 +5,11 @@
   /** Classes of characters came with WebView 64. */
   const known = (pattern, flags, instead) => { try { return new RegExp(pattern, flags); } catch (e) { return instead; } };
 
+  // The app may have made this frame before it had an article, and sends the rest of the page then.
+  // Only the start of it is there until that, so nothing could have changed these.
+  const { write, close } = Document.prototype;
+  const rest = (html) => { write.call(document, html); close.call(document); };
+
   // The policy of the page does not cover calls between browsers, which reach the network too.
   for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) if (name in window) {
     Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
@@ -279,13 +284,15 @@
   });
 
   // ---- Holding a word opens it in a new tab, a moment before the system would select it.
-  if ('hold' in root.dataset) {
+  {
     let wait, from, act, since;
+    // The article may come later than this script, and only then it is known.
+    const holds = () => 'hold' in root.dataset;
     const cancel = () => { clearTimeout(wait); act = null; };
     const select = (how) => (root.style.webkitUserSelect = root.style.userSelect = how);
     addEventListener('touchstart', (e) => {
       cancel();
-      if (e.touches.length > 1) return;
+      if (e.touches.length > 1 || !holds()) return;
       from = e.touches[0];
       since = e.timeStamp;
       const el = e.target;
@@ -314,6 +321,7 @@
     }, { passive: true });
     for (const end of ['touchend', 'touchcancel']) {
       addEventListener(end, (e) => {
+        if (!holds()) return;
         // The finger was there long enough, but the page had no time to notice.
         if (end === 'touchend' && e.timeStamp - since > 450) act && act();
         cancel();
@@ -371,6 +379,7 @@
       going = m;
       arrive();
     } else if (m.type === 'there') post({ type: 'here' });
+    else if (m.type === 'rest' && document.readyState === 'loading') rest(m.html);
     else if (m.type === 'swipes') rules = m.rules;
     else if (m.type === 'hold') {
       line = lineAt(m.y);

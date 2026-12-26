@@ -109,6 +109,8 @@ export interface Start {
   systemFont?: SystemFontInfo;
   /** What the system does to all texts, and which version of the app this is. */
   mark?: string;
+  /** The page is there before its word, see Spare.kt. The word will come with `onFirst`. */
+  waits?: boolean;
 }
 
 /** The picture of a dictionary; null when it has none. */
@@ -122,18 +124,32 @@ export interface First {
   start: Start;
   /** Missing when they were not known yet. */
   dicts?: Dict[];
-  /** About the word that the window was opened for. `icons` are those of the first dictionaries. */
-  found?: { word: string; dicts: string[] | null; answer: Found; icons: Record<string, Picture> };
+  /** What the page of every article begins with. */
+  blank?: string;
+  /**
+   * About the word that the window was opened for: `icons` of the first dictionaries, and the rest
+   * of as many articles as will be seen at first, by dictionary, words and look.
+   */
+  found?: { word: string; dicts: string[] | null; answer: Found; icons: Record<string, Picture>; pages: Record<string, string> };
 }
 
 export interface Backend {
   /** Missing when nothing has come with the page. */
   first?: First;
+  /** For a page that waits: the same once more, when there is a word. */
+  onFirst?(f: (first: First) => void): void;
+  /** What has come about this word, once. */
+  found?(word: string, within: Within): First['found'];
   /** Apps read a folder in place; a browser has to copy files into its storage. */
   copies: boolean;
   call<M extends keyof Methods>(method: M, args: Methods[M][0]): Promise<Methods[M][1]>;
   /** The address of an article, when the host can serve it with its pictures and styles. */
   page?(id: string, word: string, look: Look): string;
+  /** What the page of every article begins with, for frames that wait for one. */
+  blank?: string;
+  /** The rest of an article that has come together with the word, and the picture of its dictionary. */
+  made?(id: string, word: string, look: Look): string | undefined;
+  icon?(id: string): Picture | undefined;
   /** Lets the user choose dictionaries. False when nothing was chosen. */
   add(files?: File[], progress?: (name: string, part: number) => void): Promise<boolean>;
   /** Deletes files for good. */
@@ -204,15 +220,9 @@ export async function fetchPicture(url: string): Promise<string> {
   }
 }
 
-const first = (window as { first?: First }).first;
-/** The answer that has come with the page. It is good for one time. */
-let answer = first?.found;
-function known(method: string, args: { word?: string; dicts?: string[] }): Promise<any> | undefined {
-  if (method !== 'lookup' || !answer || answer.word !== args.word || String(answer.dicts ?? '') !== String(args.dicts ?? '')) return;
-  const found = answer.answer;
-  answer = undefined;
-  return Promise.resolve(found);
-}
+const page = window as { first?: First; arrive?(first: First): void };
+/** What has come about a word is good for one time. */
+let fresh = true;
 
 let tellNight: (night: boolean) => void = () => {};
 let tellSystemColors: (colors: SystemDynamicColors) => void = () => {};
@@ -225,16 +235,32 @@ function tell(s: Start) {
 }
 /** A new listener hears at once what has come with the page. */
 function heard<K extends keyof Start>(what: K, f: (v: NonNullable<Start[K]>) => void) {
-  const v = first?.start[what];
+  const v = page.first?.start[what];
   if (v !== undefined && v !== null) f(v);
   return f;
 }
 
 const app: Backend = {
-  first,
+  first: page.first,
+  onFirst: (f) => {
+    page.arrive = (first) => {
+      page.first = first;
+      f(first);
+    };
+    void invoke('shown');
+  },
+  found: (word, { dicts }) => {
+    const found = page.first?.found;
+    if (!fresh || found?.word !== word || String(found.dicts ?? '') !== String(dicts ?? '')) return;
+    fresh = false;
+    return found;
+  },
   copies: false,
-  call: (method, args: object) => known(method, args) ?? invoke('call', { method, args }),
+  call: (method, args: object) => invoke('call', { method, args }),
   page: (id, word, look) => `${convertFileSrc('', 'dict')}page/${id}/${encodeURIComponent(word)}?${encodeURIComponent(JSON.stringify(look))}`,
+  blank: page.first?.blank,
+  made: (id, word, look) => page.first?.found?.pages?.[[id, word, JSON.stringify(look)].join('\n')],
+  icon: (id) => page.first?.found?.icons[id],
   add: () => invoke('add_folder'),
   remove: (paths) => invoke('delete_files', { paths }),
   folders: () => invoke('folders'),
@@ -260,7 +286,7 @@ const app: Backend = {
   onSystemFont: (f) => void (tellSystemFont = heard('systemFont', f)),
   start: async () => tell(await invoke<Start>('take_query')),
   shown: () => void invoke('shown'),
-  cover: first?.start.mark ? (name, text) => void invoke('cover', { name, text }) : undefined,
+  cover: page.first?.start.mark ? (name, text) => void invoke('cover', { name, text }) : undefined,
   popupFull: (full) => void invoke('popup_full', { full }),
   dock: (top, smooth) => void invoke('dock', { top, smooth }),
   volumeKeys: (on) => void invoke('volume_keys', { on }),

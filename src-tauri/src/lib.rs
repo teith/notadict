@@ -200,14 +200,11 @@ fn answer_sysfont(host: &Host<Wry>, key: &str) -> http::Response<Vec<u8>> {
 }
 
 /// What the page would ask for before its first frame, as a script. `start` is what the host tells
-/// about the window; null when the page has to wait for that and for its word.
+/// about the window.
 fn first(engine: Arc<Engine>, start: Value) -> String {
-    if start.is_null() {
-        return "null".into();
-    }
     let word = start["query"].as_str().map(str::to_string);
     let (tx, rx) = mpsc::channel();
-    spawn_blocking(move || tx.send(engine.first(word.as_deref())));
+    spawn_blocking(move || tx.send(engine.first(word.as_deref(), ORIGIN)));
     // After an update it may take long. Then the page draws itself without that and asks.
     let mut first = rx.recv_timeout(Duration::from_millis(150)).unwrap_or_else(|_| json!({}));
     first["start"] = start;

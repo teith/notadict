@@ -31,7 +31,13 @@ The browser inside the app takes a second or so of the main thread on a slow pho
 
 Until the page is there, the window shows the first screen as `cover.ts` has described it the last time and `Sketch.kt` draws it. A popup shows its word and all that is around the article. The description is taken from the screen itself, so changes of styles need nothing. Two things do: a kind of drawing that `trace` does not know, such as a picture or a second shadow, for then there is no cover and the console tells why, and another part of the screen that depends on something new, which has to be added to `of` in `cover()` or `coverWord()`.
 
-The page of a popup outlives its window (`Spare.kt`). It loads itself anew, with `null` for `window.first`, and the next popup hands it the word, even before it has a window: the page draws the articles while Android makes that. The browser takes no part in the first frame of the window, for the system shows nothing before that frame is done. Until then `main.ts` must not run anything that depends on settings, dictionaries or the window. For Android and for Rust such a page still belongs to the closed window that it was made for: a command of the plugin finds the one where the page is now with `window(invoke)`, not with `invoke.activity`.
+The page of a popup outlives its window (`Spare.kt`). It loads itself anew, with `waits` in `window.first.start`, and puts everything in its place that does not depend on the word: bars, cards, and frames for articles. The next popup hands it the word, even before it has a window: the page draws the articles while Android makes that. The browser takes no part in the first frame of the window, for the system shows nothing before that frame is done.
+
+While a page waits, nobody sees it and another window may be open. So it must not tell the system anything, and settings that the other window changes have to reach it: listen to `storage`.
+
+An address is slow in that moment: a frame can only go to one while the main thread of Android is free. So the first articles come with the word, and are written into frames that wait with an open document. Those have already read what every article begins with, `blank` in `render.rs`; what `frame.js` does on its first run must not depend on the article.
+
+For Android and for Rust a page that waits still belongs to the closed window that it was made for: a command of the plugin finds the one where the page is now with `window(invoke)`, not with `invoke.activity`.
 
 To measure a start, stop the app (`adb shell am force-stop`) and open it with `adb shell am start -W`: that tells the time of the first frame, and "Fully drawn" in `adb logcat` that of the page.
 

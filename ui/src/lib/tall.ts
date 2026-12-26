@@ -1,4 +1,4 @@
-import { early } from './later';
+import { early, later } from './later';
 
 /**
  * For `{@attach}`: tells how much height an element takes, margins included, now and whenever
@@ -12,6 +12,8 @@ export const tall = (tell: (height: number) => void, ...when: unknown[]) => (el:
     tell(Math.ceil(el.getBoundingClientRect().height + parseFloat(marginTop) + parseFloat(marginBottom)));
   };
   if (!early() || !window.ResizeObserver) look();
+  // Where nobody sees the page there are no frames.
+  else later(() => el.isConnected && look());
   // It came with WebView 64.
   if (!window.ResizeObserver) {
     const again = setInterval(look, 400);

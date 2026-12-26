@@ -10,19 +10,15 @@
     <title>%NAME%</title>
     <script>
       // The colour of the page from its first frame: styles come before the app does, and are light until told otherwise.
-      function paint() {
-        try {
-          // The app on Android tells about the system, for older browsers cannot.
-          var night = window.first ? first.start.night : undefined;
-          if (night === undefined) night = matchMedia('(prefers-color-scheme: dark)').matches || localStorage.getItem('night') === 'true';
-          var theme = (JSON.parse(localStorage.getItem('prefs')) || {}).theme || (night ? 'dark' : 'light');
-          document.documentElement.setAttribute('data-theme', theme);
-          var paper = (JSON.parse(localStorage.getItem('paper')) || {})[theme];
-          if (paper) document.documentElement.style.setProperty('--bg', paper);
-        } catch (e) {}
-      }
-      // Null is for a page that waits for its word, see main.ts.
-      if (window.first !== null) paint();
+      try {
+        // The app on Android tells about the system, for older browsers cannot.
+        var night = window.first ? first.start.night : undefined;
+        if (night === undefined) night = matchMedia('(prefers-color-scheme: dark)').matches || localStorage.getItem('night') === 'true';
+        var theme = (JSON.parse(localStorage.getItem('prefs')) || {}).theme || (night ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-theme', theme);
+        var paper = (JSON.parse(localStorage.getItem('paper')) || {})[theme];
+        if (paper) document.documentElement.style.setProperty('--bg', paper);
+      } catch (e) {}
     </script>
     <script>
       // Android 7 came with WebView 51. Fills in what it lacks; newer ones skip this.

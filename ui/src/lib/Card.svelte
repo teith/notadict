@@ -1,3 +1,19 @@
+<script lang="ts" module>
+  /**
+   * A frame that is there before its article. To make one takes the main thread of Android, which is
+   * busy when a window opens. This one reads what all pages begin with, and then it is as if the
+   * rest of its page was slow to come.
+   */
+  const BLANK = `<!doctype html><script>onmessage = function (e) {
+    if (e.source !== parent) return;
+    if (e.data.type === 'there') parent.postMessage({ type: 'here' }, '*');
+    if (e.data.type !== 'begin') return;
+    document.open();
+    document.write(e.data.html);
+  };
+  parent.postMessage({ type: 'blank' }, '*')<\/script>`;
+</script>
+
 <script lang="ts">
   // One dictionary's articles for a word, in a frame of its own.
   import { backend, native } from './backend';
@@ -24,7 +40,7 @@
     | { type: 'found'; id: string; count: number }
     | { type: 'voice'; id: string; name: string };
 
-  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, eager, finding, mark, active, swipes, width, open = $bindable(), onmessage, onsize, onready, onmenu }: {
+  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, wait, eager, finding, mark, active, unseen, swipes, width, open = $bindable(), onmessage, onsize, onready, onmenu }: {
     id: string;
     name: string;
     /** Several are on lines of their own. */
@@ -38,6 +54,8 @@
     zoom?: number;
     /** A colour of its own for the heading. */
     colored: boolean;
+    /** It is not its turn yet. */
+    wait: boolean;
     eager: boolean;
     /** Text to find in the article. */
     finding: string;
@@ -45,6 +63,8 @@
     mark: number;
     /** The page is on the screen. */
     active: boolean;
+    /** Something hides the page until its articles have come. */
+    unseen: boolean;
     /** Which swipes over the article mean something to the app. */
     swipes?: Rules;
     /** In pixels, while it must not take that of the page. */
@@ -65,12 +85,18 @@
   let near = $state(false);
   let html = $state('');
   let src = $state('');
+  /** The article for a frame that was there before it, without the beginning. */
+  let late = '';
+  /** Its pictures have addresses. */
+  let served = true;
   /** Stays in memory once it was opened. */
   let loaded = $state(false);
   let error = $state('');
   let height = $state(0);
   /** How many times the article came. A frame that is moved on the page loads it once more and has to be told everything anew. */
   let ready = $state(0);
+  /** It came while nobody saw it, and is there at once. */
+  let sudden = $state(false);
   /** Loads the article once more. */
   let again = $state(0);
   /** How many times in a row it was left as soon as it came. */
@@ -80,6 +106,7 @@
   let failed = false;
 
   $effect(() => {
+    if (wait) return;
     if (eager) near = true;
     if (near) return;
     // Far cards wait: a word may be in twenty dictionaries.
@@ -101,17 +128,29 @@
     error = '';
     gone = 0;
     failed = false;
-    const page = backend.page?.(id, word, { ...look, scale: untrack(() => scale) });
+    // There is no article yet.
+    if (!word) return void ([src, html] = ['', BLANK]);
+    const how = { ...look, scale: untrack(() => scale) };
+    late = '';
+    served = true;
+    const made = backend.made?.(id, word, how);
+    // When the frame is not ready yet, it will ask.
+    if (made && untrack(() => html) === BLANK) return send({ type: 'rest', html: (late = made) });
+    if (made) return void ([src, html] = ['', backend.blank + made]);
+    const page = backend.page?.(id, word, how);
     // Long styles and scripts of the reader do not fit into an address.
     if (page && page.length < 60000) return void ([src, html] = [page, '']);
-    backend.call('article', { id, word, look: { ...look, scale: untrack(() => scale) } }).then(
+    served = false;
+    backend.call('article', { id, word, look: how }).then(
       (a) => !stale && ([src, html] = ['', a.html]),
       (e) => !stale && (error = String(e)),
     );
     return () => (stale = true);
   });
 
-  const send = (m: object) => frame?.contentWindow?.postMessage(m, '*');
+  function send(m: object) {
+    frame?.contentWindow?.postMessage(m, '*');
+  }
   $effect(() => {
     // In the app the window itself follows two fingers.
     if (ready) send({ type: 'scale', value: scale, pinch: !native });
@@ -140,7 +179,6 @@
   $effect(() => {
     if (!ready) return;
     const { look } = JSON.parse(asked);
-    const served = !!src;
     return onPictures(id, word, {
       picture: (url, state) => {
         if (state !== 'here') return send({ type: 'picture', url, state, still: prefs.reader });
@@ -214,6 +252,7 @@
       waiting.get(m.turn)?.(line);
       waiting.delete(m.turn);
     } else if (m.type === 'ready') {
+      sudden = unseen;
       ready++;
       onready();
       if (m.sound) onmessage({ type: 'voice', id, name: m.sound });
@@ -224,6 +263,10 @@
       if (mark >= 0) send({ type: 'mark', index: mark });
     }
     else if (m.type === 'scale' && m.value > 0) onmessage({ type: 'scale', value: Math.min(300, Math.max(50, Math.round((m.value * 20) / zoom) * 5)) });
+    else if (m.type === 'blank') {
+      send({ type: 'begin', html: backend.blank });
+      if (late) send({ type: 'rest', html: late });
+    }
     else if (m.type === 'failed') [error, failed] = [String(m.text), true];
     else if (m.type === 'here') clearTimeout(asking);
     else if (m.type === 'mistake') error = t('jsMistake', String(m.text).slice(0, 300));
@@ -276,7 +319,7 @@
   <div class="head" style:background={colored ? `hsl(${hue}, ${dark ? '32%, 22%' : '62%, 88%'})` : null}
     style:color={colored ? `hsl(${hue}, ${dark ? '50%, 80%' : '60%, 25%'})` : null}>
     <button class="fold" onclick={() => (open = !open)} aria-expanded={open}>
-      <DictIcon {id} {name} {dark} size={22} />
+      <DictIcon {id} {name} {dark} ready={!!word} size={22} />
       <b dir="auto">{name}</b>
       <i class={{ open }}><Icon name="down" /></i>
     </button>
@@ -293,7 +336,7 @@
     <div class={['body', { open }]} style:height={open ? `${height || 96}px` : '0'}>
       {#if html || src}
         {#key `${again} ${html || src}`}
-          <iframe bind:this={frame} class={{ ready }} title={name} sandbox="allow-scripts" srcdoc={html || undefined} src={src || undefined} {onload}
+          <iframe bind:this={frame} class={{ ready, sudden }} title={name} sandbox="allow-scripts" srcdoc={html || undefined} src={src || undefined} {onload}
             style:height={`${height || 96}px`}></iframe>
         {/key}
       {/if}
@@ -380,6 +423,9 @@
   iframe.ready {
     opacity: 1;
     transition: opacity 0.12s;
+  }
+  iframe.sudden {
+    transition: none;
   }
   .loading {
     padding: 0 16px 8px;

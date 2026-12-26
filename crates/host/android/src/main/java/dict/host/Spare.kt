@@ -15,8 +15,8 @@ import java.util.concurrent.Future
 import java.util.concurrent.FutureTask
 
 // A popup spends most of its time on making a page, and the page on reading itself. So the page of
-// a closed popup is not thrown away: it loads itself anew, without a word yet, and the next popup
-// begins with it.
+// a closed popup is not thrown away: it loads itself anew, without a word yet, puts everything in
+// its place for one, and the next popup begins with it.
 //
 // Both Android and Rust know a page by the window that it was made for, and nothing changes that.
 // So that window, closed as it is, stays in memory together with its page, and sends whatever the
@@ -35,9 +35,6 @@ private const val GUEST = Int.MAX_VALUE
 /** Where WryActivity looks for that number. */
 private const val NUMBER = "__wryActivityId"
 
-/** What a page is told that has to wait for its word, see main.ts. */
-private const val NOTHING = "null"
-
 /** How long a page may finish what it was doing when its window was closed. Tauri says goodbye to it meanwhile. */
 private const val REST = 500L
 
@@ -50,8 +47,12 @@ private val waiting = mutableMapOf<String, Spare>()
 /** Whatever in the system changes a page that is there already. */
 private fun looks(activity: Activity) = "${mark(activity)} ${paperKey(activity)}"
 
-class Spare internal constructor(internal val page: WebView, private val name: String, internal val looks: String) {
+class Spare internal constructor(internal val page: WebView, private val name: String, closed: Activity) {
+    internal val looks = looks(closed)
     private val owner = page.context as Popup
+    private val start = startOf(closed).put("waits", true).apply { remove("query") }
+    /** What the page is told while it has to wait for its word: most likely the next window is like the last one. */
+    private val nothing by lazy { start.withLooks(page.context.applicationContext).toString() }
     /** The page has read itself. */
     private var ready = false
     /** What it will be told about its word. */
@@ -59,7 +60,7 @@ class Spare internal constructor(internal val page: WebView, private val name: S
 
     private val load = Runnable {
         waiting[name] = this
-        starts[name] = NOTHING
+        starts[name] = nothing
         page.reload()
     }
 
@@ -83,7 +84,7 @@ class Spare internal constructor(internal val page: WebView, private val name: S
             // There was no time to load it without a word.
             starts[name] = start.withLooks(context).toString()
             page.reload()
-        } else if (starts[name] == NOTHING && starts.replace(name, NOTHING, start.withLooks(context).toString())) {
+        } else if (starts[name] == nothing && starts.replace(name, nothing, start.withLooks(context).toString())) {
             // It has asked for nothing yet and will get the word in the usual way.
             waiting.remove(name)
         } else {
@@ -194,7 +195,7 @@ fun leave(activity: Activity): Boolean {
     val memory = activity.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
     if (activity.isFinishing && drawn && spare == null && !memory.isLowRamDevice) {
         (page.view.context as Popup).heir = null
-        spare = Spare(page.view, page.name, looks(activity))
+        spare = Spare(page.view, page.name, activity)
         return own
     }
     waiting.remove(page.name)

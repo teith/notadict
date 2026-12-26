@@ -51,8 +51,8 @@ struct Expected {
     found: Option<Found>,
     /// Similar words when there is no such word, and how many of them.
     guess: Option<((usize, u64), Found)>,
-    /// By dictionary, word and look.
-    pages: Vec<([String; 3], Answer<Page>)>,
+    /// By dictionary, word and look. Missing until it is known where the word is.
+    pages: Option<Vec<([String; 3], Answer<Page>)>>,
 }
 enum Job<'a> {
     Speller(&'a Speller),
@@ -66,6 +66,11 @@ const FIRST: usize = 3;
 /// may weigh together.
 const SEEN: usize = 8;
 const ICONS: usize = 128 << 10;
+/// So many letters fill a small window, together with the names of dictionaries, each of which
+/// takes the place of so many. A longer page than that is asked for by its address.
+const LETTERS: usize = 700;
+const NAME: usize = 100;
+const LONG: usize = 256 << 10;
 
 /// Longer texts are not looked up but laid out word by word, see `take` in App.svelte.
 fn is_word(text: &str) -> bool {
@@ -103,7 +108,7 @@ impl Engine {
         }
         let habits = self.habits();
         let found = Answer::default();
-        *self.start.expected() = Some(Expected { since: Instant::now(), word: word.into(), dicts: habits.dicts.clone(), found: Some(found.clone()), guess: None, pages: vec![] });
+        *self.start.expected() = Some(Expected { since: Instant::now(), word: word.into(), dicts: habits.dicts.clone(), found: Some(found.clone()), guess: None, pages: None });
         self.wake();
         let dicts = self.chosen(&json!({ "dicts": habits.dicts }));
         let Ok(found) = found.get_or_init(|| self.lookup(word, &dicts).map_err(|e| e.to_string())) else { return };
@@ -117,29 +122,36 @@ impl Engine {
             _ = guess.get_or_init(|| self.suggest(word, how.0, how.1, &dicts).map_err(|e| e.to_string()));
             return;
         }
-        let text = |v: &Value| v.as_str().unwrap_or("").to_string();
-        let mut pages = Vec::new();
-        for d in found["dicts"].as_array().into_iter().flatten().take(FIRST) {
-            let id = text(&d["id"]);
-            let Some(look) = habits.looks.iter().find(|l| l.1.contains(&id)).or(habits.looks.first()) else { break };
-            let words: Vec<_> = d["words"].as_array().into_iter().flatten().map(text).collect();
-            pages.push(([id, words.join("\n"), look.0.clone()], Answer::default()));
-        }
-        match &mut *self.start.expected() {
-            Some(e) if e.word == word => e.pages = pages.clone(),
-            _ => return,
-        }
         // Whoever asks for one of them sooner makes it without waiting for this.
-        for ([id, word, look], page) in pages {
+        for ([id, word, look], page) in self.opening(word, found) {
             page.get_or_init(|| self.served_page(&id, &word, &look, origin));
         }
     }
 
-    /// What the interface would ask for before its first frame, for hosts to put into the page:
-    /// the dictionaries, and what was found when another app has sent a word.
-    pub fn first(&self, word: Option<&str>) -> Value {
+    /// The articles that the interface asks for first, as it is going to do that.
+    fn opening(&self, word: &str, found: &Value) -> Vec<([String; 3], Answer<Page>)> {
+        let habits = self.habits();
+        let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+        let page = |d: &Value| {
+            let id = text(&d["id"]);
+            let look = habits.looks.iter().find(|l| l.1.contains(&id)).or(habits.looks.first())?.0.clone();
+            let words: Vec<_> = d["words"].as_array().into_iter().flatten().map(text).collect();
+            Some(([id, words.join("\n"), look], Answer::default()))
+        };
+        match &mut *self.start.expected() {
+            Some(e) if e.word == word => e.pages.get_or_insert_with(|| found["dicts"].as_array().into_iter().flatten().take(FIRST).filter_map(page).collect()).clone(),
+            _ => vec![],
+        }
+    }
+
+    /// What the interface would ask for before its first frame, for hosts to put into the page: the
+    /// dictionaries, what every article begins with, and what was found when another app has sent a
+    /// word, with the rest of as many articles as will be seen. To ask for them takes longer than to
+    /// make them.
+    pub fn first(&self, word: Option<&str>, origin: &str) -> Value {
         let Ok(dicts) = self.refresh(true) else { return json!({}) };
-        let mut first = json!({ "dicts": dicts });
+        let blank = render::blank(origin);
+        let mut first = json!({ "dicts": dicts, "blank": blank });
         let Some(word) = word.filter(|w| is_word(w)) else { return first };
         let args = json!({ "dicts": self.habits().dicts });
         // Whoever does not wait for the end of this will ask for the same.
@@ -156,7 +168,19 @@ impl Engine {
                     fits
                 })
                 .collect();
-            first["found"] = json!({ "word": word, "dicts": args["dicts"], "answer": answer, "icons": icons });
+            let mut pages = serde_json::Map::new();
+            let mut seen = 0;
+            for ([id, word, look], page) in self.opening(word, &answer) {
+                let page = page.get_or_init(|| self.served_page(&id, &word, &look, origin));
+                let Some(page) = page.strip_prefix(blank.as_bytes()).filter(|p| p.len() < LONG) else { break };
+                let page = String::from_utf8_lossy(page);
+                seen += NAME + render::letters(&page);
+                pages.insert([id, word, look].join("\n"), page.into());
+                if seen > LETTERS {
+                    break;
+                }
+            }
+            first["found"] = json!({ "word": word, "dicts": args["dicts"], "answer": answer, "icons": icons, "pages": pages });
         }
         first
     }
@@ -260,8 +284,9 @@ impl Engine {
 
     pub(super) fn page_expected(&self, id: &str, word: &str, look: &str, origin: &str) -> Page {
         let ready = self.start.expected().as_mut().and_then(|e| {
-            let i = e.pages.iter().position(|p| p.0 == [id, word, look])?;
-            Some(e.pages.remove(i).1)
+            let pages = e.pages.as_mut()?;
+            let i = pages.iter().position(|p| p.0 == [id, word, look])?;
+            Some(pages.remove(i).1)
         });
         let page = match ready {
             Some(page) => page.get_or_init(|| self.served_page(id, word, look, origin)).clone(),

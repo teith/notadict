@@ -56,7 +56,7 @@ extern "system" fn Java_dict_host_Native_begin(mut env: JNIEnv, _: JClass, direc
         let files = Files::begin(&env, &direct, cache.into()).expect("no access to files");
         let engine = ENGINE.get_or_init(|| new_engine(files, PathBuf::from(data).join("index")));
         // Everyone asks for the dictionaries first.
-        engine.first(None);
+        engine.first(None, ORIGIN);
     });
 }
 

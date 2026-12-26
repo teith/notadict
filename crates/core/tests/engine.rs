@@ -359,10 +359,11 @@ fn a_word_from_another_app_is_ready_when_asked_for() {
     assert_eq!(lookup(&e, "dog")["dicts"], json!([]));
     // It may go into the page itself, with the pictures of the dictionaries.
     e.expect("cats", "http://x");
-    let first = e.first(Some("cats"));
+    let first = e.first(Some("cats"), "http://x");
     assert_eq!(first["dicts"], dicts);
-    let icons = json!({ id: null });
-    assert_eq!(first["found"], json!({ "word": "cats", "dicts": [id], "answer": found, "icons": icons }));
+    let (blank, key) = (first["blank"].as_str().unwrap(), format!("{id}\ncat\n{{\"dark\":true}}"));
+    let pages = json!({ key: std::str::from_utf8(&article).unwrap().strip_prefix(blank).unwrap() });
+    assert_eq!(first["found"], json!({ "word": "cats", "dicts": [id], "answer": found, "icons": { id: null }, "pages": pages }));
     assert_eq!(counted(&mut || assert_eq!(page(&e), article)), 0);
     // When there is no such word, those like it are ready instead.
     let like = json!({ "query": "cst", "limit": 9, "deep": 1, "dicts": [id] });
@@ -375,7 +376,8 @@ fn a_word_from_another_app_is_ready_when_asked_for() {
     // Without a word, or with a text to be read, there is nothing to find.
     let read = "a long text ".repeat(9);
     e.expect(&read, "http://x");
-    assert_eq!((e.first(None), e.first(Some(&read))), (json!({ "dicts": dicts }), json!({ "dicts": dicts })));
+    let nothing = json!({ "dicts": dicts, "blank": blank });
+    assert_eq!((e.first(None, "http://x"), e.first(Some(&read), "http://x")), (nothing.clone(), nothing));
     // And not after a change of settings.
     e.expect("cats", "http://x");
     e.call("arrange", &json!({ "order": [], "off": [id] })).unwrap();

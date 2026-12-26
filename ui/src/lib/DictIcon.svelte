@@ -2,8 +2,12 @@
   import { backend, type Picture } from './backend';
 
   const address = (i: Picture) => (i ? `data:${i.mime};base64,${i.data}` : '');
-  /** Those that need no waiting. */
-  const known = new Map(Object.entries(backend.first?.found?.icons ?? {}).map(([id, i]) => [id, address(i)]));
+  const known = new Map<string, string>();
+  /** Some have come with the word and need no waiting. */
+  function there(id: string) {
+    const came = backend.icon?.(id);
+    return known.get(id) ?? (came === undefined ? undefined : address(came));
+  }
   const asked = new Map<string, Promise<string>>();
   function find(id: string) {
     let icon = asked.get(id);
@@ -21,12 +25,11 @@
   // The dictionary's own picture, or the first letter of its name.
   let { id, name, dark, ready = true, size = 32 }: { id: string; name: string; dark: boolean; ready?: boolean; size?: number } = $props();
 
-  // svelte-ignore state_referenced_locally
-  let src = $state(known.get(id) ?? '');
+  let src = $derived(there(id) ?? '');
   $effect(() => {
     if (!ready) return;
-    const there = known.get(id);
-    if (there !== undefined) return void (src = there);
+    const now = there(id);
+    if (now !== undefined) return void (src = now);
     let stale = false;
     find(id).then((s) => !stale && (src = s), () => {});
     return () => (stale = true);
