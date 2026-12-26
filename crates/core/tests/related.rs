@@ -187,6 +187,61 @@ fn files_go_with_their_dictionary() {
     assert_eq!(files(&b), 0);
 }
 
+/// Words, their articles in HTML and their forms.
+fn stardict(name: &str, words: &[(String, String, Vec<&str>)]) -> Book {
+    let (mut idx, mut dict, mut syn) = (Vec::new(), Vec::new(), Vec::new());
+    for (n, (word, text, forms)) in words.iter().enumerate() {
+        let line = |file: &mut Vec<u8>, word: &str, numbers: &[usize]| {
+            file.extend(word.bytes().chain([0]));
+            numbers.iter().for_each(|n| file.extend((*n as u32).to_be_bytes()));
+        };
+        line(&mut idx, word, &[dict.len(), text.len()]);
+        forms.iter().for_each(|f| line(&mut syn, f, &[n]));
+        dict.extend(text.bytes());
+    }
+    let ifo = format!("StarDict's dict ifo file\nversion=2.4.2\nbookname={name}\nsametypesequence=h\n");
+    let files: [(&str, &[u8]); 4] = [("d.ifo", ifo.as_bytes()), ("d.idx", &idx), ("d.dict", &dict), ("d.syn", &syn)];
+    Book::of_files(&files[..if syn.is_empty() { 3 } else { 4 }])
+}
+
+/// A page with words on one subject, in groups, and links to it from their articles.
+#[test]
+fn subjects_with_pages() {
+    let names = ["glad", "happy", "jolly", "merry", "sad", "sorrow", "tears", "unhappy"];
+    let item = |(i, w): (usize, &&str)| format!("<li data-hw=\"{w}\" data-{}_t=\"b2\"> <a href=\"entry://{w}\">{w}</a><span class=\"pos\">word</span></li>", if i < 4 { "good_mood" } else { "sadness" });
+    let page = format!("<ul class=\"top-g\">{}</ul>", names.iter().enumerate().map(item).collect::<String>());
+    let topic = "<span class=\"topic-g\"><span class=\"prefix\">Topics </span><a class=\"Ref\" href=\"entry://@topic_feelings?level=b2\"><span class=\"topic\"><span class=\"topic_name\">Feelings</span><span class=\"topic_cefr\">b2</span></span></a></span>";
+    let mut words = vec![("@topic_feelings".to_string(), page, vec![])];
+    words.extend(names.map(|w| (w.to_string(), format!("<p>A word about how people feel.</p>{topic}"), vec![])));
+    let book = stardict("Little", &words).ready();
+    assert_eq!(book.of("merry"), "topic: [Feelings: good mood] glad, happy, jolly");
+    assert_eq!(book.of("tears"), "topic: [Feelings: sadness] sad, sorrow, unhappy");
+}
+
+/// Pages of a wiktionary: marks inside lists, and paragraphs about the origin of a word.
+#[test]
+fn senses_with_synonyms_and_the_origin_after_them() {
+    let senses = |all: &[(&str, &str)]| {
+        let of = |(sense, syn): &(&str, &str)| format!("<li>{sense}</li>{}", if syn.is_empty() { String::new() } else { format!("<ol style=\"list-style-type:lower-alpha\"><li><i>син.:</i> {syn}</li></ol>") });
+        format!("<p><b>Значение</b></p><ol>{}</ol>", all.iter().map(of).collect::<String>())
+    };
+    let words: Vec<(String, String, Vec<&str>)> = [
+        ("дом", senses(&[("здание, в котором живут", "жилище; <i>разг.</i>: хата"), ("семья", "")]) + "<p>Происходит от праслав. *domъ, русск. дом, укр. дім</p>"),
+        ("бездомник", senses(&[("тот, у кого нет жилья", "")]) + "<p>Происходит от прил. бездомный, из без- + дом, далее от праслав.</p>"),
+        ("домашний", senses(&[("связанный, соотносящийся по значению с существительным дом; семейный", "")])),
+        ("семья", senses(&[("те, кто живёт вместе", "")]) + "<p>Из праслав., дом, хата</p>"),
+        ("жилище", senses(&[("место, где живут", "")])),
+        ("хата", senses(&[("дом", "")])),
+        ("разг", senses(&[("помета", "")])),
+    ].map(|(w, text)| (w.to_string(), text, vec![])).into();
+    let book = stardict("Little ru-ru", &words).ready();
+    assert_eq!(book.of("дом"), "syn: жилище, хата; near: семья; family: домашний");
+    assert_eq!(book.of("жилище"), "syn: дом");
+    assert_eq!(book.of("хата"), "syn: дом");
+    assert_eq!(book.of("бездомник"), "");
+    assert_eq!(book.of("семья"), "near: дом");
+}
+
 /// StarDict keeps other forms of its words in a file of their own.
 #[test]
 fn a_form_of_a_word_has_what_the_word_has() {
@@ -199,18 +254,7 @@ fn a_form_of_a_word_has_what_the_word_has() {
     ].map(|(w, text, forms)| (w.into(), text.into(), forms)).into();
     // Every verb has forms with "have".
     words.extend((0..200).map(|i| (format!("verb{i:03}"), format!("<i>v</i> глагол {i}"), vec!["have"])));
-    let (mut idx, mut dict, mut syn) = (Vec::new(), Vec::new(), Vec::new());
-    for (n, (word, text, forms)) in words.iter().enumerate() {
-        let line = |file: &mut Vec<u8>, word: &str, numbers: &[usize]| {
-            file.extend(word.bytes().chain([0]));
-            numbers.iter().for_each(|n| file.extend((*n as u32).to_be_bytes()));
-        };
-        line(&mut idx, word, &[dict.len(), text.len()]);
-        forms.iter().for_each(|f| line(&mut syn, f, &[n]));
-        dict.extend(text.bytes());
-    }
-    let ifo = "StarDict's dict ifo file\nversion=2.4.2\nbookname=Little\nsametypesequence=h\n";
-    let book = Book::of_files(&[("d.ifo", ifo.as_bytes()), ("d.idx", &idx), ("d.dict", &dict), ("d.syn", &syn)]);
+    let book = stardict("Little", &words);
     // Before anything is made: only what the article says.
     assert_eq!(book.ask("went")["word"], "went");
     let book = book.ready();

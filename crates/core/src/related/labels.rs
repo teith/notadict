@@ -61,6 +61,8 @@ pub enum Pos {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mark {
     Group(Kind),
+    /// The meanings of the word follow.
+    Meaning,
     /// A caption of something else: what follows it does not belong to a group.
     Other,
 }
@@ -70,6 +72,7 @@ const GROUPS: &[(Kind, &str)] = &[
         Kind::Syn,
         "syn|syns|synon|synonym|synonyms|synonymous|synonymy|synonymous with|same as|also called|also known as|\
          synonyme|synonyma|sinonimo|sinonimos|sinonim|sin|sinonimi|sinonime|synonymes|synoniem|synoniemen|synonymer|synonymum|\
+         alternative forms|alternative form|alternative spellings|alternative spelling|variants|variantes orthographiques|nebenformen|nebenform|alternative schreibweisen|\
          synonimy|synonim|sinonimai|sinonimas|sünonüüm|sünonüümid|szinonima|szinonimák|synonyymi|synonyymit|synonyymejä|\
          samheiti|eş anlamlılar|eş anlamlı|eşanlamlı|eşanlamlılar|sinonimoj|sinonimo|đồng nghĩa|từ đồng nghĩa|\
          син|синон|синоним|синонимы|синонім|синоніми|сінонім|сінонімы|синоними|равнозначное|sinonimni|sopomenke|\
@@ -174,12 +177,17 @@ const GROUPS: &[(Kind, &str)] = &[
 /// Captions of what is not a group of words. Any caption written like the one that opened
 /// a group ends it; these do so however they are written.
 const OTHERS: &str = "translation|translations|etymology|origin|word origin|word history|history|pronunciation|examples|example|usage|usage notes|usage note|note|notes|\
-     references|further reading|anagrams|descendants|statistics|quotations|inflection|conjugation|declension|definition|definitions|meaning|meanings|\
-     übersetzungen|übersetzung|herkunft|aussprache|beispiele|beispiel|bedeutungen|bedeutung|worttrennung|reime|homophone|ähnliche wörter|ähnlichkeiten|referenzen|quellen|\
+     references|further reading|anagrams|descendants|statistics|quotations|inflection|conjugation|declension|\
+     übersetzungen|übersetzung|herkunft|aussprache|beispiele|beispiel|worttrennung|reime|homophone|ähnliche wörter|ähnlichkeiten|referenzen|quellen|\
+     anagramme|anmerkung|anmerkungen|grammatische merkmale|bekannte namensträger|entlehnungen|\
      étymologie|étym|traductions|traduction|prononciation|exemples|homonymes|paronymes|anagrammes|historique|remarque|rem|voir la conjugaison|\
      etimología|traducciones|pronunciación|ejemplos|etimologia|traduzione|pronuncia|esempi|tradução|pronúncia|\
-     перевод|переводы|этимология|этим|произношение|примеры|пример|значение|значения|морфологические и синтаксические свойства|семантические свойства|библиография|\
+     перевод|переводы|этимология|этим|произношение|примеры|пример|морфологические и синтаксические свойства|библиография|\
      paronyms|homophones|homonyms|омонимы|паронимы|омофоны";
+
+const MEANINGS: &str = "definition|definitions|meaning|meanings|sense|senses|bedeutung|bedeutungen|définition|définitions|signification|significations|definición|definiciones|\
+     significado|significados|definizione|definizioni|significato|significati|definição|definições|betekenis|betekenissen|betydelse|betydning|\
+     значение|значения|семантические свойства|определение|значення|znaczenie|znaczenia|význam|významy|jelentés|anlam";
 
 /// How explanatory dictionaries begin a definition that is nothing but another word, a word
 /// of the same root or the same in meaning. The word stands right after.
@@ -196,6 +204,10 @@ const FORMULAS: &[(Kind, &str)] = &[
         "прил к|прилаг к|нареч к|сущ к|уменьш к|увелич к|женск к|жен к|ласк к|уменьш ласк к|ласкат к|уничиж к|пренебр к|презр к|страд к|сов к|несов к|однокр к|многокр к|\
          возвр к|взаимн к|прич к|прич от|прич страд прош вр от|прич страд наст вр от|прич действ прош вр от|прич действ наст вр от|\
          прич прош вр страд от|деепр от|сравн к|сравн ст к|превосх к|превосх ст к|мн к|безл к|действие по глаг|действие по гл|действие по глаголу|состояние по глаг|состояние по гл|действие и состояние по глаг|действие и состояние по гл|\
+         соотносящийся по знач с сущ|соотносящийся по значению с существительным|связанный соотносящийся по значению с существительным|связанный соотносящийся по значению с сущ|\
+         соотносящийся по знач с глаг|соотносящийся по знач с прил|соотносящийся по знач с нареч|процесс действия по знач глаг|процесс действия по знач гл|\
+         действие по знач глаг|действие по знач гл|действие по значению глаг|действие по значению гл|действие по значению глагола|результат действия по знач глаг|результат действия по знач гл|\
+         состояние по знач глаг|состояние по знач гл|состояние по значению гл|состояние по значению глагола|отвлеч сущ по знач прил|свойство по знач прил|свойство по значению прил|свойство по значению прилагательного|\
          отвлеч сущ к|зменш до|збільш до|прикм до|присл до|жін до|пестл до|дія за знач|\
          diminutive of|dim of|augmentative of|feminine of|fem of|female equivalent of|plural of|feminine plural of|masculine plural of|inflection of|compound of|\
          past participle of|present participle of|gerund of|\
@@ -293,9 +305,10 @@ impl<T> Names<T> {
 fn groups() -> &'static Names<Mark> {
     static MAP: OnceLock<Names<Mark>> = OnceLock::new();
     MAP.get_or_init(|| {
-        let mut map: HashMap<String, Mark> = OTHERS.split('|').map(|s| (fold(s), Mark::Other)).collect();
+        let of = |names: &'static str, mark: Mark| names.split('|').map(move |s| (fold(s), mark));
+        let mut map: HashMap<String, Mark> = of(OTHERS, Mark::Other).chain(of(MEANINGS, Mark::Meaning)).collect();
         for (kind, names) in GROUPS.iter().rev() {
-            map.extend(names.split('|').map(|s| (fold(s), Mark::Group(*kind))));
+            map.extend(of(names, Mark::Group(*kind)));
         }
         Names::new(map)
     })
@@ -363,7 +376,9 @@ pub fn mark(text: &str) -> Option<Mark> {
     if !map.may(text) {
         return None;
     }
-    map.get(&fold(text)).copied()
+    // "Ähnliche Wörter (Deutsch)"
+    let bare = || text.split_once(" (").filter(|t| t.0.chars().count() > 3).and_then(|t| map.get(&fold(t.0)));
+    map.get(&fold(text)).or_else(bare).copied()
 }
 
 /// A caption with a word after it: "Synonyms of happy", "same as glad", "see joy".
@@ -432,20 +447,24 @@ pub fn class(value: &str) -> Option<Class> {
             "hpn" | "hyponym" | "hyponyms" | "hypo" => Class::Group(Kind::Narrower),
             "mer" | "meronym" | "meronyms" => Class::Group(Kind::Part),
             "hol" | "holonym" | "holonyms" => Class::Group(Kind::Whole),
-            "ent" | "related" | "relatedwords" | "nearsyn" | "wordfinder" | "coordinate" => Class::Group(Kind::Near),
+            "ent" | "related" | "relatedwords" | "nearsyn" | "wordfinder" | "coordinate" | "vocab" => Class::Group(Kind::Near),
             "wordfamily" | "wordfam" | "wordfams" | "family" | "deriv" | "derivs" | "derived" | "derivedterms" | "derivative" | "derivatives" | "derivation" | "rootfamily" | "compoundfamily" => {
                 Class::Group(Kind::Family)
             }
             "idioms" | "idiom" | "idm" | "idms" | "phrases" | "phrasalverbs" | "phrasalverb" | "pvlist" | "phrvb" | "phrvbs" | "colloc" | "collocs" | "collocations" | "collocation" => Class::Group(Kind::Phrase),
             "topic" | "topics" | "categ" | "category" | "categories" => Class::Group(Kind::Topic),
-            "xr" | "xref" | "xrefs" | "crossref" | "crossrefs" | "crossreference" | "see" | "seealso" | "cf" | "cp" => Class::Group(Kind::See),
+            "xr" | "xref" | "xrefs" | "crossref" | "crossrefs" | "crossreference" | "see" | "seealso" | "cp" => Class::Group(Kind::See),
             "ex" | "exs" | "exa" | "exm" | "eg" | "example" | "examples" | "extraexamples" | "x" | "xs" | "quote" | "quotes" | "quotation" | "quotations" | "citation" | "citations" | "corpus" | "sentence" | "sentences" => {
                 Class::Example
             }
             "pron" | "prons" | "phon" | "phons" | "phonetic" | "phonetics" | "pronunciation" | "transcription" | "ipa" | "tr" | "sound" | "audio" | "speaker" | "btn" | "button" | "etym" | "etymology" | "origin" | "wordorigin"
             | "verbforms" | "inflections" | "inflection" | "conjugation" | "declension" | "hyphenation" | "translations" => Class::Skip,
+            // Boxes of learners' dictionaries: words that go with this one or look like it, and notes.
+            "snippet" | "mlt" | "homophone" | "homophones" | "cult" | "langbank" | "whichword" | "moreabout" | "britishamerican" | "express" => Class::Skip,
             "pos" | "gr" | "gram" | "grammar" | "gramgrp" | "partofspeech" | "wordclass" => Class::Pos,
-            "p" | "abr" | "abbr" | "label" | "labels" | "lab" | "usage" | "register" | "style" | "domain" | "geo" | "reg" | "dom" | "usg" => Class::Label,
+            "p" | "abr" | "abbr" | "label" | "labels" | "lab" | "usage" | "register" | "style" | "domain" | "geo" | "reg" | "dom" | "usg" | "cf" => Class::Label,
+            // Levels of language learners: "Difficulty and failure b2".
+            "cefr" => return Some(Class::Skip),
             w if w.starts_with("synonym") => Class::Group(Kind::Syn),
             w if w.starts_with("antonym") => Class::Group(Kind::Ant),
             _ => continue,
@@ -463,10 +482,11 @@ pub fn class(value: &str) -> Option<Class> {
     found
 }
 
-/// Words of a class: "xref-Synonyms" is "xref" and "synonyms", "wordFamily" stays whole
-/// and also gives its parts.
+/// Words of a class: "xref-Synonyms" is "xref" and "synonyms", "which_word" is itself without
+/// the line and also gives its parts.
 fn split_names(value: &str) -> impl Iterator<Item = String> + '_ {
-    value.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty() && w.len() < 30).map(|w| w.to_ascii_lowercase())
+    let whole = Some(value).filter(|v| v.contains('_') && v.len() < 30).map(|v| v.replace('_', "").to_ascii_lowercase());
+    whole.into_iter().chain(value.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty() && w.len() < 30).map(|w| w.to_ascii_lowercase()))
 }
 
 #[cfg(test)]
@@ -489,7 +509,7 @@ mod tests {
         ] {
             assert_eq!(mark(text), Some(Mark::Group(kind)), "{text}");
         }
-        assert_eq!(mark("Übersetzungen:"), Some(Mark::Other));
+        assert_eq!((mark("Übersetzungen:"), mark("Ähnliche Wörter (Deutsch):")), (Some(Mark::Other), Some(Mark::Other)));
         assert_eq!(mark("see how it goes"), None);
         assert_eq!(lead("Synonyms of happy"), Some((Mark::Group(Kind::Syn), "happy")));
         assert_eq!(lead("see also joy"), Some((Mark::Group(Kind::See), "joy")));
@@ -503,6 +523,8 @@ mod tests {
         assert_eq!(of("Действие по глаг. бежать."), Some((Kind::Family, "бежать.")));
         assert_eq!(of("сов. (к покрываться)."), Some((Kind::Family, "покрываться).")));
         assert_eq!(of("part. passé de simuler"), Some((Kind::Family, "simuler")));
+        assert_eq!(of("Соотносящийся по знач. с сущ.: дом, связанный с ним."), Some((Kind::Family, "дом, связанный с ним.")));
+        assert_eq!(of("связанный, соотносящийся по значению с существительным дом; домашний"), Some((Kind::Family, "дом; домашний")));
         assert_eq!(of("То самое место"), None);
         assert_eq!(of("glad"), None);
     }

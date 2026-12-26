@@ -357,7 +357,7 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
     // Articles that say something, those that do it in another writing, those that name a
     // part of speech, those that begin with their word. How long articles are.
     let (mut said, mut apart, mut named, mut heads, mut counts) = (0, 0, 0, 0, Vec::new());
-    let mut words: HashMap<String, u32> = HashMap::new();
+    let (mut words, mut linked): (HashMap<String, u32>, HashMap<String, u32>) = Default::default();
     let mut lines = rel::Lines::default();
     // Headwords with a large letter, articles that write their word as the list does and those
     // that write it with other letters.
@@ -404,6 +404,8 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
             }
             let mine: HashSet<String> = fulltext::words(&text::plain(short(&html))).map(|w| w.0).filter(|w| w.chars().count() > 1 && w.chars().all(char::is_alphabetic)).collect();
             mine.into_iter().for_each(|w| *words.entry(w).or_default() += 1);
+            let links: HashSet<String> = facts.links.iter().map(|l| fold(&l.word)).collect();
+            links.into_iter().for_each(|w| *linked.entry(w).or_default() += 1);
             read += 1;
         }
     }
@@ -432,6 +434,7 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
         small: large == 0 && other >= 3 && other * 20 >= read && alike * 20 >= other,
         leads: !mains.told() && leads * 4 >= read,
         usual: usual.into_iter().map(|w| w.1).collect(),
+        linked: linked.into_iter().filter(|w| w.1 >= 8 && w.1 * 10 >= read).map(|w| w.0).collect(),
     })
 }
 
@@ -555,7 +558,7 @@ fn note(part: &mut ties::Builder, roots: &Roots, n: u32, word: &str, html: &str)
     // A long list of references is about the word itself, not about those in it.
     let see = facts.rels.iter().filter(|r| r.kind == Kind::See).count() <= 3;
     for r in &facts.rels {
-        if !matches!(r.kind, Kind::Phrase | Kind::Topic) && (see || r.kind != Kind::See) {
+        if r.kind != Kind::Phrase && (see || r.kind != Kind::See) {
             part.add(Space::Named, &fold(&r.word), n, r.kind as u8);
         }
     }
@@ -831,7 +834,15 @@ impl Near<'_> {
 
     /// Puts a word on the screen, unless it is the word itself, a sentence or not in the
     /// same writing: those are translations, abbreviations, marks of grammar.
-    fn show(&mut self, kind: &'static str, by: &str, word: String) {
+    fn show(&mut self, kind: &'static str, by: &str, mut word: String) {
+        // Pages that serve others are not words.
+        if word.starts_with('@') || word.contains('=') || word.contains("&amp;") {
+            return;
+        }
+        // "bank_2" is the second page of "bank".
+        if let Some(bare) = word.trim_end_matches(|c: char| c.is_ascii_digit()).strip_suffix('_').filter(|b| b.len() + 1 < word.len()) {
+            word = self.word(bare).unwrap_or(word);
+        }
         let key = fold(&word);
         // An affix is close only to affixes.
         let fits = whole(&word) || !whole(&self.shown);
@@ -889,16 +900,10 @@ impl Near<'_> {
 
         // What the article says.
         let mut later = Vec::new();
-        let mut topics = 0;
         for facts in &all {
             for r in &facts.rels {
                 let Some(w) = self.word(&r.word) else { continue };
                 match r.kind {
-                    Kind::Topic if topics < 6 => {
-                        topics += 1;
-                        self.topic(&w, &key)?
-                    }
-                    Kind::Topic => {}
                     Kind::See => later.push(w),
                     kind => self.show(name(kind), "", w),
                 }
@@ -912,6 +917,9 @@ impl Near<'_> {
                     }
                 }
             }
+        }
+        for (page, name) in all.iter().flat_map(|f| &f.pages).take(6) {
+            self.topic(page, name, &key)?;
         }
         later.into_iter().for_each(|w| self.show("see", "", w));
         let mut topics: Vec<&String> = all.iter().flat_map(|f| &f.topics).collect();
@@ -962,7 +970,7 @@ impl Near<'_> {
         }
         for inside in [false, true] {
             for l in all.iter().flat_map(|f| &f.links).filter(|l| l.inside == inside).take(SHOWN) {
-                if let Some(w) = self.word(&l.word) {
+                if let Some(w) = self.word(&l.word).filter(|w| !self.open.is_some_and(|o| o.roots.habits.linked.contains(&fold(w)))) {
                     self.show("link", "", w);
                 }
             }
@@ -1015,20 +1023,28 @@ impl Near<'_> {
     }
 
     /// Words of a page that lists words on one subject.
-    fn topic(&mut self, page: &str, own: &str) -> Result<()> {
+    fn topic(&mut self, page: &str, name: &str, own: &str) -> Result<()> {
         let mut words = Vec::new();
+        let mut name = name.to_string();
+        let mut grouped = false;
         for html in self.articles(page, 4)? {
+            if let Some((group, of)) = rel::listed(short(&html), own) {
+                (name, words, grouped) = (format!("{name}: {group}"), of, true);
+                break;
+            }
             let facts = self.read(&html, page);
-            words.extend(facts.links.into_iter().map(|l| l.word).chain(facts.rels.into_iter().map(|r| r.word)));
+            // An article with links in its sentences is no list.
+            if facts.link_lines * 2 >= facts.lines {
+                words.extend(facts.links.into_iter().map(|l| l.word).chain(facts.rels.into_iter().map(|r| r.word)));
+            }
         }
-        words.retain(|w| fold(w) != own);
-        if words.len() < 4 {
+        if !grouped && words.iter().filter(|w| fold(w) != own).count() < 4 {
             self.show("see", "", page.to_string());
             return Ok(());
         }
-        for w in words {
-            if let Some(w) = self.word(&w) {
-                self.show("topic", page, w);
+        for w in words.iter().take(SHOWN) {
+            if let Some(w) = self.word(w) {
+                self.show("topic", &name, w);
             }
         }
         Ok(())
