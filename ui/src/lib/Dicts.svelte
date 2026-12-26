@@ -1,12 +1,14 @@
 <script lang="ts">
   // Dictionaries, their order and the groups they make up.
   import { backend, type Dict, type Folder } from './backend';
+  import { changed, learnDates } from './dates.svelte.ts';
   import DictIcon from './DictIcon.svelte';
   import { favorites } from './favorites.svelte.ts';
   import { newId, sortOut } from './groups.svelte';
-  import { count, formatName, t } from './i18n';
+  import { count, date, formatName, t } from './i18n';
   import Icon from './Icon.svelte';
   import { pairName } from './lang';
+  import { language } from './language.svelte';
   import { part, works } from './related.svelte.ts';
   import { prefs, type Group } from './settings.svelte.ts';
   import Pull from './Pull.svelte';
@@ -55,8 +57,20 @@
   let filter = $state('');
   const fits = (d: Dict) => !filter.trim() || `${d.name} ${d.format}`.toLowerCase().includes(filter.trim().toLowerCase());
   let members = $derived(group ? group.dicts.flatMap((id) => dicts.find((d) => d.id === id) ?? []) : dicts);
-  let shown = $derived(members.filter(fits));
-  let others = $derived(group ? dicts.filter((d) => !group.dicts.includes(d.id) && fits(d)) : []);
+  /** A browser keeps copies, and those do not have the dates of the files. */
+  let by = $derived(backend.copies && prefs.dictsBy === 'date' ? '' : prefs.dictsBy);
+  $effect(() => {
+    if (by === 'date') void learnDates(dicts);
+  });
+  let names = $derived(new Intl.Collator(language.code, { numeric: true, sensitivity: 'base' }));
+  /** Only for the eyes: the order of search stays. */
+  function sorted(list: Dict[]) {
+    if (!by) return list;
+    const byName = (a: Dict, b: Dict) => names.compare(a.name, b.name) || names.compare(a.format, b.format);
+    return [...list].sort((a, b) => (by === 'date' ? (changed(b) ?? 0) - (changed(a) ?? 0) : 0) || byName(a, b));
+  }
+  let shown = $derived(sorted(members.filter(fits)));
+  let others = $derived(sorted(group ? dicts.filter((d) => !group.dicts.includes(d.id) && fits(d)) : []));
 
   const save = () =>
     backend.call('arrange', { order: dicts.map((d) => d.id), off: dicts.filter((d) => !d.enabled).map((d) => d.id) });
@@ -150,7 +164,7 @@
   {const now = $derived(read(d))}
   <button class={['text', { off: !d.enabled }]} onclick={() => oninfo(d)}>
     <DictIcon id={d.id} name={d.name} {dark} ready={d.state === 'ready'} size={26} />
-    <span><b dir="auto">{d.name}</b><small class={{ bad: d.state === 'error' }}>{#if now?.said}{t('relAhead', `${Math.round(now.part * 100)}%`)}{:else}{formatName(d.format)}{#if d.from || d.to}&ensp;{pairName(d.from, d.to, '?')}{/if}&ensp;{status(d)}{/if}</small></span>
+    <span><b dir="auto">{d.name}</b><small class={{ bad: d.state === 'error' }}>{#if now?.said}{t('relAhead', `${Math.round(now.part * 100)}%`)}{:else}{#if by === 'date' && changed(d)}{date(new Date(changed(d)!), { day: 'numeric', month: 'short', year: 'numeric' })}&ensp;{/if}{formatName(d.format)}{#if d.from || d.to}&ensp;{pairName(d.from, d.to, '?')}{/if}&ensp;{status(d)}{/if}</small></span>
   </button>
   {#if d.id === working}<span class="bar"></span>{:else if now}<span class="read" style:transform={`scaleX(${now.part})`}></span>{/if}
   <input type="checkbox" role="switch" aria-label={d.name} checked={on} onchange={(e) => toggle(d, e.currentTarget.checked)} />
@@ -200,10 +214,19 @@
       {#if working}<span class="bar"></span>{:else}<button class="primary" onclick={onindex}>{t('index')}</button>{/if}
     </div>
   {/if}
-  {#if dicts.length > 9}
-    <input class="filter" bind:value={filter} type="text" placeholder={t('dictsFilter')} aria-label={t('dictsFilter')} autocomplete="off" autocapitalize="off" spellcheck="false" />
+  {#if dicts.length > 1}
+    <div class="find">
+      {#if dicts.length > 9}<input class="filter" bind:value={filter} type="text" placeholder={t('dictsFilter')} aria-label={t('dictsFilter')} autocomplete="off" autocapitalize="off" spellcheck="false" />{/if}
+      <select aria-label={t('sort')} title={t('sort')} value={by} onchange={(e) => (prefs.dictsBy = e.currentTarget.value as typeof by)}>
+        <option value="">{t('sortOwn')}</option>
+        <option value="name">{t('sortName')}</option>
+        {#if !backend.copies}<option value="date">{t('sortDate')}</option>{/if}
+      </select>
+    </div>
   {/if}
-  {#if shown.length}
+  {#if shown.length && by}
+    <ul class="grouped">{#each shown as d (d.id)}<li>{@render line(d, group ? true : d.enabled)}</li>{/each}</ul>
+  {:else if shown.length}
     <Sortable items={shown} onmove={move} ondone={() => !group && save()}>
       {#snippet row(d)}{@render line(d, group ? true : d.enabled)}{/snippet}
     </Sortable>
@@ -354,11 +377,22 @@
     color: var(--fg);
     font: inherit;
   }
-  .filter {
-    display: block;
-    width: calc(100% - 24px);
-    height: 44px;
+  .find {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
     margin: 0 12px 10px;
+  }
+  .filter {
+    flex: 1;
+    min-width: 0;
+    height: 44px;
+  }
+  .find select {
+    flex: none;
+    max-width: 50%;
+    height: 44px;
   }
   .rest {
     margin: 18px 24px 6px;

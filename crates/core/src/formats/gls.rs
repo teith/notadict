@@ -2,7 +2,7 @@
 //! separated by blank lines. The first line of an article lists its words, the
 //! rest is HTML. Files are kept like those of DSL.
 
-use super::{base_name, dsl::{detect, heads_html, Lines}, Article, Dictionary, Meta, Sink};
+use super::{base_name, dsl::{detect, heads_html, Lines}, told, Article, Dictionary, Meta, Sink};
 use crate::{bad, engine::Vfs, io, text, Result, Source};
 use encoding_rs::Encoding;
 
@@ -12,6 +12,7 @@ pub struct Gls {
     /// Where the first article starts.
     body: u64,
     meta: Meta,
+    about: Option<String>,
 }
 
 impl Gls {
@@ -25,6 +26,7 @@ impl Gls {
         let mut meta = Meta { name: base_name(path).into(), format: "GLS".into(), ..Meta::default() };
         let mut lines = Lines::new(&src, enc, bom);
         let mut found = false;
+        let mut about = [const { String::new() }; 3];
         while let Some((_, raw)) = lines.next()? {
             let line = enc.decode_without_bom_handling(&raw).0;
             let Some(line) = line.trim().strip_prefix("###") else {
@@ -38,6 +40,9 @@ impl Gls {
             let value = value.trim().to_string();
             match key.trim().to_lowercase().as_str() {
                 "glossary title" if !value.is_empty() => meta.name = value,
+                "description" => about[0] = value,
+                "author" => about[1] = value,
+                "copyright" => about[2] = value,
                 "source language" => meta.from = value,
                 "target language" => meta.to = value,
                 "glossary section" => break,
@@ -45,7 +50,7 @@ impl Gls {
             }
         }
         let body = lines.pos;
-        Ok(Gls { src, enc, body, meta })
+        Ok(Gls { src, enc, body, meta, about: told(about.iter().map(String::as_str)) })
     }
 
     fn decode(&self, raw: &[u8]) -> String {
@@ -68,6 +73,10 @@ fn words(line: &str) -> Vec<String> {
 impl Dictionary for Gls {
     fn meta(&self) -> &Meta {
         &self.meta
+    }
+
+    fn about(&self) -> Option<String> {
+        self.about.clone()
     }
 
     /// `loc` is the byte range of an article with its words.
@@ -119,6 +128,7 @@ mod tests {
         for file in ["a.gls", "b.gls"] {
             let d = Gls::open(&DirVfs(dir.path().into()), file).unwrap();
             assert_eq!(*d.meta(), Meta { name: "Little Test".into(), format: "GLS".into(), from: "English".into(), to: "Russian".into() });
+            assert_eq!(d.about().unwrap(), "me");
             let mut found = Words::default();
             d.scan(&mut found).unwrap();
             assert_eq!(found.0.iter().map(|w| w.0.as_str()).collect::<Vec<_>>(), ["colour", "color", "hue", "cat"]);

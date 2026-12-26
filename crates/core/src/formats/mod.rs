@@ -14,7 +14,7 @@ mod stardict;
 mod xdxf;
 pub mod zip;
 
-use crate::{engine::Vfs, Error, Result};
+use crate::{engine::Vfs, lang, text, Error, Result};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -69,6 +69,54 @@ pub trait Dictionary: Send + Sync {
     fn icon(&self) -> Option<Vec<u8>> {
         None
     }
+    /// What the dictionary tells about itself: where it comes from, who made it. Lines of text.
+    fn about(&self) -> Option<String> {
+        None
+    }
+}
+
+/// What a file tells about its dictionary, as lines of text. Many write HTML there, others do not.
+fn readable(text: &str) -> String {
+    let marked = text.find('<').is_some_and(|at| text[at..].contains('>'));
+    if marked {
+        return text::plain(text);
+    }
+    let lines: Vec<_> = text.lines().map(text::plain).collect();
+    // Paragraphs stay apart, but not by more than one empty line.
+    let mut out = String::new();
+    for l in lines.iter().enumerate().filter(|(i, l)| !l.is_empty() || *i > 0 && !lines[i - 1].is_empty()) {
+        out.push_str(l.1);
+        out.push('\n');
+    }
+    out.trim().into()
+}
+
+/// Puts together what a file tells in several fields, each thing once.
+fn told<'a>(fields: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    let mut out: Vec<String> = Vec::new();
+    for text in fields.into_iter().map(readable) {
+        if !text.is_empty() && !out.iter().any(|o| o.contains(&text)) {
+            out.push(text);
+        }
+    }
+    (!out.is_empty()).then(|| out.join("\n"))
+}
+
+/// The text of an `.ann` file. It may be there in several languages, each after a line such as
+/// `#LANGUAGE "Russian"`; then the one of the reader is taken, or the English one, or the first.
+pub fn annotation(data: &[u8], reader: &str) -> Option<String> {
+    let (enc, bom) = dsl::detect(data);
+    let all = enc.decode_without_bom_handling(&data[bom as usize..]).0;
+    let mut parts = vec![("", String::new())];
+    for line in all.lines() {
+        match line.trim().strip_prefix("#LANGUAGE") {
+            Some(name) => parts.push((lang::code(name.trim().trim_matches('"')), String::new())),
+            None => parts.last_mut().unwrap().1.extend([line, "\n"]),
+        }
+    }
+    let texts: Vec<_> = parts.iter().map(|p| (p.0, readable(&p.1))).filter(|p| !p.1.is_empty()).collect();
+    let of = |code: &str| texts.iter().find(|p| !code.is_empty() && p.0 == code);
+    of(reader).or_else(|| of("en")).or(texts.first()).map(|p| p.1.clone())
 }
 
 /// Meanings of the abbreviations a dictionary uses, from its `_abrv` file.
@@ -171,4 +219,29 @@ fn base_name(path: &str) -> &str {
     let name = path.rsplit('/').next().unwrap_or(path);
     let name = name.strip_suffix(".dz").unwrap_or(name);
     name.rsplit_once('.').map_or(name, |n| n.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn descriptions_become_lines() {
+        assert_eq!(readable("<p>By <b>me</b><br>2020 &amp; later"), "By me\n2020 & later");
+        assert_eq!(readable("\r\n One \r\n\r\n\r\n a < b\r\n"), "One\n\na < b");
+        assert_eq!(told(["", "Made by me", "me", "2020"]).unwrap(), "Made by me\n2020");
+        assert_eq!(told([" ", "<br>"]), None);
+    }
+
+    #[test]
+    fn an_annotation_in_the_language_of_the_reader() {
+        let text = "#LANGUAGE \"English\"\r\nA dictionary\r\n#LANGUAGE \"Russian\"\r\nСловарь\r\n";
+        let wide: Vec<u8> = "\u{feff}".encode_utf16().chain(text.encode_utf16()).flat_map(u16::to_le_bytes).collect();
+        for data in [text.as_bytes(), &wide] {
+            assert_eq!(annotation(data, "ru").unwrap(), "Словарь");
+            assert_eq!(annotation(data, "de").unwrap(), "A dictionary");
+        }
+        assert_eq!(annotation("Просто текст".as_bytes(), "en").unwrap(), "Просто текст");
+        assert_eq!(annotation(b"", "en"), None);
+    }
 }

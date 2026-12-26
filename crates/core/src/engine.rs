@@ -39,6 +39,10 @@ pub enum Look {
 pub trait Vfs: Send + Sync {
     fn list(&self, how: Look) -> Vec<(String, u64)>;
     fn open(&self, path: &str) -> Result<Source>;
+    /// When a file was changed the last time, in milliseconds, if anybody knows.
+    fn changed(&self, _path: &str) -> Option<i64> {
+        None
+    }
 }
 
 /// Our own files: indexes and settings.
@@ -338,6 +342,8 @@ impl Engine {
                 self.drop_pictures(s("id"))
             }
             "files" => self.belongings(s("id")),
+            "about" => self.about(s("id"), s("lang")),
+            "dates" => Ok(self.dates(&args["ids"])),
             "languages" => self.languages(s("id"), args),
             "suggest" => self.suggest_expected(s("query"), args),
             "lookup" => self.lookup_expected(s("word"), args),
@@ -601,6 +607,36 @@ impl Engine {
         drop(slots);
         self.save_catalogue();
         Ok(json!(info))
+    }
+
+    /// What is known about a dictionary from itself or from an `.ann` file next to it, or null.
+    fn about(&self, id: &str, reader: &str) -> Result<Value> {
+        let Some(slot) = self.slots.read().unwrap().iter().find(|s| s.info.id == id).cloned() else { return bad("no such dictionary") };
+        let files = self.files.read().unwrap().clone();
+        let path = &slot.info.path;
+        let beside = || {
+            let file = files.open(&format!("{}.ann", formats::stem(path))).ok()?;
+            formats::annotation(&io::read_all(&*file).ok()?, lang::code(reader))
+        };
+        let inside = || match &slot.live {
+            Some(live) => live.dict().ok()?.about(),
+            None => formats::open(&*files, path).ok()?.about(),
+        };
+        Ok(json!(beside().or_else(inside)))
+    }
+
+    /// When the main files of these dictionaries were changed, by their ids. The system is asked
+    /// about each, and a list of dictionaries can do without that until it is sorted.
+    fn dates(&self, ids: &Value) -> Value {
+        let wanted: HashSet<&str> = ids.as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let all = self.slots.read().unwrap().iter().filter(|s| wanted.contains(&*s.info.id)).map(|s| (s.info.id.clone(), s.info.path.clone())).collect();
+        let files = self.files.read().unwrap().clone();
+        let dates = each(all, |(id, path): (String, String)| {
+            // A folder with recordings is as old as its first one.
+            let file = if path.ends_with('/') { files.real().values().map(|f| &f.0).filter(|f| f.starts_with(&path)).min() } else { Some(&path) };
+            Some((id, json!(self.vfs.changed(file?)?)))
+        });
+        Value::Object(dates.into_iter().flatten().collect())
     }
 
     /// Every file of a dictionary, the main one first.

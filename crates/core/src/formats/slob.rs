@@ -2,13 +2,14 @@
 //! compressed bins. Everything is big-endian. Layout as described by its author
 //! at https://github.com/itkach/slob.
 
-use super::{base_name, dsl::{escape, heads_html}, resource_key, Article, Dictionary, Meta, Sink};
+use super::{base_name, dsl::{escape, heads_html}, resource_key, told, Article, Dictionary, Meta, Sink};
 use crate::{bad, engine::Vfs, io::{read_vec, ReadAt}, Error, Result, Source};
 use std::{collections::HashMap, io::Read, sync::{Arc, Mutex}};
 
 pub struct Slob {
     src: Source,
     meta: Meta,
+    about: Option<String>,
     packing: String,
     /// Kinds of content, such as `text/html;charset=utf-8`.
     types: Vec<String>,
@@ -103,8 +104,10 @@ impl Slob {
             name = base_name(path).into();
         }
         let meta = Meta { name, format: "Slob".into(), ..Meta::default() };
+        let about = ["description", "copyright", "source", "uri", "license.name", "license.url", "created.by", "created.at"];
+        let about = told(about.iter().filter_map(|k| tags.get(*k)).map(String::as_str));
         let (keys, bins) = (Table::open(&*src, keys_at)?, Table::open(&*src, bins_at)?);
-        Ok(Slob { src, meta, packing, types, keys, bins, cache: Mutex::default() })
+        Ok(Slob { src, meta, about, packing, types, keys, bins, cache: Mutex::default() })
     }
 
     /// Where the kinds of items of a bin are, and how many items it has.
@@ -157,6 +160,10 @@ impl Slob {
 impl Dictionary for Slob {
     fn meta(&self) -> &Meta {
         &self.meta
+    }
+
+    fn about(&self) -> Option<String> {
+        self.about.clone()
     }
 
     /// `loc` is the number of a bin and of an item in it.

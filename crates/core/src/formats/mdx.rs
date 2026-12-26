@@ -1,6 +1,6 @@
 //! MDict `.mdx` articles and `.mdd` resources, engine versions 1.x and 2.x.
 
-use super::{base_name, resource_key, Article, Dictionary, Meta, Sink};
+use super::{base_name, resource_key, told, Article, Dictionary, Meta, Sink};
 use crate::{bad, engine::Vfs, io::read_vec, Error, Result, Source};
 use encoding_rs::{Encoding, BIG5, GB18030, UTF_16LE, UTF_8};
 use ripemd::{Digest, Ripemd128};
@@ -352,6 +352,13 @@ impl Mdx {
 impl Dictionary for Mdx {
     fn meta(&self) -> &Meta {
         &self.meta
+    }
+
+    fn about(&self) -> Option<String> {
+        // Some makers of dictionaries escape it twice.
+        let text = unescape(self.mdx.attrs.get("description")?);
+        // What MdxBuilder writes when nobody has filled it in.
+        told([&*text]).filter(|t| !t.starts_with("Paste the description of this product"))
     }
 
     fn scan(&self, sink: &mut dyn Sink) -> Result<()> {

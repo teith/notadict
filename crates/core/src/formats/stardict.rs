@@ -1,6 +1,6 @@
 //! StarDict: `.ifo` + `.idx[.gz]` + `.dict[.dz]` + optional `.syn`, files in `res/`.
 
-use super::{base_name, dsl::{escape, heads_html, url_encode}, xdxf, Abbreviations, Article, Dictionary, Meta, Sink};
+use super::{base_name, dsl::{escape, heads_html, url_encode}, told, xdxf, Abbreviations, Article, Dictionary, Meta, Sink};
 use crate::{bad, engine::Vfs, io, Result, Source};
 use std::collections::HashMap;
 
@@ -12,6 +12,7 @@ pub struct StarDict {
     wide: bool,
     meta: Meta,
     abbr: Abbreviations,
+    about: Option<String>,
 }
 
 impl StarDict {
@@ -63,6 +64,7 @@ impl StarDict {
                 ..Meta::default()
             },
             abbr: Abbreviations::new(),
+            about: told(["description", "author", "email", "website", "date"].iter().filter_map(|k| info.get(k).copied())),
         })
     }
 
@@ -93,6 +95,10 @@ fn be(b: &[u8]) -> u64 {
 impl Dictionary for StarDict {
     fn meta(&self) -> &Meta {
         &self.meta
+    }
+
+    fn about(&self) -> Option<String> {
+        self.about.clone()
     }
 
     fn scan(&self, sink: &mut dyn Sink) -> Result<()> {
@@ -194,7 +200,7 @@ mod tests {
     fn index_synonyms_and_fields() {
         let dir = tempfile::tempdir().unwrap();
         let w = |n: &str, d: &[u8]| std::fs::write(dir.path().join(n), d).unwrap();
-        w("a.ifo", b"StarDict's dict ifo file\nversion=2.4.2\nbookname=Test\nsametypesequence=tm\n");
+        w("a.ifo", b"StarDict's dict ifo file\nversion=2.4.2\nbookname=Test\nauthor=Me\ndescription=Two animals<br>and no more\nsametypesequence=tm\n");
         w("a.dict", "kæt\0a <pet>dɔg\0another".as_bytes());
         let mut idx = Vec::new();
         for (word, at, len) in [("cat", 0u32, 12u32), ("dog", 12, 13)] {
@@ -206,6 +212,7 @@ mod tests {
         w("a.idx", &idx);
         w("a.syn", b"hound\0\0\0\0\x01");
         let d = StarDict::open(&DirVfs(dir.path().into()), "a.ifo").unwrap();
+        assert_eq!(d.about().unwrap(), "Two animals\nand no more\nMe");
         let mut words = Words::default();
         d.scan(&mut words).unwrap();
         assert_eq!(words.0, [("cat".into(), (0, 12)), ("dog".into(), (12, 13)), ("hound".to_string(), (12, 13))]);

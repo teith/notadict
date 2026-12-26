@@ -1481,7 +1481,7 @@
     <Sheet title={chosen.name} onclose={lower}>
       <DictInfo dict={chosen} onchange={(all) => (dicts = all)} onreindex={() => reindex(chosen!)} onremove={() => remove(chosen!)}
         onwords={() => go({ at: 'headwords', id: chosen!.id })}
-        onbuild={() => { void build([chosen!.id]); lower(); }} building={!!building} />
+        onbuild={() => { void build([chosen!.id]); lower(); }} onsay={say} building={!!building} />
     </Sheet>
   {:else if overlay === 'toc'}
     <Sheet title={t('dictsHere')} onclose={lower}>
