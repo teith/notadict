@@ -641,6 +641,52 @@ fn phrases_in_the_article_of_their_word() {
     }
 }
 
+/// A dictionary that explains words in their own language: what speaks for words of one root,
+/// and what stands in two articles by chance.
+#[test]
+fn words_of_one_root() {
+    // Nobody speaks this language: all that is known of it comes from its words.
+    let made = |n: usize, parts: usize, of: &str| {
+        let of: Vec<&str> = of.split(' ').collect();
+        let mut x = n as u64 + 1;
+        let mut next = || {
+            x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            x ^= x >> 29;
+            of[(x >> 20) as usize % of.len()]
+        };
+        (0..parts).map(|_| next()).collect::<String>()
+    };
+    let stem = |n: usize| made(n, 1, "bar den gol kim lut mer nos pil rug sat tev vod zan fip hul") + &made(n + 500, 1, "ba de fi go hu ki lu me no pi ru sa te vo za");
+    let mut words: Vec<String> = Vec::new();
+    for n in 0..200 {
+        words.push(stem(n));
+        words.extend((n % 4 != 3).then(|| format!("un{}", stem(n))));
+        words.extend((n % 3 == 0).then(|| format!("{}er", stem(n))));
+        words.extend((n % 40 == 7).then(|| format!("{}ik", stem(n))));
+    }
+    words.sort();
+    words.dedup();
+    let article = |(i, w): (usize, &String)| {
+        let more = match w.trim_end_matches("ik") {
+            s if s == stem(47) => ". --Milton.".to_string(),
+            s if s == stem(127) || i % 8 == 0 => ", etc.".to_string(),
+            s if s == stem(87) && s != w => format!(" {s}"),
+            _ => String::new(),
+        };
+        let text = |n: usize| made(3 * i + n, 4, "ba ke li mo nu ra se ti vo zu");
+        format!("{w}\n\t[m1]{} {} {}{more}[/m]\n", text(0), text(1), text(2))
+    };
+    let book = Book::new("en.dsl", &dsl("English", "English", &words.iter().enumerate().map(article).collect::<String>())).ready();
+    let of = |n: usize| book.of(&stem(n));
+    // Nothing speaks for "unvodza", but so many words have "un" before another word.
+    assert_eq!((of(0).as_str(), of(2).as_str()), ("family: unvodza, vodzaer", "family: unsatno"));
+    // Few words end with "ik", so an article has to have the other word.
+    assert_eq!(of(87), "family: rugvoik, unrugvo, rugvoer");
+    assert_eq!(of(167), "");
+    // The same name under a citation or a word of many articles says nothing.
+    assert_eq!((of(47).as_str(), of(127).as_str()), ("", "family: unfiphu, fiphuer"));
+}
+
 /// The lists of dictd leave out hyphens, and several of their words may have one article.
 #[test]
 fn headwords_of_dictd() {

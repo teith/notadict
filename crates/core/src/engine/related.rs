@@ -1880,17 +1880,24 @@ impl Near<'_> {
         // With their help it may be less, but a small dictionary has not taught much.
         let taught = (open.count as f32 / 10_000.0).ln() / 6f32.ln();
         let enough = ALONE - 0.8 * taught.clamp(0.0, 1.0);
-        let usual = &open.roots.habits.usual;
+        // Two explanations seldom have a word in common, two translations often do: where nothing
+        // speaks for a pair it means less in a dictionary of one language. And lists of derived
+        // words seldom have "inconsiderable": words with another beginning are right more often
+        // than the weights say, 93 of 100 from here on when read by eye.
+        let alone = if own_language { 1.8 } else { ALONE };
+        let back = |k: &family::Kin| family::common(&k.word, &w) < SHORT;
+        let nothing = |k: &family::Kin| enough - if back(k) && !k.compound { 0.7 } else { alone };
+        let habits = &open.roots.habits;
         let mut found = family::family(&open.roots.rules, self, &w, LEAST);
         found.sort_by(|a, b| b.sure.total_cmp(&a.sure));
         let mut mine = Speech::default();
-        own.html.iter().zip(all).for_each(|(html, facts)| mine.add(html, facts, key, usual));
+        own.html.iter().zip(all).for_each(|(html, facts)| mine.add(html, facts, key, habits));
         let doubtful: Vec<String> = found.iter().filter(|k| k.sure < ALONE).map(|k| String::from_utf16_lossy(&k.word)).collect();
-        for (k, other) in found.iter_mut().filter(|k| k.sure < ALONE).zip(self.speeches(&doubtful, usual)?) {
+        for (k, other) in found.iter_mut().filter(|k| k.sure < ALONE).zip(self.speeches(&doubtful, habits)?) {
             let named = other.names(&k.word, &w).max(mine.names(&w, &k.word)) - if k.compound { 0.5 } else { 0.0 };
             let said = mine.echoes(&other, family::common(&k.word, &w)) * if own_language { 0.6 } else { 1.0 };
             let help = named.max(said) + 0.4 * named.min(said).max(0.0);
-            k.sure += if help > 0.0 { help } else { enough - ALONE };
+            k.sure += if help > 0.0 { help.max(nothing(k)) } else { nothing(k) };
         }
         found.retain(|k| k.sure >= enough);
         // Compounds come after the words made of this one alone: there can be hundreds.
@@ -1904,7 +1911,7 @@ impl Near<'_> {
         let mut others: Vec<&String> = others.iter().filter(|w| whole(w)).collect();
         let mut asked = false;
         for ((k, entries), _) in found.iter().zip(&entries).zip(forms).filter(|(_, form)| !form) {
-            let back = family::common(&k.word, &w) < SHORT;
+            let back = back(k);
             let Some((word, same)) = self.written(entries, shown, back) else { continue };
             // The last part of a compound says what it is: "spezifisch" is not a kind of "Fisch".
             let large = |w: &str| w.starts_with(char::is_uppercase);
@@ -1936,7 +1943,7 @@ impl Near<'_> {
 
     /// What articles of folded words say, those of the first ones: reading is the slowest part
     /// of an answer.
-    fn speeches(&self, words: &[String], usual: &[String]) -> Result<Vec<Speech>> {
+    fn speeches(&self, words: &[String], habits: &Habits) -> Result<Vec<Speech>> {
         const ASKED: usize = 32;
         const PIECES: usize = 5;
         const BYTES: usize = 800_000;
@@ -1966,7 +1973,7 @@ impl Near<'_> {
             for html in found.iter().take(4) {
                 read += html.len();
                 let facts = rel::read(short(html), &words[i], Custom::default(), &mut |_| false);
-                all[i].add(html, &facts, &words[i], usual);
+                all[i].add(html, &facts, &words[i], habits);
             }
         }
         Ok(all)
@@ -2079,11 +2086,18 @@ struct Speech {
     said: Vec<Vec<u16>>,
 }
 impl Speech {
-    fn add(&mut self, html: &str, facts: &Facts, word: &str, usual: &[String]) {
-        let words = rel::opening(html, word, WORDS).into_iter().enumerate().filter(|(_, w)| !usual.contains(w));
+    fn add(&mut self, html: &str, facts: &Facts, word: &str, habits: &Habits) {
+        let usual = |w: &str| habits.usual.iter().any(|u| u == w);
+        let words = rel::opening(html, word, WORDS).into_iter().enumerate().filter(|(_, w)| !usual(w));
         self.words.extend(words.filter_map(|(i, w)| Some((letters(&w)?, i))));
-        let longest = |m: rel::Meaning| m.key.split(' ').filter_map(letters).max_by_key(Vec::len);
-        self.said.extend(facts.meanings(word, &Nothing).into_iter().take(8).filter_map(longest));
+        // "Etc." and "signifie" stand in articles of all words, and "--Shak." or "Bossuet" only
+        // tell whose words were before.
+        let tells = |m: &rel::Meaning| !(habits.own && m.weak && m.text.starts_with(char::is_uppercase));
+        let longest = |m: rel::Meaning| {
+            let (w, letters) = m.key.split(' ').filter_map(|w| Some((w, letters(w)?))).max_by_key(|w| w.1.len())?;
+            (!usual(w)).then_some(letters)
+        };
+        self.said.extend(facts.meanings(word, &Nothing).into_iter().filter(tells).take(8).filter_map(longest));
     }
 
     /// How much it says for a word that a translation of it begins as one of this word does:
