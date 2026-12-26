@@ -289,6 +289,8 @@ fn pages_of_forms() {
     // Phrases have pages for their forms too.
     words.push(("altes Haus".into(), main("altes Haus", "ein Ausdruck für einen Freund", ""), vec![]));
     words.push(("altem Haus".into(), form("altem Haus", "Dativ", "altes Haus"), vec![]));
+    // Wikis have pages that are no words.
+    words.push(("Vorlage:altes Haus".into(), "<p>Diese Vorlage zeigt das alte Haus.</p>".into(), vec![]));
     // Many lines that say the same, and a short article with such a link.
     let lines = form("Zaunen", "Dativ", "Zaun").replace("<ul>", &format!("<ul>{}", "<li>Dativ Singular des Substantivs <b><a href=\"Zaun\">Zaun</a></b></li>".repeat(30)));
     words.push(("Zaunen".into(), lines, vec![]));

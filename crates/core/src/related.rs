@@ -1332,7 +1332,7 @@ impl Reader<'_> {
                     continue;
                 }
                 if let Some(kind) = kind.filter(|k| !matches!(k, Kind::See | Kind::Phrase) && a.look.link != BRACES) {
-                    if let Some((to, word)) = self.phrase(text, atoms, i - 1, begin, commas) {
+                    if let Some((to, word)) = self.phrase(text, atoms, i - 1, begin, commas, kind) {
                         taken[i - 1..to].iter_mut().for_each(|t| *t = true);
                         (i, begin) = (to, to);
                         self.facts.rels.extend(word.map(|word| Rel { kind, word, sense: self.sense }));
@@ -1473,7 +1473,7 @@ impl Reader<'_> {
     /// of a list is a link to its own page, and what the list names is the phrase. Answers
     /// where it ends, and the phrase if there is an article for it. `begin`: the first piece
     /// that may belong to it. `commas`: the line has some.
-    fn phrase(&mut self, text: &str, atoms: &[Atom], n: usize, begin: usize, commas: bool) -> Option<(usize, Option<String>)> {
+    fn phrase(&mut self, text: &str, atoms: &[Atom], n: usize, begin: usize, commas: bool, kind: Kind) -> Option<(usize, Option<String>)> {
         /// Pieces on either side of a link that are looked at.
         const FAR: usize = 10;
         let link = &atoms[n];
@@ -1489,7 +1489,8 @@ impl Reader<'_> {
             let fits = |x: &Atom| x.look.role == link.look.role && x.look.by == link.look.by && x.look.link != BRACES && x.depth == link.depth && !mark(x);
             // "glad/merry" are two words.
             let close = text[a.to..b.from].chars().all(|c| c.is_whitespace() || matches!(c, '\'' | '’' | '-'));
-            a.after == Sep::Look && close && fits(a) && fits(b)
+            let slash = text[a.from..a.to].ends_with('/') || text[b.from..b.to].starts_with('/');
+            a.after == Sep::Look && close && !slash && fits(a) && fits(b)
         };
         let from = (begin.min(n)..n).rev().take(FAR).take_while(|i| goes(*i)).last().unwrap_or(n);
         let to = (n..atoms.len() - 1).take(FAR).take_while(|i| goes(*i)).last().map_or(n, |i| i + 1);
@@ -1510,8 +1511,12 @@ impl Reader<'_> {
         let to = (n..=to).find(and).unwrap_or(to + 1);
         // "<a>sich</a> <a>freuen</a>", "the <a>house</a>".
         let last = &atoms[to - 1];
-        let small = (from..to - 1).flat_map(|i| text[atoms[i].from..atoms[i].to].split_whitespace()).all(labels::article);
-        let target = (small && last.look.link > 0).then(|| self.links[last.look.link as usize - 1].clone());
+        let mut before = (from..to - 1).flat_map(|i| text[atoms[i].from..atoms[i].to].split_whitespace());
+        let small = before.clone().all(labels::article);
+        // A barrel organ is a "<a>mechanisches</a> <a>Musikinstrument</a>", so it is an instrument.
+        let capital = |w: &str| w.starts_with(char::is_uppercase);
+        let thing = kind == Kind::Broader && capital(&text[last.from..last.to]) && !before.any(capital);
+        let target = ((small || thing) && last.look.link > 0).then(|| self.links[last.look.link as usize - 1].clone());
         Some((to, target.and_then(|t| self.target(&t, &text[last.from..last.to]))))
     }
 
@@ -2174,8 +2179,6 @@ mod tests {
         }
     }
 
-    /// Some articles are books: each piece of them should be looked at a few times, not once
-    /// for every other piece.
     /// In some wikis each word of a list is a link to its own page.
     #[test]
     fn phrases_made_of_links() {
@@ -2197,12 +2200,15 @@ mod tests {
             ("der [alte], der Olle, im Haus, [sich] [freuen], sich [freuen]", "Syn:alte Syn:Olle Syn:freuen Syn:freuen"),
             ("[haus] und [hof], [haus] und [fort]", "Syn:haus und hof Syn:haus Syn:fort"),
             ("[glad]/[merry] or [jolly]", "Syn:glad Syn:merry Syn:jolly"),
+            ("[glad]/[merry]/Jolly, [fort]", "Syn:glad Syn:merry Syn:fort"),
             ("[glad] <i>colloq.</i>, [merry] n., [jolly] 1", "Syn:glad Syn:merry Syn:jolly"),
             ("[glad] [merry] [jolly]", "Syn:glad Syn:merry Syn:jolly"),
             ("[ire] – gehen", "Syn:ire"),
         ] {
             assert_eq!(rels(&list(items), known), want, "{items}");
         }
+        let broader = list("[glad] [Reise], [Reise] [familie], [Familie] [Freund], [Fort]").replace("Synonyme", "Oberbegriffe");
+        assert_eq!(rels(&broader, known), "Broader:Reise Broader:Fort");
         // The other sex may have a word of its own.
         let pair = "<p><b>Weibliche Wortformen:</b></p><dl><dd>[1] <a href=\"wordin\">wordin</a>, <a href=\"glad\">glad</a></dd></dl>";
         assert_eq!(rels(pair, "wordin glad"), "Family:wordin Near:glad");
@@ -2210,6 +2216,8 @@ mod tests {
         assert_eq!(rels("<P><B>Syn:</B> <A HREF=\"glad\">glad</A>, <A HREF=\"merry\">merry</A></P><UL><LI>jolly</LI></UL>", known), "Syn:glad Syn:merry");
     }
 
+    /// Some articles are books: each piece of them should be looked at a few times, not once
+    /// for every other piece.
     #[test]
     fn long_articles() {
         struct Counts(std::cell::Cell<usize>);

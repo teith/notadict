@@ -1732,6 +1732,9 @@ impl Near<'_> {
                 looked < 5000 && found.len() < 600
             })?;
         }
+        // "Template:happy" is a page of a wiki, but no word.
+        let page = |w: &str| w.split_once(':').is_some_and(|(kind, name)| kind.chars().count() > 3 && kind.chars().all(char::is_alphabetic) && name.starts_with(char::is_alphanumeric));
+        found.retain(|f| !page(&f.1));
         // "Voilé, ée" and "Bank, die" are words with their grammar.
         found.retain(|f| f.1.split_once(", ").is_none_or(|(_, end)| end.chars().filter(|c| c.is_alphabetic()).count() > 4 || end.contains(' ')));
         found.sort_by_cached_key(|f| (f.0.split(' ').count(), f.0.chars().count(), f.0.clone()));
