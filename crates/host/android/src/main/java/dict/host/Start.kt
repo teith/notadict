@@ -135,12 +135,10 @@ fun begin(context: Context, library: String) {
 }
 
 /** To be called from onCreate of the application: the system lets nobody load the browser before. */
-@androidx.annotation.OptIn(WebViewCompat.ExperimentalAsyncStartUp::class)
 fun beginBrowser(app: Application) {
     beginLooks(app)
     // Its code only. What it does on the main thread waits until there is something on the screen.
-    val config = WebViewStartUpConfig.Builder { work(it::run) }.setShouldRunUiThreadStartUpTasks(false).build()
-    WebViewCompat.startUpWebView(app, config) {}
+    startUpWebView(app, false) {}
 }
 
 /** Finds the word that a window is opened for while the window is only being made. */
@@ -166,9 +164,45 @@ internal fun isMissing(word: String) = synchronized(jobs) { early == null } && N
 internal fun drawn(activity: Activity, window: Int, first: Boolean) {
     Native.drawn(window, first)
     if (!first) return
-    // Starts the browser, which takes long, while Rust prepares the window. That is the way of WebViewCompat too.
-    runCatching { WebSettings.getDefaultUserAgent(activity.applicationContext) }
+    // The browser takes long to start, so it begins while Rust prepares the window.
+    val context = activity.applicationContext
+    if (activity !is Popup && startInPieces(context)) return
+    // That is the way of WebViewCompat too.
+    runCatching { WebSettings.getDefaultUserAgent(context) }
     runCatching(::beginPages)
+}
+
+/** The browser is starting in pieces. */
+private var starting = false
+/** Rust has asked for the main thread meanwhile. */
+private var wanted = false
+/** The page waits for that no longer than this, in milliseconds. */
+private const val ENOUGH = 2000L
+
+/**
+ * When a newer browser is asked for by another thread, it gives the main thread back again and again while it starts,
+ * and whoever has begun to type on the first screen sees the letters at once. But the first page would need all that
+ * is left of the start in one go, so it comes after that. In a popup there is nothing to type into, only an article to
+ * wait for. False when the browser starts in one piece.
+ */
+private fun startInPieces(context: Context): Boolean {
+    if (!canBrowser("ASYNC_WEBVIEW_STARTUP")) return false
+    starting = true
+    val end = Runnable {
+        if (!starting) return@Runnable
+        starting = false
+        runCatching(::beginPages)
+        if (wanted) Native.answer()
+    }
+    startUpWebView(context, true, end::run)
+    // Whatever is left then, the page starts itself.
+    main.postDelayed(end, ENOUGH)
+    return true
+}
+
+/** Rust is about to make the first window, for which it needs the main thread. */
+internal fun answerRust() {
+    if (starting) wanted = true else Native.answer()
 }
 
 /**
@@ -177,12 +211,20 @@ internal fun drawn(activity: Activity, window: Int, first: Boolean) {
  * but making that takes the main thread as long as is won.
  */
 private fun beginPages() {
-    val browser = WebViewGlueCommunicator.getFactory()
-    if (!BoundaryInterfaceReflectionUtil.containsFeature(browser.webViewFeatures, "WARM_UP_RENDERER_PROCESS")) return
+    if (!canBrowser("WARM_UP_RENDERER_PROCESS")) return
     // This is Profile.warmUpRendererProcess of the library, which it has since a version that is not for Android 5 any more.
-    val profile = browser.profileStore.getOrCreateProfile(Profile.DEFAULT_PROFILE_NAME)
+    val profile = WebViewGlueCommunicator.getFactory().profileStore.getOrCreateProfile(Profile.DEFAULT_PROFILE_NAME)
     val face = Class.forName("org.chromium.support_lib_boundary.ProfileBoundaryInterface", false, profile.javaClass.classLoader)
     profile.invoke(profile, face.getMethod("warmUpRendererProcess"), null)
+}
+
+private fun canBrowser(what: String) = runCatching { BoundaryInterfaceReflectionUtil.containsFeature(WebViewGlueCommunicator.getFactory().webViewFeatures, what) }.getOrDefault(false)
+
+/** What needs the main thread only when `whole`. */
+@androidx.annotation.OptIn(WebViewCompat.ExperimentalAsyncStartUp::class)
+private fun startUpWebView(context: Context, whole: Boolean, done: () -> Unit) {
+    val config = WebViewStartUpConfig.Builder { work(it::run) }.setShouldRunUiThreadStartUpTasks(whole).build()
+    WebViewCompat.startUpWebView(context, config) { done() }
 }
 
 /** The first page is on the screen, and nobody waits for anything. */
