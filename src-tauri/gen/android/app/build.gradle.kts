@@ -83,10 +83,12 @@ configurations.all {
     // Of these it needs one class each, and we have our own ones, see src/main/java/androidx.
     exclude(group = "androidx.appcompat")
     exclude(group = "androidx.lifecycle", module = "lifecycle-process")
-    // Tauri asks for versions that need Android 6 and 8; these are the last for older systems.
+    // Of this it makes a few things at every start that nobody uses, so ours are empty, see src/main/java/com/fasterxml.
+    exclude(group = "com.fasterxml.jackson.core")
+    exclude(group = "com.fasterxml.jackson.datatype")
+    // Tauri asks for a version that needs Android 6; this is the last for older systems.
     resolutionStrategy.eachDependency {
         if (requested.group == "androidx.lifecycle") useVersion("2.8.7")
-        if (requested.group.startsWith("com.fasterxml.jackson")) useVersion("2.13.5")
     }
 }
 

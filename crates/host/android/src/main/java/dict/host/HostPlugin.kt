@@ -30,7 +30,7 @@ private const val BOTH = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GR
 
 /**
  * What the page asks of the system. Arguments are read as plain JSON: the library that Tauri has for
- * that would take the main thread for long with the first command, right after the first frame.
+ * that is not in the app, see its build.gradle.kts.
  */
 @TauriPlugin
 class HostPlugin(private val first: Activity) : Plugin(first) {
