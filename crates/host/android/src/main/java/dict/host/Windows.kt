@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Color
@@ -21,6 +22,7 @@ import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
@@ -124,6 +126,23 @@ fun renew(activity: Activity) {
     tellWord(activity)
 }
 
+/**
+ * Somebody has not waited for the page and chosen a word on the picture of it, or with null something else. The
+ * page opens with that word then, as if it had been there.
+ */
+internal fun choose(activity: Activity, choice: Choice?) {
+    activity.intent = Intent(Intent.ACTION_MAIN).apply { choice?.let { putExtra(WORD, it.word).putExtra(TAB, it.tab) } }
+    expect(activity)
+    // The browser may have to come yet, or be on its way to the page.
+    val name = pages[activity]?.name ?: return
+    val told = starts[name]
+    if (told != null && starts.replace(name, told, startOf(activity).withLooks(activity.applicationContext).toString())) return
+    activity.intent.removeExtra(TAKEN)
+    tellWord(activity)
+}
+/** Whether the page has taken that word and left its first screen. */
+internal fun hasLeft(activity: Activity) = textOf(activity.intent) == null && pages[activity]?.let { starts.containsKey(it.name) } == false
+
 /** The page has drawn itself. */
 internal fun uncover(name: String) {
     val activity = coming[name]?.get() ?: return
@@ -132,8 +151,8 @@ internal fun uncover(name: String) {
     if (typing[activity] == true) tellKeyboard(activity, true)
     if (textOf(activity.intent) != null) {
         tellWord(activity)
-        // A popup draws itself once more for another word.
-        if (activity is Popup) return
+        // Then the page draws itself once more.
+        if (activity is Popup || activity.intent.hasExtra(TAB)) return
     }
     val page = pages[activity]?.view
     if (page != null && coverOf(activity)?.give(page) == true) return
@@ -154,6 +173,23 @@ private fun tellEdges(activity: Activity) {
 /** The page cannot know it from its height: a small window grows when the keyboard comes, see `shape`. */
 private fun tellKeyboard(activity: Activity, up: Boolean) {
     pages[activity]?.tell("window.setKeyboard && setKeyboard($up)")
+}
+
+/**
+ * Brings the keyboard for the field that has the focus in the page. The browser does that by itself only
+ * after a touch. It hears of the field a little later than the page, and until then, or while the window is
+ * not in front, the system would refuse. When the reader has gone elsewhere meanwhile, nothing comes.
+ */
+internal fun bringKeyboard(activity: Activity, tries: Int = 40) {
+    val page = pages[activity]?.view ?: return
+    // It has come before the page, which gets it with the letters. Or the reader has left the field since then.
+    if (coverOf(activity)?.begun != null) return
+    page.requestFocus()
+    // Before Android 8 the browser does not tell whether there is a field.
+    val ready = if (Build.VERSION.SDK_INT >= 26) page.onCheckIsTextEditor() else tries <= 34
+    val keyboard = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+    if (ready && page.hasWindowFocus() && keyboard.showSoftInput(page, InputMethodManager.SHOW_IMPLICIT)) return
+    if (tries > 0) main.postDelayed({ if (!activity.isDestroyed) bringKeyboard(activity, tries - 1) }, 50)
 }
 
 /**
@@ -178,7 +214,10 @@ internal fun startOf(activity: Activity): JSObject {
     val mode = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
     start.put("night", mode == Configuration.UI_MODE_NIGHT_YES)
     start.put("mark", mark(activity))
-    takeText(activity.intent)?.let { start.put("query", it) }
+    takeText(activity.intent)?.let {
+        start.put("query", it)
+        if (activity.intent.hasExtra(TAB)) start.put("tab", activity.intent.getIntExtra(TAB, 0))
+    }
     return start
 }
 

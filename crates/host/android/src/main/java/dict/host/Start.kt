@@ -20,6 +20,7 @@ import org.chromium.support_lib_boundary.util.BoundaryInterfaceReflectionUtil
 import java.io.FileDescriptor
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 // A start goes like this. The main thread makes the window and draws a frame without a page, see
@@ -35,6 +36,8 @@ internal object Native {
     @JvmStatic external fun begin(direct: Class<*>, data: String, cache: String)
     /** Another app has sent this text, and a window for it is on its way. */
     @JvmStatic external fun expect(text: String)
+    /** Somebody has typed so much of a word. */
+    @JvmStatic external fun guess(letters: String)
     /** Whether it is known that no dictionary has this word, which was expected. */
     @JvmStatic external fun missing(text: String): Boolean
     /** What a page is given together with its start, for one that is there already. Null when that has failed. */
@@ -126,10 +129,19 @@ fun beginBrowser(app: Application) {
 
 /** Finds the word that a window is opened for while the window is only being made. */
 fun expect(activity: Activity) {
-    val text = textOf(activity.intent) ?: return
+    expect(textOf(activity.intent) ?: return)
+}
+internal fun expect(text: String) {
     warm.set(true)
     workWithRust { Native.expect(text) }
 }
+
+/** The same for a word that is being typed. Only its last letters count. */
+internal fun guess(letters: String) {
+    warm.set(true)
+    if (typed.getAndSet(letters) == null) workWithRust { typed.getAndSet(null)?.let(Native::guess) }
+}
+private val typed = AtomicReference<String?>()
 
 /** Whether it is known by now that no dictionary has the word of a window. */
 internal fun isMissing(word: String) = synchronized(jobs) { early == null } && Native.missing(word)
@@ -165,6 +177,11 @@ internal fun settle() {
         // Android compiles what a start goes through, sooner or later.
         work { ProfileInstaller.writeProfile(Direct.context) }
     }, 3000)
+    warmUp()
+}
+
+/** Somebody is going to look for a word. */
+internal fun warmUp() {
     if (warm.getAndSet(true)) return
     workWithRust {
         // Not as important as what the reader does now.
@@ -179,7 +196,9 @@ internal fun settle() {
 
 /** For the app itself, from the popup. */
 internal const val WORD = "word"
-private const val TAKEN = "taken"
+/** The number of the tab with that word, or 0, when it was chosen on the first screen before there was a page. */
+internal const val TAB = "tab"
+internal const val TAKEN = "taken"
 
 /** The text that another app has sent, until the page has taken it. */
 internal fun textOf(intent: Intent?): String? {

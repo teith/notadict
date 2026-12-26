@@ -409,6 +409,7 @@
       });
       void suggest().then(async () => {
         if (sent) onsubmit();
+        if (sent && screen.at === 'word') return hide(true);
         await tick();
         backend.shown?.();
       });
@@ -1136,9 +1137,21 @@
     pages = [];
     screen = { at: 'home' };
   }
+  /** For typing, right from the start. Without dictionaries there is no field. */
+  function ready() {
+    if (!input || !backend.keyboard) return;
+    input.focus();
+    backend.keyboard();
+  }
   /** The window was opened for this word, or for typing one. */
-  function bring(word?: string) {
-    if (!word) return void (popup && tick().then(() => input?.focus()));
+  function bring({ query: word, tab: chosen }: Start) {
+    if (!word) {
+      if (popup) void tick().then(() => input?.focus());
+      else if (prefs.keyboard) void tick().then(ready);
+      return;
+    }
+    // Chosen on this very screen, only that it was not there yet.
+    if (chosen !== undefined) return tabs.some((x) => x.id === chosen) ? openTab(chosen) : open(word);
     // A word from another app does not take the place of one being read.
     if (!popup) tab = 0;
     take(word);
@@ -1154,7 +1167,7 @@
     if (!loaded) return;
     dicts = all;
     if (waits) stand();
-    else bring(first.start.query);
+    else bring(first.start);
   }
   /** Nearly everything is there before the word is: bars, cards, and frames for articles. */
   function stand() {
@@ -1171,15 +1184,15 @@
       if (!first) begin(start);
       // What was known last time is enough to begin with.
       await scan({ quick: true });
-      bring(start.query);
+      bring(start);
       // The popup leaves indexing to the app, unless there is nothing to show without it.
       if (popup && !dicts.some((d) => d.state === 'ready')) void index();
     }
     backend.onQuery((start) => {
       begin(start);
-      bring(start.query);
-      // Android has covered a popup until the new word is there.
-      if (popup) hide();
+      bring(start);
+      // Android has covered the window until the new word is there.
+      if (popup || start.tab !== undefined) hide(true);
     });
     // The system goes through every file for that, so whatever the reader has come for is first.
     if (popup) return;
@@ -1187,19 +1200,24 @@
   }
   /** The window has shown itself. In a browser nothing hides it. */
   let seen = $state(!backend.shown);
+  /** Without the articles of a word there would be nothing to see. */
+  let awaited = $state(!!backend.first?.start.query);
+  let patience = 0;
   function whole() {
     if (!seen) backend.shown?.();
     seen = true;
   }
-  function hide() {
+  function hide(word: boolean) {
+    awaited = word;
     seen = !backend.shown;
     // Some articles take long.
-    setTimeout(whole, 500);
+    clearTimeout(patience);
+    patience = window.setTimeout(whole, 500);
   }
   function start() {
     land();
     void rest();
-    hide();
+    hide(!!first?.start.query);
   }
   untrack(() => {
     if (!waits) return start();
@@ -1214,7 +1232,7 @@
   });
   // At once, or together with the articles that it was opened for, so that nothing appears bit by bit.
   $effect(() => {
-    if (!seen && !waits && !lacking && (!first?.start.query || !['home', 'word'].includes(screen.at))) untrack(whole);
+    if (!seen && !waits && !lacking && (!awaited || !['home', 'word'].includes(screen.at))) untrack(whole);
   });
   $effect(() => {
     if (lacking) void read();
@@ -1233,9 +1251,9 @@
   function foresee() {
     const { coverHome, coverWord } = more;
     if (waits || !coverHome || !coverWord) return;
-    const plain = loaded && !overlay && !notice && !typing && !wide && !muted.ids.length;
-    const home = plain && screen.at === 'home' && !query && !popup;
-    const word = plain && popup && reading && bars && !under.length && !now?.back?.length && !now?.next?.length && !focused && !selection;
+    const plain = loaded && !overlay && !notice && (prefs.keyboard || !typing) && !wide && !muted.ids.length;
+    const home = plain && (prefs.keyboard ? screen.at === 'search' && focused : screen.at === 'home') && !query && !popup;
+    const word = plain && !typing && popup && reading && bars && !under.length && !now?.back?.length && !now?.next?.length && !focused && !selection;
     void [recent, waiting, bare, width, JSON.stringify([prefs, painted, edges, language.code, tabs.map((x) => x.word), favorites.folders.map((f) => f.words)])];
     let done = false;
     const draw = () => {

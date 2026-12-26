@@ -19,6 +19,8 @@
 - "Only the same dictionary" for links no longer stays with a word: opened from the search later, it has all dictionaries again.
 - Android 10 and older: an article opened from the search no longer keeps to the part of the screen above a keyboard that is gone.
 - A small window over another app keeps its bar at the bottom after the keyboard was used in it.
+- "Keyboard right at the start" (Settings → Search) opens the app ready for typing. Off by default.
+- "Reset settings" (Settings → History and data) sets everything back to how it came. Dictionaries, their groups, favourites, notes, history and statistics stay.
 - Phrases are found by the forms of their words, through the same Hunspell dictionaries as single words: `took out → take out`. This also works inside a longer selected text.
 
 ## 0.7.3
