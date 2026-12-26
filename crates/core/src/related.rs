@@ -823,7 +823,9 @@ pub fn without_end(word: &str) -> Option<&str> {
     let (word, end) = (word.trim(), end.trim().trim_end_matches(|c: char| c == '.' || c.is_ascii_digit()));
     // It begins with one of the last letters: "accusateur, trice". "Church, Alonzo" is a name.
     let joins = |c: char| word.chars().rev().take(5).any(|w| w.to_lowercase().eq(c.to_lowercase()));
-    let fits = !word.contains(' ') && end != word && end.chars().count() <= 8 && end.chars().all(is_letter) && end.chars().next().is_some_and(joins);
+    // "Later, tater" is a rhyme: another form ends in another way.
+    let rhymes = word.chars().rev().zip(end.chars().rev()).take_while(|(a, b)| a.to_lowercase().eq(b.to_lowercase())).count() > 2;
+    let fits = !word.contains(' ') && !rhymes && end.chars().count() <= 8 && end.chars().all(is_letter) && end.chars().next().is_some_and(joins);
     fits.then_some(word)
 }
 
@@ -3921,6 +3923,16 @@ mod tests {
             ("jujube", "A sweet fruit of some trees.\n{Jujube paste}, the dried jelly of the fruit.\n<ul><li>[1913 Webster] Jujutsu</li><li>Jujitsu</li></ul>", "; jujube paste = "),
         ] {
             assert_eq!(of(own, lines), want, "{lines}");
+        }
+    }
+
+    #[test]
+    fn ends_of_other_forms() {
+        for (word, want) in [("Ogival, ale", "Ogival"), ("amigo, ga", "amigo"), ("neuf, euve.2", "neuf"), ("accusateur, trice", "accusateur"), ("TAQUINÉ, ÉE", "TAQUINÉ")] {
+            assert_eq!(without_end(word), Some(want));
+        }
+        for word in ["later, tater", "Church, Alonzo", "glad, glad", "hello, wall", "ice cream, m", "glad"] {
+            assert_eq!(without_end(word), None, "{word}");
         }
     }
 
