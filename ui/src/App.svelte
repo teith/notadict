@@ -895,13 +895,13 @@
       working = dicts.find(isNew)?.id ?? '';
       await scan();
     }
-    /** Small ones together, for the list is drawn anew whenever some are ready. */
+    /** Small ones together, for the list is drawn anew whenever some are ready. The size is that of the main file, which may say little. */
     const next = () => {
       const ids: string[] = [];
       let size = 0;
       for (const d of dicts) {
         if (!isNew(d) || tried.has(d.id)) continue;
-        if ((size += d.size) > 4e6 && ids.length) break;
+        if (ids.length === 8 || ((size += d.size) > 4e6 && ids.length)) break;
         ids.push(d.id);
         tried.add(d.id);
       }
