@@ -20,6 +20,16 @@ impl Files {
         File::open(path)
     }
 
+    /// When a file was changed the last time, in milliseconds.
+    pub fn changed(&self, path: &str) -> Option<i64> {
+        let time = std::fs::metadata(path).ok()?.modified().ok()?;
+        Some(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64)
+    }
+
+    pub fn place(&self, path: &str) -> Option<String> {
+        Some(path.into())
+    }
+
     pub fn delete(&self, path: &str) -> Result<(), String> {
         std::fs::remove_file(path).map_err(|e| e.to_string())
     }

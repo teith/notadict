@@ -1,7 +1,7 @@
 //! Babylon `.bgl`: one gzip stream of blocks. Written from descriptions of the
 //! format; the project uses no code of other readers.
 
-use super::{base_name, dsl::{escape, heads_html}, resource_key, Article, Dictionary, Meta, Sink};
+use super::{base_name, dsl::{escape, heads_html}, resource_key, told, Article, Dictionary, Meta, Sink};
 use crate::{bad, engine::Vfs, fold::fold, io::{Gzip, ReadAt}, text, Result};
 use encoding_rs::*;
 
@@ -14,6 +14,7 @@ pub struct Bgl {
     from: Enc,
     to: Enc,
     icon: Option<Vec<u8>>,
+    about: Option<String>,
 }
 
 /// Language codes 0 to 3D. An empty name means "other".
@@ -103,6 +104,8 @@ impl Bgl {
         let mut language = [("", WINDOWS_1252); 2];
         let (mut chosen, mut common, mut utf8) = ([None; 2], None, false);
         let mut icon = None;
+        // Of the description, the author, the address and the rights.
+        let mut about = [const { Vec::new() }; 4];
         // The description comes before the articles.
         blocks(&data, &mut |kind, _, d| {
             match (kind, d) {
@@ -111,6 +114,8 @@ impl Bgl {
                     let number = be(&v[v.len().saturating_sub(4)..]);
                     match be(&[*hi, *lo]) {
                         0x01 => title = v.to_vec(),
+                        0x09 => about[0] = v.to_vec(),
+                        code @ (0x02..=0x04) => about[code - 1] = v.to_vec(),
                         0x30 => wide = UTF_16LE.decode_without_bom_handling(v).0.trim_matches(['\0', ' ']).to_string(),
                         code @ (0x07 | 0x08) => {
                             if let Some(l) = LANGUAGES.get(number) {
@@ -133,7 +138,8 @@ impl Bgl {
             name = if wide.is_empty() { base_name(path).into() } else { wide };
         }
         let meta = Meta { name, format: "BGL".into(), from: language[0].0.into(), to: language[1].0.into() };
-        Ok(Bgl { data, meta, from: enc(0), to: enc(1), icon })
+        let about = about.map(|v| decode(&v, enc(1)).replace('\0', ""));
+        Ok(Bgl { data, meta, from: enc(0), to: enc(1), icon, about: told(about.iter().map(String::as_str)) })
     }
 
     fn word(&self, raw: &[u8]) -> String {
@@ -287,6 +293,10 @@ fn speech(code: u8) -> &'static str {
 impl Dictionary for Bgl {
     fn meta(&self) -> &Meta {
         &self.meta
+    }
+
+    fn about(&self) -> Option<String> {
+        self.about.clone()
     }
 
     fn scan(&self, sink: &mut dyn Sink) -> Result<()> {

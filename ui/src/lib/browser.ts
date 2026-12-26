@@ -25,6 +25,7 @@ export function browser(): Backend {
       await send('import', files, progress);
       return true;
     },
+    place: async () => null,
     remove: (paths) => send('remove', paths),
     folders: async () => [],
     forgetFolder: async () => {},

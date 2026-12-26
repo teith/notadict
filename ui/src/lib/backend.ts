@@ -99,6 +99,10 @@ interface Methods {
   morphology: [{}, { path: string; words: number }[]];
   languages: [{ id: string; from?: string; to?: string }, Dict[]];
   files: [{ id: string }, string[]];
+  /** What a dictionary tells about itself, as lines of text; `lang` is the language of the reader. */
+  about: [{ id: string; lang: string }, string | null];
+  /** When the files of these dictionaries were changed, in milliseconds. Those that nobody knows are missing. */
+  dates: [{ ids: string[] }, Record<string, number>];
   warm: [{}, null];
   forget: [{ id: string }, null];
   article: [{ id: string; word: string; look: Look }, { html: string }];
@@ -169,6 +173,8 @@ export interface Backend {
   icon?(id: string): Picture | undefined;
   /** Lets the user choose dictionaries. False when nothing was chosen. */
   add(files?: File[], progress?: (name: string, part: number) => void): Promise<boolean>;
+  /** Where a file of a dictionary is, as file managers show it; null when it is not a file of this device. */
+  place(path: string): Promise<string | null>;
   /** Deletes files for good. */
   remove(paths: string[]): Promise<void>;
   folders(): Promise<Folder[]>;
@@ -279,6 +285,7 @@ const app: Backend = {
   made: (id, word, look) => page.first?.found?.pages?.[[id, word, JSON.stringify(look)].join('\n')],
   icon: (id) => page.first?.found?.icons[id],
   add: () => invoke('add_folder'),
+  place: (path) => invoke('place', { path }),
   remove: (paths) => invoke('delete_files', { paths }),
   folders: () => invoke('folders'),
   forgetFolder: (id) => invoke('forget_folder', { id }),

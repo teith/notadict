@@ -1,7 +1,7 @@
 //! XDXF: one XML file, `.xdxf[.dz]`, with an `<ar>` for every article. Files are
 //! in `.xdxf.files.zip`, in a `.xdxf.files` folder or next to the dictionary.
 
-use super::{base_name, dsl::{escape, heads_html, is_sound, url_encode}, Abbreviations, Article, Dictionary, Meta, Sink};
+use super::{base_name, dsl::{escape, heads_html, is_sound, url_encode}, told, Abbreviations, Article, Dictionary, Meta, Sink};
 use crate::{bad, engine::Vfs, io, text, Result, Source};
 
 pub struct Xdxf {
@@ -10,6 +10,7 @@ pub struct Xdxf {
     abbr: Abbreviations,
     /// The markup describes meaning; line ends in it say nothing.
     logical: bool,
+    about: Option<String>,
 }
 
 /// The next element with one of these names from `from` on: where it starts, where
@@ -117,13 +118,18 @@ impl Xdxf {
             Some(f) => f == "logical",
             None => attribute(root, "revision").and_then(|r| r.trim().parse().ok()).is_some_and(|r: u32| r >= 34),
         };
-        Ok(Xdxf { src, meta, abbr, logical })
+        let about = element(&head, &["description"], 0).and_then(|e| told([&*String::from_utf8_lossy(&head[e.1..e.2])]));
+        Ok(Xdxf { src, meta, abbr, logical, about })
     }
 }
 
 impl Dictionary for Xdxf {
     fn meta(&self) -> &Meta {
         &self.meta
+    }
+
+    fn about(&self) -> Option<String> {
+        self.about.clone()
     }
 
     /// `loc` is the place of an `<ar>` with its tags.

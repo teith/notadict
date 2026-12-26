@@ -60,6 +60,38 @@ pub struct Folders {
     files: Vec<File>,
 }
 
+/// Where a document of Android lies as a file, by its address: `…/document/primary%3ADicts%2Fa.dsl`
+/// is `/storage/emulated/0/Dicts/a.dsl`. None when it is not a file of the phone or of its card.
+pub fn real_path(uri: &str) -> Option<String> {
+    let (authority, rest) = uri.strip_prefix("content://")?.split_once('/')?;
+    let id = decoded(rest.rsplit_once("document/")?.1)?;
+    let (volume, path) = id.split_once(':')?;
+    match (authority, volume) {
+        ("com.android.externalstorage.documents", "primary") => Some(format!("/storage/emulated/0/{path}")),
+        ("com.android.externalstorage.documents", "home") => Some(format!("/storage/emulated/0/Documents/{path}")),
+        ("com.android.externalstorage.documents", card) => Some(format!("/storage/{card}/{path}")),
+        ("com.android.providers.downloads.documents", "raw") => Some(path.into()),
+        _ => None,
+    }
+}
+
+/// `%D0%B0` is `а`.
+fn decoded(text: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let [b, tail @ ..] = rest {
+        rest = tail;
+        if *b != b'%' {
+            out.push(*b);
+            continue;
+        }
+        let code = std::str::from_utf8(tail.get(..2)?).ok()?;
+        out.push(u8::from_str_radix(code, 16).ok()?);
+        rest = &tail[2..];
+    }
+    String::from_utf8(out).ok()
+}
+
 /// A copy that has just begun changes the folder once, and the file goes on growing.
 const SETTLED: i64 = 2 * 60 * 1000;
 /// Even where times are exact, a file may be written anew in its place.
@@ -198,6 +230,19 @@ mod tests {
             disk.put(path, 1, 1);
         }
         (disk, Folders::default())
+    }
+
+    #[test]
+    fn documents_are_files_somewhere() {
+        let of = |provider: &str, id: &str| real_path(&format!("content://com.android.{provider}.documents/tree/x%3Adocument/document/{id}"));
+        let own = |id: &str| of("externalstorage", id);
+        assert_eq!(own("primary%3ADicts%2F%D0%90%20b%2Fc.dsl").unwrap(), "/storage/emulated/0/Dicts/А b/c.dsl");
+        assert_eq!(own("primary%3Aa%3Ab%2B100%25.mdx").unwrap(), "/storage/emulated/0/a:b+100%.mdx");
+        assert_eq!(own("1A2B-3C4D%3Ad.mdx").unwrap(), "/storage/1A2B-3C4D/d.mdx");
+        assert_eq!(of("providers.downloads", "raw%3A%2Fstorage%2Femulated%2F0%2FDownload%2Fe.mdx").unwrap(), "/storage/emulated/0/Download/e.mdx");
+        assert_eq!(of("providers.downloads", "msf%3A12"), None);
+        assert_eq!(real_path("content://cloud/document/primary%3Aa"), None);
+        assert_eq!(own("primary%3Aa%2"), None);
     }
 
     #[test]

@@ -1,11 +1,14 @@
 <script lang="ts">
   // Everything about one dictionary.
   import { backend, type Dict } from './backend';
+  import { changed, learnDates } from './dates.svelte.ts';
   import DictLook from './DictLook.svelte';
-  import { arrow, formatName, number, t } from './i18n';
+  import { arrow, date, formatName, number, t } from './i18n';
+  import Icon from './Icon.svelte';
   import { languageName } from './lang';
+  import { language } from './language.svelte';
 
-  let { dict, onchange, onreindex, onremove, onwords, onbuild, building }: {
+  let { dict, onchange, onreindex, onremove, onwords, onbuild, onsay, building }: {
     dict: Dict;
     onchange: (all: Dict[]) => void;
     onreindex: () => void;
@@ -13,11 +16,35 @@
     onwords: () => void;
     /** Index the text of articles. */
     onbuild: () => void;
+    onsay: (text: string) => void;
     building: boolean;
   } = $props();
 
   let codes = $state<string[]>([]);
   void backend.call('codes', {}).then((c) => (codes = c.sort((a, b) => languageName(a).localeCompare(languageName(b)))));
+
+  /** The path that file managers know. */
+  let place = $derived(dict.path);
+  /** What the dictionary tells about itself: null for nothing, undefined while nobody knows yet. */
+  let about = $state<string | null>();
+  $effect(() => {
+    let gone = false;
+    const { id, path } = dict;
+    void backend.place(path).then((p) => p && !gone && (place = p), () => {});
+    void backend.call('about', { id, lang: language.code }).catch(() => null).then((text) => !gone && (about = text));
+    if (!backend.copies) void learnDates([dict]);
+    return () => (gone = true);
+  });
+  let copied = $state(false);
+  async function copy() {
+    try {
+      await backend.copy(place);
+    } catch (e) {
+      return onsay(t('error', String(e)));
+    }
+    copied = true;
+    setTimeout(() => (copied = false), 1500);
+  }
 
   async function set(from?: string, to?: string) {
     onchange(await backend.call('languages', { id: dict.id, from, to }));
@@ -28,9 +55,16 @@
 <dl>
   <dt>{t('infoFormat')}</dt><dd>{formatName(dict.format) || '?'}, {size(dict.size)}</dd>
   {#if dict.state === 'ready'}<dt>{t('infoWords')}</dt><dd>{number(dict.words)}</dd>{/if}
-  <dt>{t('infoFile')}</dt><dd>{dict.path}</dd>
+  <dt>{t('infoFile')}</dt><dd class="file"><span dir="ltr">{place}</span><button class="icon" aria-label={t('copyPath')} title={t('copyPath')} onclick={copy}><Icon name={copied ? 'check' : 'copy'} /></button></dd>
+  {#if !backend.copies}<dt>{t('infoDate')}</dt><dd>{changed(dict) ? date(new Date(changed(dict)!), { day: 'numeric', month: 'long', year: 'numeric' }) : '—'}</dd>{/if}
   {#if dict.error}<dt>{t('infoError')}</dt><dd class="bad">{dict.error}</dd>{/if}
 </dl>
+{#if about}
+  <details>
+    <summary>{t('infoAbout')}</summary>
+    <p dir="auto">{about}</p>
+  </details>
+{:else}<p class="none">{about === null ? t('infoNoAbout') : ''}</p>{/if}
 <div class="langs">
   {#each [['from', 'langFrom'], ['to', 'langTo']] as const as [key, title] (key)}
     <label>{t(title)}
@@ -67,6 +101,41 @@
   dd {
     margin: 0;
     overflow-wrap: anywhere;
+  }
+  .file {
+    display: flex;
+    align-items: center;
+    min-height: 20px;
+  }
+  .file span {
+    flex: 1;
+    min-width: 0;
+  }
+  .file .icon {
+    flex: none;
+    margin: -8px -12px -8px 4px;
+    color: var(--dim);
+  }
+  summary,
+  .none {
+    min-height: 50px;
+    margin: 0;
+    padding: 14px 24px;
+  }
+  summary {
+    cursor: pointer;
+  }
+  .none {
+    color: var(--dim);
+  }
+  details p {
+    margin: 0 24px 16px;
+    font-size: 15px;
+    line-height: 1.45;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    user-select: text;
+    -webkit-user-select: text;
   }
   .langs {
     display: flex;

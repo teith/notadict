@@ -6,7 +6,7 @@
 use super::{
     base_name,
     bits::{bit_len, BitReader, Huffman},
-    dsl, resource_key, Abbreviations, Article, Dictionary, Meta, Sink,
+    dsl, resource_key, told, Abbreviations, Article, Dictionary, Meta, Sink,
 };
 use crate::{bad, engine::Vfs, io::read_vec, Error, Result, Source};
 use std::{collections::HashMap, io::Read, sync::OnceLock};
@@ -26,6 +26,7 @@ pub struct Lsd {
     src: Source,
     meta: Meta,
     kind: Kind,
+    about_at: u64,
     tables_at: u64,
     articles_at: u64,
     pages_at: u64,
@@ -86,7 +87,7 @@ impl Lsd {
         };
         r.bytes(8)?;
         let entries = r.u32_le()?;
-        r.bytes(4)?;
+        let about_at = r.u32_le()? as u64;
         let tables_at = r.u32_le()? as u64;
         let articles_at = r.u32_le()? as u64;
         let pages_at = r.u32_le()? as u64;
@@ -128,7 +129,7 @@ impl Lsd {
             from: language(from),
             to: language(to),
         };
-        Ok(Lsd { src, meta, kind, tables_at, articles_at, pages_at, pages, entries, files, tables: OnceLock::new(), abbr: Abbreviations::new(), icon })
+        Ok(Lsd { src, meta, kind, about_at, tables_at, articles_at, pages_at, pages, entries, files, tables: OnceLock::new(), abbr: Abbreviations::new(), icon })
     }
 
     fn reader(&self, pos: u64) -> BitReader<'_> {
@@ -206,8 +207,11 @@ impl Lsd {
     }
 
     fn text(&self, reference: u64) -> Result<String> {
+        self.text_at(self.articles_at + reference)
+    }
+    fn text_at(&self, pos: u64) -> Result<String> {
         let t = self.tables()?;
-        let mut r = self.reader(self.articles_at + reference);
+        let mut r = self.reader(pos);
         if self.kind == Kind::Scrambled {
             r = r.scrambled();
         }
@@ -316,6 +320,10 @@ impl Dictionary for Lsd {
         Some(self.icon.clone())
     }
 
+    fn about(&self) -> Option<String> {
+        told([&*self.text_at(self.about_at).ok()?])
+    }
+
     fn scan(&self, sink: &mut dyn Sink) -> Result<()> {
         let mut n = 0;
         self.headings(&mut |h, reference| {
@@ -388,6 +396,8 @@ mod tests {
             let d = open(&format!("headingsTestDict1_{v}.lsd"));
             let got: Vec<_> = headings(&d).into_iter().map(|h| h.0).collect();
             assert_eq!(got, ["Abc", "Abcde", "Abcdefg", "Abcdefg123", "Abcdefg123ZzzzZ", "anotherone", "Zzxx"], "{v}");
+            assert_eq!(d.about().unwrap(), "yjsakfabcdaskdhabbdfjkgh1jkh33jkhj331ddj", "{v}");
+            assert_eq!(open(&format!("overlay_{v}.lsd")).about(), None);
         }
     }
 
@@ -438,6 +448,7 @@ mod tests {
             for r in refs.iter().take(10) {
                 let _ = d.text(*r as u64);
             }
+            let _ = d.about();
             let _ = d.resource("image1.bmp");
         }
     }
