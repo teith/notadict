@@ -668,13 +668,18 @@ impl Engine {
         slots.iter().filter(|s| s.info.enabled).filter_map(|s| Some((s.info.clone(), s.live.clone()?))).collect()
     }
 
-    /// Dictionaries to search in: those listed in `dicts`, in that order, or all.
+    /// Dictionaries to search in: those listed in `dicts`, in that order, or all; before them the one in `first`.
     fn chosen(&self, args: &Value) -> Dicts {
         let mut all = self.active();
         if let Some(ids) = args["dicts"].as_array() {
             let place = |d: &(Info, Arc<Live>)| ids.iter().position(|id| *id == *d.0.id);
             all.retain(|d| place(d).is_some());
             all.sort_by_key(place);
+        }
+        // The one whose list the word comes from, also when it is off or not among the others.
+        if let Some(first) = args["first"].as_str().and_then(|id| self.live(id).ok()) {
+            all.retain(|d| d.0.id != first.0.id);
+            all.insert(0, first);
         }
         all
     }
