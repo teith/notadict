@@ -1,9 +1,10 @@
 <script lang="ts">
   import { backend, type Dict } from './backend';
-  import { addFolder, drop, favorites, take, toXml, type Folder } from './favorites.svelte.ts';
+  import { addFolder, drop, favorites, keep, take, toXml, type Folder } from './favorites.svelte.ts';
   import { count, t } from './i18n';
   import Icon from './Icon.svelte';
   import { within } from './groups.svelte';
+  import Rows from './Rows.svelte';
   import { prefs } from './settings.svelte.ts';
 
   import { newest, notes, takeTable, toTable } from './notes.svelte';
@@ -31,12 +32,16 @@
   function away(word: string) {
     const from = folder;
     const at = from.words.indexOf(word);
-    from.words.splice(at, 1);
-    onsay(t('dropped', word), { label: t('undo'), run: () => from.words.splice(at, 0, word) });
+    from.words = from.words.filter((w) => w !== word);
+    const back = () => {
+      const now = from.words.filter((w) => w !== word);
+      from.words = [...now.slice(0, at), word, ...now.slice(at)];
+    };
+    onsay(t('dropped', word), { label: t('undo'), run: back });
   }
   function move(word: string, to: string) {
     drop(word);
-    favorites.folders.find((f) => f.id === to)?.words.unshift(word);
+    keep(word, to);
   }
   const save = (name: string, text: string) => backend.save(name, text).then((ok) => ok && onsay(t('saved')), (e) => onsay(t('error', String(e))));
   let busy = $state(false);
@@ -82,28 +87,34 @@
 {#if mine}
   {#if newest().length}
     <ul class="grouped">
-      {#each newest() as n (n.word)}
-        <li>
-          <button class="word note" onclick={(e) => onopen(n.word, e)}>{n.word}<small>{[n.mine, n.text].filter(Boolean).join('. ')}</small></button>
-          <button class="icon" aria-label={t('noteEdit')} onclick={() => onnote(n.word)}><Icon name="pencil" /></button>
-        </li>
-      {/each}
+      <Rows items={newest()} id={(n) => n.word}>
+        {#snippet row(n)}
+          <li>
+            <button class="word note" onclick={(e) => onopen(n.word, e)}>{n.word}<small>{[n.mine, n.text].filter(Boolean).join('. ')}</small></button>
+            <button class="icon" aria-label={t('noteEdit')} onclick={() => onnote(n.word)}><Icon name="pencil" /></button>
+          </li>
+        {/snippet}
+      </Rows>
     </ul>
   {:else}<p class="empty">{t('notesEmpty')}</p>{/if}
 {:else if folder.words.length}
   <ul class="grouped">
-    {#each folder.words as w (w)}
-      <li>
-        <button class="word" onclick={(e) => onopen(w, e)}>{w}</button>
-        {#if favorites.folders.length > 1}
-          <span class="move"><Icon name="folder" />
-            <select aria-label={t('folderMove', w)} value={folder.id} onchange={(e) => move(w, e.currentTarget.value)}>
-              {#each favorites.folders as f (f.id)}<option value={f.id}>{f.name}</option>{/each}
-            </select></span>
-        {/if}
-        <button class="icon" aria-label={t('drop', w)} onclick={() => away(w)}><Icon name="close" /></button>
-      </li>
-    {/each}
+    {#key folder.id}
+      <Rows items={folder.words} id={(w) => w}>
+        {#snippet row(w)}
+          <li>
+            <button class="word" onclick={(e) => onopen(w, e)}>{w}</button>
+            {#if favorites.folders.length > 1}
+              <span class="move"><Icon name="folder" />
+                <select aria-label={t('folderMove', w)} value={folder.id} onchange={(e) => move(w, e.currentTarget.value)}>
+                  {#each favorites.folders as f (f.id)}<option value={f.id}>{f.name}</option>{/each}
+                </select></span>
+            {/if}
+            <button class="icon" aria-label={t('drop', w)} onclick={() => away(w)}><Icon name="close" /></button>
+          </li>
+        {/snippet}
+      </Rows>
+    {/key}
   </ul>
 {:else}<p class="empty">{t('favoritesEmpty')}</p>{/if}
 <div class="tools">

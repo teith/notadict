@@ -62,6 +62,9 @@ interface Plan {
   ring: Box;
   /** Measured from the lower edge. */
   foot: Shape[];
+  /** How far the bar down there reaches, and what is behind a row that a finger is on. */
+  low: number;
+  soft: string;
   /** The button for words to repeat. Their number is its last text. */
   idea?: Piece & Sample;
   hint?: Piece;
@@ -70,8 +73,10 @@ interface Plan {
   /** In place of recent words when there are none. */
   empty?: Shape[];
 }
-/** Grows with every change of what is kept. */
-const FORMAT = 5;
+/** What a tap opens before the page is there: a tab, or, with 0, a recent word. */
+type Choice = [x: number, y: number, w: number, h: number, word: string, tab: number];
+/** Grows with every change of what is kept. Sketch.kt reads the same one only. */
+const FORMAT = 7;
 
 const px = (css: string) => parseFloat(css) || 0;
 const short = (n: number) => Math.round(n * 1e4) / 1e4;
@@ -246,14 +251,17 @@ const shapesOf = (what: string, up: number, draw = (el: Element) => trace(el)) =
 function fieldOf(form: Element): Pick<Plan, 'field' | 'ring'> {
   const input = form.querySelector('input')!, s = getComputedStyle(input), wide = (what: string) => form.querySelector(what)!.getBoundingClientRect().width;
   const [a, b] = [input, form].map((el) => el.getBoundingClientRect()), more = wide('.icon') - wide('.lens'), thick = 2;
-  const pen = hidden();
-  pen.style.color = 'var(--m3-primary)';
-  const color = ink(getComputedStyle(pen).color);
-  pen.remove();
   return {
     field: [short(a.left + (language.rtl ? 0 : more)), short(a.top), short(a.width - more), short(a.height), px(s.paddingLeft), px(s.paddingRight), ink(s.color), language.rtl ? 1 : 0],
-    ring: ['box', short(b.left - thick), short(b.top - thick), short(b.width + 2 * thick), short(b.height + 2 * thick), px(getComputedStyle(form).borderTopLeftRadius) + thick, '', color, thick],
+    ring: ['box', short(b.left - thick), short(b.top - thick), short(b.width + 2 * thick), short(b.height + 2 * thick), px(getComputedStyle(form).borderTopLeftRadius) + thick, '', tone('--m3-primary'), thick],
   };
+}
+function tone(name: string) {
+  const pen = hidden();
+  pen.style.color = `var(${name})`;
+  const color = ink(getComputedStyle(pen).color);
+  pen.remove();
+  return color;
 }
 /** What stands at the lower edge, wherever that is. */
 const feet = (edge: number, draw?: (el: Element) => Shape[]) => ['.up', '.down', '.fade', 'footer'].reduce<Shape[]>((shapes, what) => shapes.concat(shapesOf(what, edge, draw)), []);
@@ -283,6 +291,8 @@ function look(of: string, place: string, before?: Plan): Plan {
     head: shapesOf('.top header', 0),
     ...fieldOf(app.querySelector('.top form')!),
     foot: feet(innerHeight),
+    low: short(innerHeight - box(app.querySelector('footer')!).top),
+    soft: tone('--soft'),
   };
   const idea = list.querySelector('.ideas:not(.first)'), hint = list.querySelector('.hint');
   if (idea) plan.idea = { ...piece(idea), ...sample(idea.querySelector('small')!, 0) };
@@ -319,7 +329,7 @@ function look(of: string, place: string, before?: Plan): Plan {
 const lower = (s: Shape, by: number) => (s[0] === 'fade' ? [...s.slice(0, 4), s[4] + by, s[5] + by, s[6], s[7] + by, s[8]] : [...s.slice(0, 4), (s as Box)[4] + by, ...s.slice(5)]) as unknown as Shape;
 
 /** The strip of tabs as far as it is seen, from its own top. */
-function stripOf(words: string[], { chip, side, gap, most, plus, ...sample }: NonNullable<Plan['strip']>, width: number) {
+function stripOf(tabs: Tab[], { chip, side, gap, most, plus, top, ...sample }: NonNullable<Plan['strip']>, width: number, choices: Choice[]) {
   const shapes: Shape[] = [], { rtl } = language, { label } = sample;
   // From the side where people begin to read.
   let at = rtl ? width - chip[1] - chip[3] : chip[1];
@@ -327,10 +337,13 @@ function stripOf(words: string[], { chip, side, gap, most, plus, ...sample }: No
     if (at < width) shapes.push(...what(rtl ? width - at - w : at));
     at += w + gap;
   };
-  for (const { lines: [text] } of lay(words.slice(0, Math.ceil(width / (2 * side + gap))), sample)) {
+  lay(tabs.slice(0, Math.ceil(width / (2 * side + gap))).map((t) => t.word), sample).forEach(({ lines: [text] }, i) => {
     const w = Math.min(most, text[7] + 2 * side), room = w - 2 * side;
-    put(w, (x) => [[...chip.slice(0, 1), short(x), chip[2], short(w), ...chip.slice(4)] as unknown as Box, [...text.slice(0, 1), short(x + side), label[2], ...text.slice(3, 8), text[7] > room + 0.5 ? room : 0] as unknown as Label]);
-  }
+    put(w, (x) => {
+      choices.push([short(x), short(top + chip[2]), short(w), chip[4], tabs[i].word, tabs[i].id]);
+      return [[...chip.slice(0, 1), short(x), chip[2], short(w), ...chip.slice(4)] as unknown as Box, [...text.slice(0, 1), short(x + side), label[2], ...text.slice(3, 8), text[7] > room + 0.5 ? room : 0] as unknown as Label];
+    });
+  });
   put((plus[0] as Box)[3], (x) => moved(plus, x, 0));
   return shapes;
 }
@@ -343,29 +356,30 @@ function ideaOf(count: number, { shapes, ...sample }: NonNullable<Plan['idea']>)
 const DAYS = 12;
 
 /** The screen as Sketch.kt reads it. Missing when something of it has never been seen. */
-function drawing(plan: Plan, recent: string[], tabs: string[], signs: object) {
+function drawing(plan: Plan, recent: string[], tabs: Tab[], signs: object) {
   // It counts in such parts of them.
   const unit = plan.step / 64, whole = (n: number) => Math.floor(n / unit + 0.01) * unit;
   const { row, hint, idea, empty, strip } = plan, extra = tabs.length ? strip?.height : 0;
   if (extra === undefined || !(recent.length ? hint : empty)) return '';
-  const from = plan.top + extra, list = moved(recent.length ? hint!.shapes : empty!, 0, from);
+  const from = plan.top + extra, list = moved(recent.length ? hint!.shapes : empty!, 0, from), choices: Choice[] = [];
   if (recent.length) {
     const { height, pad, room, label } = row!;
     let y = from + hint!.height;
-    for (const { lines, height: own } of lay(recent.slice(0, Math.ceil((plan.height - y) / height)), row!, room)) {
+    lay(recent.slice(0, Math.ceil((plan.height - y) / height)), row!, room).forEach(({ lines, height: own }, i) => {
       const all = Math.max(height, own + pad);
       list.push(...moved(lines, label[1], y + whole((all - own) / 2)));
+      choices.push([0, short(y), plan.width, short(all), recent[i], 0]);
       y += all;
-    }
+    });
   }
   const bars = [
     ...plan.under.map((s) => lower(s, extra)), ...plan.head,
-    ...(extra ? moved(stripOf(tabs, strip!, plan.width), 0, strip!.top) : []),
+    ...(extra ? moved(stripOf(tabs, strip!, plan.width, choices), 0, strip!.top) : []),
     ...moved(plan.foot, 0, plan.height),
   ];
   // The number of words to repeat grows with every day that nobody repeats them. The list stands lower when there are any.
   const days = ahead().slice(0, DAYS + 1).map(([day, count], i) => (i === DAYS || (count && !idea) ? [day] : count ? [day, idea!.height, moved(ideaOf(count, idea!), 0, from)] : [day, 0, []]));
-  return JSON.stringify({ ...signs, width: plan.width, height: plan.height, scale: plan.scale, step: plan.step, top: plan.edges[0], bottom: plan.edges[1], still: prefs.reader, field: plan.field, ring: plan.ring, list, bars, days });
+  return JSON.stringify({ ...signs, width: plan.width, height: plan.height, scale: plan.scale, step: plan.step, top: plan.edges[0], bottom: plan.edges[1], still: prefs.reader, field: plan.field, ring: plan.ring, low: short(plan.height - plan.low), soft: plan.soft, choices, list, bars, days });
 }
 
 /** What was written last. */
@@ -379,14 +393,14 @@ function put(name: CoverName, text: string) {
  */
 export function cover(recent: string[], tabs: Tab[], bare: boolean, seen?: 'light' | 'dark') {
   const plans = load<Partial<Record<string, Plan>>>('cover', {}), { mark } = backend.first!.start, main = bar('main');
-  const words = prefs.tabs === 'strip' ? tabs.map((x) => x.word) : [];
+  const strip = prefs.tabs === 'strip' ? tabs : [];
   const of = (dark: boolean) => JSON.stringify([FORMAT, tint(dark), language.code, systemFont, main, prefs.reader, prefs.captions, prefs.arrows, prefs.groups.length > 0, group()?.name, prefs.tabs,
     // Their number may be seen, and the help is offered until somebody has read it.
     (prefs.tabs !== 'strip' || main.includes('tabs')) && tabs.length, !recent.length && load('helped', false)]);
   // Another way round the app is rarely opened, and there is one cover only.
   if (seen && !bare && innerHeight > innerWidth && document.fonts?.status !== 'loading') {
     const plan = plans[seen], now = of(seen === 'dark'), place = JSON.stringify([innerWidth, innerHeight, devicePixelRatio, edges, mark]);
-    if (plan?.of !== now || plan.place !== place || (words.length && !plan.strip) || (ahead()[0][1] && !plan.idea) || !(recent.length ? plan.hint : plan.empty)) {
+    if (plan?.of !== now || plan.place !== place || (strip.length && !plan.strip) || (ahead()[0][1] && !plan.idea) || !(recent.length ? plan.hint : plan.empty)) {
       try {
         plans[seen] = look(now, place, plan);
       } catch (e) {
@@ -398,7 +412,7 @@ export function cover(recent: string[], tabs: Tab[], bare: boolean, seen?: 'ligh
   }
   for (const night of [false, true]) {
     const theme = prefs.theme || (night ? 'dark' : 'light'), plan = plans[theme];
-    put(night ? 'night' : 'day', !bare && plan?.of === of(theme === 'dark') ? drawing(plan, recent, words, { mark, paper: load<Record<string, string>>('paper', {})[theme] }) : '');
+    put(night ? 'night' : 'day', !bare && plan?.of === of(theme === 'dark') ? drawing(plan, recent, strip, { format: FORMAT, mark, paper: load<Record<string, string>>('paper', {})[theme] }) : '');
   }
 }
 
@@ -477,6 +491,6 @@ export function coverWord(bare: boolean, idle: (id: ButtonId) => boolean, seen?:
   const kept = Array.from(new Set(favorites.folders.flatMap((f) => f.words))).slice(0, KEPT);
   for (const night of [false, true]) {
     const theme = prefs.theme || (night ? 'dark' : 'light'), plan = plans[theme];
-    put(night ? 'word-night' : 'word-day', !bare && plan?.of === of(theme === 'dark') ? JSON.stringify({ mark, paper: load<Record<string, string>>('paper', {})[theme], ...plan.sketch, kept }) : '');
+    put(night ? 'word-night' : 'word-day', !bare && plan?.of === of(theme === 'dark') ? JSON.stringify({ format: FORMAT, mark, paper: load<Record<string, string>>('paper', {})[theme], ...plan.sketch, kept }) : '');
   }
 }

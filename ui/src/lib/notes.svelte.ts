@@ -22,9 +22,10 @@ window.addEventListener('storage', (e) => {
 
 const key = (word: string) => word.trim().toLowerCase();
 export const noteOf = (word: string): Note | undefined => all[key(word)];
+const noteFrom = (word: string, mine: string, text: string): Note => ({ word: word.trim(), mine: mine.trim(), text: text.trim(), at: Date.now() });
 export function setNote(word: string, mine: string, text: string) {
   const next = load<Record<string, Note>>('notes', {});
-  if (mine.trim() || text.trim()) next[key(word)] = { word: word.trim(), mine: mine.trim(), text: text.trim(), at: Date.now() };
+  if (mine.trim() || text.trim()) next[key(word)] = noteFrom(word, mine, text);
   else delete next[key(word)];
   store('notes', next);
   all = next;
@@ -40,12 +41,15 @@ export function noted(start: string) {
 const flat = (s: string) => s.replace(/\s*\n\s*/g, ' / ').replace(/\t/g, ' ');
 export const toTable = () => newest().map((n) => [n.word, n.mine, n.text].map(flat).join('\t')).join('\n') + '\n';
 export function takeTable(text: string) {
+  const next = load<Record<string, Note>>('notes', {});
   let added = 0;
   for (const line of text.split(/\r?\n/)) {
     const [word, mine = '', about = ''] = line.split('\t');
-    if (!word.trim() || word.startsWith('#') || !(mine + about).trim() || noteOf(word)) continue;
-    setNote(word, mine, about);
+    if (!word.trim() || word.startsWith('#') || !(mine + about).trim() || next[key(word)]) continue;
+    next[key(word)] = noteFrom(word, mine, about);
     added++;
   }
+  store('notes', next);
+  all = next;
   return added;
 }

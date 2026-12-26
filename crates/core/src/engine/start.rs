@@ -2,6 +2,7 @@
 //! another app waits for dictionaries.
 
 use super::*;
+use crate::crew::side_by_side;
 use crate::index::{put_str, put_var, Parser};
 use std::{
     ops::Range,
@@ -110,6 +111,9 @@ enum Job<'a> {
 const FRESH: Duration = Duration::from_secs(20);
 /// How many articles are made in advance: as many as the interface loads at once.
 const FIRST: usize = 3;
+/// So many dictionaries that the reader has put in front are opened before a word needs them. Hardly any word has its
+/// first articles in others, and to open hundreds takes seconds.
+const FAVOURITES: usize = 8;
 /// How many dictionaries of a word may be seen in the first frame, and how much their pictures
 /// may weigh together.
 const SEEN: usize = 8;
@@ -149,7 +153,24 @@ impl Engine {
         self.warm();
     }
 
-    /// The same when the word is known: another app has sent it.
+    /// Makes the threads that help with many dictionaries. For hosts to call on one that nobody waits for.
+    pub fn gather(&self) {
+        if self.spellers.read().unwrap().len() + self.active().len() > 2 {
+            crate::crew::gather();
+        }
+    }
+
+    /// Gets ready for the next words. For hosts to call when nobody waits for anything, soon after the first page.
+    pub fn tidy(&self) {
+        // To open a file Android may have to begin a process of its own, which takes longer than all the rest of a word,
+        // and a phone with little memory ends it soon again. What is open stays open.
+        for (_, live) in self.chosen(&json!({ "dicts": self.habits().dicts })).iter().take(FAVOURITES) {
+            let _ = live.dict();
+        }
+        self.find_places();
+    }
+
+    /// The same as `wake` when the word is known: another app has sent it.
     pub fn expect(&self, word: &str, origin: &str) {
         if !is_word(word) {
             return self.wake();
@@ -157,26 +178,39 @@ impl Engine {
         let habits = self.habits();
         let found = Answer::default();
         *self.start.missing.lock().unwrap() = None;
-        *self.start.expected() = Some(Expected { since: Instant::now(), word: word.into(), dicts: habits.dicts.clone(), found: Some(found.clone()), guess: None, pages: None, whole: Answer::default() });
+        // Whoever has typed the word may still ask for similar ones.
+        let guess = self.start.expected().take().filter(|e| e.word == word).and_then(|e| e.guess);
+        *self.start.expected() = Some(Expected { since: Instant::now(), word: word.into(), dicts: habits.dicts.clone(), found: Some(found.clone()), guess, pages: None, whole: Answer::default() });
         self.wake();
         let dicts = self.chosen(&json!({ "dicts": habits.dicts }));
         let Ok(found) = found.get_or_init(|| self.lookup(word, &dicts).map_err(|e| e.to_string())) else { return };
         if found["dicts"].as_array().is_some_and(Vec::is_empty) {
             *self.start.missing.lock().unwrap() = Some(word.into());
             let Some(how) = habits.guesses else { return };
-            let guess = Answer::default();
-            match &mut *self.start.expected() {
-                Some(e) if e.word == word => e.guess = Some((how, guess.clone())),
+            let guess = match &mut *self.start.expected() {
+                Some(e) if e.word == word => e.guess.get_or_insert_with(|| (how, Answer::default())).1.clone(),
                 _ => return,
-            }
+            };
             _ = guess.get_or_init(|| self.suggest(word, how.0, how.1, &dicts).map_err(|e| e.to_string()));
             return;
         }
-        // Whoever asks for one of them sooner makes it without waiting for this.
-        for ([id, word, look], page) in self.opening(word, found) {
-            page.get_or_init(|| self.served_page(&id, &word, &look, origin));
-        }
+        // Whoever asks for one of them sooner makes it without waiting for this. To open a dictionary takes the
+        // system longer than everything else, so that is done with all of them at the same time.
+        side_by_side(self.opening(word, found), |([id, word, look], page)| _ = page.get_or_init(|| self.served_page(&id, &word, &look, origin)));
         self.whole(word, origin);
+    }
+
+    /// The same for a word that somebody is typing, as far as it has come.
+    pub fn guess(&self, query: &str) {
+        let habits = self.habits();
+        let guess = habits.guesses.map(|how| (how, Answer::default()));
+        *self.start.expected() = Some(Expected { since: Instant::now(), word: query.into(), dicts: habits.dicts.clone(), found: None, guess: guess.clone(), pages: None, whole: Answer::default() });
+        self.wake();
+        let Some((how, guess)) = guess else { return };
+        // Letters come faster than a slow phone finds the first ones.
+        if self.start.expected().as_ref().is_some_and(|e| e.word == query) {
+            _ = guess.get_or_init(|| self.suggest(query, how.0, how.1, &self.chosen(&json!({ "dicts": habits.dicts }))).map_err(|e| e.to_string()));
+        }
     }
 
     /// Whether it is known by now that no dictionary has the word that was expected. For hosts that
@@ -302,10 +336,11 @@ impl Engine {
     }
 
     pub(super) fn save_catalogue(&self) {
+        // Two dictionaries may be ready at once, and whoever comes last has to know of both.
+        let mut written = self.start.written.lock().unwrap_or_else(|e| e.into_inner());
         let dicts = self.slots.read().unwrap().iter().map(|s| s.info.clone()).collect();
         let spellers = self.spellers.read().unwrap().iter().map(|s| (s.path.clone(), s.sizes)).collect();
         let data = serde_json::to_vec(&Catalogue { version: VERSION.into(), dicts, spellers }).unwrap();
-        let mut written = self.start.written.lock().unwrap_or_else(|e| e.into_inner());
         if *written != data && self.store.put(CATALOGUE, &data).is_ok() {
             *written = data;
         }
@@ -314,7 +349,10 @@ impl Engine {
     /// For the next start. Nobody waits for it.
     pub(super) fn save_outlines(&self) {
         // Whoever makes an index calls `drop_outlines` and has not come to the end yet.
-        let Ok(_one) = self.indexing.try_lock() else { return };
+        let now = self.works.now();
+        if !now.is_empty() {
+            return;
+        }
         let lives: Vec<_> = self.slots.read().unwrap().iter().filter_map(|s| s.live.clone()).collect();
         let saved = self.start.outlines.lock().unwrap().clone();
         for kind in KINDS {

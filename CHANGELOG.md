@@ -2,8 +2,11 @@
 
 ## Unreleased
 
-- The app opens faster, most of all on slow phones. Android draws the first screen itself, before the browser inside the app has started, and a tap on it is not lost. Dictionaries are made ready meanwhile, each opened only when it is needed, and the first search does not wait for them.
+- The app opens faster, most of all on slow phones. Android draws the first screen itself, before the browser inside the app has started, and a word can be typed or tapped there at once. Dictionaries are made ready meanwhile, each opened only when it is needed, and the first search does not wait for them. After an update they are looked through anew, and that happens as soon as the update is there, not when the app is opened.
 - A word from another app is looked up while its window is still opening. The window shows the word and its buttons at once instead of riding in from the edge of the screen, and all articles together a moment later. The words after it open faster still: a window that was closed leaves its page ready for the next one.
+- When Android takes memory back from the app in the background, the app is no longer closed for that. Coming back shows the first screen at once, and only the page is made anew.
+- New dictionaries are indexed several at a time, on as many cores of the phone. When they need much memory, they take turns. Those of Lingvo (DSL) take less of the processor too.
+- A dictionary whose index was ready just when the app looked through the folders is no longer offered for indexing again.
 - When a word is in no dictionary, those like it come together with the page, without "Nothing found" before them, and are found faster.
 - The browser inside the app no longer checks the addresses of pages with the services of Google. They are all the app's own, and on phones with these services every page and every article waited for the answer.
 - Indexing takes much less memory, and it looks at how much the phone has. With enough of it everything is sorted in the memory; when it is short, or a dictionary has millions of words, a part goes to the disk for a while, so that Android does not close the app. Dictionaries that are indexed already stay as they are.

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { flushSync, tick, untrack } from 'svelte';
+  import { flushSync, setContext, tick, untrack } from 'svelte';
   import { backend, native, type Dict, type Found, type Start, type Suggestions, type TextHit } from './lib/backend';
   import { readable, textOf, type Article } from './lib/article';
   import type { FrameMessage } from './lib/Card.svelte';
@@ -19,8 +19,9 @@
   import { asked, parts, type PartId } from './lib/options/parts.svelte.ts';
   import Page from './lib/Page.svelte';
   import { SEATS, WordPage } from './lib/page.svelte.ts';
+  import { onscroll } from './lib/lists.svelte';
   import Rows from './lib/Rows.svelte';
-  import { due } from './lib/learn.svelte';
+  import { dueCount } from './lib/learn.svelte';
   import SideArrows from './lib/SideArrows.svelte';
   import { opened } from './lib/opened';
   import { cache, load, look, paint, painted, prefs, setSystemDynamic, setSystemFont, store } from './lib/settings.svelte.ts';
@@ -67,7 +68,7 @@
   let suggestions = $state.raw<Suggestions & { query: string }>();
   let dicts = $state<Dict[]>([]);
   let loaded = $state(false);
-  /** Id of the dictionary being indexed. */
+  /** Ids of the dictionaries being indexed, with commas between them. */
   let working = $state('');
   let busy = $state('');
   interface Action { label: string; run: () => void }
@@ -310,8 +311,9 @@
     }
     show(next, 0);
   }
-  /** Where the list of words is going to be. */
+  /** Where a list is going to be, for lists that are not there as a whole at once. */
   let depth = $state(0);
+  setContext('depth', () => depth);
   let goal: Screen;
   function show(next: Screen, scroll: number) {
     goal = next;
@@ -334,6 +336,8 @@
     }
     void ready.then(tick).then(() => {
       if (screen !== next) return;
+      // Another list on the same screen begins at its top.
+      depth = 0;
       const box = main ?? list;
       if (box) box.scrollTop = scroll;
     });
@@ -409,6 +413,7 @@
       });
       void suggest().then(async () => {
         if (sent) onsubmit();
+        if (sent && screen.at === 'word') return hide(true);
         await tick();
         backend.shown?.();
       });
@@ -880,11 +885,13 @@
     if (next && JSON.stringify(next) !== JSON.stringify(dicts)) dicts = next;
     return next;
   }
-  /** One by one, so that finished dictionaries can be used right away. */
+  /** So many dictionaries are indexed at the same time. A browser has one thread for all of them, and a phone needs one for the reader. */
+  const hands = backend.copies ? 1 : Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
+  /** Finished dictionaries can be used right away. */
   async function index(look = false) {
     // It takes along those that have come meanwhile.
     if (working) return;
-    const tried: string[] = [];
+    const tried = new Set<string>();
     // Whatever is left when the app is closed in the middle has to be offered again.
     store('offered', '');
     if (look) {
@@ -892,13 +899,36 @@
       working = dicts.find(isNew)?.id ?? '';
       await scan();
     }
-    for (let d; (d = dicts.find((d) => isNew(d) && !tried.includes(d.id))); ) {
-      tried.push((working = d.id));
-      const done = await backend.call('index', { id: working }).catch(fail);
-      const i = dicts.findIndex((x) => x.id === working);
-      if (done && i >= 0) dicts[i] = { ...done, enabled: dicts[i].enabled };
-      if (page?.answer && !page.answer.dicts.length) void renew(page);
-    }
+    /** Small ones together, for the list is drawn anew whenever some are ready. The size is that of the main file, which may say little. */
+    const next = () => {
+      const ids: string[] = [];
+      let size = 0;
+      for (const d of dicts) {
+        if (!isNew(d) || tried.has(d.id)) continue;
+        if (ids.length === 8 || ((size += d.size) > 4e6 && ids.length)) break;
+        ids.push(d.id);
+        tried.add(d.id);
+      }
+      return ids;
+    };
+    const now = new Set<string>();
+    const work = async () => {
+      for (let ids; (ids = next()).length; ) {
+        ids.forEach((id) => now.add(id));
+        working = [...now].join();
+        const done = await backend.call('index_all', { ids }).catch(fail);
+        ids.forEach((id) => now.delete(id));
+        for (const d of done ?? []) {
+          const i = dicts.findIndex((x) => x.id === d.id);
+          if (i >= 0) dicts[i] = { ...d, enabled: dicts[i].enabled };
+        }
+        if (page?.answer && !page.answer.dicts.length) void renew(page);
+      }
+      working = [...now].join();
+    };
+    await Promise.all(Array.from({ length: hands }, work));
+    // A look at the folders meanwhile may have answered later than some of them, though it knows less.
+    await scan({ quick: true });
     working = '';
     settled = true;
     again();
@@ -1008,7 +1038,7 @@
   /** Nothing to search in yet. */
   let bare = $derived(loaded && !dicts.length);
   /** Words to repeat today. */
-  let waiting = $derived(due().length);
+  let waiting = $derived(dueCount());
   let showList = $derived((screen.at === 'search' || screen.at === 'home' || (wide && !full)) && !bare);
   /** Something is asked for that has not been read yet. */
   let lacking = $derived(!Sheet && (full || bare || leafing || moving || !!overlay));
@@ -1137,8 +1167,10 @@
     screen = { at: 'home' };
   }
   /** The window was opened for this word, or for typing one. */
-  function bring(word?: string) {
+  function bring({ query: word, tab: chosen }: Start) {
     if (!word) return void (popup && tick().then(() => input?.focus()));
+    // Chosen on this very screen, only that it was not there yet.
+    if (chosen !== undefined) return tabs.some((x) => x.id === chosen) ? openTab(chosen) : open(word);
     // A word from another app does not take the place of one being read.
     if (!popup) tab = 0;
     take(word);
@@ -1154,7 +1186,7 @@
     if (!loaded) return;
     dicts = all;
     if (waits) stand();
-    else bring(first.start.query);
+    else bring(first.start);
   }
   /** Nearly everything is there before the word is: bars, cards, and frames for articles. */
   function stand() {
@@ -1171,15 +1203,15 @@
       if (!first) begin(start);
       // What was known last time is enough to begin with.
       await scan({ quick: true });
-      bring(start.query);
+      bring(start);
       // The popup leaves indexing to the app, unless there is nothing to show without it.
       if (popup && !dicts.some((d) => d.state === 'ready')) void index();
     }
     backend.onQuery((start) => {
       begin(start);
-      bring(start.query);
-      // Android has covered a popup until the new word is there.
-      if (popup) hide();
+      bring(start);
+      // Android has covered the window until the new word is there.
+      if (popup || start.tab !== undefined) hide(true);
     });
     // The system goes through every file for that, so whatever the reader has come for is first.
     if (popup) return;
@@ -1187,19 +1219,24 @@
   }
   /** The window has shown itself. In a browser nothing hides it. */
   let seen = $state(!backend.shown);
+  /** Without the articles of a word there would be nothing to see. */
+  let awaited = $state(!!backend.first?.start.query);
+  let patience = 0;
   function whole() {
     if (!seen) backend.shown?.();
     seen = true;
   }
-  function hide() {
+  function hide(word: boolean) {
+    awaited = word;
     seen = !backend.shown;
     // Some articles take long.
-    setTimeout(whole, 500);
+    clearTimeout(patience);
+    patience = window.setTimeout(whole, 500);
   }
   function start() {
     land();
     void rest();
-    hide();
+    hide(!!first?.start.query);
   }
   untrack(() => {
     if (!waits) return start();
@@ -1214,7 +1251,7 @@
   });
   // At once, or together with the articles that it was opened for, so that nothing appears bit by bit.
   $effect(() => {
-    if (!seen && !waits && !lacking && (!first?.start.query || !['home', 'word'].includes(screen.at))) untrack(whole);
+    if (!seen && !waits && !lacking && (!awaited || !['home', 'word'].includes(screen.at))) untrack(whole);
   });
   $effect(() => {
     if (lacking) void read();
@@ -1274,12 +1311,12 @@
     {/if}
   {:else}
     <!-- Nothing here waits for the dictionaries, or it would jump in a moment after the start. -->
-    {#if waiting && !popup && !bare}
+    {#if !popup && !bare && waiting}
       <div class="ideas"><button onclick={() => go({ at: 'review' })}><Icon name="note" />{t('reviewStart')}<small>{waiting}</small></button></div>
     {/if}
     {#if recent.length}
       <p class="hint"><span>{t('recent')}</span>{#if !popup}<button class="dice" aria-label={t('random')} title={t('random')} onclick={random}><Icon name="shuffle" /></button>{/if}<button onclick={clearHistory}>{t('clear')}</button></p>
-      <Rows words={recent} {depth} row={item} />
+      <Rows items={recent} id={(w) => w} row={item} />
     {:else if loaded}
       <p class="start">{t(native ? 'startApp' : 'startWeb')}</p>
       {#if !popup}
@@ -1388,7 +1425,7 @@
         <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} {dark} {below} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict); }} onfail={fail} />
       </div>
     {/if}
-    {#if showList && !leafing}<nav class="list" bind:this={list}>{@render words()}</nav>{/if}
+    {#if showList && !leafing}<nav class="list" bind:this={list} {onscroll}>{@render words()}</nav>{/if}
     <div class={['stage', { gone: showList && !wide, moving }]} bind:this={stage} style:transform={moving ? across(pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
       {#each pages as p (p.key)}
         <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} tall={tallest} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
@@ -1397,7 +1434,7 @@
           onmenu={(id) => { menuOf = id; raise('article'); }} similar={wide ? undefined : words} />
       {/each}
       {#if full || bare}
-        <main bind:this={main}>
+        <main bind:this={main} {onscroll}>
           {#if screen.at === 'settings' || screen.at === 'setting'}
             <Settings part={screen.at === 'setting' ? screen.part : undefined} {wide} onpart={(part) => go({ at: 'setting', part })}
               history={recent.length} onsave={saveHistory} onclear={clearHistory} onsay={say} onbars={() => go({ at: 'bars' })} onhelp={() => raise('help')} ondicts={() => { managed = ''; go({ at: 'dicts' }); }} ontexts={inTexts} />
@@ -1442,7 +1479,7 @@
     <p class="notice" role="status">{t('textsBuilding', dicts.find((d) => d.id === building?.id)?.name)} {Math.round(building.part * 100)}%</p>
   {/if}
   {#if working && screen.at !== 'dicts'}
-    <button class="notice" onclick={() => section('dicts')}>{t('indexing')} {dicts.find((d) => d.id === working)?.name}</button>
+    <button class="notice" onclick={() => section('dicts')}>{t('indexing')} {dicts.find((d) => d.id === working.split(',', 1)[0])?.name}</button>
   {/if}
 
   {#if edges.buttons}<div class="fade buttons"></div>{/if}

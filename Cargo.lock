@@ -765,6 +765,7 @@ dependencies = [
  "libc",
  "lzma-rs",
  "lzokay",
+ "memchr",
  "miniz_oxide 0.9.1",
  "ogg",
  "oxideav-speex",

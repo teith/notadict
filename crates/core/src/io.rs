@@ -1,12 +1,18 @@
 //! Random access to bytes, whatever the platform keeps them in.
 
-use crate::{bad, Result};
+use crate::{bad, Error, Result};
 use flate2::{Decompress, FlushDecompress};
-use miniz_oxide::inflate::{
-    core::{decompress, inflate_flags::TINFL_FLAG_HAS_MORE_INPUT, DecompressorOxide},
-    TINFLStatus,
+use miniz_oxide::{
+    deflate::compress_to_vec,
+    inflate::{
+        core::{decompress, inflate_flags::*, BlockBoundaryState, DecompressorOxide},
+        TINFLStatus,
+    },
 };
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering::Relaxed},
+    Arc, Mutex, MutexGuard, OnceLock, PoisonError,
+};
 
 pub trait ReadAt: Send + Sync {
     fn len(&self) -> u64;
@@ -14,6 +20,14 @@ pub trait ReadAt: Send + Sync {
     fn read_at(&self, pos: u64, buf: &mut [u8]) -> std::io::Result<()>;
     /// This part is going to be read. What has to come from a disk may be on its way until then.
     fn ahead(&self, _part: std::ops::Range<u64>) {}
+    /// When everything before a place has to be unpacked to read what is there.
+    fn packed(&self) -> Option<&Gzip> {
+        None
+    }
+    /// What an earlier run has found out about this file, see [`Gzip::places`].
+    fn places(&self) -> Option<Source> {
+        None
+    }
 
     fn is_empty(&self) -> bool {
         self.len() == 0
@@ -133,6 +147,55 @@ pub fn read_all(src: &dyn ReadAt) -> Result<Vec<u8>> {
     read_vec(src, 0, src.len())
 }
 
+/// Something that is opened when it is read for the first time: on Android that takes long.
+pub struct Later<F> {
+    open: F,
+    there: OnceLock<Source>,
+}
+impl<F: Fn() -> Result<Source> + Send + Sync> Later<F> {
+    pub fn new(open: F) -> Self {
+        Later { open, there: OnceLock::new() }
+    }
+    fn there(&self) -> std::io::Result<&Source> {
+        if self.there.get().is_none() {
+            let _ = self.there.set((self.open)().map_err(|e| match e {
+                Error::Io(e) => e,
+                e => std::io::Error::other(e.to_string()),
+            })?);
+        }
+        Ok(self.there.get().unwrap())
+    }
+}
+impl<F: Fn() -> Result<Source> + Send + Sync> ReadAt for Later<F> {
+    /// Whoever goes on to read hears why there is nothing.
+    fn len(&self) -> u64 {
+        self.there().map_or(0, |s| s.len())
+    }
+    fn read_at(&self, pos: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        self.there()?.read_at(pos, buf)
+    }
+}
+
+/// A file and what is known about it.
+pub struct Known {
+    pub file: Source,
+    pub places: Source,
+}
+impl ReadAt for Known {
+    fn len(&self) -> u64 {
+        self.file.len()
+    }
+    fn read_at(&self, pos: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        self.file.read_at(pos, buf)
+    }
+    fn ahead(&self, part: std::ops::Range<u64>) {
+        self.file.ahead(part);
+    }
+    fn places(&self) -> Option<Source> {
+        Some(self.places.clone())
+    }
+}
+
 /// Opens `.dz`/`.gz` transparently.
 pub fn open_gz(src: Source) -> Result<Source> {
     match DictZip::open(src.clone())? {
@@ -141,9 +204,15 @@ pub fn open_gz(src: Source) -> Result<Source> {
     }
 }
 
+/// So much of a file holds the header of most gzips, and so much that of every sensible one.
+const HEAD: [u64; 2] = [4096, 80_000];
+
 /// Where the packed data begins in a gzip member that starts at `pos`.
 fn gz_body(src: &dyn ReadAt, pos: u64) -> Result<u64> {
-    let head = read_vec(src, pos, src.len().saturating_sub(pos).min(80_000))?;
+    let there = src.len().saturating_sub(pos);
+    gz_body_in(&read_vec(src, pos, there.min(HEAD[0]))?, pos).or_else(|_| gz_body_in(&read_vec(src, pos, there.min(HEAD[1]))?, pos))
+}
+fn gz_body_in(head: &[u8], pos: u64) -> Result<u64> {
     if head.len() < 18 || head[..3] != [0x1f, 0x8b, 8] {
         return bad("no gzip signature");
     }
@@ -165,18 +234,18 @@ fn gz_body(src: &dyn ReadAt, pos: u64) -> Result<u64> {
 
 const WINDOW: usize = 32 * 1024;
 /// How far apart the places are from which unpacking can start.
-const STEP: u64 = 2 << 20;
+const STEP: u64 = 1 << 20;
 
-/// A gzip without a chunk table. The unpacker's state is remembered every
-/// [`STEP`] bytes, so that reading at random never starts from the beginning.
+/// A gzip without a chunk table. Every [`STEP`] bytes a place is remembered where unpacking can
+/// start, so that reading at random never goes all the way from the beginning. The places can be
+/// kept for the next run of the app, whose first article would otherwise wait for that.
 /// Checksums are ignored: Babylon files often have wrong ones.
 pub struct Gzip {
     src: Source,
-    state: Mutex<(Unpacker, Vec<Unpacker>)>,
+    state: Mutex<(Unpacker, Places)>,
     len: OnceLock<u64>,
 }
 
-#[derive(Clone)]
 struct Unpacker {
     inflate: DecompressorOxide,
     /// The last 32 KiB of output, which wrap around.
@@ -186,9 +255,51 @@ struct Unpacker {
     end: bool,
 }
 
+/// The end of a block of packed data.
+struct Place {
+    /// So many bytes have come out before it.
+    out: u64,
+    /// Where the packed data goes on.
+    input: u64,
+    /// How many bits of the byte before that belong to the next block, and these bits.
+    bits: (u8, u8),
+    /// Where the window of that moment lies among [`Places::windows`], and its length there. The
+    /// beginning has none.
+    window: (u64, u32),
+}
+
+struct Places {
+    /// The first one is the beginning.
+    list: Vec<Place>,
+    /// Packed, one after another.
+    windows: Windows,
+    /// Somebody has gone through to the end.
+    all: bool,
+}
+enum Windows {
+    Found(Vec<u8>),
+    /// From an earlier run.
+    Kept(Source),
+}
+
 impl Unpacker {
-    /// Unpacks a little more, up to the end of the window.
-    fn step(&mut self, src: &dyn ReadAt, packed: &mut (u64, Vec<u8>)) -> std::io::Result<()> {
+    fn at(place: &Place, windows: &dyn ReadAt) -> std::io::Result<Self> {
+        let mut window = vec![0; WINDOW];
+        if place.window.1 > 0 {
+            let mut packed = vec![0; place.window.1 as usize];
+            windows.read_at(place.window.0, &mut packed)?;
+            window = inflate(&packed, WINDOW)?;
+            if window.len() != WINDOW {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+        }
+        let bits = BlockBoundaryState { num_bits: place.bits.0, bit_buf: place.bits.1, ..Default::default() };
+        Ok(Unpacker { inflate: DecompressorOxide::from_block_boundary_state(&bits), window, input: place.input, out: place.out, end: false })
+    }
+
+    /// Unpacks a little more, up to the end of the window or of a block. Tells whether a block
+    /// begins where it has stopped.
+    fn step(&mut self, src: &dyn ReadAt, packed: &mut (u64, Vec<u8>)) -> std::io::Result<bool> {
         if !(packed.0..packed.0 + packed.1.len() as u64).contains(&self.input) {
             let n = src.len().saturating_sub(self.input).min(64 * 1024);
             *packed = (self.input, vec![0; n as usize]);
@@ -196,7 +307,7 @@ impl Unpacker {
         }
         let input = &packed.1[(self.input - packed.0) as usize..];
         let more = packed.0 + (packed.1.len() as u64) < src.len();
-        let flags = if more { TINFL_FLAG_HAS_MORE_INPUT } else { 0 };
+        let flags = TINFL_FLAG_STOP_ON_BLOCK_BOUNDARY | if more { TINFL_FLAG_HAS_MORE_INPUT } else { 0 };
         let at = self.out as usize % WINDOW;
         let (status, read, written) = decompress(&mut self.inflate, input, &mut self.window, at, flags);
         self.input += read as u64;
@@ -208,27 +319,106 @@ impl Unpacker {
                     Ok(p) => (self.inflate, self.input) = (DecompressorOxide::new(), p),
                     Err(_) => self.end = true,
                 }
-                Ok(())
+                Ok(!self.end)
             }
-            TINFLStatus::NeedsMoreInput | TINFLStatus::HasMoreOutput if read + written > 0 => Ok(()),
+            TINFLStatus::BlockBoundary => Ok(true),
+            TINFLStatus::NeedsMoreInput | TINFLStatus::HasMoreOutput if read + written > 0 => Ok(false),
             _ => Err(std::io::Error::other("damaged gzip data")),
         }
     }
 }
 
+impl Places {
+    fn beginning(input: u64) -> Self {
+        Places { list: vec![Place { out: 0, input, bits: (0, 0), window: (0, 0) }], windows: Windows::Found(vec![]), all: false }
+    }
+    /// The last one that is not after `pos`.
+    fn before(&self, pos: u64) -> &Place {
+        &self.list[self.list.partition_point(|p| p.out <= pos) - 1]
+    }
+    fn start(&self, place: &Place) -> std::io::Result<Unpacker> {
+        match &self.windows {
+            Windows::Found(all) => Unpacker::at(place, all),
+            Windows::Kept(file) => Unpacker::at(place, &**file),
+        }
+    }
+    fn add(&mut self, now: &Unpacker) {
+        let Windows::Found(all) = &mut self.windows else { return };
+        let window = compress_to_vec(&now.window, 1);
+        // There is none between two members, where nothing is left of the last byte.
+        let bits = now.inflate.block_boundary_state().unwrap_or_default();
+        self.list.push(Place { out: now.out, input: now.input, bits: (bits.num_bits, bits.bit_buf), window: (all.len() as u64, window.len() as u32) });
+        all.extend(window);
+    }
+}
+
+/// How the file with the places begins. Then come the length of the packed file and of the unpacked
+/// one, the number of places, for each four numbers more, and the windows.
+const PLACES: u64 = u64::from_le_bytes(*b"places 1");
+const ROW: usize = 4;
+
+fn numbers(file: &dyn ReadAt, at: u64, rows: u64) -> Option<Vec<[u64; ROW]>> {
+    let data = read_vec(file, at, rows.checked_mul(8 * ROW as u64)?).ok()?;
+    let number = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap());
+    Some(data.chunks_exact(8 * ROW).map(|r| std::array::from_fn(|i| number(&r[8 * i..8 * i + 8]))).collect())
+}
+
 impl Gzip {
     /// Opens the gzip data that begins at `pos` of a file.
     pub fn open(src: Source, pos: u64) -> Result<Self> {
-        let first = Unpacker { inflate: DecompressorOxide::new(), window: vec![0; WINDOW], input: gz_body(&*src, pos)?, out: 0, end: false };
-        Ok(Gzip { src, state: Mutex::new((first.clone(), vec![first])), len: OnceLock::new() })
+        let places = Places::beginning(gz_body(&*src, pos)?);
+        let now = places.start(&places.list[0])?;
+        let known = src.places();
+        let gzip = Gzip { src, state: Mutex::new((now, places)), len: OnceLock::new() };
+        if let Some(file) = known {
+            gzip.recall(file);
+        }
+        Ok(gzip)
     }
 
-    fn advance(&self, now: &mut Unpacker, points: &mut Vec<Unpacker>, packed: &mut (u64, Vec<u8>)) -> std::io::Result<()> {
-        now.step(&*self.src, packed)?;
-        if now.out >= points.last().unwrap().out + STEP {
-            points.push(now.clone());
+    fn advance(&self, now: &mut Unpacker, places: &mut Places, packed: &mut (u64, Vec<u8>)) -> std::io::Result<()> {
+        if now.step(&*self.src, packed)? && now.out >= places.list.last().unwrap().out + STEP {
+            places.add(now);
         }
+        places.all |= now.end;
         Ok(())
+    }
+
+    /// Whether everything has been unpacked in this run, so that `places` takes no time.
+    pub fn is_unpacked(&self) -> bool {
+        self.state.lock().unwrap().1.all
+    }
+
+    /// What `recall` needs in the next run. None when they come from there.
+    pub fn places(&self) -> Option<Vec<u8>> {
+        let len = self.len();
+        let state = self.state.lock().unwrap();
+        let Places { list, windows: Windows::Found(windows), .. } = &state.1 else { return None };
+        let at = 8 * ROW as u64 * (1 + list.len() as u64);
+        let mut out: Vec<u8> = [PLACES, self.src.len(), len, list.len() as u64].iter().flat_map(|n| n.to_le_bytes()).collect();
+        for p in list {
+            let last = p.window.1 as u64 | (p.bits.0 as u64) << 32 | (p.bits.1 as u64) << 40;
+            out.extend([p.out, p.input, at + p.window.0, last].iter().flat_map(|n| n.to_le_bytes()));
+        }
+        out.extend(windows);
+        Some(out)
+    }
+
+    /// Takes the places from an earlier run. False when they are not those of this file.
+    pub fn recall(&self, file: Source) -> bool {
+        let read = || {
+            let [kind, packed, len, count] = numbers(&*file, 0, 1)?[0];
+            let list: Vec<_> = numbers(&*file, 8 * ROW as u64, count)?
+                .iter()
+                .map(|&[out, input, at, last]| Place { out, input, bits: ((last >> 32) as u8 & 7, (last >> 40) as u8), window: (at, last as u32) })
+                .collect();
+            let fits = (kind, packed) == (PLACES, self.src.len()) && list.first()?.out == 0 && list.is_sorted_by_key(|p| p.out);
+            fits.then_some((len, list))
+        };
+        let Some((len, list)) = read() else { return false };
+        let _ = self.len.set(len);
+        self.state.lock().unwrap().1 = Places { list, windows: Windows::Kept(file), all: false };
+        true
     }
 }
 
@@ -237,20 +427,22 @@ impl ReadAt for Gzip {
     fn len(&self) -> u64 {
         *self.len.get_or_init(|| {
             let mut state = self.state.lock().unwrap();
-            let (now, points) = &mut *state;
-            let last = points.last().unwrap();
+            let (now, places) = &mut *state;
+            let last = places.list.last().unwrap();
             if last.out > now.out {
-                *now = last.clone();
+                if let Ok(there) = places.start(last) {
+                    *now = there;
+                }
             }
             let mut packed = (0, vec![]);
-            while !now.end && self.advance(now, points, &mut packed).is_ok() {}
+            while !now.end && self.advance(now, places, &mut packed).is_ok() {}
             now.out
         })
     }
 
     fn read_at(&self, mut pos: u64, mut buf: &mut [u8]) -> std::io::Result<()> {
         let mut state = self.state.lock().unwrap();
-        let (now, points) = &mut *state;
+        let (now, places) = &mut *state;
         let mut packed = (0, vec![]);
         while !buf.is_empty() {
             if pos < now.out && now.out - pos <= WINDOW as u64 {
@@ -261,16 +453,97 @@ impl ReadAt for Gzip {
                 buf = &mut buf[n..];
                 continue;
             }
-            let near = &points[points.partition_point(|p| p.out <= pos) - 1];
+            let near = places.before(pos);
             if pos < now.out || near.out > now.out {
-                *now = near.clone();
+                match places.start(near) {
+                    Ok(there) => *now = there,
+                    // The file with the windows is damaged: then it goes on as if there were none.
+                    Err(_) if near.out > 0 => {
+                        *places = Places::beginning(places.list[0].input);
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                }
             }
             if now.end {
                 return Err(std::io::ErrorKind::UnexpectedEof.into());
             }
-            self.advance(now, points, &mut packed)?;
+            self.advance(now, places, &mut packed)?;
         }
         Ok(())
+    }
+
+    fn packed(&self) -> Option<&Gzip> {
+        Some(self)
+    }
+}
+
+/// Unpacks raw deflate data that is `len` bytes long at most.
+fn inflate(packed: &[u8], len: usize) -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(len);
+    Decompress::new(false).decompress_vec(packed, &mut out, FlushDecompress::Sync).map_err(std::io::Error::other)?;
+    Ok(out)
+}
+
+/// Parts of files that are packed piece by piece, as they were unpacked, the one used last at the
+/// end: the next article often stands in the same one.
+static PARTS: Mutex<Vec<Part>> = Mutex::new(Vec::new());
+/// So much all of them may take together, for a word may be in hundreds of dictionaries.
+const ROOM: usize = 8 << 20;
+/// The last ones stay however large they are: several files may be read from end to end at the same
+/// time, and none should drive out what another one goes on with.
+const LAST: usize = 4;
+/// So many a file may have among them.
+const EACH: usize = 4;
+
+struct Part {
+    file: usize,
+    number: u64,
+    data: Arc<Vec<u8>>,
+}
+
+fn parts() -> MutexGuard<'static, Vec<Part>> {
+    PARTS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The parts of one file. Whoever wants one that somebody else is unpacking should wait for it, so
+/// this belongs into a `Mutex`.
+pub struct Parts(usize);
+
+impl Default for Parts {
+    fn default() -> Self {
+        static FILES: AtomicUsize = AtomicUsize::new(0);
+        Parts(FILES.fetch_add(1, Relaxed))
+    }
+}
+impl Drop for Parts {
+    fn drop(&mut self) {
+        parts().retain(|p| p.file != self.0);
+    }
+}
+impl Parts {
+    pub fn get<E>(&mut self, number: u64, unpack: impl FnOnce() -> std::result::Result<Vec<u8>, E>) -> std::result::Result<Arc<Vec<u8>>, E> {
+        let mut all = parts();
+        if let Some(i) = all.iter().rposition(|p| (p.file, p.number) == (self.0, number)) {
+            let part = all.remove(i);
+            let data = part.data.clone();
+            all.push(part);
+            return Ok(data);
+        }
+        drop(all);
+        let data = Arc::new(unpack()?);
+        let mut all = parts();
+        let own = |p: &Part| p.file == self.0;
+        if all.iter().filter(|p| own(p)).count() == EACH {
+            let first = all.iter().position(own).unwrap();
+            all.remove(first);
+        }
+        all.push(Part { file: self.0, number, data: data.clone() });
+        let mut size: usize = all.iter().map(|p| p.data.len()).sum();
+        while size > ROOM && all.len() > LAST {
+            size -= all.remove(0).data.len();
+        }
+        Ok(data)
     }
 }
 
@@ -280,7 +553,7 @@ struct DictZip {
     /// Start of every compressed chunk, plus the end of the last one.
     offsets: Vec<u64>,
     len: u64,
-    cache: Mutex<Vec<(usize, Arc<Vec<u8>>)>>,
+    cache: Mutex<Parts>,
 }
 
 impl DictZip {
@@ -289,13 +562,16 @@ impl DictZip {
         if size < 20 {
             return bad("gzip file is too short");
         }
-        let head = read_vec(&*src, 0, size.min(80_000))?;
+        let mut head = read_vec(&*src, 0, size.min(HEAD[0]))?;
         if head[..3] != [0x1f, 0x8b, 8] {
             return bad("no gzip signature");
         }
         let flags = head[3];
         if flags & 4 == 0 {
             return Ok(None);
+        }
+        if head.len() < 12 + u16::from_le_bytes([head[10], head[11]]) as usize {
+            head = read_vec(&*src, 0, size.min(HEAD[1]))?;
         }
         let u16_at = |p: usize| -> Result<usize> {
             match head.get(p..p + 2) {
@@ -321,7 +597,7 @@ impl DictZip {
         let Some((chunk_len, sizes)) = table.filter(|t| t.0 > 0) else {
             return Ok(None);
         };
-        let mut offsets = vec![gz_body(&*src, 0)?];
+        let mut offsets = vec![gz_body_in(&head, 0).or_else(|_| gz_body(&*src, 0))?];
         for s in sizes {
             offsets.push(offsets.last().unwrap() + s as u64);
         }
@@ -336,25 +612,12 @@ impl DictZip {
     }
 
     fn chunk(&self, n: usize) -> std::io::Result<Arc<Vec<u8>>> {
-        let mut cache = self.cache.lock().unwrap();
-        if let Some(i) = cache.iter().position(|c| c.0 == n) {
-            let hit = cache.remove(i);
-            cache.push(hit.clone());
-            return Ok(hit.1);
-        }
-        let (from, to) = (self.offsets[n], self.offsets[n + 1]);
-        let mut packed = vec![0; (to - from) as usize];
-        self.src.read_at(from, &mut packed)?;
-        let mut out = Vec::with_capacity(self.chunk_len);
-        Decompress::new(false)
-            .decompress_vec(&packed, &mut out, FlushDecompress::Sync)
-            .map_err(std::io::Error::other)?;
-        let out = Arc::new(out);
-        if cache.len() >= 4 {
-            cache.remove(0);
-        }
-        cache.push((n, out.clone()));
-        Ok(out)
+        self.cache.lock().unwrap().get(n as u64, || {
+            let (from, to) = (self.offsets[n], self.offsets[n + 1]);
+            let mut packed = vec![0; (to - from) as usize];
+            self.src.read_at(from, &mut packed)?;
+            inflate(&packed, self.chunk_len)
+        })
     }
 }
 
@@ -384,9 +647,59 @@ mod tests {
     use super::*;
     use std::io::Write;
 
+    /// Counts the bytes that were asked for.
+    struct Read(Vec<u8>, AtomicUsize);
+    impl ReadAt for Read {
+        fn len(&self) -> u64 {
+            self.0.len() as u64
+        }
+        fn read_at(&self, pos: u64, buf: &mut [u8]) -> std::io::Result<()> {
+            self.1.fetch_add(buf.len(), Relaxed);
+            self.0.read_at(pos, buf)
+        }
+    }
+
+    #[test]
+    fn unpacked_parts_share_the_room() {
+        // Other tests put theirs there too, so this looks at its own ones, and at what is true at any time.
+        let made = AtomicUsize::new(0);
+        let part = |of: &mut Parts, n: u64, len: usize| {
+            let data = of.get(n, || { made.fetch_add(1, Relaxed); Ok::<_, ()>(vec![n as u8; len]) }).unwrap();
+            assert!(data.len() == len && data[0] == n as u8);
+            let all = parts();
+            assert!(all.len() <= LAST || all.iter().map(|p| p.data.len()).sum::<usize>() <= ROOM);
+        };
+        let own = |of: &Parts| parts().iter().filter(|p| p.file == of.0).map(|p| p.number).collect::<Vec<_>>();
+        let mut one = Parts::default();
+        for n in [1, 2, 3, 4, 1, 5] {
+            part(&mut one, n, 10);
+        }
+        assert_eq!((own(&one), made.load(Relaxed)), (vec![3, 4, 1, 5], 5));
+        assert!(one.get(6, || Err(())).is_err());
+
+        let mut many: Vec<_> = (0..200).map(|_| Parts::default()).collect();
+        for n in 0..4 {
+            many.iter_mut().for_each(|of| part(of, n, 58_000));
+        }
+        // Whoever was used last has the room.
+        assert_eq!(own(&many[199]).last(), Some(&3));
+        assert!(own(&one).is_empty() && own(&many[0]).is_empty());
+        // Unless another test comes in between.
+        assert!((0..20).any(|_| { part(&mut one, 7, 2 * ROOM); own(&one) == [7] }));
+        let before = made.load(Relaxed);
+        for n in 0..100 {
+            part([&mut one, &mut many[n % 2]][n % 2], 8, ROOM / 2 + 1);
+        }
+        assert!(made.load(Relaxed) - before < 100);
+        drop(one);
+        let left: Vec<_> = many.iter().map(|of| of.0).collect();
+        drop(many);
+        assert!(parts().iter().all(|p| !left.contains(&p.file)));
+    }
+
     #[test]
     fn gzip_at_random() {
-        // Noise mixed with repetition, in two members.
+        // Noise mixed with repetition, in three members.
         let mut x = 1u32;
         let data: Vec<u8> = (0..9_000_000u32)
             .map(|i| {
@@ -395,20 +708,57 @@ mod tests {
             })
             .collect();
         let mut file = b"head".to_vec();
-        for part in [&data[..5_000_000], &data[5_000_000..]] {
-            let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        for (part, level) in [(&data[..4_000_000], 1), (&data[4_000_000..5_500_000], 0), (&data[5_500_000..], 6)] {
+            let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(level));
             z.write_all(part).unwrap();
             file.extend(z.finish().unwrap());
         }
         file.extend(b"tail that is not gzip");
-        let gz = Gzip::open(Arc::new(file), 4).unwrap();
-        for at in [8_500_000usize, 10, 4_999_990, 6_300_000, 6_250_000, 0] {
-            let mut buf = vec![0; 100_000];
-            gz.read_at(at as u64, &mut buf).unwrap();
-            assert!(buf == data[at..at + 100_000], "at {at}");
+        let src = Arc::new(Read(file, AtomicUsize::new(0)));
+        let open = || Gzip::open(src.clone(), 4).unwrap();
+        let check = |gz: &Gzip| {
+            // In the middle of a member, at its edges, forth and back.
+            for at in [8_500_000usize, 10, 3_999_990, 6_300_000, 6_250_000, 0, 5_450_000, 8_900_000] {
+                let mut buf = vec![0; 100_000];
+                gz.read_at(at as u64, &mut buf).unwrap();
+                assert!(buf == data[at..at + 100_000], "at {at}");
+            }
+            assert!(gz.read_at(data.len() as u64 - 1, &mut [0; 2]).is_err());
+            assert_eq!(gz.len(), data.len() as u64);
+        };
+        let gz = open();
+        assert!(!gz.is_unpacked());
+        check(&gz);
+        assert!(gz.is_unpacked());
+        let places = gz.places().unwrap();
+        let count = gz.state.lock().unwrap().1.list.len();
+        assert!((7..=9).contains(&count), "{count} places");
+
+        // The next run goes on with them, and unpacks little for whatever it reads.
+        let gz = open();
+        assert!(gz.recall(Arc::new(places.clone())));
+        assert!(gz.places().is_none());
+        for at in [8_990_000u64, 20_000, 5_990_000, 4_990_000, 2_000_000] {
+            let before = src.1.load(Relaxed);
+            let mut buf = [0; 1000];
+            gz.read_at(at, &mut buf).unwrap();
+            assert!(buf == data[at as usize..at as usize + 1000], "at {at}");
+            let read = src.1.load(Relaxed) - before;
+            assert!(read < 1_400_000, "{read} bytes for the one at {at}");
         }
-        assert_eq!(gz.len(), data.len() as u64);
-        assert!(gz.read_at(data.len() as u64 - 1, &mut [0; 2]).is_err());
-        assert_eq!(gz.state.lock().unwrap().1.len(), 5);
+        check(&gz);
+        assert_eq!(gz.state.lock().unwrap().1.list.len(), count);
+
+        // Those of another file are not taken, and damaged ones do no harm.
+        let gz = open();
+        for wrong in [vec![], places[..100].to_vec(), [&[1], &places[1..]].concat(), vec![7; places.len()]] {
+            assert!(!gz.recall(Arc::new(wrong)));
+        }
+        check(&gz);
+        let gz = open();
+        let mut damaged = places.clone();
+        damaged[32 * (1 + count)..].fill(0xff);
+        assert!(gz.recall(Arc::new(damaged)));
+        check(&gz);
     }
 }
