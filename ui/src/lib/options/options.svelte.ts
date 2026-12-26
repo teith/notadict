@@ -18,6 +18,7 @@ import HelpLink from './HelpLink.svelte';
 import History from './History.svelte';
 import PanelButton from './PanelButton.svelte';
 import { parts, type PartId } from './parts.svelte.ts';
+import RelatedGroups from './RelatedGroups.svelte';
 import Scale from './Scale.svelte';
 import TextsLink from './TextsLink.svelte';
 
@@ -81,6 +82,8 @@ export const options: Option[] = [
   { part: 'panel', name: 'setSwipe', about: () => ({ page: 'setSwipeAbout', edge: 'setSwipeEdge', bar: 'setSwipeBar', '': 'setSwipeOff' } as const)[prefs.swipe], find: 'findSwipe', when: () => !prefs.reader, kind: 'choose', key: 'swipe', choices: () => [['page', t('swipePage')], ['edge', t('swipeEdge')], ['bar', t('swipeBar')], ['', t('off')]] },
   { part: 'panel', name: 'setSwipeFar', about: 'setSwipeFarAbout', find: 'findSwipe', when: () => !!prefs.swipe && !prefs.reader, kind: 'choose', key: 'swipeFar', choices: () => [[0, t('swipeShort')], [1, t('swipeUsual')], [2, t('swipeLong')]] },
   { part: 'panel', name: 'panelButton', about: 'panelButtonAbout', find: 'findBars', kind: 'view', view: PanelButton },
+  { part: 'panel', name: 'setRelatedAhead', about: 'setRelatedAheadAbout', find: 'findRelated', kind: 'toggle', key: 'relatedAhead' },
+  { part: 'panel', name: 'setRelated', find: 'findRelated', kind: 'view', view: RelatedGroups, block: true },
 
   { part: 'touch', name: 'setTap', about: 'setTapAbout', find: 'findTap', kind: 'toggle', key: 'tapWord' },
   { part: 'touch', name: 'setHoldTab', about: () => (prefs.holdTab ? 'setHoldTabOn' : 'setHoldTabOff'), find: 'findHold', kind: 'toggle', key: 'holdTab' },

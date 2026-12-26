@@ -48,7 +48,7 @@
    */
   let more = $state.raw<Partial<typeof import('./lib/more')>>({});
   let { ArticleMenu, ArticlePick, BarsEdit, DictInfo, Dicts, Favorites, GroupPick, Headwords, Help, NoteEdit,
-    Progress, Reading, Review, Settings, Sheet, TabCards, Texts, WordPanel } = $derived(more);
+    Progress, readAhead, Reading, Review, Settings, Sheet, TabCards, Texts, WordPanel } = $derived(more);
   const read = () => import('./lib/more').then((all) => void (more = all), () => {});
 
   /** What has come with the page; for one that waits for its word, see Spare.kt, once more with that. */
@@ -924,9 +924,18 @@
     };
     await Promise.all(Array.from({ length: hands }, work));
     working = '';
+    settled = true;
     again();
     void backend.call('warm', {}).catch(fail);
   }
+  /** The start is long over, or its place was taken by the index of words. */
+  let settled = $state(false);
+  /** Dictionaries that are to be read for their related words. When there are others, it goes through all of them again. */
+  let ripe = $derived(
+    settled && !working && !popup && prefs.relatedAhead ? dicts.filter((d) => d.enabled && d.state === 'ready').map((d) => d.id).sort().join() : '');
+  $effect(() => {
+    if (ripe) readAhead?.(() => !working && !building && !busy);
+  });
   async function refresh(how?: { again: boolean }) {
     const next = await scan(how);
     if (next) await index();
@@ -1199,7 +1208,8 @@
       if (popup || start.tab !== undefined) hide(true);
     });
     // The system goes through every file for that, so whatever the reader has come for is first.
-    if (!popup) setTimeout(() => later(() => void check()), 2500);
+    if (popup) return;
+    setTimeout(() => later(() => void check().then(() => setTimeout(() => (settled = true), 8000))), 2500);
   }
   /** The window has shown itself. In a browser nothing hides it. */
   let seen = $state(!backend.shown);

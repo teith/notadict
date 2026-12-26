@@ -69,9 +69,46 @@ cargo test             # the core
 npm run check          # types of the interface, after `npm run wasm`
 npm run i18n           # translations
 cargo run --release --example dictcli -p dict-core -- <folder> <cache> suggest '{"query":"horse"}'
+cargo run --release --example related -p dict-core -- <folder> <cache> happy sail     # related words of these
+cargo run --release --example related -p dict-core -- <folder> <cache> --new 300      # of 300 random ones, with times of the index and of the reading
 ```
 
 `cargo test --workspace` also builds the desktop app and needs GTK on Linux.
+
+## Related words
+
+- `related.rs` in the core reads one article: which words it names and what they are to its own word.
+- `related/labels.rs` has what dictionaries call such relations and parts of speech: "Syn.", "син.", "то же, что", `class="syn"`. A name that is missing is one more line there.
+- `related/family.rs` learns from a list of headwords how words of one root are made. Endings and prefixes of languages are not built in, and must not be.
+- `related/roots.rs` and `related/ties.rs` are the two files of a dictionary: `.kin` is made from its headwords, `.ties` from all its articles. When the same dictionary has to get other files after a change, raise `VERSION` in one of them: all dictionaries are then read again.
+- `engine/related.rs` makes these files a step at a time and puts an answer together. Large dictionaries take minutes on slow phones, so what was read is kept with every file that is full and when the app goes out of sight (`Reading::save`, `.tiesat`), and the work goes on from there after a start. Articles are read on several threads (`together`), and the files are the same whatever their number is.
+- `ui/src/lib/related.svelte.ts` tells when: a dictionary that somebody looks at in "Related" goes first (`prepare`), and all others follow after the index of words (`readAhead`), only while the app is on the screen, has nothing else to do and was not touched for two seconds. Nothing of it may happen in the first seconds after a start. Which dictionary is next the core says (`relate_next`): one that was begun, then the others in the order of the reader, those above 64 MB last. One that fails, or with which the app went down five times before anything of it was kept (`try_again`), is left alone.
+
+Some dictionaries list every form of every word. StarDict keeps forms in `.syn` (`Dictionary::mains`), in others entries that only lead to others are taken for forms when there are many of them (`Habits::leads`). Then only main words are learned from and shown, and a form is answered with what belongs to its main word.
+
+Wikis have a page for each form. What stands there before the link to the main word ("genitive singular of"), and what else such pages say, is learned from a thousand articles before all are read (`Forms`). Only a page that says next to nothing else is one: "Made from the verb to glad" stands in real articles as well.
+
+Wikis also link the words of a phrase one by one. Links side by side in a list are one item, "außer Haus" and not "außer" and "Haus" (`Reader::phrase`): the phrase is shown if it is a headword, otherwise nothing is.
+
+Definitions name words too: "called also glad", "opposed to sad", "a kind of bread", "то же, что". Such formulas are one table in `labels.rs` (`FORMULAS`), each with where it may stand. A word after one counts when it is a link, or when all of the piece is headwords: "a kind of bread" is told, "a breed of large and powerful dogs" is not. In a bilingual dictionary a word of the definition is of the other language, even if it looks like a headword ("city" in an Italian dictionary), so there only formulas about the form of the word are read (`Custom::foreign`).
+
+Articles have entries inside: "**Emerald green**, a pigment, called also Paris green" stands under "green". A line that begins with a phrase apart from the text after it, and the lines set deeper under it, tell of that phrase (`Reader::is_inner`), so nothing they say of synonyms goes to the word itself. A short definition with a style of its own looks much the same ("a building where things are stored" under "storehouse"), so the phrase has to have the word itself, and an explanation has to follow it.
+
+Many old dictionaries are plain text: "A happy mood. Syn. glad, merry; ant. sad", "2: _n. = alignment", "{Glad}". Without a look only the place of a caption tells it from a word ("ant" is an insect, "adj. ant." is "antiquated"), see `Reader::begins_list` and `Reader::signed`. Names in braces are whole whatever is in them: "{George W. Bush}", "{H[ae]mal}". "Of the family {Cruciferae} (syn. {Brassicaceae})" says something of the family and not of the word. The forms that an article begins with ("Battle, v. i. [imp. & p. p. {Battled}]") are no words close to it, and where a file has a copy of the article for each form, only that of the word itself counts for others (`Reader::names_form`).
+
+Links out of the dictionary, under pictures and in tables with headings (forms of verbs) are not shown, unless a caption makes them synonyms or the like.
+
+A link that leads nowhere and has a bracket in its text is one phrase or several words (`Reader::unfold`): "Zorn(es)ausbruch", but "cyganić (imperfective) ocyganić".
+
+Words that differ by marks or by a capital letter alone are different words: "schon" and "schön", "Mutter" and "mutter". `fold` makes them one, so each pair in `.ties` keeps how the text was written (`spelled`). Lists with small letters only have it from their articles (`capitals`). The number of a homonym is no part of the word (`bare`): "bank 1", "LIVRE.2" and "buy_1" are answered as "bank", "LIVRE" and "buy", but "March 17" is not "march".
+
+Files are made with little memory whatever the size of the dictionary, and nothing in an answer grows with it: every list that is read has a limit. Try a change on a dictionary with millions of entries too.
+
+Some articles have 400 KB. Nothing that is done for one piece of an article may go through all of the others: the test `long_articles` counts it.
+
+While a dictionary is read for the first time more words are found for the list on the screen. Nothing that is seen there may move (`grow` in `related.svelte.ts`): new words go to the unseen end of a long part or behind a number beside the name of their group, new groups come last.
+
+A word is shown only if it is a headword of the same dictionary. A group that is empty is better than a group with a wrong word in it: look at many random words of several dictionaries (the example `related`) after every change.
 
 ## Old WebViews
 

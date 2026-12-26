@@ -43,6 +43,16 @@ pub trait Dictionary: Send + Sync {
     fn meta(&self) -> &Meta;
     fn scan(&self, sink: &mut dyn Sink) -> Result<()>;
     fn article(&self, word: &str, loc: (u64, u64)) -> Result<Article>;
+    /// Tells the headwords that articles belong to, if the file keeps them apart from forms
+    /// and other names of theirs, and answers whether it does.
+    fn mains(&self, _f: &mut dyn FnMut(&str, (u64, u64))) -> Result<bool> {
+        Ok(false)
+    }
+    /// Whether an article costs the unpacking of a large piece of the file, which places with
+    /// equal first numbers share.
+    fn heavy(&self) -> bool {
+        false
+    }
     /// Finds a picture, sound, style or script by the name articles use.
     fn resource(&self, _name: &str) -> Result<Option<Vec<u8>>> {
         Ok(None)

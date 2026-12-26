@@ -1,0 +1,658 @@
+//! Words close to a word, from files of small dictionaries to groups on the screen.
+
+use dict_core::{Engine, Error, Look, ReadAt, Result, Source, Store, Vfs};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    sync::{atomic::{AtomicBool, Ordering::Relaxed}, Arc, Mutex},
+};
+
+/// Files and caches in memory.
+#[derive(Default)]
+struct Mem(Mutex<HashMap<String, Vec<u8>>>);
+impl Vfs for Mem {
+    fn list(&self, _: Look) -> Vec<(String, u64)> {
+        self.0.lock().unwrap().iter().map(|(name, data)| (name.clone(), data.len() as u64)).collect()
+    }
+    fn open(&self, path: &str) -> Result<Source> {
+        self.get(path).ok_or_else(|| Error::Io(std::io::ErrorKind::NotFound.into()))
+    }
+}
+impl Store for Mem {
+    fn get(&self, name: &str) -> Option<Source> {
+        Some(Arc::new(self.0.lock().unwrap().get(name)?.clone()))
+    }
+    fn put(&self, name: &str, data: &[u8]) -> Result<()> {
+        self.0.lock().unwrap().insert(name.into(), data.into());
+        Ok(())
+    }
+    fn remove(&self, name: &str) {
+        self.0.lock().unwrap().remove(name);
+    }
+}
+
+struct Book {
+    engine: Engine,
+    id: String,
+    files: Arc<Mem>,
+    store: Arc<Mem>,
+}
+impl Book {
+    fn new(file: &str, text: &str) -> Book {
+        Self::of_files(&[(file, text.as_bytes())])
+    }
+    fn of_files(all: &[(&str, &[u8])]) -> Book {
+        let files = Mem::default();
+        all.iter().for_each(|(name, data)| files.put(name, data).unwrap());
+        let (files, store) = (Arc::new(files), Arc::new(Mem::default()));
+        let engine = Engine::new(files.clone(), store.clone());
+        let id = engine.call("refresh", &Value::Null).unwrap()[0]["id"].as_str().unwrap().to_string();
+        let r = engine.call("index", &json!({ "id": id })).unwrap();
+        assert_eq!(r["state"], "ready", "{r}");
+        Book { engine, id, files, store }
+    }
+    /// The app is closed and started again.
+    fn again(mut self) -> Book {
+        self.engine = Engine::new(self.files.clone(), self.store.clone());
+        self.engine.call("refresh", &Value::Null).unwrap();
+        self
+    }
+    /// Makes the files and answers how many steps it took.
+    fn ready(self) -> Book {
+        let mut last = 0.0;
+        for _ in 0..100 {
+            let r = self.engine.call("relate", &json!({ "id": self.id })).unwrap();
+            if r["stage"] == "ready" {
+                return self;
+            }
+            let done = r["done"].as_f64().unwrap() + (r["stage"] == "read") as u8 as f64;
+            assert!(done >= last, "{r} after {last}");
+            last = done;
+        }
+        panic!("there is no end to it");
+    }
+    fn ask(&self, word: &str) -> Value {
+        self.engine.call("related", &json!({ "id": self.id, "word": word })).unwrap()
+    }
+    /// "syn: glad, merry; same: [радостный] joyful"
+    fn of(&self, word: &str) -> String {
+        let groups = self.ask(word);
+        let part = |p: &Value| {
+            let words: Vec<_> = p["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap()).collect();
+            let by = p["by"].as_str().unwrap();
+            if by.is_empty() { words.join(", ") } else { format!("[{by}] {}", words.join(", ")) }
+        };
+        let group = |g: &Value| format!("{}: {}", g["kind"].as_str().unwrap(), g["parts"].as_array().unwrap().iter().map(part).collect::<Vec<_>>().join(" "));
+        groups["groups"].as_array().unwrap().iter().map(group).collect::<Vec<_>>().join("; ")
+    }
+}
+
+fn dsl(from: &str, to: &str, body: &str) -> String {
+    format!("#NAME \"Little\"\n#INDEX_LANGUAGE \"{from}\"\n#CONTENTS_LANGUAGE \"{to}\"\n\n{body}")
+}
+
+#[test]
+fn words_with_the_same_translation() {
+    let body = "happy\n\t[p]adj[/p]\n\t[m1]1) счастливый, довольный[/m]\n\t[m1]2) удачный[/m]\n\t[m2][ex]happy end — счастливый конец[/ex][/m]\n\
+                glad\n\t[p]adj[/p]\n\t[m1]довольный; радостный[/m]\n\
+                lucky\n\t[p]adj[/p]\n\t[m1]счастливый; удачный[/m]\n\
+                fortunately\n\t[p]adv[/p]\n\t[m1]счастливый[/m]\n\
+                town\n\t[m1]город в долгом путешествии на север, Украина[/m]\n\
+                river\n\t[m1]река в долгом путешествии на север, Украина[/m]\n";
+    let b = Book::new("en-ru.dsl", &dsl("English", "Russian", body));
+    // Nothing is known of other articles yet.
+    let first = b.ask("happy");
+    assert_eq!((&first["word"], &first["roots"], &first["ties"]), (&json!("happy"), &json!(false), &json!(false)));
+    let b = b.ready();
+    assert_eq!((&b.ask("HAPPY")["word"], &b.ask("happy")["ties"]), (&json!("happy"), &json!(true)));
+    // An adverb is not close to an adjective.
+    assert_eq!(b.of("happy"), "same: [счастливый] lucky [довольный] glad");
+    assert_eq!(b.of("glad"), "same: [довольный] happy");
+    assert_eq!(b.of("town"), "");
+    assert_eq!(b.ask("nobody")["word"], Value::Null);
+}
+
+#[test]
+fn relations_that_are_stated_go_both_ways() {
+    let body = "glad\n\t[p]adj[/p]\n\t[m1]Feeling joy.[/m]\n\t[m1][b]Syn:[/b] [ref]joyful[/ref], merry[/m]\n\t[m1][b]Ant:[/b] sad[/m]\n\
+                joyful\n\t[m1]Full of joy.[/m]\n\
+                merry\n\t[m1]See [ref]cheerful[/ref].[/m]\n\
+                cheerful\n\t[m1]In good spirits.[/m]\n\
+                sad\n\t[m1]Feeling sorrow.[/m]\n\
+                merriest\n\t[m1]The same as merry.[/m]\n";
+    let b = Book::new("en.dsl", &dsl("English", "English", body));
+    // The article says so itself: no files are needed for it.
+    assert_eq!(b.of("glad"), "syn: joyful, merry; ant: sad");
+    assert_eq!(b.of("joyful"), "");
+    let b = b.ready();
+    assert_eq!(b.of("glad"), "syn: joyful, merry; ant: sad");
+    assert_eq!(b.of("joyful"), "syn: glad");
+    assert_eq!(b.of("sad"), "ant: glad");
+    assert_eq!(b.of("merry"), "syn: glad, merriest; family: merriest; see: cheerful");
+    assert_eq!(b.of("cheerful"), "see: merry");
+}
+
+#[test]
+fn definitions_of_one_word() {
+    let mut body = String::from(
+        "glad\n\t[p]adj.[/p]\n\t[m1]Merry; full of joy; cheerful.[/m]\n\
+         merry\n\t[p]adj.[/p]\n\t[m1]In good spirits.[/m]\n\
+         cheerful\n\t[p]adj.[/p]\n\t[m1]Of good cheer. --Merry.[/m]\n\
+         gaily\n\t[p]adv.[/p]\n\t[m1]Merry.[/m]\n\
+         familiarly\n\t[p]adj.[/p]\n\t[m1]As friends do.[/m]\n",
+    );
+    // A mark that begins many articles is not what they are about.
+    for w in ["bag", "bed", "box", "cup", "hat", "map", "pen"] {
+        body += &format!("{w}\n\t[p]adj.[/p]\n\t[m1]1. Familiarly. A thing that people often have at home.[/m]\n");
+    }
+    let b = Book::new("en.dsl", &dsl("English", "English", &body)).ready();
+    assert_eq!(b.of("glad"), "near: Merry, Cheerful".to_lowercase());
+    assert_eq!(b.of("merry"), "near: glad");
+    assert_eq!(b.of("cheerful"), "near: glad");
+    assert_eq!(b.of("familiarly"), "");
+    assert_eq!(b.of("bag"), "");
+}
+
+#[test]
+fn xdxf_with_types_of_references_and_subjects() {
+    let ar = |k: &str, def: &str| format!("<ar><k>{k}</k><def>{def}</def></ar>\n");
+    let text = format!(
+        "<?xml version=\"1.0\"?>\n<xdxf lang_from=\"ENG\" lang_to=\"ENG\" format=\"logical\" revision=\"034\"><meta_info><full_title>Little</full_title></meta_info><lexicon>\n{}{}{}{}{}{}</lexicon></xdxf>",
+        ar(
+            "car",
+            "<deftext>A road vehicle.</deftext><categ>Transport</categ><sr><kref type=\"syn\">motorcar</kref><kref type=\"hpr\">vehicle</kref><kref type=\"mer\">wheel</kref><kref type=\"phr\">to drive a car</kref><kref type=\"rel\">road</kref></sr>"
+        ),
+        ar("motorcar", "<deftext>It has a motor.</deftext><categ>Transport</categ>"),
+        ar("vehicle", "<deftext>A thing to go by.</deftext><categ>Transport</categ>"),
+        ar("wheel", "<deftext>It turns round.</deftext>"),
+        ar("to drive a car", "<deftext>To sit at the wheel.</deftext>"),
+        ar("road", "<deftext>A way between towns.</deftext>"),
+    );
+    let b = Book::new("little.xdxf", &text).ready();
+    assert_eq!(b.of("car"), "syn: motorcar; near: road; broader: vehicle; part: wheel; family: motorcar; phrase: to drive a car; topic: [Transport] motorcar, vehicle");
+    assert_eq!(b.of("vehicle"), "narrower: car; topic: [Transport] car, motorcar");
+    assert_eq!(b.of("wheel"), "whole: car");
+}
+
+#[test]
+fn babylon_sources_and_headwords_of_one_article() {
+    let text = "### Glossary title:Little\n### Source language:Russian\n### Target language:Russian\n### Glossary section:\n\n\
+                радость\n<b>сущ.</b> Чувство удовольствия.<br><i>Син.:</i> веселье, счастье\n\n\
+                веселье|весёлость\nСм. <a href=\"bword://радость\">радость</a>\n\n\
+                счастье\nПолное довольство.\n";
+    let b = Book::new("little.gls", text).ready();
+    assert_eq!(b.of("радость"), "syn: веселье, счастье");
+    assert_eq!(b.of("весёлость"), "card: веселье; see: радость");
+    assert_eq!(b.of("счастье"), "syn: радость");
+}
+
+#[test]
+fn files_go_with_their_dictionary() {
+    let b = Book::new("en-ru.dsl", &dsl("English", "Russian", "glad\n\tрадостный\nmerry\n\tрадостный\n")).ready();
+    let files = |b: &Book| b.store.0.lock().unwrap().keys().filter(|k| k.contains(".kin") || k.contains(".ties")).count();
+    assert_eq!((b.of("glad").as_str(), files(&b)), ("same: [радостный] merry", 3));
+    // Asked again, there is nothing to do.
+    assert_eq!(b.engine.call("relate", &json!({ "id": b.id })).unwrap()["stage"], "ready");
+    b.engine.call("forget", &json!({ "id": b.id })).unwrap();
+    assert_eq!(files(&b), 0);
+}
+
+/// Words of a dictionary that takes a while to read, and its text. Three words after each
+/// other have the same translations.
+fn long() -> (Vec<String>, String) {
+    let letters = |of: &str, n: usize| {
+        let of: Vec<char> = of.chars().collect();
+        (0..4).map(|k| of[n / of.len().pow(k) % of.len()]).collect::<String>()
+    };
+    let said = |n: usize| letters("абвгдежзклмнопрстуфхцчш", n);
+    let line = |n: usize| format!("\t[m1][trn]{}, {}[/trn][/m]\n\t[m2][ex]An example that is only there to be read, and nothing is found in it.[/ex][/m]\n", said(n * 2), said(n * 2 + 1));
+    let words: Vec<String> = (0..1500).map(|i| letters("abcdefghjklm", i)).collect();
+    let card = |(i, word): (usize, &String)| format!("{word}\n{}", (0..14).map(|k| line(i / 3 * 14 + k)).collect::<String>());
+    let text = words.iter().enumerate().map(card).collect::<String>();
+    (words, dsl("English", "Russian", &text))
+}
+
+/// Closed again and again in the middle of its work, the app goes on from there each time,
+/// and the files are the same as after one go.
+#[test]
+fn reading_goes_on_after_a_stop() {
+    let (words, text) = long();
+    let mut b = Book::new("en-ru.dsl", &text);
+    let (mut last, mut stops) = (0.0, 0);
+    loop {
+        let r = b.engine.call("relate", &json!({ "id": b.id })).unwrap();
+        if r["stage"] == "ready" {
+            break;
+        }
+        let done = r["done"].as_f64().unwrap();
+        if r["stage"] == "read" {
+            assert!(done > last || last == 0.0, "{done} after {last}");
+            last = done;
+            b.engine.call("relate", &json!({ "keep": true })).unwrap();
+            b = b.again();
+            stops += 1;
+        }
+    }
+    let files = |b: &Book| b.store.0.lock().unwrap().iter().filter_map(|(k, v)| Some((k.split_once(".ties")?.1.to_string(), v.to_vec()))).collect::<Vec<_>>();
+    let (mut these, mut others) = (files(&b), files(&Book::new("en-ru.dsl", &text).ready()));
+    these.sort();
+    others.sort();
+    assert!(stops > 3 && these == others, "{stops} stops, files {:?}", these.iter().map(|f| &f.0).collect::<Vec<_>>());
+    for i in (0..1500).step_by(3 * 37) {
+        let answer = b.ask(&words[i + 1]);
+        let mut near: Vec<&str> = answer["groups"].as_array().unwrap().iter().filter(|g| g["kind"] == "same").flat_map(|g| g["parts"].as_array().unwrap()).flat_map(|p| p["words"].as_array().unwrap()).map(|w| w.as_str().unwrap()).collect();
+        near.sort();
+        let mut others = [&words[i], &words[i + 2]];
+        others.sort();
+        assert_eq!(near, others);
+    }
+}
+
+/// While nobody waits for any of them, dictionaries get their files one after another.
+#[test]
+fn dictionaries_are_read_ahead() {
+    let little = dsl("English", "Russian", "glad\n\tрадостный\nmerry\n\tрадостный\n");
+    let (words, text) = long();
+    let b = Book::of_files(&[("a.dsl", little.as_bytes()), ("b.dsl", little.as_bytes()), ("c.dsl", text.as_bytes()), ("d.dsl", little.as_bytes())]);
+    let call = |method: &str, args: Value| b.engine.call(method, &args).unwrap();
+    let ids: Vec<Value> = call("dicts", json!({})).as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+    let [one, two, large, off] = &ids[..] else { panic!("{ids:?}") };
+    let done = |id: &Value| call("related", json!({ "id": id, "word": "glad" }))["ties"] == true;
+    // One has no index of words yet, and another is not used.
+    call("index", json!({ "id": large }));
+    call("index", json!({ "id": off }));
+    call("arrange", json!({ "order": [large, two, one, off], "off": [off] }));
+
+    // Somebody looked at a dictionary and went on to two others. What was read of it is kept.
+    let step = |id: &Value| call("relate", json!({ "id": id }))["done"].as_f64().unwrap();
+    while call("relate", json!({ "id": large }))["stage"] == "list" {}
+    let mut read = 0.0;
+    while read < 0.4 {
+        read = step(large);
+    }
+    call("index", json!({ "id": two }));
+    step(one);
+    step(two);
+    assert!(step(large) > read);
+
+    // First those that were begun, then the others in the order of the reader.
+    let ahead = || {
+        let mut order: Vec<Value> = Vec::new();
+        for _ in 0..200 {
+            let r = call("relate", json!({}));
+            let Some(id) = r.get("id") else {
+                assert_eq!(r, json!({ "stage": "ready", "done": 1 }));
+                return order;
+            };
+            if order.last() != Some(id) {
+                order.push(id.clone());
+            }
+        }
+        panic!("there is no end to it");
+    };
+    assert_eq!(ahead(), [large, two, one].map(Value::clone));
+    assert!([large, two, one].iter().all(|id| done(id)) && !done(off));
+    assert!(ahead().is_empty());
+    let same = &call("related", json!({ "id": large, "word": words[1] }))["groups"][0];
+    assert_eq!((&same["kind"], same["parts"][0]["words"].as_array().unwrap().len()), (&json!("same"), 2));
+    // Used again, it gets its files too. A new index takes them away.
+    call("arrange", json!({ "order": ids, "off": [] }));
+    assert_eq!(ahead(), [off.clone()]);
+    call("index", json!({ "id": one, "again": true }));
+    assert!(!done(one));
+    assert_eq!(ahead(), [one.clone()]);
+}
+
+/// A dictionary with which the app goes down before anything of it is kept, again and again.
+#[test]
+fn it_does_not_begin_for_ever() {
+    let mut b = Book::new("en-ru.dsl", &dsl("English", "Russian", "glad\n\tрадостный\nmerry\n\tрадостный\n"));
+    let step = |b: &Book| b.engine.call("relate", &json!({})).unwrap()["stage"].clone();
+    for _ in 0..5 {
+        assert_eq!(step(&b), "list");
+        b = b.again();
+    }
+    assert_eq!(step(&b), "ready");
+    assert_eq!(b.ask("glad")["ties"], false);
+    // Somebody looks at it.
+    let b = b.ready();
+    assert_eq!(b.of("glad"), "same: [радостный] merry");
+    assert!(b.store.0.lock().unwrap().keys().all(|k| !k.ends_with(".tries")));
+}
+
+/// Files on a card that somebody takes out while they are read.
+struct Card(Mem, Arc<AtomicBool>);
+struct Sheet(Source, Arc<AtomicBool>);
+impl ReadAt for Sheet {
+    fn len(&self) -> u64 {
+        self.0.len()
+    }
+    fn read_at(&self, pos: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        if self.1.load(Relaxed) { Err(std::io::ErrorKind::NotConnected.into()) } else { self.0.read_at(pos, buf) }
+    }
+}
+impl Vfs for Card {
+    fn list(&self, how: Look) -> Vec<(String, u64)> {
+        self.0.list(how)
+    }
+    fn open(&self, path: &str) -> Result<Source> {
+        if self.1.load(Relaxed) { Err(Error::Io(std::io::ErrorKind::NotConnected.into())) } else { Ok(Arc::new(Sheet(self.0.open(path)?, self.1.clone()))) }
+    }
+}
+#[test]
+fn a_card_that_goes_and_comes_back() {
+    let (words, text) = long();
+    let (files, out) = (Mem::default(), Arc::new(AtomicBool::new(false)));
+    files.put("en-ru.dsl", text.as_bytes()).unwrap();
+    let engine = Engine::new(Arc::new(Card(files, out.clone())), Arc::new(Mem::default()));
+    let id = engine.call("refresh", &Value::Null).unwrap()[0]["id"].clone();
+    engine.call("index", &json!({ "id": id })).unwrap();
+    let step = || engine.call("relate", &json!({}));
+    while step().unwrap()["stage"] == "list" {}
+    step().unwrap();
+    out.store(true, Relaxed);
+    assert_eq!(step().unwrap(), json!({ "id": id, "stage": "failed", "done": 0.0 }));
+    // It does not try for ever, unless somebody asks for this dictionary.
+    assert_eq!(step().unwrap(), json!({ "stage": "ready", "done": 1 }));
+    assert!((0..3).any(|_| engine.call("relate", &json!({ "id": id })).is_err()));
+    out.store(false, Relaxed);
+    while engine.call("relate", &json!({ "id": id })).unwrap()["stage"] != "ready" {}
+    let same = &engine.call("related", &json!({ "id": id, "word": words[1] })).unwrap()["groups"][0];
+    assert_eq!((&same["kind"], same["parts"][0]["words"].as_array().unwrap().len()), (&json!("same"), 2));
+}
+
+/// Words, their articles in HTML and their forms.
+fn stardict(name: &str, words: &[(String, String, Vec<&str>)]) -> Book {
+    let (mut idx, mut dict, mut syn) = (Vec::new(), Vec::new(), Vec::new());
+    for (n, (word, text, forms)) in words.iter().enumerate() {
+        let line = |file: &mut Vec<u8>, word: &str, numbers: &[usize]| {
+            file.extend(word.bytes().chain([0]));
+            numbers.iter().for_each(|n| file.extend((*n as u32).to_be_bytes()));
+        };
+        line(&mut idx, word, &[dict.len(), text.len()]);
+        forms.iter().for_each(|f| line(&mut syn, f, &[n]));
+        dict.extend(text.bytes());
+    }
+    // A file that was not copied to its end.
+    dict.truncate(dict.len() - if name.starts_with("Cut") { 5 } else { 0 });
+    let ifo = format!("StarDict's dict ifo file\nversion=2.4.2\nbookname={name}\nsametypesequence=h\n");
+    let files: [(&str, &[u8]); 4] = [("d.ifo", ifo.as_bytes()), ("d.idx", &idx), ("d.dict", &dict), ("d.syn", &syn)];
+    Book::of_files(&files[..if syn.is_empty() { 3 } else { 4 }])
+}
+
+/// An article that cannot be read takes nothing from the others.
+#[test]
+fn a_damaged_article() {
+    let mut words: Vec<(String, String, Vec<&str>)> = (0..300).map(|i| (format!("word{i}"), format!("<i>n</i> A thing with the number {i}."), vec![])).collect();
+    let text = |s: &str| s.to_string();
+    words.push((text("glad"), text("<i>adj</i> Feeling joy.<br><b>Syn:</b> merry, joyful"), vec![]));
+    words.push((text("merry"), text("<i>adj</i> In good spirits."), vec![]));
+    words.push((text("gladden"), text("<i>v</i> To make somebody glad."), vec![]));
+    let book = stardict("Cut", &words).ready();
+    assert_eq!((book.of("glad").as_str(), book.of("merry").as_str()), ("syn: merry", "syn: glad"));
+    assert!(book.engine.call("related", &json!({ "id": book.id, "word": "gladden" })).is_err());
+}
+
+/// A page with words on one subject, in groups, and links to it from their articles.
+#[test]
+fn subjects_with_pages() {
+    let names = ["glad", "happy", "jolly", "merry", "sad", "sorrow", "tears", "unhappy"];
+    let item = |(i, w): (usize, &&str)| format!("<li data-hw=\"{w}\" data-{}_t=\"b2\"> <a href=\"entry://{w}\">{w}</a><span class=\"pos\">word</span></li>", if i < 4 { "good_mood" } else { "sadness" });
+    let page = format!("<ul class=\"top-g\">{}</ul>", names.iter().enumerate().map(item).collect::<String>());
+    let topic = "<span class=\"topic-g\"><span class=\"prefix\">Topics </span><a class=\"Ref\" href=\"entry://@topic_feelings?level=b2\"><span class=\"topic\"><span class=\"topic_name\">Feelings</span><span class=\"topic_cefr\">b2</span></span></a></span>";
+    let mut words = vec![("@topic_feelings".to_string(), page, vec![])];
+    words.extend(names.map(|w| (w.to_string(), format!("<p>A word about how people feel.</p>{topic}"), vec![])));
+    let book = stardict("Little", &words).ready();
+    assert_eq!(book.of("merry"), "topic: [Feelings: good mood] glad, happy, jolly");
+    assert_eq!(book.of("tears"), "topic: [Feelings: sadness] sad, sorrow, unhappy");
+}
+
+/// Pages of a wiktionary: marks inside lists, and paragraphs about the origin of a word.
+#[test]
+fn senses_with_synonyms_and_the_origin_after_them() {
+    let senses = |all: &[(&str, &str)]| {
+        let of = |(sense, syn): &(&str, &str)| format!("<li>{sense}</li>{}", if syn.is_empty() { String::new() } else { format!("<ol style=\"list-style-type:lower-alpha\"><li><i>син.:</i> {syn}</li></ol>") });
+        format!("<p><b>Значение</b></p><ol>{}</ol>", all.iter().map(of).collect::<String>())
+    };
+    let words: Vec<(String, String, Vec<&str>)> = [
+        ("дом", senses(&[("здание, в котором живут", "жилище; <i>разг.</i>: хата"), ("семья", "")]) + "<p>Происходит от праслав. *domъ, русск. дом, укр. дім</p>"),
+        ("бездомник", senses(&[("тот, у кого нет жилья", "")]) + "<p>Происходит от прил. бездомный, из без- + дом, далее от праслав.</p>"),
+        ("домашний", senses(&[("связанный, соотносящийся по значению с существительным дом; семейный", "")])),
+        ("семья", senses(&[("те, кто живёт вместе", "")]) + "<p>Из праслав., дом, хата</p>"),
+        ("жилище", senses(&[("место, где живут", "")])),
+        ("хата", senses(&[("дом", "")])),
+        ("разг", senses(&[("помета", "")])),
+    ].map(|(w, text)| (w.to_string(), text, vec![])).into();
+    let book = stardict("Little ru-ru", &words).ready();
+    assert_eq!(book.of("дом"), "syn: жилище, хата; near: семья; family: домашний");
+    assert_eq!(book.of("жилище"), "syn: дом");
+    assert_eq!(book.of("хата"), "syn: дом");
+    assert_eq!(book.of("бездомник"), "");
+    assert_eq!(book.of("семья"), "near: дом");
+}
+
+/// Wikis have a page for each form of a word, with nothing but a link to the word.
+#[test]
+fn pages_of_forms() {
+    let bold = |s: &str| format!("<p style=\"margin-bottom:-0.5em; font-weight:bold;\">{s}:</p>");
+    let main = |word: &str, sense: &str, syn: &str| {
+        let syn = if syn.is_empty() { String::new() } else { bold("Synonyme") + &format!("<dl><dd>[1] <i>veraltet:</i> <a href=\"{syn}\">{syn}</a></dd></dl>") };
+        format!("<h2>{word} (Deutsch)</h2><h3><a href=\"http://x/Hilfe:Wortart#Substantiv\">Substantiv</a></h3>{}<dl><dd>[1] {sense}</dd></dl>{syn}{}", bold("Bedeutungen"), bold("Ähnliche Wörter (Deutsch)") + "<dl><dd><a href=\"Turm\">Turm</a></dd></dl>")
+    };
+    let form = |word: &str, what: &str, of: &str| {
+        let link = format!("<b><a href=\"{of}\">{of}</a></b>");
+        format!(
+            "<h2>{word} (Deutsch)</h2><h3>Deklinierte Form</h3>{}<ul><li>{what} Singular des Substantivs {link}</li></ul><table><tr><td><b>{word}</b> ist eine flektierte Form von {link}.<br>\
+             Alle weiteren Informationen findest du im Haupteintrag {link}.<br>Bitte nimm Ergänzungen deshalb auch nur dort vor.</td></tr></table>",
+            bold("Grammatische Merkmale")
+        )
+    };
+    let names = "Baum Berg Bild Buch Dach Dorf Fels Garten Hand Haus Herd Kind Kleid Korb Land Licht Mund Nest Pferd Ring Schiff Stein Tisch Turm Wald Zaun";
+    let mut words = Vec::new();
+    for (i, w) in names.split(' ').enumerate() {
+        let syn = if w == "Haus" { "Dach" } else { "" };
+        words.push((w.to_string(), main(w, &format!("ein Ding mit der Nummer {i}, das es sonst nicht gibt"), syn), vec![]));
+        for (end, what) in [("es", "Genitiv"), ("e", "Dativ"), ("er", "Nominativ")] {
+            words.push((format!("{w}{end}"), form(&format!("{w}{end}"), what, w), vec![]));
+        }
+    }
+    // Not a letter of it says whose form it is.
+    words.push(("ging".into(), form("ging", "Genitiv", "Haus"), vec![]));
+    // It has other marks, and nothing else tells it from the word itself.
+    words.push(("Bäum".into(), form("Bäum", "Nominativ", "Baum"), vec![]));
+    // Phrases have pages for their forms too.
+    words.push(("altes Haus".into(), main("altes Haus", "ein Ausdruck für einen Freund", ""), vec![]));
+    words.push(("altem Haus".into(), form("altem Haus", "Dativ", "altes Haus"), vec![]));
+    // Wikis have pages that are no words.
+    words.push(("Vorlage:altes Haus".into(), "<p>Diese Vorlage zeigt das alte Haus.</p>".into(), vec![]));
+    // Many lines that say the same, and a short article with such a link.
+    let lines = form("Zaunen", "Dativ", "Zaun").replace("<ul>", &format!("<ul>{}", "<li>Dativ Singular des Substantivs <b><a href=\"Zaun\">Zaun</a></b></li>".repeat(30)));
+    words.push(("Zaunen".into(), lines, vec![]));
+    words.push(("Turmbau".into(), "<h2>Turmbau (Deutsch)</h2><h3>Substantiv</h3>Errichtung eines hohen schmalen Gebäudes, gemacht des Substantivs <a href=\"Turm\">Turm</a>".into(), vec![]));
+    let book = stardict("Little de-de", &words).ready();
+    assert_eq!((book.of("Haus").as_str(), book.of("Dach").as_str()), ("syn: Dach; phrase: altes Haus", "syn: Haus"));
+    assert_eq!(book.of("Hauses"), "card: Haus; syn: Dach; phrase: altes Haus");
+    assert_eq!(book.of("ging"), "card: Haus; syn: Dach; phrase: altes Haus");
+    assert_eq!((book.of("Baum").as_str(), book.of("Baumes").as_str(), book.of("Bäum").as_str()), ("", "card: Baum", "card: Baum"));
+    assert_eq!((book.of("Zaunen").as_str(), book.of("Turmbau").as_str()), ("card: Zaun", "link: Turm"));
+}
+
+/// StarDict keeps other forms of its words in a file of their own.
+#[test]
+fn a_form_of_a_word_has_what_the_word_has() {
+    let mut words: Vec<(String, String, Vec<&str>)> = [
+        ("go", "<i>v</i> идти", vec!["goes", "going", "gone", "went"]),
+        ("saw", "<i>n</i> пила", vec!["saws"]),
+        ("see", "<i>v</i> видеть", vec!["saw", "seen", "sees"]),
+        ("spot", "<i>v</i> видеть", vec!["spotted"]),
+        ("walk", "<i>v</i> идти", vec!["walked", "walks"]),
+    ].map(|(w, text, forms)| (w.into(), text.into(), forms)).into();
+    // Every verb has forms with "have", and some have them with "be", which has an article too.
+    words.push(("be".into(), "<i>v</i> быть".into(), vec!["is"]));
+    words.extend((0..200).map(|i| (format!("verb{i:03}"), format!("<i>v</i> глагол {i}"), if i < 10 { vec!["be", "have"] } else { vec!["have"] })));
+    let book = stardict("Little", &words);
+    // Before anything is made: only what the article says.
+    assert_eq!(book.ask("went")["word"], "went");
+    let book = book.ready();
+    assert_eq!(book.of("go"), "same: [идти] walk");
+    assert_eq!(book.ask("went")["word"], "go");
+    assert_eq!(book.of("went"), "card: go; same: [идти] walk");
+    assert_eq!(book.of("saw"), "card: see");
+    assert_eq!(book.of("seen"), "card: see; same: [видеть] spot");
+    assert_eq!((book.of("have").as_str(), book.of("be").as_str(), book.of("is").as_str()), ("", "", "card: be"));
+}
+
+/// Some forms have an article of their own.
+#[test]
+fn forms_with_articles() {
+    let mut words = vec![
+        ("schön", "<i>Adj.</i> gut anzusehen, von angenehmer Art<p><b>Synonyme:</b> hübsch</p>", vec!["schöne"]),
+        ("hübsch", "<i>Adj.</i> von angenehmem Äußeren", vec![]),
+        // Greater words come first, lesser ones last.
+        ("schönen", "<i>V.</i> klären", vec!["schön"]),
+        ("ging", "<i>V.</i> von gehen", vec![]),
+        ("gehen", "<i>V.</i> sich auf den Füßen fortbewegen, einen Schritt nach dem anderen tun", vec!["ging"]),
+        // An ending is no word.
+        ("gut", "<i>Adj.</i> von hoher Güte, ohne Fehler", vec![]),
+        ("gut-", "<i>Präfix</i> eine lange Erklärung eines Präfixes, länger als alles andere hier", vec!["gut"]),
+        // Marks tell words from each other.
+        ("schon", "<i>Adv.</i> früher als gedacht", vec![]),
+        ("wenn schon, denn schon", "ganz oder gar nicht", vec![]),
+        ("bitte schön", "als Antwort auf einen Dank", vec![]),
+        ("Mutter", "<i>S.</i> Frau, die Kinder hat<p><b>Synonyme:</b> Mama</p>", vec!["Mütter"]),
+        ("Mama", "<i>S.</i> die eigene Mutter<p><b>Synonyme:</b> Mutter</p>", vec![]),
+        // So does a large letter.
+        ("mutter", "<i>V.</i> leise reden<p><b>Synonyme:</b> raunen</p>", vec![]),
+        ("raunen", "<i>V.</i> nicht laut reden<p><b>Synonyme:</b> mutter</p>", vec![]),
+        ("murmeln", "<i>V.</i> undeutlich reden<p><b>Synonyme:</b> mutter</p>", vec![]),
+        ("bemuttern", "<i>V.</i> umsorgen, als ob man eine Mutter ihrer Kinder wäre", vec!["mütter"]),
+    ];
+    // Verbs that teach an ending, and participles with an article that says nothing else.
+    let verbs: Vec<String> = "lachen machen wachen kochen suchen fluchen tauchen rauchen brauchen reichen streichen weichen bleichen gleichen fischen mischen wischen löschen zischen lauschen".split(' ').map(String::from).collect();
+    let ends: Vec<String> = verbs.iter().map(|v| format!("{v}d")).collect();
+    let tells: Vec<String> = verbs.iter().map(|v| format!("<i>Partizip</i> von {v}")).collect();
+    for (i, v) in verbs.iter().enumerate() {
+        words.push((v, "<i>V.</i> etwas tun, das man mit einem Verb dieser Art sagt", vec![&ends[i]]));
+        words.push((&ends[i], &tells[i], vec![]));
+    }
+    let words: Vec<(String, String, Vec<&str>)> = words.into_iter().map(|(w, html, forms)| (w.into(), html.into(), forms)).collect();
+    let book = stardict("Little de-de", &words).ready();
+    assert_eq!(book.of("schön"), "syn: hübsch; phrase: bitte schön; card: schöne, schönen");
+    assert_eq!(book.of("ging"), "card: gehen");
+    assert_eq!(book.of("gut"), "");
+    assert_eq!(book.of("Mütter"), "card: Mutter; syn: Mama");
+    assert_eq!((book.of("Mutter").as_str(), book.of("mutter").as_str()), ("syn: Mama", "syn: raunen, murmeln"));
+    assert_eq!(book.of("mütter"), "card: bemuttern");
+    assert_eq!(book.of("schon"), "phrase: wenn schon, denn schon");
+    // "Partizip von lachen" makes it a form, and no relative.
+    assert_eq!(book.of("lachen"), "card: lachend");
+}
+
+/// A list with small letters only: the articles know how words are written.
+#[test]
+fn small_letters() {
+    let of = |word: &str, html: &str| (word.to_string(), format!("<div>{html}</div>"), vec![]);
+    let words = [
+        of("dasein", "Dasein /n/<br>existence<br>Synonym: Sein"),
+        of("der sinn des lebens", "der Sinn des Lebens<br>meaning of life"),
+        of("dvd-spieler", "DVD-Spieler<br>DVD player"),
+        of("existieren", "existieren /v/<br>to exist<br>Synonym: sein"),
+        of("haus", "Haus /n/<br>house"),
+        of("heim", "Heim /n/<br>house"),
+        of("leben", "Leben /n/<br>life<br>Synonym: Dasein"),
+        of("leben", "leben /v/<br>to live<br>Synonym: existieren"),
+        of("sein", "Sein /n/<br>being"),
+        of("sein", "sein /v/<br>to be"),
+        of("sinn", "Sinn /n/<br>meaning"),
+        of("spieler", "Spieler /n/<br>player"),
+    ];
+    let book = stardict("Little de-en", &words).ready();
+    // The article says "Sein" or "sein".
+    assert_eq!(book.of("dasein"), "syn: Sein, Leben; family: Sein");
+    assert_eq!(book.of("existieren"), "syn: sein, leben");
+    // The entry that names this one does, too.
+    assert_eq!(book.of("haus"), "same: [house] Heim");
+    assert_eq!(book.of("sinn"), "phrase: der Sinn des Lebens");
+    assert_eq!(book.of("spieler"), "phrase: DVD-Spieler");
+}
+
+/// Headwords of one article, and phrases that have articles of their own.
+#[test]
+fn words_of_one_article() {
+    let of = |word: &str, html: &str, forms: &[&'static str]| (word.to_string(), format!("<div>{html}</div>"), forms.to_vec());
+    let words = [
+        of("launch", "launch /v/<br>starten", &[]),
+        of("launch sites", "launch sites /n/<br>Startplätze", &[]),
+        of("launchpads", "launch-pads /n/<br>Startplätze", &[]),
+        of("site", "site /n/<br>Standort", &[]),
+        of("sites", "site /n/<br>Standort", &[]),
+    ];
+    let book = stardict("Little en-de", &words).ready();
+    // "Launch" begins two of the articles, but they are about the launch sites and pads.
+    assert_eq!(book.of("launch sites"), "same: [Startplätze] launchpads");
+    assert_eq!(book.of("launchpads"), "same: [Startplätze] launch sites");
+    assert_eq!(book.of("sites"), "family: site; phrase: launch sites");
+
+    // "Cliché, ée" is "cliché" once more.
+    let mut words = vec![of("cliché", "cliché, ée<br>worn out", &["cliché, ée", "clichés"])];
+    words.extend(["jeune", "neuf", "usé", "vieux"].map(|w| of(w, w, &[])));
+    assert_eq!(stardict("Little fr-en", &words).ready().of("cliché"), "card: clichés");
+}
+
+/// The lists of dictd leave out hyphens, and several of their words may have one article.
+#[test]
+fn headwords_of_dictd() {
+    let book = |articles: &[(&[&str], &str)]| {
+        let digits = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let number = |n: usize| [n >> 12, n >> 6, n].map(|d| digits[d % 64] as char).iter().collect::<String>();
+        let (mut index, mut text) = (Vec::new(), String::new());
+        for (words, article) in articles {
+            index.extend(words.iter().map(|w| format!("{w}\t{}\t{}\n", number(text.len()), number(article.len()))));
+            text += article;
+        }
+        index.sort();
+        Book::of_files(&[("d.index", index.concat().as_bytes()), ("d.dict", text.as_bytes())]).ready()
+    };
+    let b = book(&[
+        (&["ash"], "ash /æʃ/ n\n  зола\n"),
+        (&["ashbin"], "ash-bin /ˈæʃbɪn/ n\n  пепельница\n"),
+        (&["ashtray"], "ash-tray /ˈæʃtreɪ/ n\n  пепельница\n"),
+        (&["tray"], "tray /treɪ/ n\n  поднос\n"),
+    ]);
+    assert_eq!(b.of("ashtray"), "same: [пепельница] ashbin");
+
+    // What stands between slashes is much longer than the words.
+    let said = "/(en)tʃaɪniːz(ja)letə (en)tʃaɪniːz(ja)letə (en)tʃaɪniːz(ja)letə (en)tʃaɪniːz(ja)letə/";
+    let words = "後口 あとくち aftertaste,後味 あとあじ aftertaste,水 みず water,火 ひ fire,山 やま mountain,川 かわ river,空 そら sky,木 き tree,石 いし stone,花 はな flower,鳥 とり bird,魚 さかな fish";
+    let words: Vec<Vec<&str>> = words.split(',').map(|w| w.split(' ').collect()).collect();
+    let texts: Vec<String> = words.iter().map(|w| format!("{} {said}, {} /ato/ (noun)\n1. {}\n", w[0], w[1], w[2])).collect();
+    let b = book(&words.iter().zip(&texts).map(|(w, text)| (&w[..2], text.as_str())).collect::<Vec<_>>());
+    assert_eq!(b.of("後口"), "same: [aftertaste] 後味; card: あとくち");
+    assert_eq!(b.of("あとくち"), "same: [aftertaste] 後味; card: 後口");
+}
+
+/// Words that only a number tells from each other, and a word that leads to all of them.
+#[test]
+fn words_with_numbers() {
+    let of = |word: &str, html: &str, forms: Vec<&'static str>| (word.to_string(), html.to_string(), forms);
+    let words = [
+        of("bank 1", "<i>n.</i> a place where money is kept<p><b>Synonyms:</b> depot</p>", vec!["bank"]),
+        of("bank 2", "<i>n.</i> the land along a river<p><b>Synonyms:</b> shore 1</p>", vec!["bank"]),
+        of("bank holiday", "<i>n.</i> a day when banks are closed", vec![]),
+        of("depot", "<i>n.</i> a place where things are kept", vec![]),
+        of("coast", "<i>n.</i> the land along a sea<p><b>Synonyms:</b> bank, march</p>", vec![]),
+        of("march", "<i>v.</i> to walk as soldiers do", vec![]),
+        of("march 17", "<i>n.</i> a day of spring", vec![]),
+        of("march past", "<i>n.</i> a parade", vec![]),
+        of("shore 1", "<i>n.</i> the land along a sea", vec!["shore"]),
+        of("shore 2", "<i>v.</i> to hold up with a beam", vec!["shore"]),
+    ];
+    let book = stardict("Little en-en", &words).ready();
+    assert_eq!(book.of("bank"), "card: bank 1, bank 2; syn: depot, shore, coast; phrase: bank holiday");
+    assert_eq!(book.of("bank 1"), "syn: depot, coast; phrase: bank holiday");
+    assert_eq!(book.of("bank 2"), "syn: shore, coast; phrase: bank holiday");
+    assert_eq!(book.of("shore 1"), "syn: bank");
+    assert_eq!(book.of("coast"), "syn: bank, march");
+    // A day of March is not that verb.
+    assert_eq!(book.of("march 17"), "");
+}

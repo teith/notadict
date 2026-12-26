@@ -1,10 +1,13 @@
 <script lang="ts">
-  // The words of one dictionary beside its article, like the edge of a paper one.
+  // The words of one dictionary beside its article: all of them, like the edge of a paper
+  // one, or those that belong together with the word being read.
   import { tick, untrack } from 'svelte';
   import { backend, type Dict } from './backend';
   import DictIcon from './DictIcon.svelte';
   import { t } from './i18n';
   import Icon from './Icon.svelte';
+  import RelatedWords from './RelatedWords.svelte';
+  import { prefs } from './settings.svelte.ts';
 
   let { dicts, dict = $bindable(), word, dark, below, onopen, onapart, onfail }: {
     /** Those that can be leafed through. */
@@ -127,6 +130,8 @@
 
   $effect(() => {
     const to = target(word);
+    // Out of sight the list waits, and comes to the word when it is seen again.
+    if (prefs.panelRelated) return;
     untrack(() => {
       if (to === stands) return;
       const here = stands.startsWith(target(''));
@@ -150,6 +155,7 @@
   }
   async function choose(id: string) {
     dict = id;
+    if (prefs.panelRelated) return void (choosing = false);
     stands = target(word);
     // The words of the old dictionary do not come up in between.
     await show({ word });
@@ -195,22 +201,30 @@
 </script>
 
 <nav aria-label={chosen?.name}>
-  <button class="name" aria-expanded={choosing} onclick={() => (choosing = !choosing)}>
-    {#if chosen}{#key dict}<DictIcon id={dict} name={chosen.name} {dark} size={22} />{/key}{/if}
-    <b dir="auto">{chosen?.name ?? ''}</b><i class={{ choosing }}><Icon name="down" /></i>
-  </button>
-  <div class={['list', { covered: choosing }]} bind:this={list} {onscroll}>
+  <div class="head">
+    <button class="name" aria-expanded={choosing} onclick={() => (choosing = !choosing)}>
+      {#if chosen}{#key dict}<DictIcon id={dict} name={chosen.name} {dark} size={22} />{/key}{/if}
+      <b dir="auto">{chosen?.name ?? ''}</b><i class={{ choosing }}><Icon name="down" /></i>
+    </button>
+    <div class="kinds" role="tablist" aria-label={chosen?.name}>
+      {#each ['relAll', 'related'] as const as name (name)}
+        <button role="tab" aria-selected={prefs.panelRelated === (name === 'related')} data-name={t(name)} onclick={() => (prefs.panelRelated = name === 'related')}>{t(name)}</button>
+      {/each}
+    </div>
+  </div>
+  <div class={['list', { covered: choosing || prefs.panelRelated }]} bind:this={list} {onscroll}>
     {#each words as w (w[0])}<button class={{ on: w[0] === at }} aria-current={w[0] === at || undefined} dir="auto" onclick={() => open(w)}
         oncontextmenu={(e) => onapart(w[1], e)}>{w[1]}</button>{/each}
   </div>
   <div class="track" bind:this={track}>
-    {#if count > 60 && !choosing}
+    {#if count > 60 && !choosing && !prefs.panelRelated}
       <div class={['handle', { held }]} data-still role="presentation" style:transform={`translateY(${part * (track ? room() : 0)}px)`}
         onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
         {#if held && hint}<output>{hint}</output>{/if}
       </div>
     {/if}
   </div>
+  {#if prefs.panelRelated && !choosing}<RelatedWords {dict} {word} {onopen} {onapart} {onfail} />{/if}
   {#if choosing}
     <div class="list dicts">
       {#each dicts as d (d.id)}
@@ -222,11 +236,18 @@
 
 <style>
   nav {
+    /* The name and the switch. */
+    --head: 96px;
     position: relative;
     display: flex;
     flex-direction: column;
     width: 100%;
     height: 100%;
+  }
+  .head {
+    display: flex;
+    flex-direction: column;
+    flex: none;
   }
   .name {
     display: flex;
@@ -262,6 +283,45 @@
   }
   .choosing {
     transform: rotate(180deg);
+  }
+  /* Two parts of one button, each as wide as its name asks for: the panel is narrow. */
+  .kinds {
+    display: flex;
+    flex: none;
+    height: 36px;
+    margin: 2px 12px 8px 10px;
+  }
+  .kinds button {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0 4px;
+    border-radius: 18px 8px 8px 18px;
+    background: var(--card);
+    color: var(--dim);
+    font-size: 14px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: background-color 0.2s, color 0.2s;
+  }
+  /* The chosen name is bolder: room for that is always there, so that nothing moves. */
+  .kinds button::after {
+    content: attr(data-name);
+    display: block;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    font-weight: 600;
+  }
+  .kinds button + button {
+    margin-left: 3px;
+    border-radius: 8px 18px 18px 8px;
+  }
+  .kinds [aria-selected='true'] {
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
+    font-weight: 600;
   }
   .list {
     position: relative;
@@ -320,10 +380,29 @@
   }
   .track {
     position: absolute;
-    top: 54px;
+    top: calc(var(--head) + 4px);
     right: 0;
     bottom: calc(var(--below) + 8px);
     width: 0;
+  }
+  /* A phone that lies on its side has no room for two rows: the name and the switch share one. */
+  @media (max-height: 480px) and (min-width: 560px) {
+    nav {
+      --head: 52px;
+    }
+    .head {
+      flex-direction: row;
+    }
+    .name {
+      flex: 1 1 96px;
+      min-width: 66px;
+      margin-top: 3px;
+    }
+    .kinds {
+      flex: 1 1 auto;
+      min-width: 0;
+      margin: 8px 12px 8px 4px;
+    }
   }
   /* A finger needs more than what is seen. */
   .handle {

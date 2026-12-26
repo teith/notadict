@@ -17,6 +17,7 @@ mod io;
 mod lang;
 mod mask;
 mod morph;
+mod related;
 mod render;
 mod script;
 mod sound;

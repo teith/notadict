@@ -175,6 +175,11 @@ impl Table {
         // Equal keys may begin in the block before the first one that matches.
         self.from(0, key.as_bytes()).saturating_sub(1)
     }
+    /// How many blocks begin with such a key.
+    fn starting(&self, prefix: &str) -> usize {
+        let from = self.from(0, prefix.as_bytes());
+        self.rows[from..].partition_point(|row| self.first(*row).starts_with(prefix.as_bytes()))
+    }
 }
 
 /// One without any entries.
@@ -287,6 +292,14 @@ impl Index {
         self.scan(from as usize / BLOCK, |n, e| Ok(n < from || f(n, e.see()?)))
     }
 
+    /// Where the articles of all entries are.
+    pub fn places(&self, mut f: impl FnMut(u32, (u64, u64))) -> Result<()> {
+        self.scan(0, |n, e| {
+            f(n, e.loc);
+            Ok(true)
+        })
+    }
+
     /// The number of the first entry whose key is not before `key`; `count` when all are.
     pub fn position(&self, key: &str) -> Result<u32> {
         let mut at = self.count;
@@ -321,10 +334,42 @@ impl Index {
         self.starting(prefix, |_, e| Ok(f(e.see()?)))
     }
 
+    /// The same with the numbers of entries.
+    pub fn those(&self, prefix: &str, mut f: impl FnMut(u32, Seen) -> bool) -> Result<()> {
+        self.starting(prefix, |n, e| Ok(f(n, e.see()?)))
+    }
+
+    /// The keys alone, as [`Self::prefix`] visits them, for going through many of them quickly.
+    pub fn keys(&self, prefix: &str, mut f: impl FnMut(u32, &str)) -> Result<()> {
+        self.starting(prefix, |n, e| {
+            f(n, text(e.key)?);
+            Ok(true)
+        })
+    }
+
+    /// How many entries have a key that starts with `prefix`, to within two blocks.
+    pub fn about(&self, prefix: &str) -> Result<usize> {
+        Ok(self.table()?.starting(prefix) * BLOCK)
+    }
+
     /// All entries whose key equals `key`.
     pub fn exact(&self, key: &str) -> Result<Vec<Entry>> {
         let mut out = Vec::new();
         self.among(&[key], |_, e| out.push(e.own()))?;
+        Ok(out)
+    }
+
+    /// The first entries whose key equals `key`, with their numbers. A list of all forms of
+    /// words may have thousands of them.
+    pub fn some(&self, key: &str, most: usize) -> Result<Vec<(u32, Entry)>> {
+        let mut out = Vec::new();
+        self.starting(key, |n, e| {
+            let same = e.key == key.as_bytes() && out.len() < most;
+            if same {
+                out.push((n, e.see()?.own()));
+            }
+            Ok(same)
+        })?;
         Ok(out)
     }
 
@@ -499,6 +544,18 @@ mod tests {
         let mut n = 0;
         ix.prefix("word01", |_| { n += 1; true }).unwrap();
         assert_eq!(n, 100);
+        let mut numbers = Vec::new();
+        ix.keys("word001", |n, k| numbers.push((n, k.to_string()))).unwrap();
+        assert_eq!((numbers.len(), &numbers[3]), (10, &(213, "word0013".to_string())));
+        let some: Vec<_> = ix.some("same", 70).unwrap().into_iter().map(|(n, e)| (n as u64, e.loc.0)).collect();
+        assert_eq!(some, (0..70).map(|i| (i, i)).collect::<Vec<_>>());
+        for (prefix, all) in [("word", 1000), ("same", 200), ("word0", 1000), ("word05", 100), ("x", 0), ("", 1200)] {
+            let about = ix.about(prefix).unwrap();
+            assert!(about.abs_diff(all) <= 2 * BLOCK, "{prefix}: {about}");
+        }
+        let mut places = Vec::new();
+        ix.places(|n, loc| places.push((n, loc))).unwrap();
+        assert_eq!((places.len(), places[0], places[205]), (1200, (0, (0, 0)), (205, (5, 7))));
     }
 
     /// Remembers what has been read.

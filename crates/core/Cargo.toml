@@ -36,3 +36,6 @@ name = "dictcli"
 
 [[example]]
 name = "check"
+
+[[example]]
+name = "related"

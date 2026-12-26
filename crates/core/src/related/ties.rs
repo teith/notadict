@@ -1,0 +1,247 @@
+//! Which articles say a word: pairs of the hash of a text and the number of a headword.
+//!
+//! A dictionary has one to several parts, each complete in itself, so that building
+//! never needs much memory. Nothing of them is kept in memory either: a question costs
+//! two or three small reads in each part.
+//!
+//! ```text
+//! magic | u32 pairs | u32 bits | u32 number of the first pair for each value of the first bits | u64 pair*
+//! ```
+
+use crate::{bad, io::read_vec, Result, Source};
+
+/// To be raised when the same dictionary has to get other files.
+pub const VERSION: &str = "DICTTI10";
+const HEAD: u64 = 16;
+/// Pairs in a part.
+const PART: usize = 2_000_000;
+
+/// A hash has 38 bits: these eight are told by the place in the file, the rest is in the pair.
+const TOP: u32 = 8;
+const REST: u32 = 30;
+const NUMBER: u32 = 24;
+const NOTE: u32 = 10;
+
+/// What the texts are.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Space {
+    /// A translation or a short definition. One that a single article has says nothing.
+    Said,
+    /// The other word of a relation that an article states. The note is its kind.
+    Named,
+    /// A subject that an article gives for its word.
+    Topic,
+    /// Headwords of one article, by its place.
+    Card,
+}
+
+pub fn key(space: Space, text: &str) -> u64 {
+    let bytes = std::iter::once(space as u8).chain(text.bytes());
+    let h = bytes.fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+    let h = (h ^ (h >> 32)).wrapping_mul(0xd6e8_feb8_6659_fd93);
+    h ^ (h >> 29)
+}
+
+/// The place among the shards, and what a pair begins with.
+fn cut(key: u64) -> (usize, u64) {
+    ((key >> (64 - TOP)) as usize, (key << TOP) >> (64 - REST) << (NUMBER + NOTE))
+}
+
+pub struct Builder {
+    /// Pairs that need company, and pairs that do not.
+    loose: Vec<Vec<u64>>,
+    firm: Vec<Vec<u64>>,
+    len: usize,
+}
+impl Default for Builder {
+    fn default() -> Self {
+        Builder { loose: vec![vec![]; 1 << TOP], firm: vec![vec![]; 1 << TOP], len: 0 }
+    }
+}
+/// Pairs on their way to a [`Builder`]. Several threads have them for one.
+#[derive(Default)]
+pub struct Notes(Vec<(Space, u8, u64)>);
+impl Notes {
+    pub fn add(&mut self, space: Space, text: &str, entry: u32, note: u16) {
+        let (shard, rest) = cut(key(space, text));
+        let pair = rest | (entry as u64 & ((1 << NUMBER) - 1)) << NOTE | (note as u64 & ((1 << NOTE) - 1));
+        self.0.push((space, shard as u8, pair));
+    }
+}
+impl Builder {
+    pub fn take(&mut self, notes: Notes) {
+        self.len += notes.0.len();
+        for (space, shard, pair) in notes.0 {
+            let to = if space == Space::Said { &mut self.loose } else { &mut self.firm };
+            to[shard as usize].push(pair);
+        }
+    }
+    pub fn full(&self) -> bool {
+        self.len >= PART
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// All of it as it is, to go on with it another time.
+    pub fn save(&self, out: &mut Vec<u8>) {
+        for pairs in self.loose.iter().chain(&self.firm) {
+            out.extend((pairs.len() as u32).to_le_bytes());
+            pairs.iter().for_each(|p| out.extend(p.to_le_bytes()));
+        }
+    }
+    pub fn load(mut file: &[u8]) -> Option<Builder> {
+        let mut b = Builder::default();
+        for pairs in b.loose.iter_mut().chain(&mut b.firm) {
+            let (count, rest) = file.split_first_chunk()?;
+            let (these, rest) = rest.split_at_checked(u32::from_le_bytes(*count) as usize * 8)?;
+            pairs.extend(these.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())));
+            b.len += pairs.len();
+            file = rest;
+        }
+        file.is_empty().then_some(b)
+    }
+
+    /// `whole`: there are no other parts where a text may be met once more.
+    pub fn build(self, whole: bool) -> Vec<u8> {
+        let mut all: Vec<Vec<u64>> = Vec::new();
+        for (mut loose, firm) in self.loose.into_iter().zip(self.firm) {
+            loose.sort_unstable();
+            loose.dedup_by_key(|p| *p >> NOTE);
+            if whole {
+                let same = |a: Option<&u64>, b: u64| a.is_some_and(|a| a >> (NUMBER + NOTE) == b >> (NUMBER + NOTE));
+                loose = (0..loose.len()).filter(|i| same(loose.get(i + 1), loose[*i]) || (*i > 0 && same(loose.get(i - 1), loose[*i]))).map(|i| loose[i]).collect();
+            }
+            loose.extend(firm);
+            loose.sort_unstable();
+            loose.dedup();
+            all.push(loose);
+        }
+        let count: usize = all.iter().map(Vec::len).sum();
+        // About thirty pairs for each value.
+        let bits = (count / 32).max(1).ilog2().clamp(TOP, 20);
+        let mut starts = vec![0u32; (1 << bits) + 1];
+        for (shard, pairs) in all.iter().enumerate() {
+            for p in pairs {
+                starts[bucket(shard, *p, bits) + 1] += 1;
+            }
+        }
+        for i in 1..starts.len() {
+            starts[i] += starts[i - 1];
+        }
+        let mut out = Vec::with_capacity(HEAD as usize + starts.len() * 4 + count * 8);
+        out.extend(VERSION.as_bytes());
+        out.extend((count as u32).to_le_bytes());
+        out.extend(bits.to_le_bytes());
+        starts.iter().for_each(|x| out.extend(x.to_le_bytes()));
+        all.iter().flatten().for_each(|x| out.extend(x.to_le_bytes()));
+        out
+    }
+}
+fn bucket(shard: usize, pair: u64, bits: u32) -> usize {
+    let more = bits - TOP;
+    shard << more | if more == 0 { 0 } else { (pair >> (64 - more)) as usize }
+}
+
+pub struct Part {
+    src: Source,
+    pairs: u64,
+    bits: u32,
+}
+impl Part {
+    pub fn open(src: Source) -> Result<Part> {
+        let head = read_vec(&*src, 0, HEAD)?;
+        let num = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().unwrap());
+        let (pairs, bits) = (num(8) as u64, num(12));
+        if &head[..8] != VERSION.as_bytes() || !(TOP..=20).contains(&bits) || src.len() != HEAD + ((1u64 << bits) + 1) * 4 + pairs * 8 {
+            return bad("the file of ties is damaged");
+        }
+        Ok(Part { src, pairs, bits })
+    }
+    fn read(&self, from: u64, n: u64) -> Result<Vec<u64>> {
+        let at = HEAD + ((1u64 << self.bits) + 1) * 4;
+        Ok(read_vec(&*self.src, at + from * 8, n * 8)?.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect())
+    }
+
+    /// Headwords whose articles have the text, with their notes; `most` at the most and
+    /// one more, to tell that there are others.
+    pub fn find(&self, key: u64, most: usize) -> Result<Vec<(u32, u16)>> {
+        let (shard, want) = cut(key);
+        let b = bucket(shard, want, self.bits) as u64;
+        let ends = read_vec(&*self.src, HEAD + b * 4, 8)?;
+        let mut lo = u32::from_le_bytes(ends[..4].try_into().unwrap()) as u64;
+        let mut hi = u32::from_le_bytes(ends[4..].try_into().unwrap()) as u64;
+        if lo > hi || hi > self.pairs {
+            return bad("the file of ties is damaged");
+        }
+        let end = hi;
+        // Something said everywhere may fill the whole piece.
+        while hi - lo > 128 {
+            let mid = (lo + hi) / 2;
+            if self.read(mid, 1)?[0] < want {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let mut out = Vec::new();
+        while lo < end {
+            let part = self.read(lo, (end - lo).min(128))?;
+            lo += part.len() as u64;
+            for p in part {
+                let rest = p >> (NUMBER + NOTE) << (NUMBER + NOTE);
+                if rest > want || out.len() > most {
+                    return Ok(out);
+                }
+                if rest == want {
+                    out.push(((p >> NOTE) as u32 & ((1 << NUMBER) - 1), (p & ((1 << NOTE) - 1)) as u16));
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{collections::HashSet, sync::Arc};
+
+    /// "Each" as a translation was once taken for "Dach" as a synonym.
+    #[test]
+    fn a_text_is_not_the_same_everywhere() {
+        let words = ["each", "dach", "bach", "saving", "raving", "", "a"];
+        let keys: HashSet<u64> = [Space::Said, Space::Named, Space::Topic].iter().flat_map(|s| words.map(|w| key(*s, w))).collect();
+        assert_eq!(keys.len(), 3 * words.len());
+    }
+
+    #[test]
+    fn finds_what_was_added() {
+        for (count, whole) in [(0, true), (10, true), (3000, false), (100_000, true)] {
+            // In whatever order they come.
+            let mut notes = [Notes::default(), Notes::default()];
+            for i in 0..count {
+                let n = &mut notes[(i / 10 % 2) as usize];
+                n.add(Space::Said, &format!("text {}", i / 3), i, i as u16 % 1024);
+                n.add(Space::Said, "everywhere", i, 0);
+                n.add(Space::Said, &format!("once {i}"), i, 1);
+                n.add(Space::Named, &format!("text {i}"), i, 2);
+            }
+            let mut b = Builder::default();
+            notes.into_iter().rev().for_each(|n| b.take(n));
+            let part = Part::open(Arc::new(b.build(whole))).unwrap();
+            let find = |space, text: &str| part.find(key(space, text), 50).unwrap();
+            assert!(find(Space::Said, "nothing").is_empty() && find(Space::Topic, "text 1").is_empty());
+            for i in (0..count).step_by(count as usize / 10 + 1) {
+                let n = i / 3 * 3;
+                let want: Vec<_> = (n..(n + 3).min(count)).map(|n| (n, n as u16 % 1024)).collect();
+                // The last one may be alone.
+                let want = if whole && want.len() < 2 { vec![] } else { want };
+                assert_eq!(find(Space::Said, &format!("text {}", i / 3)), want);
+                assert_eq!(find(Space::Named, &format!("text {i}")), [(i, 2)]);
+                assert_eq!(find(Space::Said, &format!("once {i}")).len(), !whole as usize);
+            }
+            assert_eq!(find(Space::Said, "everywhere").len(), (count as usize).min(51));
+        }
+    }
+}

@@ -29,11 +29,18 @@ impl Store for Cache {
     fn put(&self, name: &str, data: &[u8]) -> Result<()> {
         // Through a temporary file: the app may be killed at any moment.
         let tmp = self.0.join(format!("{name}.tmp"));
-        std::fs::write(&tmp, data)?;
-        Ok(std::fs::rename(tmp, self.0.join(name))?)
+        let done = std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, self.0.join(name)));
+        if done.is_err() {
+            // Half a file only makes a full disk fuller.
+            let _ = std::fs::remove_file(tmp);
+        }
+        Ok(done?)
     }
     fn remove(&self, name: &str) {
-        let _ = std::fs::remove_file(self.0.join(name));
+        // It may have been killed right then.
+        for file in [name, &format!("{name}.tmp")] {
+            let _ = std::fs::remove_file(self.0.join(file));
+        }
     }
 }
 

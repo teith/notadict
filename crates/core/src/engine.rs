@@ -22,6 +22,7 @@ use std::{
 };
 
 mod pictures;
+mod related;
 mod start;
 mod texts;
 
@@ -246,6 +247,7 @@ pub struct Engine {
     looking: Mutex<()>,
     works: Works,
     job: Mutex<Option<texts::Job>>,
+    related: related::State,
     /// Files that `serve` gave last.
     served: Mutex<Vec<(String, Arc<Vec<u8>>)>>,
     /// Pictures that the reader has loaded from sites, the oldest first.
@@ -365,6 +367,7 @@ impl Engine {
             looking: Mutex::default(),
             works: Works::default(),
             job: Mutex::default(),
+            related: Default::default(),
             served: Mutex::default(),
             pictures,
         }
@@ -388,10 +391,12 @@ impl Engine {
                 Ok(Value::Null)
             }
             "forget" => {
-                let slots = self.slots.read().unwrap();
-                if let Some(slot) = slots.iter().find(|x| x.info.id == s("id")) {
-                    ["words", "inner", "files", "icon"].iter().for_each(|k| self.store.remove(&Self::cache_name(&slot.info, k)));
-                    self.drop_texts(&slot.info);
+                // Nobody waits for other work with the list of dictionaries in hand.
+                let info = self.slots.read().unwrap().iter().find(|x| x.info.id == s("id")).map(|x| x.info.clone());
+                if let Some(info) = info {
+                    ["words", "inner", "files", "icon"].iter().for_each(|k| self.store.remove(&Self::cache_name(&info, k)));
+                    self.drop_texts(&info);
+                    self.drop_related(&info);
                 }
                 self.drop_pictures(s("id"))
             }
@@ -406,6 +411,10 @@ impl Engine {
             "gist" => self.gist(s("word"), &self.chosen(args), args["whole"].as_bool().unwrap_or(false)),
             "headwords" => self.headwords(s("id"), s("filter"), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
             "neighbours" => self.neighbours(s("id"), args["word"].as_str(), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
+            "related" => self.related(s("id"), s("word")),
+            "relate" if args["keep"] == true => self.relate_later(),
+            "relate" if args["id"].is_null() => self.relate_next(),
+            "relate" => self.relate(s("id")),
             "article" => self.article(s("id"), s("word"), serde_json::from_value(args["look"].clone()).unwrap_or_default()),
             "media" => self.media(s("id"), s("name")),
             "icon" => self.icon(s("id")),
@@ -627,8 +636,9 @@ impl Engine {
             let mut b = Shared { lists: Builders { words: Default::default(), inner: Default::default(), resources: Default::default(), has_resources: false }, work: &mut work };
             dict.scan(&mut b)?;
             let b = b.lists;
-            // It refers to entries by their numbers.
+            // They refer to entries by their numbers.
             self.drop_texts(&info);
+            self.drop_related(&info);
             self.drop_outlines();
             if b.has_resources {
                 self.store.put(&Self::cache_name(&info, "files"), &b.resources.build())?;
@@ -1275,6 +1285,13 @@ impl Live {
         Ok(&**self.dict.get().unwrap())
     }
 
+    /// Fails when its file is out of reach, say with the card it was on.
+    fn reach(&self) -> Result<()> {
+        let files = self.files.read().unwrap().clone();
+        let file = files.open(&self.path)?;
+        io::read_vec(&*file, 0, file.len().min(1)).map(|_| ())
+    }
+
     fn index<'a>(&self, cell: &'a OnceLock<Option<Index>>, kind: &str) -> Option<&'a Index> {
         let open = || {
             let file = self.store.get(&format!("{}{kind}", self.own))?;
@@ -1317,27 +1334,30 @@ impl Live {
         if redirected && entries.first().is_some_and(|e| e.word == word) {
             entries.retain(|e| e.word == word);
         }
-        for e in entries {
-            if !seen.insert(e.loc) {
-                continue;
-            }
-            match self.dict()?.article(&e.word, e.loc)? {
-                Article::Html(h) => out.push(h),
-                Article::Redirect(target) if depth < 8 => {
-                    let before = out.len();
-                    self.collect(&target, true, seen, out, depth + 1)?;
-                    // It may lead to a place in an article.
-                    if let Some((word, place)) = target.split_once('#').filter(|t| out.len() == before && !t.0.is_empty()) {
-                        self.collect(word, true, seen, out, depth + 1)?;
-                        if let Some(first) = out.get_mut(before) {
-                            let mut mark = String::from("<i hidden data-notadict-place=\"");
-                            formats::dsl::escape(&mut mark, place);
-                            first.insert_str(0, &(mark + "\"></i>"));
-                        }
+        entries.iter().try_for_each(|e| self.follow(e, seen, out, depth))
+    }
+
+    /// The article of an entry, or the one it leads to.
+    fn follow(&self, e: &Entry, seen: &mut HashSet<(u64, u64)>, out: &mut Vec<String>, depth: u32) -> Result<()> {
+        if !seen.insert(e.loc) {
+            return Ok(());
+        }
+        match self.dict()?.article(&e.word, e.loc)? {
+            Article::Html(h) => out.push(h),
+            Article::Redirect(target) if depth < 8 => {
+                let before = out.len();
+                self.collect(&target, true, seen, out, depth + 1)?;
+                // It may lead to a place in an article.
+                if let Some((word, place)) = target.split_once('#').filter(|t| out.len() == before && !t.0.is_empty()) {
+                    self.collect(word, true, seen, out, depth + 1)?;
+                    if let Some(first) = out.get_mut(before) {
+                        let mut mark = String::from("<i hidden data-notadict-place=\"");
+                        formats::dsl::escape(&mut mark, place);
+                        first.insert_str(0, &(mark + "\"></i>"));
                     }
                 }
-                Article::Redirect(_) => {}
             }
+            Article::Redirect(_) => {}
         }
         Ok(())
     }

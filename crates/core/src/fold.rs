@@ -1,17 +1,17 @@
-use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
+use std::sync::OnceLock;
+use unicode_normalization::char::{decompose_compatible, is_combining_mark};
 
 /// The form words are compared in: no case, accents or punctuation, so that
 /// "cafe" finds "Café" and "еще" finds "ещё".
 pub fn fold(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for c in s.nfkd().filter(|c| !is_combining_mark(*c)).flat_map(char::to_lowercase) {
-        if c.is_alphanumeric() {
-            out.push(c);
-        } else if (c.is_whitespace() || matches!(c, '-' | '‐'..='―' | '_' | '/'))
-            && !out.is_empty()
-            && !out.ends_with(' ')
-        {
-            out.push(' ');
+    let table = table();
+    for c in s.chars() {
+        match table.get(c as usize).copied().unwrap_or(MANY) {
+            NONE => {}
+            MANY => unfold(c, |c| put(&mut out, c)),
+            // The table has only letters of its own range, and spaces.
+            x => put(&mut out, char::from_u32(x as u32).unwrap_or(' ')),
         }
     }
     out.truncate(out.trim_end().len());
@@ -21,6 +21,89 @@ pub fn fold(s: &str) -> String {
     }
     out
 }
+fn put(out: &mut String, c: char) {
+    if c != ' ' || !(out.is_empty() || out.ends_with(' ')) {
+        out.push(c);
+    }
+}
+/// What is left of a character: letters, digits and spaces.
+fn unfold(c: char, mut put: impl FnMut(char)) {
+    decompose_compatible(c, |c| {
+        if is_combining_mark(c) {
+            return;
+        }
+        for c in c.to_lowercase() {
+            if c.is_alphanumeric() {
+                put(c);
+            } else if c.is_whitespace() || matches!(c, '-' | '‐'..='―' | '_' | '/') {
+                put(' ');
+            }
+        }
+    });
+}
+
+/// `char::is_alphabetic`, which has to search for letters that are not ASCII: here the ones
+/// of most dictionaries are known at once.
+pub fn is_letter(c: char) -> bool {
+    match c {
+        '\0'..='\x7f' => c.is_ascii_alphabetic(),
+        '\u{c0}'..='\u{24f}' => !matches!(c, '×' | '÷'),
+        '\u{400}'..='\u{481}' | '\u{48a}'..='\u{52f}' => true,
+        _ => c.is_alphabetic(),
+    }
+}
+/// `char::is_alphanumeric` in the same way.
+pub fn is_word(c: char) -> bool {
+    is_letter(c) || if c.is_ascii() { c.is_ascii_digit() } else { c.is_numeric() }
+}
+
+/// Which letters with marks a text has, in four bits: "schön" folds like "schon", but is
+/// another word. 0 is none. The dots of "ё" are often left out and tell nothing. Neither do
+/// signs of stress and the vowels of Hebrew and Arabic, but those of Hindi do.
+pub fn marks(text: &str) -> u8 {
+    let (mut h, mut last) = (0u32, ' ');
+    for c in text.chars() {
+        let c = if c.is_ascii() { c } else { unicode_normalization::char::compose(last, c).unwrap_or(c) };
+        last = c;
+        if (c as u32) >= 0x900 && is_combining_mark(c) {
+            h = h.wrapping_mul(37).wrapping_add(c as u32);
+            continue;
+        }
+        // Signs of Chinese and syllables of Korean have none.
+        if c.is_ascii() || matches!(c, 'ё' | 'Ё' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}') {
+            continue;
+        }
+        let small = c.to_lowercase().next().unwrap_or(c);
+        let bare = match table().get(c as usize) {
+            Some(x) => *x as u32 == small as u32 || *x == NONE,
+            None => {
+                let mut bare = true;
+                unfold(c, |x| bare &= x == small);
+                bare
+            }
+        };
+        if !bare {
+            h = h.wrapping_mul(37).wrapping_add(small as u32);
+        }
+    }
+    // This number keeps the marks that one letter may have apart in most languages.
+    if h == 0 { 0 } else { ((h.wrapping_mul(3_443_753_721) >> 16) % 15 + 1) as u8 }
+}
+
+/// Latin, Greek and Cyrillic letters, worked out once: they are most of what is folded.
+fn table() -> &'static [u16; 0x500] {
+    static TABLE: OnceLock<[u16; 0x500]> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        std::array::from_fn(|c| {
+            let mut left = NONE;
+            unfold(char::from_u32(c as u32).unwrap_or(' '), |c| left = if left == NONE && (c as u32) < MANY as u32 { c as u16 } else { MANY });
+            left
+        })
+    })
+}
+/// Nothing is left of the character, or not one letter.
+const NONE: u16 = 0;
+const MANY: u16 = u16::MAX;
 
 /// Base forms an inflected English word may come from, most likely first.
 /// Only for the list of similar words: articles are found by Hunspell dictionaries.
@@ -74,6 +157,41 @@ mod tests {
         assert_eq!(fold("don't"), "dont");
         assert_eq!(fold("€"), "€");
         assert_eq!(fold("日本語"), "日本語");
+    }
+    #[test]
+    fn marks_of_letters() {
+        assert!(["schon", "HAUS", "дом", "до\u{301}м", "ещё", "家", "하늘", "كِتَاب", "שָׁלוֹם"].iter().all(|w| marks(w) == 0));
+        assert_eq!((marks("schön"), marks("SCHÖN")), (marks("scho\u{308}n"), marks("schön")));
+        for (a, b) in [("schön", "schon"), ("côté", "cote"), ("côté", "côte"), ("рой", "рои"), ("かぎ", "かき"), ("bán", "bạn"), ("ano", "año"), ("समर", "समीर"), ("มา", "ม้า")] {
+            assert_ne!(marks(a), marks(b), "{a} {b}");
+        }
+    }
+    #[test]
+    fn letters_are_letters() {
+        for c in '\0'..=char::MAX {
+            assert_eq!((is_letter(c), is_word(c)), (c.is_alphabetic(), c.is_alphanumeric()), "{c:?}");
+        }
+    }
+    #[test]
+    fn the_table_folds_like_the_rules() {
+        use unicode_normalization::UnicodeNormalization;
+        let slow = |s: &str| {
+            let mut out = String::new();
+            for c in s.nfkd().filter(|c| !is_combining_mark(*c)).flat_map(char::to_lowercase) {
+                if c.is_alphanumeric() {
+                    out.push(c);
+                } else if (c.is_whitespace() || matches!(c, '-' | '‐'..='―' | '_' | '/')) && !out.is_empty() && !out.ends_with(' ') {
+                    out.push(' ');
+                }
+            }
+            let out = out.trim_end().to_string();
+            if out.is_empty() { s.trim().to_lowercase() } else { out }
+        };
+        for c in (0..0x3_0000).filter_map(char::from_u32) {
+            for s in [format!("a{c}b"), format!("{c}{c}"), format!("e\u{301}{c}\u{323}x ")] {
+                assert_eq!(fold(&s), slow(&s), "{:x}", c as u32);
+            }
+        }
     }
     #[test]
     fn english_forms() {
