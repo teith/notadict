@@ -1067,6 +1067,8 @@ impl Reader<'_> {
                     '.' if braces && next != '}' => None,
                     '{' if begins_remark(&text[end..]) => Some(Sep::Bracket),
                     '}' if remark => Some(Sep::Bracket),
+                    // "Amp?re": a letter was lost.
+                    '!' | '?' if is_letter(prev) && is_letter(next) => None,
                     '。' | '!' | '?' | '！' | '？' => Some(Sep::Stop),
                     '.' if !is_word(next) && next != ',' && next != '.' => (!inside_phrase(&text[from..at], &text[end..])).then_some(Sep::Stop),
                     '—' | '–' if prev == ' ' || next == ' ' => Some(Sep::Dash),
@@ -1476,6 +1478,7 @@ impl Reader<'_> {
                         i = to;
                         words
                     }
+                    None if !self.stands_alone(text, atoms, n) => vec![],
                     None => self.target(&target, part).into_iter().collect(),
                 };
                 // Where a reference leads to no headword it may be a translation.
@@ -2020,6 +2023,48 @@ impl Reader<'_> {
             words.extend(self.item(&long));
         }
         Some((to, words))
+    }
+
+    /// Whether the piece `n` of a link can be its word when no headword is like all of the link.
+    /// "Beyond compare, without compare" is a list. Of "1. glad", "glad (US)" and "jdn./etw. zeigen"
+    /// one piece is the word, and "die Kontrolle über jdn./etw. behalten" or "John A. Glad" has none.
+    fn stands_alone(&mut self, text: &str, atoms: &[Atom], n: usize) -> bool {
+        /// A longer link is no name of a word.
+        const MANY: usize = 12;
+        let a = &atoms[n];
+        let same = |b: &&Atom| b.look.link == a.look.link;
+        let from = n - atoms[..n].iter().rev().take(MANY).take_while(same).count();
+        let to = n + atoms[n..].iter().take(MANY).take_while(same).count();
+        let all = &atoms[from..to];
+        if all.len() == 1 || a.look.link == BRACES || (self.known)(&self.links[a.look.link as usize - 1]) {
+            return true;
+        }
+        let part = |b: &Atom| &text[b.from..b.to];
+        let object = |w: &str| is_object(&crate::fold(w));
+        let words = |b: &Atom| part(b).split(|c: char| !is_word(c)).filter(|w| w.contains(is_letter) && !labels::article(w) && !object(w)).count();
+        let marks = |b: &Atom| words(b) == 0 || b.look.role == Role::Label || pos(part(b)).is_some() || (text[b.to..].starts_with('.') && part(b).chars().count() <= 3);
+        let last = all.len() - 1;
+        let long = if last > 1 { 3 } else { 2 };
+        if all.len() < MANY && all.iter().enumerate().all(|(i, b)| words(b) <= long && (i == last || b.after == Sep::Item)) {
+            return true;
+        }
+        if marks(a) && n + 1 < to {
+            return false;
+        }
+        // "Riff. See also Thesaurus:joke"
+        let others = &atoms[from..n];
+        let others = &others[others.iter().rposition(|b| b.after == Sep::Colon).map_or(0, |i| i + 1)..];
+        if others.iter().all(marks) {
+            return a.after != Sep::Item || n + 1 == to;
+        }
+        // The verb comes last in "sich über jdn./etw. aufregen", unlike "rope sb./sth. together".
+        let first = part(&all[0]).split(' ').next().unwrap_or("");
+        let verb = matches!(first, "sich" | "zich" | "sig" | "seg") || object(first);
+        let small = |b: &Atom| b.after != Sep::Item && words(b) <= 2 && !part(b).contains(char::is_uppercase);
+        if verb && n + 1 == to && !part(a).contains(' ') && others.iter().all(small) {
+            return true;
+        }
+        all.len() <= 4 && all.iter().all(|b| !marks(b) && self.item(part(b)).is_some())
     }
 
     /// The headword of a phrase like "jdn./etw. verbinden".
@@ -2982,6 +3027,33 @@ mod tests {
             ("Synonyms: <a href=\"x\">jdn./etw. befördern</a>, <a href=\"glad\">glad</a>", "Syn:befördern Syn:glad"),
         ] {
             assert_eq!(rels(line, words), want, "{line}");
+        }
+    }
+
+    /// Links to phrases that are no headwords.
+    #[test]
+    fn links_in_pieces() {
+        let words = "glad merry sad st dass zeigen aufregen together behalten great_northern_glad re joke riff nerves";
+        for (link, want) in [
+            ("glad, merry", "Syn:glad Syn:merry"),
+            ("glad / gladdish", "Syn:glad"),
+            ("glad, sad glad, great northern glad", "Syn:glad Syn:great northern glad"),
+            ("1. glad", "Syn:glad"),
+            ("riff. See also Thesaurus:joke", "Syn:riff Syn:joke"),
+            ("riff. joke", "Syn:riff Syn:joke"),
+            ("jdn./etw. zeigen", "Syn:zeigen"),
+            ("sich über jdn./etw. aufregen", "Syn:aufregen"),
+            // The end or the beginning of a phrase.
+            ("die Kontrolle über jdn./etw. behalten", ""),
+            ("in Anbetracht der Tatsache, dass", ""),
+            ("glad, where nobody else is", ""),
+            ("rope sb./sth. together", ""),
+            ("got on sb.'s nerves", ""),
+            ("John A. Glad", ""),
+            ("St. Thomas of Guyana", ""),
+            ("Amp?re", ""),
+        ] {
+            assert_eq!(rels(&format!("Synonyms: <a href=\"x\">{link}</a>"), words), want, "{link}");
         }
     }
 
