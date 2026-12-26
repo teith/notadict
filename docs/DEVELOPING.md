@@ -33,6 +33,8 @@ The browser inside the app takes a second or so of the main thread on a slow pho
 
 Until the page is there, the window shows the first screen as `cover.ts` has described it the last time and `Sketch.kt` draws it. A popup shows its word and all that is around the article. The description is taken from the screen itself, so changes of styles need nothing. Two things do: a kind of drawing that `trace` does not know, such as a picture or a second shadow, for then there is no cover and the console tells why, and another part of the screen that depends on something new, which has to be added to `of` in `cover()` or `coverWord()`.
 
+A cheap phone needs a second before there is even a process that could draw. On phones with few points and Android 10 or 11 the system shows `drawable/start.xml` for so long: the field for a word and the bar with the sections, without anything in them. They have to stand where `App.svelte` puts them. Elsewhere the system shows nothing before the app does, since it does not know the theme chosen in the app (`values/bools.xml`).
+
 The page of a popup outlives its window (`Spare.kt`). It loads itself anew, with `waits` in `window.first.start`, and puts everything in its place that does not depend on the word: bars, cards, and frames for articles. The next popup hands it the word, even before it has a window: the page draws the articles while Android makes that. The browser takes no part in the first frame of the window, for the system shows nothing before that frame is done.
 
 While a page waits, nobody sees it and another window may be open. So it must not tell the system anything, and settings that the other window changes have to reach it: listen to `storage`.
