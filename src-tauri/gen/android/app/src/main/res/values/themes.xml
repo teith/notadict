@@ -6,6 +6,8 @@
         <!-- And before there is a process of the app, unless it is better to wait, see bools.xml. -->
         <item name="android:windowSplashscreenContent">@drawable/start</item>
         <item name="android:windowDisablePreview">@bool/quiet</item>
+        <!-- Else Android reads before the first frame how views go from one window to the next, and here none does. -->
+        <item name="android:windowActivityTransitions">false</item>
         <!-- The page goes behind them. From the theme it costs nothing, while a window asks the system for every colour that it sets. -->
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>

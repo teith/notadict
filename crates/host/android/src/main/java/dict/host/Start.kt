@@ -10,8 +10,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
+import android.provider.Settings
 import android.system.Os
 import android.util.Log
+import android.view.ViewConfiguration
 import android.webkit.WebSettings
 import androidx.profileinstaller.ProfileInstaller
 import androidx.webkit.Profile
@@ -64,8 +66,8 @@ internal const val SOON = 10_000L
 private val warm = AtomicBoolean()
 private val settled = AtomicBoolean()
 
-/** As many as are busy at a time: with the library, the disk, the browser, the looks of Android 12, a sketch and the table of files. */
-private const val HANDS = 6
+/** As many as are busy at a time: with the library, the disk, the browser, the looks of Android 12, a sketch, the table of files and questions. */
+private const val HANDS = 7
 private val hands = AtomicBoolean()
 private val jobs = LinkedBlockingQueue<() -> Unit>()
 /** Those that need Rust, until it is there. */
@@ -119,6 +121,7 @@ fun begin(context: Context, library: String) {
     // too, stands still for 20 ms: Linux waits until nobody can be looking into the old table. So a thread that
     // nobody waits for makes it large enough at once. Others go on meanwhile, as long as the old one has room.
     work { Os.close(Os.dup2(FileDescriptor.`in`, 1023)) }
+    work { askAhead(app) }
     work {
         System.loadLibrary(library)
         work(Native::windows)
@@ -132,6 +135,28 @@ fun begin(context: Context, library: String) {
     // The first window asks for them at once.
     work { settings(app) }
     work { readAhead(app) }
+}
+
+/**
+ * To make the first window, the main thread asks the system this and that and waits for every answer, on a slow phone
+ * for some milliseconds each. The answers stay in the process, so another thread asks before it.
+ */
+private fun askAhead(app: Context) {
+    val questions = listOf<() -> Any?>(
+        // Every view needs this, and this needs the manager of windows, which a window needs before all else.
+        { ViewConfiguration.get(app) },
+        // For a window itself.
+        { Settings.Global.getString(app.contentResolver, "render_shadows_in_compositor") },
+        { Settings.Global.getString(app.contentResolver, "force_resizable_activities") },
+        { app.packageManager.hasSystemFeature("android.software.picture_in_picture") },
+        // For its views.
+        { app.getSystemService(Context.ACCESSIBILITY_SERVICE) },
+        { app.getSystemService(Context.INPUT_METHOD_SERVICE) },
+        // For the browser.
+        { app.getSystemService(Context.CONNECTIVITY_SERVICE) },
+    )
+    // Not every version asks all of them, or lets an app do it.
+    for (ask in questions) runCatching(ask)
 }
 
 /** To be called from onCreate of the application: the system lets nobody load the browser before. */
@@ -164,8 +189,10 @@ internal fun isMissing(word: String) = synchronized(jobs) { early == null } && N
 internal fun drawn(activity: Activity, window: Int, first: Boolean) {
     Native.drawn(window, first)
     if (!first) return
-    // The browser takes long to start, so it begins while Rust prepares the window.
     val context = activity.applicationContext
+    // Settings of the browser, which waits until each has been read.
+    work { for (name in listOf("WebViewChromiumPrefs", "WebViewProfilePrefsDefault")) context.getSharedPreferences(name, Context.MODE_PRIVATE) }
+    // It takes long to start, so it begins while Rust prepares the window.
     if (activity !is Popup && startInPieces(context)) return
     // That is the way of WebViewCompat too.
     runCatching { WebSettings.getDefaultUserAgent(context) }
