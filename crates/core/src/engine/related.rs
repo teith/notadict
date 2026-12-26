@@ -851,14 +851,15 @@ impl Near<'_> {
     /// translation with the same beginning.
     fn family(&mut self, key: &str, shown: &str, own_language: bool, articles: &[String], all: &[Facts]) -> Result<()> {
         let (Some(open), Some(w)) = (self.open, letters(key)) else { return Ok(()) };
-        /// How sure a word has to be, and the least that articles can help. Fitted on lists
-        /// of derived words of seven languages.
-        const ENOUGH: f32 = 1.2;
-        const LEAST: f32 = -2.0;
-        /// The same for a word that articles say nothing for.
+        /// How sure a word has to be when articles say nothing for it, and the least that
+        /// they can help. Fitted on lists of derived words of twelve languages.
         const ALONE: f32 = 2.0;
+        const LEAST: f32 = -2.0;
         /// Articles read for one word.
         const ASKED: usize = 32;
+        // With their help it may be less, but a small dictionary has not taught much.
+        let taught = (self.live.words.count as f32 / 10_000.0).ln() / 6f32.ln();
+        let enough = ALONE - 0.8 * taught.clamp(0.0, 1.0);
         let usual = &open.roots.habits.usual;
         let mut found = family::family(&open.roots.rules, self, &w, LEAST);
         found.sort_by(|a, b| b.sure.total_cmp(&a.sure));
@@ -878,9 +879,9 @@ impl Near<'_> {
             let named = other.names(&k.word, &w).max(mine.names(&w, &k.word)) - if k.compound { 0.5 } else { 0.0 };
             let said = mine.echoes(&other, family::common(&k.word, &w)) * if own_language { 0.6 } else { 1.0 };
             let help = named.max(said) + 0.4 * named.min(said).max(0.0);
-            k.sure += if help > 0.0 { help } else { ENOUGH - ALONE };
+            k.sure += if help > 0.0 { help } else { enough - ALONE };
         }
-        found.retain(|k| k.sure >= ENOUGH);
+        found.retain(|k| k.sure >= enough);
         // Compounds come after the words made of this one alone: there can be hundreds.
         let compound = |k: &family::Kin| k.compound && k.word.len() > w.len();
         found.sort_by(|a, b| compound(a).cmp(&compound(b)).then(b.sure.total_cmp(&a.sure)));
@@ -894,7 +895,7 @@ impl Near<'_> {
                 continue;
             }
             // "Schonzeit" has nothing to do with "schön", but "häuslich" has with "Haus".
-            if same || (!k.compound && k.sure >= ENOUGH + 0.8) {
+            if same || (!k.compound && k.sure >= ALONE) {
                 self.show("family", "", word);
             }
         }
