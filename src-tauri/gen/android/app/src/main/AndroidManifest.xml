@@ -12,6 +12,12 @@
         android:label="@string/app_name"
         android:theme="@style/Theme.dict_app"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
+        <!-- The browser would ask Google Play services about the address of every page and article, and
+             show nothing before the answer. There is nothing to ask about: all of them come from this app,
+             and nobody else should know which words were looked up. Nor does anybody need its statistics. -->
+        <meta-data android:name="android.webkit.WebView.EnableSafeBrowsing" android:value="false" />
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
+
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:launchMode="singleTask"
