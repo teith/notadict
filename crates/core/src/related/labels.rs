@@ -179,13 +179,13 @@ const GROUPS: &[(Kind, &str)] = &[
 const OTHERS: &str = "translation|translations|etymology|origin|word origin|word history|history|pronunciation|examples|example|usage|usage notes|usage note|note|notes|\
      references|further reading|anagrams|descendants|statistics|quotations|inflection|conjugation|declension|\
      übersetzungen|übersetzung|herkunft|aussprache|beispiele|beispiel|worttrennung|reime|homophone|ähnliche wörter|ähnlichkeiten|referenzen|quellen|\
-     anagramme|anmerkung|anmerkungen|grammatische merkmale|bekannte namensträger|entlehnungen|\
+     anagramme|anmerkung|anmerkungen|bekannte namensträger|entlehnungen|ähnliche wörter aus allen sprachen|\
      étymologie|étym|traductions|traduction|prononciation|exemples|homonymes|paronymes|anagrammes|historique|remarque|rem|voir la conjugaison|\
      etimología|traducciones|pronunciación|ejemplos|etimologia|traduzione|pronuncia|esempi|tradução|pronúncia|\
      перевод|переводы|этимология|этим|произношение|примеры|пример|морфологические и синтаксические свойства|библиография|\
      paronyms|homophones|homonyms|омонимы|паронимы|омофоны";
 
-const MEANINGS: &str = "definition|definitions|meaning|meanings|sense|senses|bedeutung|bedeutungen|définition|définitions|signification|significations|definición|definiciones|\
+const MEANINGS: &str = "definition|definitions|meaning|meanings|sense|senses|bedeutung|bedeutungen|grammatische merkmale|définition|définitions|signification|significations|definición|definiciones|\
      significado|significados|definizione|definizioni|significato|significati|definição|definições|betekenis|betekenissen|betydelse|betydning|\
      значение|значения|семантические свойства|определение|значення|znaczenie|znaczenia|význam|významy|jelentés|anlam";
 

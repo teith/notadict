@@ -242,6 +242,40 @@ fn senses_with_synonyms_and_the_origin_after_them() {
     assert_eq!(book.of("семья"), "near: дом");
 }
 
+/// Wikis have a page for each form of a word, with nothing but a link to the word.
+#[test]
+fn pages_of_forms() {
+    let bold = |s: &str| format!("<p style=\"margin-bottom:-0.5em; font-weight:bold;\">{s}:</p>");
+    let main = |word: &str, sense: &str, syn: &str| {
+        let syn = if syn.is_empty() { String::new() } else { bold("Synonyme") + &format!("<dl><dd>[1] <i>veraltet:</i> <a href=\"{syn}\">{syn}</a></dd></dl>") };
+        format!("<h2>{word} (Deutsch)</h2><h3><a href=\"http://x/Hilfe:Wortart#Substantiv\">Substantiv</a></h3>{}<dl><dd>[1] {sense}</dd></dl>{syn}{}", bold("Bedeutungen"), bold("Ähnliche Wörter (Deutsch)") + "<dl><dd><a href=\"Turm\">Turm</a></dd></dl>")
+    };
+    let form = |word: &str, what: &str, of: &str| {
+        let link = format!("<b><a href=\"{of}\">{of}</a></b>");
+        format!(
+            "<h2>{word} (Deutsch)</h2><h3>Deklinierte Form</h3>{}<ul><li>{what} Singular des Substantivs {link}</li></ul><table><tr><td><b>{word}</b> ist eine flektierte Form von {link}.<br>\
+             Alle weiteren Informationen findest du im Haupteintrag {link}.<br>Bitte nimm Ergänzungen deshalb auch nur dort vor.</td></tr></table>",
+            bold("Grammatische Merkmale")
+        )
+    };
+    let names = "Baum Berg Bild Buch Dach Dorf Fels Garten Hand Haus Herd Kind Kleid Korb Land Licht Mund Nest Pferd Ring Schiff Stein Tisch Turm Wald Zaun";
+    let mut words = Vec::new();
+    for (i, w) in names.split(' ').enumerate() {
+        let syn = if w == "Haus" { "Dach" } else { "" };
+        words.push((w.to_string(), main(w, &format!("ein Ding mit der Nummer {i}, das es sonst nicht gibt"), syn), vec![]));
+        for (end, what) in [("es", "Genitiv"), ("e", "Dativ"), ("er", "Nominativ")] {
+            words.push((format!("{w}{end}"), form(&format!("{w}{end}"), what, w), vec![]));
+        }
+    }
+    // Not a letter of it says whose form it is.
+    words.push(("ging".into(), form("ging", "Genitiv", "Haus"), vec![]));
+    let book = stardict("Little de-de", &words).ready();
+    assert_eq!((book.of("Haus").as_str(), book.of("Dach").as_str()), ("syn: Dach", "syn: Haus"));
+    assert_eq!(book.of("Hauses"), "card: Haus; syn: Dach");
+    assert_eq!(book.of("ging"), "card: Haus; syn: Dach");
+    assert_eq!((book.of("Baum").as_str(), book.of("Baumes").as_str()), ("", "card: Baum"));
+}
+
 /// StarDict keeps other forms of its words in a file of their own.
 #[test]
 fn a_form_of_a_word_has_what_the_word_has() {
@@ -265,4 +299,40 @@ fn a_form_of_a_word_has_what_the_word_has() {
     assert_eq!(book.of("saw"), "card: see");
     assert_eq!(book.of("seen"), "card: see; same: [видеть] spot");
     assert_eq!((book.of("have").as_str(), book.of("be").as_str(), book.of("is").as_str()), ("", "", "card: be"));
+}
+
+/// Some forms have an article of their own.
+#[test]
+fn forms_with_articles() {
+    let mut words = vec![
+        ("schön", "<i>Adj.</i> gut anzusehen, von angenehmer Art<p><b>Synonyme:</b> hübsch</p>", vec!["schöne"]),
+        ("hübsch", "<i>Adj.</i> von angenehmem Äußeren", vec![]),
+        // Greater words come first, lesser ones last.
+        ("schönen", "<i>V.</i> klären", vec!["schön"]),
+        ("ging", "<i>V.</i> von gehen", vec![]),
+        ("gehen", "<i>V.</i> sich auf den Füßen fortbewegen, einen Schritt nach dem anderen tun", vec!["ging"]),
+        // An ending is no word.
+        ("gut", "<i>Adj.</i> von hoher Güte, ohne Fehler", vec![]),
+        ("gut-", "<i>Präfix</i> eine lange Erklärung eines Präfixes, länger als alles andere hier", vec!["gut"]),
+        // Marks tell words from each other.
+        ("schon", "<i>Adv.</i> früher als gedacht", vec![]),
+        ("wenn schon, denn schon", "ganz oder gar nicht", vec![]),
+        ("bitte schön", "als Antwort auf einen Dank", vec![]),
+    ];
+    // Verbs that teach an ending, and participles with an article that says nothing else.
+    let verbs: Vec<String> = "lachen machen wachen kochen suchen fluchen tauchen rauchen brauchen reichen streichen weichen bleichen gleichen fischen mischen wischen löschen zischen lauschen".split(' ').map(String::from).collect();
+    let ends: Vec<String> = verbs.iter().map(|v| format!("{v}d")).collect();
+    let tells: Vec<String> = verbs.iter().map(|v| format!("<i>Partizip</i> von {v}")).collect();
+    for (i, v) in verbs.iter().enumerate() {
+        words.push((v, "<i>V.</i> etwas tun, das man mit einem Verb dieser Art sagt", vec![&ends[i]]));
+        words.push((&ends[i], &tells[i], vec![]));
+    }
+    let words: Vec<(String, String, Vec<&str>)> = words.into_iter().map(|(w, html, forms)| (w.into(), html.into(), forms)).collect();
+    let book = stardict("Little de-de", &words).ready();
+    assert_eq!(book.of("schön"), "syn: hübsch; phrase: bitte schön; card: schöne, schönen");
+    assert_eq!(book.of("ging"), "card: gehen");
+    assert_eq!(book.of("gut"), "");
+    assert_eq!(book.of("schon"), "phrase: wenn schon, denn schon");
+    // "Partizip von lachen" makes it a form, and no relative.
+    assert_eq!(book.of("lachen"), "card: lachend");
 }

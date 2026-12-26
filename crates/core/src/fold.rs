@@ -57,6 +57,39 @@ pub fn is_word(c: char) -> bool {
     is_letter(c) || if c.is_ascii() { c.is_ascii_digit() } else { c.is_numeric() }
 }
 
+/// Which letters with marks a text has, in three bits: "schön" folds like "schon", but is
+/// another word. 0 is none. The dots of "ё" are often left out and tell nothing. Neither do
+/// signs of stress and the vowels of Hebrew and Arabic, but those of Hindi do.
+pub fn marks(text: &str) -> u8 {
+    let (mut h, mut last) = (0u32, ' ');
+    for c in text.chars() {
+        let c = if c.is_ascii() { c } else { unicode_normalization::char::compose(last, c).unwrap_or(c) };
+        last = c;
+        if (c as u32) >= 0x900 && is_combining_mark(c) {
+            h = h.wrapping_mul(37).wrapping_add(c as u32);
+            continue;
+        }
+        // Signs of Chinese and syllables of Korean have none.
+        if c.is_ascii() || matches!(c, 'ё' | 'Ё' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}') {
+            continue;
+        }
+        let small = c.to_lowercase().next().unwrap_or(c);
+        let bare = match table().get(c as usize) {
+            Some(x) => *x as u32 == small as u32 || *x == NONE,
+            None => {
+                let mut bare = true;
+                unfold(c, |x| bare &= x == small);
+                bare
+            }
+        };
+        if !bare {
+            h = h.wrapping_mul(37).wrapping_add(small as u32);
+        }
+    }
+    // This number keeps the marks that one letter may have apart in most languages.
+    if h == 0 { 0 } else { ((h.wrapping_mul(4_264_623_915) >> 16) % 7 + 1) as u8 }
+}
+
 /// Latin, Greek and Cyrillic letters, worked out once: they are most of what is folded.
 fn table() -> &'static [u16; 0x500] {
     static TABLE: OnceLock<[u16; 0x500]> = OnceLock::new();
@@ -124,6 +157,14 @@ mod tests {
         assert_eq!(fold("don't"), "dont");
         assert_eq!(fold("€"), "€");
         assert_eq!(fold("日本語"), "日本語");
+    }
+    #[test]
+    fn marks_of_letters() {
+        assert!(["schon", "HAUS", "дом", "до\u{301}м", "ещё", "家", "하늘", "كِتَاب", "שָׁלוֹם"].iter().all(|w| marks(w) == 0));
+        assert_eq!((marks("schön"), marks("SCHÖN")), (marks("scho\u{308}n"), marks("schön")));
+        for (a, b) in [("schön", "schon"), ("côté", "cote"), ("côté", "côte"), ("рой", "рои"), ("かぎ", "かき"), ("bán", "bạn"), ("ano", "año"), ("समर", "समीर"), ("มา", "ม้า")] {
+            assert_ne!(marks(a), marks(b), "{a} {b}");
+        }
     }
     #[test]
     fn letters_are_letters() {

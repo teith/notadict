@@ -53,10 +53,14 @@ cargo run --release --example related -p dict-core -- <folder> <cache> --new 300
 ## Related words
 
 - `related.rs` in the core reads one article: which words it names and what they are to its own word.
-- `related/labels.rs` has what dictionaries call such relations and parts of speech: "Syn.", "син.", "то же, что". A name that is missing is one more line there.
+- `related/labels.rs` has what dictionaries call such relations and parts of speech: "Syn.", "син.", "то же, что", `class="syn"`. A name that is missing is one more line there.
 - `related/family.rs` learns from a list of headwords how words of one root are made. Endings and prefixes of languages are not built in, and must not be.
 - `related/roots.rs` and `related/ties.rs` are the two files of a dictionary: `.kin` is made from its headwords, `.ties` from all its articles. When the same dictionary has to get other files after a change, raise the version in `MAGIC`.
 - `engine/related.rs` makes these files a step at a time, only while somebody looks at "Related", and puts an answer together.
+
+Some dictionaries list every form of every word. StarDict keeps forms in `.syn` (`Dictionary::mains`), in others entries that only lead to others are taken for forms when there are many of them (`Habits::leads`). Then only main words are learned from and shown, and a form is answered with what belongs to its main word.
+
+Files are made with little memory whatever the size of the dictionary, and nothing in an answer grows with it: every list that is read has a limit. Try a change on a dictionary with millions of entries too.
 
 A word is shown only if it is a headword of the same dictionary. A group that is empty is better than a group with a wrong word in it: look at many random words of several dictionaries (the example `related`) after every change.
 
