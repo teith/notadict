@@ -57,6 +57,15 @@ enum Job<'a> {
 const FRESH: Duration = Duration::from_secs(20);
 /// How many articles are made in advance: as many as the interface loads at once.
 const FIRST: usize = 3;
+/// How many dictionaries of a word may be seen in the first frame, and how much their pictures
+/// may weigh together.
+const SEEN: usize = 8;
+const ICONS: usize = 128 << 10;
+
+/// Longer texts are not looked up but laid out word by word, see `take` in App.svelte.
+fn is_word(text: &str) -> bool {
+    !text.is_empty() && text.encode_utf16().count() <= 80 && text.split_whitespace().count() <= 8
+}
 
 impl Start {
     /// Prepared answers are not true any more.
@@ -82,6 +91,9 @@ impl Engine {
 
     /// The same when the word is known: another app has sent it.
     pub fn expect(&self, word: &str, origin: &str) {
+        if !is_word(word) {
+            return self.wake();
+        }
         let habits = self.habits();
         let found = Answer::default();
         *self.start.expected() = Some(Expected { since: Instant::now(), word: word.into(), dicts: habits.dicts.clone(), found: Some(found.clone()), pages: vec![] });
@@ -103,6 +115,31 @@ impl Engine {
         each(pages, |([id, word, look], page)| {
             page.get_or_init(|| self.served_page(&id, &word, &look, origin));
         });
+    }
+
+    /// What the interface would ask for before its first frame, for hosts to put into the page:
+    /// the dictionaries, and what was found when another app has sent a word.
+    pub fn first(&self, word: Option<&str>) -> Value {
+        let Ok(dicts) = self.refresh(true) else { return json!({}) };
+        let mut first = json!({ "dicts": dicts });
+        let Some(word) = word.filter(|w| is_word(w)) else { return first };
+        let args = json!({ "dicts": self.habits().dicts });
+        if let Ok(answer) = self.lookup_expected(word, &args) {
+            let mut room = ICONS;
+            let ids: Vec<_> = answer["dicts"].as_array().into_iter().flatten().filter_map(|d| d["id"].as_str()).take(SEEN).collect();
+            let icons: serde_json::Map<_, _> = ids
+                .into_iter()
+                .filter_map(|id| Some((id.to_string(), self.icon(id).ok()?)))
+                .filter(|(_, icon)| {
+                    let size = icon["data"].as_str().map_or(0, str::len);
+                    let fits = size <= room;
+                    room -= if fits { size } else { 0 };
+                    fits
+                })
+                .collect();
+            first["found"] = json!({ "word": word, "dicts": args["dicts"], "answer": answer, "icons": icons });
+        }
+        first
     }
 
     /// Reads what the first search would otherwise wait for.

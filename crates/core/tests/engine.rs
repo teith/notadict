@@ -357,6 +357,17 @@ fn a_word_from_another_app_is_ready_when_asked_for() {
     // Such an answer is good for one time.
     assert!(counted(&mut || assert_eq!((lookup(&e, "cats"), page(&e)), (found.clone(), article.clone()))) > 0);
     assert_eq!(lookup(&e, "dog")["dicts"], json!([]));
+    // It may go into the page itself, with the pictures of the dictionaries.
+    e.expect("cats", "http://x");
+    let first = e.first(Some("cats"));
+    assert_eq!(first["dicts"], dicts);
+    let icons = json!({ id: null });
+    assert_eq!(first["found"], json!({ "word": "cats", "dicts": [id], "answer": found, "icons": icons }));
+    assert_eq!(counted(&mut || assert_eq!(page(&e), article)), 0);
+    // Without a word, or with a text to be read, there is nothing to find.
+    let read = "a long text ".repeat(9);
+    e.expect(&read, "http://x");
+    assert_eq!((e.first(None), e.first(Some(&read))), (json!({ "dicts": dicts }), json!({ "dicts": dicts })));
     // And not after a change of settings.
     e.expect("cats", "http://x");
     e.call("arrange", &json!({ "order": [], "off": [id] })).unwrap();

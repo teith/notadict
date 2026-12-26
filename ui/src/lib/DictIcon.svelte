@@ -1,14 +1,17 @@
 <script module lang="ts">
-  import { backend } from './backend';
+  import { backend, type Picture } from './backend';
 
-  const known = new Map<string, Promise<string>>();
+  const address = (i: Picture) => (i ? `data:${i.mime};base64,${i.data}` : '');
+  /** Those that need no waiting. */
+  const known = new Map(Object.entries(backend.first?.found?.icons ?? {}).map(([id, i]) => [id, address(i)]));
+  const asked = new Map<string, Promise<string>>();
   function find(id: string) {
-    let icon = known.get(id);
+    let icon = asked.get(id);
     if (!icon) {
-      icon = backend.call('icon', { id }).then((i) => (i ? `data:${i.mime};base64,${i.data}` : ''));
+      icon = backend.call('icon', { id }).then(address);
       // Asked again later: the dictionary may not be ready yet.
-      icon.catch(() => known.delete(id));
-      known.set(id, icon);
+      icon.then((src) => known.set(id, src), () => asked.delete(id));
+      asked.set(id, icon);
     }
     return icon;
   }
@@ -18,9 +21,12 @@
   // The dictionary's own picture, or the first letter of its name.
   let { id, name, dark, ready = true, size = 32 }: { id: string; name: string; dark: boolean; ready?: boolean; size?: number } = $props();
 
-  let src = $state('');
+  // svelte-ignore state_referenced_locally
+  let src = $state(known.get(id) ?? '');
   $effect(() => {
     if (!ready) return;
+    const there = known.get(id);
+    if (there !== undefined) return void (src = there);
     let stale = false;
     find(id).then((s) => !stale && (src = s), () => {});
     return () => (stale = true);
@@ -30,7 +36,7 @@
 </script>
 
 {#if src}
-  <img {src} alt="" style:width={`${size}px`} style:height={`${size}px`} onerror={() => (src = '')} />
+  <img {src} alt="" decoding="sync" style:width={`${size}px`} style:height={`${size}px`} onerror={() => (src = '')} />
 {:else}
   <span aria-hidden="true" style:width={`${size}px`} style:height={`${size}px`} style:font-size={`${size * 0.5}px`}
     style:background={`hsl(${hue}, ${dark ? '32%, 26%' : '58%, 87%'})`} style:color={`hsl(${hue}, ${dark ? '50%, 80%' : '60%, 27%'})`}>{letter}</span>

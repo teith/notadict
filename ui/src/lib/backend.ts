@@ -94,7 +94,7 @@ interface Methods {
   far_sound: [{ id: string; word: string; url: string }, { mime: string; data: string } | null];
   /** Where the article finds it afterwards: by address when the host serves articles, or as data. */
   picture_address: [{ url: string; look: Omit<Look, 'scale'>; served: boolean }, string | null];
-  icon: [{ id: string }, { mime: string; data: string } | null];
+  icon: [{ id: string }, Picture];
 }
 
 export interface Start {
@@ -109,18 +109,21 @@ export interface Start {
   systemFont?: SystemFontInfo;
 }
 
+/** The picture of a dictionary; null when it has none. */
+export type Picture = { mime: string; data: string } | null;
+
 /** What the app puts into the page while that is loading, so that the first frame waits for no answers. */
 export interface First {
   start: Start;
   /** Missing when they were not known yet. */
   dicts?: Dict[];
-  /** About the word that the window was opened for. */
-  found?: { word: string; dicts: string[] | null; answer: Found };
+  /** About the word that the window was opened for. `icons` are those of the first dictionaries. */
+  found?: { word: string; dicts: string[] | null; answer: Found; icons: Record<string, Picture> };
 }
 
 export interface Backend {
-  /** Missing when nothing has come with the page. Tells about the system what `start` would. */
-  first?(): First | undefined;
+  /** Missing when nothing has come with the page. */
+  first?: First;
   /** Apps read a folder in place; a browser has to copy files into its storage. */
   copies: boolean;
   call<M extends keyof Methods>(method: M, args: Methods[M][0]): Promise<Methods[M][1]>;
@@ -194,11 +197,12 @@ export async function fetchPicture(url: string): Promise<string> {
 
 const first = (window as { first?: First }).first;
 /** The answer that has come with the page. It is good for one time. */
+let answer = first?.found;
 function known(method: string, args: { word?: string; dicts?: string[] }): Promise<any> | undefined {
-  const found = first?.found;
-  if (method !== 'lookup' || !found || found.word !== args.word || String(found.dicts ?? '') !== String(args.dicts ?? '')) return;
-  delete first.found;
-  return Promise.resolve(found.answer);
+  if (method !== 'lookup' || !answer || answer.word !== args.word || String(answer.dicts ?? '') !== String(args.dicts ?? '')) return;
+  const found = answer.answer;
+  answer = undefined;
+  return Promise.resolve(found);
 }
 
 let tellNight: (night: boolean) => void = () => {};
@@ -210,9 +214,15 @@ function tell(s: Start) {
   if (s.systemFont) tellSystemFont(s.systemFont);
   return s;
 }
+/** A new listener hears at once what has come with the page. */
+function heard<K extends keyof Start>(what: K, f: (v: NonNullable<Start[K]>) => void) {
+  const v = first?.start[what];
+  if (v !== undefined && v !== null) f(v);
+  return f;
+}
 
 const app: Backend = {
-  first: () => first && { ...first, start: tell(first.start) },
+  first,
   copies: false,
   call: (method, args: object) => known(method, args) ?? invoke('call', { method, args }),
   page: (id, word, look) => `${convertFileSrc('', 'dict')}page/${id}/${encodeURIComponent(word)}?${encodeURIComponent(JSON.stringify(look))}`,
@@ -236,9 +246,9 @@ const app: Backend = {
     document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && take());
   },
   fontBase: native ? convertFileSrc('', 'dict') : undefined,
-  onNight: (f) => (tellNight = f),
-  onSystemColors: (f) => (tellSystemColors = f),
-  onSystemFont: (f) => (tellSystemFont = f),
+  onNight: (f) => void (tellNight = heard('night', f)),
+  onSystemColors: (f) => void (tellSystemColors = heard('dynamicColors', f)),
+  onSystemFont: (f) => void (tellSystemFont = heard('systemFont', f)),
   start: async () => tell(await invoke<Start>('take_query')),
   popupFull: (full) => void invoke('popup_full', { full }),
   dock: (top, smooth) => void invoke('dock', { top, smooth }),

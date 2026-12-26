@@ -1056,7 +1056,7 @@
     if (popup) under = [];
   }
   // What has come with the page is in its first frame. The popup needs a dictionary to begin with.
-  const first = untrack(() => backend.first?.());
+  const { first } = backend;
   if (first) begin(first.start);
   if (first?.dicts && (!first.start.popup || first.dicts.some((d) => d.state === 'ready'))) {
     dicts = first.dicts;
