@@ -90,7 +90,7 @@ Wikis also link the words of a phrase one by one. Links side by side in a list a
 
 Definitions name words too: "called also glad", "opposed to sad", "a kind of bread", "то же, что". Such formulas are one table in `labels.rs` (`FORMULAS`), each with where it may stand. A word after one counts when it is a link, or when all of the piece is headwords: "a kind of bread" is told, "a breed of large and powerful dogs" is not. In a bilingual dictionary a word of the definition is of the other language, even if it looks like a headword ("city" in an Italian dictionary), so there only formulas about the form of the word are read (`Custom::foreign`).
 
-Articles have entries inside: "**Emerald green**, a pigment, called also Paris green" stands under "green". A line that begins with a phrase apart from the text after it, and the lines set deeper under it, tell of that phrase (`Reader::is_inner`), so nothing they say of synonyms goes to the word itself.
+Articles have entries inside: "**Emerald green**, a pigment, called also Paris green" stands under "green". A line that begins with a phrase apart from the text after it, and the lines set deeper under it, tell of that phrase (`Reader::is_inner`), so nothing they say of synonyms goes to the word itself. A short definition with a style of its own looks much the same ("a building where things are stored" under "storehouse"), so the phrase has to have the word itself, and an explanation has to follow it.
 
 Links out of the dictionary, under pictures and in tables with headings (forms of verbs) are not shown, unless a caption makes them synonyms or the like.
 
