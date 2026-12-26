@@ -279,11 +279,14 @@
     look();
   }
   function look() {
-    let id = '';
-    for (const c of main.querySelectorAll<HTMLElement>('[data-dict]')) {
-      if (id && from(c) > 80) break;
-      id = c.dataset.dict!;
+    // The last one that begins above this line. There may be two hundred, and this runs with every move.
+    const all = main.querySelectorAll<HTMLElement>('[data-dict]');
+    let [a, b] = [0, all.length - 1];
+    while (a < b) {
+      const m = (a + b + 1) >> 1;
+      if (from(all[m]) > 80) b = m - 1; else a = m;
     }
+    let id = all[a]?.dataset.dict ?? '';
     const at = main.scrollTop;
     if (pinned) id = pinned;
     else if (at > 0 && !end && at + main.clientHeight >= main.scrollHeight - 2) id = shown[shown.length - 1]?.id ?? id;
