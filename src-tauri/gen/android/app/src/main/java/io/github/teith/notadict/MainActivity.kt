@@ -10,6 +10,7 @@ import dict.host.begin
 import dict.host.cover
 import dict.host.edges
 import dict.host.expect
+import dict.host.renew
 
 class MainActivity : PageActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,6 +32,6 @@ class MainActivity : PageActivity() {
   override fun onNewIntent(intent: Intent) {
     setIntent(intent)
     super.onNewIntent(intent)
-    expect(this)
+    renew(this)
   }
 }

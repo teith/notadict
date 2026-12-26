@@ -1101,6 +1101,7 @@
     side = start.side;
     tabs = [];
     tab = 0;
+    pages = [];
     screen = { at: 'home' };
   }
   /** The window was opened for this word, or for typing one. */
@@ -1142,9 +1143,11 @@
       // The popup leaves indexing to the app, unless there is nothing to show without it.
       if (popup && !dicts.some((d) => d.state === 'ready')) void index();
     }
-    backend.onQuery((word) => {
-      if (!popup) tab = 0;
-      take(word);
+    backend.onQuery((start) => {
+      begin(start);
+      bring(start.query);
+      // Android has covered a popup until the new word is there.
+      if (popup) hide();
     });
     // The system goes through every file for that, so whatever the reader has come for is first.
     if (!popup) setTimeout(() => later(() => void check()), 2500);
@@ -1155,11 +1158,15 @@
     if (!seen) backend.shown?.();
     seen = true;
   }
+  function hide() {
+    seen = !backend.shown;
+    // Some articles take long.
+    setTimeout(whole, 500);
+  }
   function start() {
     land();
     void rest();
-    // Some articles take long.
-    setTimeout(whole, 500);
+    hide();
   }
   untrack(() => {
     if (!waits) return start();
@@ -1174,7 +1181,7 @@
   });
   // At once, or together with the articles that it was opened for, so that nothing appears bit by bit.
   $effect(() => {
-    if (!waits && !lacking && (!first?.start.query || !['home', 'word'].includes(screen.at))) untrack(whole);
+    if (!seen && !waits && !lacking && (!first?.start.query || !['home', 'word'].includes(screen.at))) untrack(whole);
   });
   $effect(() => {
     if (lacking) void read();
