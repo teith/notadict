@@ -349,6 +349,29 @@ impl Index {
         })?;
         Ok(out)
     }
+    /// The entries with these numbers, which are in order. `f` gets the place among them.
+    pub fn these(&self, numbers: &[u32], mut f: impl FnMut(usize, Seen)) -> Result<()> {
+        let mut i = 0;
+        while let Some(first) = numbers.get(i).filter(|n| **n < self.count) {
+            let block = *first as usize / BLOCK;
+            let data = self.block(block)?;
+            let mut p = Parser(&data);
+            let mut n = block * BLOCK;
+            while let Some(wanted) = numbers.get(i).filter(|n| **n as usize / BLOCK == block) {
+                if p.0.is_empty() {
+                    i += 1;
+                    continue;
+                }
+                let e = p.entry()?;
+                if n == *wanted as usize {
+                    f(i, e.see()?);
+                    i += 1;
+                }
+                n += 1;
+            }
+        }
+        Ok(())
+    }
 
     /// Goes through entries whose key starts with `prefix`.
     fn starting(&self, prefix: &str, mut f: impl FnMut(u32, Raw) -> Result<bool>) -> Result<()> {
@@ -591,6 +614,22 @@ mod tests {
     }
 
     #[test]
+    fn many_entries_by_their_numbers() {
+        let mut b = IndexBuilder::default();
+        (0..1000u64).for_each(|i| b.add(&format!("word{i:04}"), (i, i * 7)));
+        let ix = Index::open(Arc::new(b.build())).unwrap();
+        for step in [1, 3, 63, 64, 65, 500, 2000] {
+            let numbers: Vec<u32> = (step as u32 / 2..1200).step_by(step).collect();
+            let mut got = Vec::new();
+            ix.these(&numbers, |i, e| got.push((i, e.own()))).unwrap();
+            let all: Vec<_> = numbers.iter().enumerate().filter_map(|(i, n)| Some((i, ix.get(*n).unwrap()?))).collect();
+            assert!(got == all && got.len() == numbers.iter().filter(|n| **n < 1000).count(), "{step}");
+        }
+        // Nobody asks like that, but it comes to an end.
+        ix.these(&[5, 5, 3, 70, 2], |_, _| {}).unwrap();
+    }
+
+    #[test]
     fn finds_a_piece_in_the_middle() {
         let mut b = IndexBuilder::default();
         for i in 0..5000u64 {
@@ -645,7 +684,7 @@ mod tests {
                 data[at] = with;
                 let Ok(ix) = Index::open(Arc::new(data)) else { continue };
                 // Whatever they say, they come back.
-                let _ = (ix.exact("word77"), ix.prefix("word4", |_| true), ix.walk(0, |_, _| true), ix.position("word9"), ix.common("wordy"), ix.having("7", 0, |_, _| true));
+                let _ = (ix.exact("word77"), ix.prefix("word4", |_| true), ix.walk(0, |_, _| true), ix.position("word9"), ix.common("wordy"), ix.having("7", 0, |_, _| true), ix.these(&[1, 70, 99, 999], |_, _| {}));
                 let _ = ix.among(&["word1", "word2", "word3", "x"], |_, _| {});
             }
             assert!(Index::open(Arc::new(whole[..at].to_vec())).and_then(|ix| ix.warm()).is_err());

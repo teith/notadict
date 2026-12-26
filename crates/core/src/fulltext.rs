@@ -322,8 +322,9 @@ struct Term {
     open: bool,
 }
 impl Term {
-    fn fits(&self, word: &str) -> bool {
-        if self.open { word.starts_with(&self.word) } else { word == self.word }
+    /// Whether it is this word, whose letters come one after the other, folded.
+    fn fits(&self, mut word: impl Iterator<Item = u8>) -> bool {
+        self.word.bytes().all(|b| word.next() == Some(b)) && (self.open || word.next().is_none())
     }
 }
 
@@ -349,19 +350,43 @@ impl Query {
         self.0.is_empty()
     }
 
+    /// Which groups stand where in a text: the number of the first word, the group, and how many words it has.
+    fn hits(&self, text: &str) -> Vec<(usize, usize, usize)> {
+        let mut hits = Vec::new();
+        // The same for those that have begun, with as many words as have been there.
+        let mut begun: Vec<(usize, usize, usize)> = Vec::new();
+        let (mut at, mut i) = (0, 0);
+        while let Some(place) = word(text, at) {
+            at = place.end;
+            let word = &text[place];
+            // Folding takes most of the time, and these need none.
+            let plain = word.len() <= LONGEST * 4 && word.is_ascii();
+            let folded = if plain { String::new() } else { fold(word) };
+            if folded.len() > LONGEST * 4 {
+                continue;
+            }
+            begun.extend((0..self.0.len()).map(|g| (i, g, 0)));
+            begun.retain_mut(|(start, g, n)| {
+                let (terms, plainly) = (&self.0[*g], word.bytes().filter(|b| *b != b'\'').map(|b| b.to_ascii_lowercase()));
+                if !(if plain { terms[*n].fits(plainly) } else { terms[*n].fits(folded.bytes()) }) {
+                    return false;
+                }
+                *n += 1;
+                if *n == terms.len() {
+                    hits.push((*start, *g, *n));
+                }
+                *n < terms.len()
+            });
+            i += 1;
+        }
+        hits.sort_unstable();
+        hits
+    }
+
     /// The place in a text where the words stand closest together. Every second
     /// piece is one of the words. None when quoted words are not side by side.
     pub fn snippet(&self, text: &str) -> Option<Vec<String>> {
-        let all: Vec<_> = words(text).collect();
-        // Which group a word may begin, for every word of the text.
-        let mut hits: Vec<(usize, usize, usize)> = Vec::new();
-        for i in 0..all.len() {
-            for (g, terms) in self.0.iter().enumerate() {
-                if terms.len() <= all.len() - i && terms.iter().zip(&all[i..]).all(|(t, w)| t.fits(&w.0)) {
-                    hits.push((i, g, terms.len()));
-                }
-            }
-        }
+        let hits = self.hits(text);
         // The shortest stretch with every group in it.
         let mut best: Option<(usize, usize)> = None;
         let mut seen = vec![0; self.0.len()];
@@ -382,10 +407,11 @@ impl Query {
             }
         }
         let (a, b) = best?;
+        let all: Vec<_> = words(text).map(|w| w.1).collect();
         let from = hits[a].0.saturating_sub(6);
         let to = (hits[b].0 + 14).min(hits[a].0 + 40).min(all.len());
         let mut out = vec![String::new()];
-        let mut at = if from == 0 { 0 } else { all[from].1.start };
+        let mut at = if from == 0 { 0 } else { all[from].start };
         if from > 0 {
             out[0].push('…');
         }
@@ -394,15 +420,15 @@ impl Query {
             if h.0 < from.max(skip) || h.0 >= to {
                 continue;
             }
-            let end = all[h.0 + h.2 - 1].1.end;
-            let start = all[h.0].1.start;
+            let end = all[h.0 + h.2 - 1].end;
+            let start = all[h.0].start;
             out.last_mut().unwrap().push_str(&text[at..start]);
             out.push(text[start..end].to_string());
             out.push(String::new());
             at = end;
             skip = h.0 + h.2;
         }
-        let end = all[to - 1].1.end.max(at);
+        let end = all[to - 1].end.max(at);
         out.last_mut().unwrap().push_str(&text[at..end]);
         if to < all.len() {
             out.last_mut().unwrap().push('…');
@@ -442,6 +468,8 @@ mod tests {
         assert_eq!(show("fox quick", texts[1]).unwrap(), "a |fox| that is |quick|");
         assert_eq!(show("\"quick brown\"", texts[0]).unwrap(), "the |quick brown| fox");
         assert_eq!(show("\"quick fox\"", texts[0]), None);
+        assert_eq!(show("\"DONT stop*\" e\u{301}te", "I don't stopped l'\u{e9}t\u{e9}; Don't Stopping \u{c9}TE").unwrap(), "I |don't stopped| l'\u{e9}t\u{e9}; |Don't Stopping| |\u{c9}TE|");
+        assert_eq!(show("\"b b\" b", "a b b b").unwrap(), "a |b b| |b|");
         let long = format!("{} fox {} quick fox {}", "a ".repeat(50), "b ".repeat(50), "c ".repeat(50));
         assert_eq!(show("fox quick", &long).unwrap(), "…b b b b b b  |quick| |fox| c c c c c c c c c c c c c…");
     }

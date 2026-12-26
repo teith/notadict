@@ -5,12 +5,22 @@ use crate::{
     crew::{cores, together},
     fulltext::{self, Part, PartBuilder, Query, PART},
 };
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::{
+    panic::{catch_unwind, AssertUnwindSafe},
+    time::{Duration, Instant},
+};
 
 /// Bytes of articles read in one call, so that others get their turn.
 const STEP: usize = 3 << 20;
 /// So many threads read them. One is left for the reader, who may go on meanwhile.
 const HANDS: usize = 4;
+
+/// A search comes back after that time with what it has found, once it has read so many articles.
+const PATIENCE: Duration = Duration::from_millis(150);
+const ENOUGH: usize = 500;
+/// It reads as many of them together as take about so long.
+const TURN: Duration = Duration::from_millis(400);
+const MOST: usize = 50_000;
 
 /// An index that is being built.
 pub(super) struct Job {
@@ -131,11 +141,16 @@ impl Engine {
     /// Articles with all the words. `from` is what the previous answer called `next`.
     pub(super) fn texts(&self, query: &str, dicts: &Dicts, from: &Value, limit: usize) -> Result<Value> {
         let query = Query::new(query);
-        let (first, mut skip) = (from[0].as_u64().unwrap_or(0) as usize, from[1].as_u64().unwrap_or(0) as usize);
+        let number = |i: usize| from[i].as_u64().unwrap_or(0) as usize;
+        let (first, mut skip) = (number(0), number(1));
         let mut hits = Vec::new();
         let mut next = Value::Null;
-        // Quoted words may be scattered in most articles: reading has to stop somewhere.
-        let mut left = 2000;
+        // A browser has no clock for us.
+        let since = (!cfg!(target_family = "wasm")).then(Instant::now);
+        let mut read = 0;
+        // Mostly each of them fits. But quoted words may be scattered in most articles, and the more of these are read
+        // together, the less has to be unpacked twice.
+        let mut many = number(2).max(limit);
         'all: for (i, (info, live)) in dicts.iter().enumerate().skip(first) {
             let Some(parts) = live.texts() else { continue };
             if query.is_empty() {
@@ -146,20 +161,58 @@ impl Engine {
                 found.extend(p.find(&query)?);
             }
             found.sort_unstable();
-            for (k, n) in found.into_iter().enumerate().skip(std::mem::take(&mut skip)) {
-                if hits.len() == limit || left == 0 {
-                    next = json!([i, k]);
+            let mut at = std::mem::take(&mut skip);
+            while at < found.len() {
+                if read > 0 {
+                    let wanted = if hits.len() == limit { limit } else { limit - hits.len() };
+                    let turn = since.map_or(u128::MAX, |t| read as u128 * TURN.as_micros() / t.elapsed().as_micros().max(1));
+                    many = (wanted * (read + 1) / (hits.len() + 1)).min(5 * read).min(turn.min(MOST as u128) as usize).max(1);
+                }
+                if hits.len() == limit || read >= ENOUGH && since.is_none_or(|t| t.elapsed() > PATIENCE) {
+                    next = json!([i, at, many]);
                     break 'all;
                 }
-                left -= 1;
-                let Some(e) = live.words().get(n)? else { continue };
-                let Ok(Article::Html(html)) = live.dict()?.article(&e.word, e.loc) else { continue };
-                if let Some(s) = query.snippet(&text::plain(&html)) {
-                    hits.push(json!({ "id": info.id, "name": info.meta.name, "word": e.word, "text": s }));
+                let some = &found[at..found.len().min(at + many.min(MOST))];
+                for passage in passages(live, some, &query)? {
+                    if hits.len() == limit {
+                        break;
+                    }
+                    (at, read) = (at + 1, read + 1);
+                    if let Some((word, text)) = passage {
+                        hits.push(json!({ "id": info.id, "name": info.meta.name, "word": word, "text": text }));
+                    }
                 }
             }
         }
         let missing: Vec<_> = dicts.iter().filter(|d| d.1.texts().is_none()).map(|d| &d.0.id).collect();
         Ok(json!({ "hits": hits, "next": next, "missing": missing }))
     }
+}
+
+/// Reads articles and finds the place where the words stand, for each its headword and that. Nothing where quoted words
+/// are not side by side.
+fn passages(live: &Live, numbers: &[u32], query: &Query) -> Result<Vec<Option<(String, Vec<String>)>>> {
+    let dict = live.dict()?;
+    let mut all = Vec::with_capacity(numbers.len());
+    live.words().these(numbers, |i, e| all.push((e.loc, i, e.word.to_string())))?;
+    // In the order of the file, so that each packed part of it is unpacked once.
+    all.sort_unstable();
+    // What is packed as a whole can only be read in turn.
+    let hands = if dict.packed().is_some() { 1 } else { cores() };
+    let (rest, seen) = (Mutex::new(&all[..]), Mutex::new(vec![None; numbers.len()]));
+    together(hands, || loop {
+        let mut left = rest.lock().unwrap();
+        let Some(first) = left.first() else { break };
+        // Neighbours go to the same thread.
+        let (mine, others) = left.split_at(left.iter().take(16).take_while(|e| e.0 .0 - first.0 .0 <= 64 << 10).count());
+        *left = others;
+        drop(left);
+        for (loc, i, word) in mine {
+            let Ok(Article::Html(html)) = dict.article(word, *loc) else { continue };
+            if let Some(text) = query.snippet(&text::plain(&html)) {
+                seen.lock().unwrap()[*i] = Some((word.clone(), text));
+            }
+        }
+    });
+    Ok(seen.into_inner().unwrap())
 }

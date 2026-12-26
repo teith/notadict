@@ -16,7 +16,7 @@
   } = $props();
 
   let hits = $state.raw<TextHit[]>([]);
-  let next = $state.raw<[number, number] | null>(null);
+  let next = $state.raw<number[] | null>(null);
   let missing = $state.raw<string[]>([]);
   let searched = $state(false);
   let error = $state('');
