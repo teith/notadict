@@ -1,6 +1,6 @@
 // The categories of settings. The app knows them before it has read the settings themselves, see more.ts.
 import type { Key } from '../i18n';
-import type { IconName } from '../Icon.svelte';
+import type { IconName } from '../icons';
 
 export const parts = [
   { id: 'look', icon: 'theme', name: 'setLook', about: 'partLook' },

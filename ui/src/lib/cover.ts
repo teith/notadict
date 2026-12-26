@@ -7,8 +7,8 @@ import { backend, type CoverName } from './backend';
 import { bar, type ButtonId } from './bars.svelte';
 import { edges } from './edges.svelte.ts';
 import { favorites } from './favorites.svelte.ts';
-import { ways } from './Grip.svelte';
 import { group } from './groups.svelte';
+import { grips, icons } from './icons';
 import { language } from './language.svelte';
 import { ahead } from './learn.svelte';
 import { cache, load, prefs, systemFont, tint } from './settings.svelte.ts';
@@ -22,10 +22,10 @@ import type { Tab } from './tabs';
  * below 0 when it runs to the left. Its text is only there to know the letters by. What is 'pale' is
  * seen through as a whole. Sketch.kt knows this order too.
  */
-type Box = [kind: 'box', x: number, y: number, w: number, h: number, round: number, fill: string, line: string, thick: number, shade: string, shadow: number[]];
+type Box = [kind: 'box', x: number, y: number, w: number, h: number, round: number, fill: string, line: string, thick: number];
 type Fade = [kind: 'fade', x: number, y: number, w: number, h: number, from: number, first: string, to: number, last: string];
 type Label = [kind: 'text' | 'word', x: number, y: number, text: string, size: number, weight: number, color: string, width: number, room: number];
-type Picture = [kind: 'icon', x: number, y: number, size: number, path: string, line: string, thick: number, fill: string, mirrored: number];
+type Picture = [kind: 'icon', x: number, y: number, size: number, path: string, color: string, mirrored: number];
 type Pale = [kind: 'pale', x: number, y: number, w: number, h: number, opacity: number, shapes: Shape[]];
 type Shape = Box | Fade | Label | Picture | Pale;
 
@@ -65,7 +65,7 @@ interface Plan {
   empty?: Shape[];
 }
 /** Grows with every change of what is kept. */
-const FORMAT = 3;
+const FORMAT = 4;
 
 const px = (css: string) => parseFloat(css) || 0;
 const short = (n: number) => Math.round(n * 1e4) / 1e4;
@@ -155,20 +155,27 @@ function trace(el: Element, but: Element[] = []): Shape[] {
 }
 function inside(el: Element, s: CSSStyleDeclaration, but: Element[], x: number, y: number, w: number, h: number): Shape[] {
   if (el instanceof SVGElement) {
-    const path = el.firstElementChild!, p = getComputedStyle(path);
+    const path = el.firstElementChild!;
     // Nearly all of them are drawn on 24 by 24, and the rest are counted as if they were.
     const size = short((w * 24) / (el as SVGSVGElement).viewBox.baseVal.width);
-    return [['icon', x, y, size, path.getAttribute('d')!, ink(p.stroke), px(p.strokeWidth), ink(p.fill), s.transform.startsWith('matrix(-1') ? 1 : 0]];
+    return [['icon', x, y, size, path.getAttribute('d')!, ink(s.fill), s.transform.startsWith('matrix(-1') ? 1 : 0]];
   }
   const shapes: Shape[] = [];
   const fill = ink(s.backgroundColor), thick = thickness(s.borderTopWidth), line = thick ? ink(s.borderTopColor) : '';
-  const [, shade = '', ...shadow] = s.boxShadow.match(/^(rgba?\([^)]*\)) (-?[\d.]+)px (-?[\d.]+)px (-?[\d.]+)px (-?[\d.]+)px$/) ?? [];
-  if (s.boxShadow !== 'none' && !shade) throw new Error(s.boxShadow);
-  if (fill || line || shade) {
-    const [a, b] = [px(s.borderTopLeftRadius), px(s.borderTopRightRadius)], round = Math.max(a, b);
+  // The first of them is above the others.
+  const shades = s.boxShadow === 'none' ? [] : s.boxShadow.split(/, (?=rgb)/).reverse();
+  if (fill || line || shades.length) {
+    const [a, b] = [px(s.borderTopLeftRadius), px(s.borderTopRightRadius)];
+    let round = Math.max(a, b);
     // A tab at the edge of the screen goes on behind it.
     if (a !== b) [x, w] = [a ? x : x - round, w + round];
-    shapes.push(['box', x, y, w, h, Math.min(round, w / 2, h / 2), fill, line, thick, shade && ink(shade), shadow.map(Number)]);
+    round = Math.min(round, w / 2, h / 2);
+    for (const shade of shades) {
+      const [, color, ...at] = shade.match(/^(rgba?\([^)]*\)) (-?[\d.]+)px (-?[\d.]+)px 0px (-?[\d.]+)px$/) ?? [], [dx, dy, more] = at.map(Number);
+      if (!color) throw new Error(shade);
+      shapes.push(['box', short(x + dx - more), short(y + dy - more), short(w + 2 * more), short(h + 2 * more), Math.max(0, round + more), ink(color), '', 0]);
+    }
+    if (fill || line) shapes.push(['box', x, y, w, h, round, fill, line, thick]);
   }
   if (s.backgroundImage !== 'none') shapes.push(...fades(s.backgroundImage, x, y, w, h));
   if (el instanceof HTMLInputElement) {
@@ -403,7 +410,10 @@ function rim(idle: (id: ButtonId) => boolean): Rim['sketch'] {
   const app = document.querySelector('.app')!, { height } = app.getBoundingClientRect(), [grip] = shapesOf(GRIP, 0);
   const stars = Array.from(app.querySelectorAll('.star')), but = (el: Element) => trace(el, stars);
   const all = (where: string, up: number, on: boolean) =>
-    stars.filter((el) => el.closest(where)).reduce<Shape[]>((shapes, el) => shapes.concat(moved(changed(el, (twin) => twin.classList.toggle('on', on)), 0, -up)), []);
+    stars.filter((el) => el.closest(where)).reduce<Shape[]>((shapes, el) => shapes.concat(moved(changed(el, (twin) => {
+      twin.classList.toggle('on', on);
+      twin.querySelector('path')!.setAttribute('d', on ? icons.starred : icons.star);
+    }), 0, -up)), []);
   const without = (el: Element) => changed(el, (twin) => {
     Array.from(twin.querySelectorAll<HTMLButtonElement>('[data-id]')).forEach((b) => (b.disabled = idle(b.dataset.id as ButtonId)));
     if (twin.matches('header')) twin.querySelector('.star')?.remove();
@@ -418,7 +428,7 @@ function rim(idle: (id: ButtonId) => boolean): Rim['sketch'] {
     // All of it for a word that no dictionary has.
     missing: { head: head(without), foot: feet(height, (el) => (el.matches('footer') ? without(el) : trace(el))) },
     // When the window stands at the bottom, and at the top. On the whole screen it has none.
-    grip: grip ? [ways.bottom, ways.top].map((way) => [...grip.slice(0, 4), way, ...grip.slice(5)]) : [],
+    grip: grip ? [grips.bottom, grips.top].map((way) => [...grip.slice(0, 4), way, ...grip.slice(5)]) : [],
     // Where a tap closes it.
     close: [cross.left, cross.top, cross.width, cross.height].map(short),
   };
