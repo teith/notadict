@@ -14,4 +14,4 @@ opt-level = 3
 # The library for Android gets smaller by an eighth, and a start has less of it to read.
 lto = "fat"
 codegen-units = 1
-strip = "debuginfo"
+strip = "symbols"
