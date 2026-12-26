@@ -32,7 +32,8 @@
     const work = now.kind === kind ? now : undefined;
     const lines = work ? [t('prepNow', `${Math.round(work.part * 100)}%: ${dicts.find((d) => d.id === work.id)?.name ?? ''}`), all.length > 1 ? count : '']
       : on && done === all.length ? [t('prepAll')]
-      : on ? [over ? t('prepFailed') : t('prepWaits'), count]
+      // It may also wait for the end of the start or for a quiet moment, and then there is no turn to wait for.
+      : on ? [over ? t('prepFailed') : now.kind ? t('prepWaits') : '', count]
       : [about, done ? count : ''];
     return { kind, name, on, part: work?.part, lines: lines.filter(Boolean) };
   }
