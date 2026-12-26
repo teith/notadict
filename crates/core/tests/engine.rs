@@ -347,6 +347,7 @@ fn a_start_leaves_dictionaries_alone() {
     assert_eq!(ask(&e, "refresh", json!({ "quick": true })), (dicts.clone(), 0));
     assert_eq!(ask(&e, "warm", json!({})).1, 0);
     assert_eq!(ask(&e, "lookup", cats.clone()), (found.clone(), 0));
+    assert_eq!(ask(&e, "icon", json!({ "id": dicts[0]["id"] })), (Value::Null, 0));
     let (article, looked) = ask(&e, "text", text);
     assert!(article.as_str().unwrap().contains("кошка") && looked > 0);
     // One look at the folder does not open what is there already.
@@ -804,7 +805,8 @@ fn a_packed_file_is_not_unpacked_for_one_article() {
         let mut letter = || { noise = noise.wrapping_mul(1664525).wrapping_add(1013904223); b'a' + (noise >> 24) as u8 % 26 };
         (0..len).map(|_| letter()).collect()
     };
-    let mut data = Vec::new();
+    // The picture of the dictionary comes before the articles.
+    let mut data = b"\x13\0\x0c\0\x0bBM picture".to_vec();
     for i in 0..120u32 {
         let (word, text) = (format!("word{i}"), text(50_000));
         let entry = [&[word.len() as u8], word.as_bytes(), &50_000u16.to_be_bytes(), &text].concat();
@@ -829,6 +831,7 @@ fn a_packed_file_is_not_unpacked_for_one_article() {
     let e = new();
     let id = e.call("refresh", &Value::Null).unwrap()[0]["id"].clone();
     assert_eq!(e.call("index", &json!({ "id": id })).unwrap()["words"], 120);
+    assert_eq!(e.call("icon", &json!({ "id": id })).unwrap()["mime"], "image/bmp");
     let kept = places().unwrap();
 
     // The next run knows where to begin.

@@ -1133,6 +1133,9 @@ impl Engine {
     /// a list of dictionaries should not open them all.
     fn icon(&self, id: &str) -> Result<Value> {
         let (info, live) = self.live(id)?;
+        if info.picture.is_none() && !formats::may_have_icon(&info.path) {
+            return Ok(Value::Null);
+        }
         // Another picture has another name or size.
         let from = info.picture.as_ref().map_or("inside\n".into(), |p| format!("{} {}\n", p.1, p.0));
         let name = Self::cache_name(&info, "icon");
