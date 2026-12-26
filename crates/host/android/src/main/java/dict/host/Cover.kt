@@ -68,6 +68,9 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
     private var sent = false
     /** What the page has been told about it. */
     private var given: String? = null
+    /** What it does not have to be told: with the setting for that the app opens ready for typing, and so does its page. */
+    var begun: String? = null
+        private set
     /** Who waits for the first frame has been told about it. */
     private var told = false
     private val tell = Runnable {
@@ -109,8 +112,22 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
             // By the second frame it has been told.
             else -> postInvalidateOnAnimation()
         }
+        if (seen?.keyboard == true && begun == null) post(::begin)
         // A page that is there already takes part from the second frame on, see Spare.kt.
         if (id == null && frames == 1) main.postAtFrontOfQueue { pages[activity]?.view?.setWillNotDraw(false) }
+    }
+
+    /** Nobody has to tap the field. The system gives a keyboard only to the window in front. */
+    private fun begin() {
+        val place = seen?.takeIf { it.keyboard && hasWindowFocus() }?.field ?: return
+        if (begun != null || gone || tap != null || field != null) return
+        type(place)
+        begun = now()
+    }
+    override fun onWindowFocusChanged(focused: Boolean) {
+        super.onWindowFocusChanged(focused)
+        // Only after this the keyboard hears of the window.
+        if (focused) post(::begin)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -194,13 +211,14 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
      * with it, it says so again. The letters come here until then, or nobody would see them.
      */
     fun give(page: WebView): Boolean {
-        val edit = field ?: return false
-        val now = "${JSONObject.quote(edit.text.toString())}, ${edit.selectionStart}, ${edit.selectionEnd}, $sent"
-        if (now == given) return false.also { page.requestFocus() }
+        val now = now() ?: return false
+        if (now == (given ?: begun)) return false.also { page.requestFocus() }
         given = now
         page.evaluateJavascript("window.typed && typed($now)", null)
         return true
     }
+
+    private fun now() = field?.run { "${JSONObject.quote(text.toString())}, $selectionStart, $selectionEnd, $sent" }
 
     /** The page is behind it, ready to be seen. */
     fun leave(page: WebView) {

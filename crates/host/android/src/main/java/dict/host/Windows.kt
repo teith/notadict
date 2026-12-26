@@ -164,6 +164,8 @@ private fun tellKeyboard(activity: Activity, up: Boolean) {
  */
 internal fun bringKeyboard(activity: Activity, tries: Int = 40) {
     val page = pages[activity]?.view ?: return
+    // It has come before the page, which gets it with the letters. Or the reader has left the field since then.
+    if (coverOf(activity)?.begun != null) return
     page.requestFocus()
     // Before Android 8 the browser does not tell whether there is a field.
     val ready = if (Build.VERSION.SDK_INT >= 26) page.onCheckIsTextEditor() else tries <= 34

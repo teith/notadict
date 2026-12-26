@@ -1243,9 +1243,9 @@
   function foresee() {
     const { coverHome, coverWord } = more;
     if (waits || !coverHome || !coverWord) return;
-    const plain = loaded && !overlay && !notice && !typing && !wide && !muted.ids.length;
-    const home = plain && screen.at === 'home' && !query && !popup;
-    const word = plain && popup && reading && bars && !under.length && !now?.back?.length && !now?.next?.length && !focused && !selection;
+    const plain = loaded && !overlay && !notice && (prefs.keyboard || !typing) && !wide && !muted.ids.length;
+    const home = plain && (prefs.keyboard ? screen.at === 'search' && focused : screen.at === 'home') && !query && !popup;
+    const word = plain && !typing && popup && reading && bars && !under.length && !now?.back?.length && !now?.next?.length && !focused && !selection;
     void [recent, waiting, bare, width, JSON.stringify([prefs, painted, edges, language.code, tabs.map((x) => x.word), favorites.folders.map((f) => f.words)])];
     let done = false;
     const draw = () => {
