@@ -14,7 +14,10 @@ mod labels;
 pub mod roots;
 pub mod ties;
 
-use crate::text::entity;
+use crate::{
+    fold::{is_letter, is_word},
+    text::entity,
+};
 pub use labels::{Kind, Mark, Pos};
 use labels::{class, mark, pos, Class};
 
@@ -75,8 +78,6 @@ pub struct Facts {
     /// Names of subjects that elements of the format give, whether they have articles or not.
     pub topics: Vec<String>,
     pub pos: Vec<Pos>,
-    /// Marks of grammar, style and domain as they are written.
-    pub tags: Vec<String>,
     pub pieces: Vec<Piece>,
     /// Senses have numbers.
     pub numbered: bool,
@@ -207,7 +208,7 @@ impl Facts {
 
 /// "smb", "etw", "что-л": no vowel in the last word.
 fn cut_short(text: &str) -> bool {
-    let last = text.rsplit(|c: char| !c.is_alphabetic()).next().unwrap_or("");
+    let last = text.rsplit(|c: char| !is_letter(c)).next().unwrap_or("");
     let word = crate::fold(last);
     let plain = word.chars().all(|c| matches!(c, 'a'..='z' | 'а'..='я'));
     // "krk" and "vlk" are words.
@@ -216,7 +217,7 @@ fn cut_short(text: &str) -> bool {
 
 /// Tells the writing of a text by its first letter. The numbers mean nothing by themselves.
 pub fn writing(text: &str) -> Option<u32> {
-    Some(match text.chars().find(|c| c.is_alphabetic())? as u32 {
+    Some(match text.chars().find(|c| is_letter(*c))? as u32 {
         0x41..=0x24f | 0x1e00..=0x1eff | 0xff21..=0xff5a => 1,
         0x370..=0x3ff | 0x1f00..=0x1fff => 2,
         0x400..=0x52f => 3,
@@ -369,7 +370,9 @@ fn go(html: &str, word: &str, wrapped: bool, known: &mut dyn FnMut(&str) -> bool
         if pre {
             for (i, line) in rest[..at].split('\n').enumerate() {
                 if i > 0 {
-                    if if wrapped { !ends(&r.text, blank, line) } else { (pre_wide && goes_on(&r.text, line)) || no_room(wide, line) } {
+                    let joins = if wrapped { !ends(&r.text, blank, line) } else { (pre_wide && goes_on(&r.text, line)) || no_room(wide, line) };
+                    // Many texts begin with the word on a line of its own.
+                    if joins && !r.is_own(&r.text) {
                         r.put(" ", look);
                     } else {
                         r.end_line(head, indent);
@@ -490,7 +493,7 @@ fn go(html: &str, word: &str, wrapped: bool, known: &mut dyn FnMut(&str) -> bool
 /// "be", "bel" and "bru".
 fn syllable(text: &str, at: &std::ops::Range<usize>) -> bool {
     let joint = |c: &char| matches!(c, '-' | '*' | '"' | '·' | '•' | '‧' | '|' | '\'' | '`' | '´');
-    let both = |mut to: std::iter::Peekable<&mut dyn Iterator<Item = char>>| to.next_if(joint).is_some() && to.next().is_some_and(char::is_alphanumeric);
+    let both = |mut to: std::iter::Peekable<&mut dyn Iterator<Item = char>>| to.next_if(joint).is_some() && to.next().is_some_and(is_word);
     both((&mut text[..at.start].chars().rev() as &mut dyn Iterator<Item = char>).peekable()) || both((&mut text[at.end..].chars() as &mut dyn Iterator<Item = char>).peekable())
 }
 
@@ -499,7 +502,7 @@ fn syllable(text: &str, at: &std::ops::Range<usize>) -> bool {
 fn no_room(wide: usize, next: &str) -> bool {
     let next = next.trim_start();
     let first = next.split(' ').next().unwrap_or("").chars().count();
-    wide + 1 + first > 66 && next.starts_with(|c: char| c.is_alphabetic() || matches!(c, '(' | '"' | '{' | '\'' | '«'))
+    wide + 1 + first > 66 && next.starts_with(|c: char| is_letter(c) || matches!(c, '(' | '"' | '{' | '\'' | '«'))
 }
 /// In a text with such lines: a sentence that has not ended.
 fn goes_on(line: &str, next: &str) -> bool {
@@ -512,7 +515,7 @@ fn ends(line: &str, blank: bool, next: &str) -> bool {
     let next = next.trim_start();
     let bare = next.trim_start_matches(|c: char| c.is_ascii_digit());
     // "1.\nGlad"
-    let number = !line.contains(char::is_alphabetic) && !line.trim().is_empty();
+    let number = !line.contains(is_letter) && !line.trim().is_empty();
     next.is_empty() || (!number && (blank || next.starts_with(['•', '♦', '◊', '■', '▪', '●']) || bare.len() < next.len() && bare.starts_with(['.', ')', '°'])))
 }
 
@@ -537,7 +540,7 @@ impl Lines {
                     _ if tag => {}
                     '\n' => {
                         self.wide += (width > 90) as u32;
-                        broke = (45..=90).contains(&width) && (last.is_alphabetic() || last == ',');
+                        broke = (45..=90).contains(&width) && (is_letter(last) || last == ',');
                         width = 0;
                     }
                     _ => {
@@ -798,7 +801,7 @@ impl Reader<'_> {
         let mut push = |from: usize, to: usize, look: Look, before: &mut Sep, after: Sep, depth: u8| {
             let part = &text[from..to];
             let (a, b) = (from + part.len() - part.trim_start().len(), from + part.trim_end().len());
-            if a < b && text[a..b].contains(|c: char| c.is_alphanumeric() || is_sign(c)) {
+            if a < b && text[a..b].contains(|c: char| is_word(c) || is_sign(c)) {
                 atoms.push(Atom { from: a, to: b, look, before: *before, after, depth });
                 *before = after;
             } else if let (Some(last), true) = (atoms.last_mut(), after != Sep::Look) {
@@ -829,7 +832,7 @@ impl Reader<'_> {
                     '/' if prev == ' ' && next == ' ' => Some(Sep::Item),
                     ':' | '：' if !next.is_ascii_digit() && next != '/' => Some(Sep::Colon),
                     '。' | '!' | '?' | '！' | '？' => Some(Sep::Stop),
-                    '.' if !next.is_alphanumeric() && next != ',' && next != '.' => Some(Sep::Stop),
+                    '.' if !is_word(next) && next != ',' && next != '.' => Some(Sep::Stop),
                     '—' | '–' if prev == ' ' || next == ' ' => Some(Sep::Dash),
                     '-' if prev == ' ' && next == ' ' || prev == '-' || next == '-' => Some(Sep::Dash),
                     '(' | '[' | '（' | '【' | '〔' | '<' => Some(Sep::Bracket),
@@ -860,7 +863,7 @@ impl Reader<'_> {
             // Another look in the middle of a word does not cut it, a link does.
             let next = self.runs.get(i + 1);
             let cuts = next.is_none_or(|n| {
-                n.look.link != run.look.link || n.look.role != run.look.role || text[..run.end].ends_with(' ') || text[run.end..].starts_with(' ') || text[..run.end].ends_with(|c: char| !c.is_alphanumeric())
+                n.look.link != run.look.link || n.look.role != run.look.role || text[..run.end].ends_with(' ') || text[run.end..].starts_with(' ') || text[..run.end].ends_with(|c: char| !is_word(c))
             });
             if cuts {
                 push(from, run.end, Look { link: if braces { BRACES } else { run.look.link }, ..run.look }, &mut before, if next.is_none() { Sep::End } else { Sep::Look }, depth);
@@ -974,6 +977,8 @@ impl Reader<'_> {
         let mut found_here = self.facts.rels.len();
         let mut i = 0;
         let mut only_links = linked;
+        // The line told the part of speech: "dog, v. [p. p. dogged; vb. n. dogging]".
+        let mut named = false;
         let mut extra = 0;
         while i < atoms.len() {
             let a = atoms[i];
@@ -983,7 +988,7 @@ impl Reader<'_> {
                 continue;
             }
             taken[i - 1] = true;
-            if a.look.kind == Some(Kind::Topic) && part.contains(char::is_alphabetic) && part.split_whitespace().count() <= 5 {
+            if a.look.kind == Some(Kind::Topic) && part.contains(is_letter) && part.split_whitespace().count() <= 5 {
                 self.facts.topics.push(part.to_string());
             }
             if scope.as_ref().is_some_and(|s| a.depth < s.depth) {
@@ -1032,11 +1037,21 @@ impl Reader<'_> {
                         continue;
                     }
                 }
-                if a.look.role == Role::Label || ((a.look.style != 0 || a.depth > 0) && pos(part).is_some()) {
+                let bracketed = in_brackets(text, &a);
+                if a.look.role == Role::Label || (a.look.style != 0 && pos(part).is_some()) || bracketed {
                     // Far from the word such letters are initials and numbers of volumes.
-                    if self.line <= 4 || i == 1 {
+                    if (self.line <= 4 || i == 1) && !(bracketed && named) {
                         self.tag(part);
                     }
+                    continue;
+                }
+                if let Some(mark) = self.plain_mark(text, atoms, i - 1, named) {
+                    self.tag(mark);
+                    named = true;
+                    continue;
+                }
+                // "_colloq. glad"
+                if part.starts_with('_') && !part.contains(' ') && text[a.to..].starts_with('.') {
                     continue;
                 }
             }
@@ -1050,6 +1065,10 @@ impl Reader<'_> {
                 continue;
             }
             if a.look.link > 0 {
+                // "{content(p)}": a letter there is a mark.
+                if a.look.link == BRACES && a.depth > 0 && part.chars().count() == 1 {
+                    continue;
+                }
                 let target = if a.look.link == BRACES { part.to_string() } else { self.links[a.look.link as usize - 1].clone() };
                 // What stands before a colon in a list is a mark, even as a link.
                 let marks = base.is_some() && scope.is_none() && colon_follows(text, atoms, i - 1);
@@ -1164,9 +1183,11 @@ impl Reader<'_> {
         };
         let abbreviated = part.chars().count() <= 4;
         let fits = match () {
-            _ if a.after == Sep::Colon => starts || apart,
             // In a sentence only these can stand right before a link: "part of", "is derived from" say something else.
             _ if next_link => (starts && matches!(kind, Kind::See | Kind::Syn | Kind::Ant)) || apart,
+            // "v : to act" is a verb.
+            _ if a.after == Sep::Colon && kind == Kind::See && pos(part).is_some() => false,
+            _ if a.after == Sep::Colon => starts || apart,
             // "phrase", "s." and "v." without a link are parts of speech.
             _ if pos(part).is_some() => false,
             _ if apart => kind != Kind::See || self.follows(text, atoms, n),
@@ -1265,7 +1286,7 @@ impl Reader<'_> {
     }
 
     fn item_of(&mut self, part: &str, bare: bool) -> Option<String> {
-        let part = part.trim_matches(|c: char| !c.is_alphanumeric() && !unicode_normalization::char::is_combining_mark(c));
+        let part = part.trim_matches(|c: char| !is_word(c) && !unicode_normalization::char::is_combining_mark(c));
         // Letters of an alphabet by themselves are marks: "n", "p.", "I".
         if part.is_empty() || part.len() > 80 || (part.len() <= 2 && part.chars().count() == 1) {
             return None;
@@ -1306,17 +1327,54 @@ impl Reader<'_> {
         out
     }
 
+    /// The word of the article itself. Some files write "redletter" for "red-letter" over it.
+    fn is_own(&self, text: &str) -> bool {
+        let text = text.trim();
+        // Most lines are longer than any word.
+        if text.len() > self.own.len() * 2 + 12 {
+            return false;
+        }
+        let key = crate::fold(text);
+        key == self.own || (key.len() > self.own.len() && key.len() < self.own.len() + 4 && key.chars().filter(|c| is_word(*c)).eq(self.own.chars()))
+    }
+
     fn tag(&mut self, part: &str) {
-        let part = part.trim();
         if let Some(p) = pos(part) {
             self.pos = Some(p);
             if !self.facts.pos.contains(&p) {
                 self.facts.pos.push(p);
             }
         }
-        if part.len() <= 40 && !self.facts.tags.iter().any(|t| t == part) {
-            self.facts.tags.push(part.to_string());
+    }
+
+    /// A part of speech in a text where it looks like all other words: "Glad, a. Merry",
+    /// "1. _v.", "n 1: a house". Only the word and its forms, or a number, are before it, and
+    /// none was `named` in the line yet.
+    fn plain_mark<'t>(&self, text: &'t str, atoms: &[Atom], n: usize, named: bool) -> Option<&'t str> {
+        let a = &atoms[n];
+        if a.look != Look::default() || a.depth > 0 {
+            return None;
         }
+        let mut mark = &text[a.from..a.to];
+        let dotted = |a: &Atom| text[..a.to].ends_with('.') || text[a.to..].starts_with('.');
+        if self.line <= 3 {
+            // "glad a.", "glad n 1:", "Glad \Glad\ a.", "= glad _a."
+            let last = mark.rsplit_once(' ').filter(|(before, last)| before.ends_with(['\\', '/', '|']) || last.starts_with('_')).map(|l| l.1);
+            let word = || mark.match_indices(' ').take(4).find(|(i, _)| self.is_own(&mark[..*i])).map(|(i, _)| &mark[i + 1..]);
+            mark = last.or_else(word).filter(|m| pos(m).is_some()).unwrap_or(mark);
+        }
+        let long = mark.chars().filter(|c| is_letter(*c)).count();
+        let ends = dotted(a) || (n == 0 && text[a.to..].trim_start().starts_with(':')) || (a.after == Sep::End && long > 2);
+        if !ends || long > 8 || !mark.trim_start_matches('_').starts_with(char::is_lowercase) || pos(mark).is_none() {
+            return None;
+        }
+        let before = || atoms[..n].iter().filter(|b| b.look.role == Role::Text && b.depth == 0).map(|b| (&text[b.from..b.to], dotted(b)));
+        let counts = |s: &str| s.chars().filter(|c| is_word(*c)).all(|c| c.is_ascii_digit() || matches!(c, 'I' | 'V' | 'X'));
+        // "v. t.", "1. n.", "_colloq. _n."
+        let first = before().all(|(s, _)| counts(s) || s.starts_with('_') || pos(s).is_some());
+        let head = !named && self.line <= 3 && self.facts.count == 0 && before().count() <= 8 && before().all(|(s, dot)| s.split(' ').count() <= 3 && !dot);
+        // "a. To go; b. to walk" are not adjectives.
+        (first && (mark != "a" || n > 0 || self.line <= 2) || head).then_some(mark)
     }
 
     /// Short pieces of a line that is not a list of a group: translations and one-word
@@ -1336,7 +1394,7 @@ impl Reader<'_> {
         // The last piece ended where a bracket opened.
         let mut open = false;
         // "HAPPY, happier, happiest, adj.": forms of the word, up to the first full stop.
-        let mut head = atoms.iter().find(|a| a.look.role == Role::Text).is_some_and(|a| crate::fold(&text[a.from..a.to]) == self.own);
+        let mut head = atoms.iter().find(|a| a.look.role == Role::Text).is_some_and(|a| self.is_own(&text[a.from..a.to]));
         // "1", "II", "1°"
         let counts = |s: &str| s.len() <= 4 && s.chars().all(|c| c.is_ascii_digit() || matches!(c, 'I' | 'V' | 'X' | '°'));
         while i < atoms.len() {
@@ -1345,13 +1403,13 @@ impl Reader<'_> {
                 j += 1;
             }
             let last = &atoms[j - 1];
-            let part = text[atoms[i].from..last.to].trim_matches(|c: char| !c.is_alphanumeric());
+            let part = text[atoms[i].from..last.to].trim_matches(|c: char| !is_word(c));
             // "1.", "a)", "II.", "1°" or a number in bold.
             let marked = matches!(last.after, Sep::Stop | Sep::Bracket | Sep::Colon) || last.look.style != 0 || text[..last.to].ends_with('°');
             let number = marked && counts(part);
             let letter = part.chars().count() == 1;
             // A full stop in the middle of a sentence: "книжн. радостный".
-            let short_form = text[last.to..].starts_with('.') && text[last.to + 1..].trim_start_matches(|c: char| !c.is_alphanumeric()).starts_with(char::is_lowercase);
+            let short_form = text[last.to..].starts_with('.') && text[last.to + 1..].trim_start_matches(|c: char| !is_word(c)).starts_with(char::is_lowercase);
             if atoms[i].depth == 0 {
                 if atoms[i].before == Sep::Dash && (said || from < self.facts.pieces.len()) {
                     self.facts.pieces[from..].iter_mut().for_each(|p| p.alone = alone);
@@ -1367,7 +1425,7 @@ impl Reader<'_> {
             }
             if atoms[i].depth == 0 && plain(i) && !number && !letter {
                 let count = part.split_whitespace().count();
-                let short = (1..=3).contains(&count) && part.chars().count() > 1 && part.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '\'' | '’') || unicode_normalization::char::is_combining_mark(c)) && pos(part).is_none();
+                let short = (1..=3).contains(&count) && part.chars().count() > 1 && part.chars().all(|c| is_letter(c) || matches!(c, ' ' | '-' | '\'' | '’') || unicode_normalization::char::is_combining_mark(c)) && pos(part).is_none();
                 // A colon after it makes it a mark, not a meaning.
                 let mark = last.after == Sep::Colon || (short_form && count < 3) || labels::formula(part).is_some();
                 let look = atoms[i..j].iter().any(|a| a.look.style != 0);
@@ -1375,7 +1433,7 @@ impl Reader<'_> {
                 self.facts.count += if head || cited { 0 } else { count as u32 };
                 if short && !mark {
                     self.facts.pieces.push(Piece { text: part.to_string(), pos: self.pos, alone: true, place, plain: !look, whole: true, indent, part: self.part, sentence: self.sentence });
-                } else if !mark && part.chars().any(char::is_alphabetic) {
+                } else if !mark && part.chars().any(is_letter) {
                     (alone, whole) = (false, false);
                 }
             }
@@ -1423,6 +1481,22 @@ fn kind_of(a: &Atom) -> Option<Kind> {
 /// Signs that stand for "see" and "the same as".
 fn is_sign(c: char) -> bool {
     matches!(c, '→' | '⇒' | '➔' | '⇨' | '↑' | '↗' | '➡' | '☞' | '=' | '≈' | '≠')
+}
+
+/// A part of speech in brackets: "house (n.)", "rule <v>", and not a sound "h[a^]" or
+/// the first item of a list "(a)".
+fn in_brackets(text: &str, a: &Atom) -> bool {
+    let part = &text[a.from..a.to];
+    let beside = |c: Option<char>| c.is_some_and(is_word);
+    a.depth > 0
+        && part.chars().all(|c| is_letter(c) || c.is_whitespace() || matches!(c, '.' | '&' | '-' | '/'))
+        && (part != "a" || a.after == Sep::Stop)
+        && !beside(text[..a.from].trim_end_matches(is_bracket).chars().next_back().filter(|_| text[..a.from].ends_with(is_bracket)))
+        && !beside(text[a.to..].trim_start_matches(is_bracket).chars().next().filter(|_| text[a.to..].starts_with(is_bracket)))
+        && pos(part).is_some()
+}
+fn is_bracket(c: char) -> bool {
+    matches!(c, '(' | '[' | '<' | ')' | ']' | '>')
 }
 
 /// A line that begins as a list: a short piece and a comma after it.

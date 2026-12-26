@@ -3,9 +3,9 @@
   // its articles say, words of one root, phrases. See `related` in the core.
   import { tick, untrack } from 'svelte';
   import { backend, type Related } from './backend';
-  import { number, t, type Key } from './i18n';
+  import { number, t } from './i18n';
   import Icon from './Icon.svelte';
-  import { grown, leave, prepare, works } from './related.svelte.ts';
+  import { groupNames, grown, leave, prepare, works } from './related.svelte.ts';
   import { prefs } from './settings.svelte.ts';
 
   let { dict, word, onopen, onapart, onfail }: {
@@ -18,10 +18,6 @@
     onfail: (e: unknown) => void;
   } = $props();
 
-  const NAMES: Record<string, Key> = {
-    syn: 'relSyn', ant: 'relAnt', near: 'relNear', same: 'relSame', broader: 'relBroader', narrower: 'relNarrower', part: 'relPart', whole: 'relWhole',
-    family: 'relFamily', phrase: 'relPhrase', topic: 'relTopic', card: 'relCard', see: 'relSee', link: 'relLink',
-  };
   /** So many words of a part are seen at first, and one or two more rather than a button for them. */
   const FEW = 12;
   /** So many parts of a group. */
@@ -113,7 +109,7 @@
       {#if got && centre}
         {#each groups as g (g.kind)}
           <section>
-            <h2>{t(NAMES[g.kind])}</h2>
+            <h2>{t(groupNames[g.kind])}</h2>
             {#each g.parts as p (p.id)}
               {#if p.by}<h3 dir="auto">{p.by}</h3>{/if}
               <div class="words">
@@ -125,7 +121,7 @@
             {#if g.more}<button class="more" onclick={() => (whole = [...whole, g.kind])}>{t('relMoreParts', number(g.more))}</button>{/if}
           </section>
         {:else}
-          {#if !got.word}<p>{t('relAbsent')}</p>{:else if got.ties}<p>{t('relNothing')}</p>{/if}
+          {#if !got.word}<p>{t('relAbsent')}</p>{:else if got.groups.length}<p>{t('relHidden')}</p>{:else if got.ties}<p>{t('relNothing')}</p>{/if}
         {/each}
       {/if}
     </div>
@@ -271,8 +267,5 @@
     background: var(--accent);
     transform-origin: left;
     transition: transform 0.3s linear;
-  }
-  :global([dir='rtl']) .line i {
-    transform-origin: right;
   }
 </style>

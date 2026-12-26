@@ -42,6 +42,21 @@ fn unfold(c: char, mut put: impl FnMut(char)) {
     });
 }
 
+/// `char::is_alphabetic`, which has to search for letters that are not ASCII: here the ones
+/// of most dictionaries are known at once.
+pub fn is_letter(c: char) -> bool {
+    match c {
+        '\0'..='\x7f' => c.is_ascii_alphabetic(),
+        '\u{c0}'..='\u{24f}' => !matches!(c, '×' | '÷'),
+        '\u{400}'..='\u{481}' | '\u{48a}'..='\u{52f}' => true,
+        _ => c.is_alphabetic(),
+    }
+}
+/// `char::is_alphanumeric` in the same way.
+pub fn is_word(c: char) -> bool {
+    is_letter(c) || if c.is_ascii() { c.is_ascii_digit() } else { c.is_numeric() }
+}
+
 /// Latin, Greek and Cyrillic letters, worked out once: they are most of what is folded.
 fn table() -> &'static [u16; 0x500] {
     static TABLE: OnceLock<[u16; 0x500]> = OnceLock::new();
@@ -109,6 +124,12 @@ mod tests {
         assert_eq!(fold("don't"), "dont");
         assert_eq!(fold("€"), "€");
         assert_eq!(fold("日本語"), "日本語");
+    }
+    #[test]
+    fn letters_are_letters() {
+        for c in '\0'..=char::MAX {
+            assert_eq!((is_letter(c), is_word(c)), (c.is_alphabetic(), c.is_alphanumeric()), "{c:?}");
+        }
     }
     #[test]
     fn the_table_folds_like_the_rules() {

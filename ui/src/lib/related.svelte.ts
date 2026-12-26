@@ -3,6 +3,13 @@
 // nothing of it happens when the app starts.
 import { SvelteMap } from 'svelte/reactivity';
 import { backend } from './backend';
+import type { Key } from './i18n';
+
+/** Groups by the names that the core gives them, in the order they are shown in. */
+export const groupNames: Record<string, Key> = {
+  syn: 'relSyn', ant: 'relAnt', near: 'relNear', same: 'relSame', broader: 'relBroader', narrower: 'relNarrower', part: 'relPart', whole: 'relWhole',
+  family: 'relFamily', phrase: 'relPhrase', topic: 'relTopic', card: 'relCard', see: 'relSee', link: 'relLink',
+};
 
 export interface Work {
   /** First the list of words, then the articles. */

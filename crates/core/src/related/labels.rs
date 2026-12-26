@@ -3,7 +3,7 @@
 //! These are captions that stand before a list ("Synonyms:", "син.", "Gegenwörter"),
 //! not words of the language: a caption counts only where a caption can stand.
 
-use crate::fold::fold;
+use crate::fold::{fold, is_letter, is_word};
 use std::{
     collections::{HashMap, HashSet},
     sync::OnceLock,
@@ -243,41 +243,91 @@ const POS: &[(Pos, &str)] = &[
     (Pos::Name, "proper noun|proper name|pn|eigenname|nom propre|nombre propio|nome proprio|имя собственное|имя собств|固有名詞|geographical name|biographical name"),
 ];
 
-fn groups() -> &'static HashMap<String, Mark> {
-    static MAP: OnceLock<HashMap<String, Mark>> = OnceLock::new();
+/// Names by their folded texts. Most of what is looked up is none of them, and the first two
+/// letters are enough to tell: folding every piece of every article would take longer than
+/// all the rest.
+struct Names<T> {
+    map: HashMap<String, T>,
+    /// Bits of the first letters, and by each of them those of the second ones.
+    first: u64,
+    second: [u64; 64],
+}
+impl<T> Names<T> {
+    fn new(map: HashMap<String, T>) -> Self {
+        let mut out = Names { map, first: 0, second: [0; 64] };
+        for name in out.map.keys() {
+            let mut letters = name.chars().map(Self::bit);
+            if let Some(Some(a)) = letters.next() {
+                out.first |= 1 << a;
+                if let Some(Some(b)) = letters.next() {
+                    out.second[a] |= 1 << b;
+                }
+            }
+        }
+        out
+    }
+    /// Only letters that folding does not change but for their case.
+    fn bit(c: char) -> Option<usize> {
+        match c {
+            'a'..='z' | 'A'..='Z' => Some(c.to_ascii_lowercase() as usize % 64),
+            'й' | 'Й' => None,
+            'а'..='я' => Some(c as usize % 64),
+            'А'..='Я' => Some((c as usize + 32) % 64),
+            _ => None,
+        }
+    }
+    /// Whether a name may begin like this text.
+    fn may(&self, text: &str) -> bool {
+        let mut letters = text.chars().skip_while(|c| !is_word(*c)).map(Self::bit);
+        match (letters.next().flatten(), letters.next().flatten()) {
+            (Some(a), Some(b)) => self.second[a] >> b & 1 == 1,
+            (Some(a), None) => self.first >> a & 1 == 1,
+            _ => true,
+        }
+    }
+    fn get(&self, folded: &str) -> Option<&T> {
+        self.map.get(folded)
+    }
+}
+
+fn groups() -> &'static Names<Mark> {
+    static MAP: OnceLock<Names<Mark>> = OnceLock::new();
     MAP.get_or_init(|| {
         let mut map: HashMap<String, Mark> = OTHERS.split('|').map(|s| (fold(s), Mark::Other)).collect();
         for (kind, names) in GROUPS.iter().rev() {
             map.extend(names.split('|').map(|s| (fold(s), Mark::Group(*kind))));
         }
-        map
+        Names::new(map)
     })
 }
 
 /// First words of captions that have several.
 fn beginnings() -> &'static HashSet<String> {
     static SET: OnceLock<HashSet<String>> = OnceLock::new();
-    SET.get_or_init(|| groups().keys().map(|k| k.split(' ').next().unwrap_or("").to_string()).collect())
+    SET.get_or_init(|| groups().map.keys().map(|k| k.split(' ').next().unwrap_or("").to_string()).collect())
 }
 
 /// Formulas and their first words.
-fn formulas() -> &'static (HashMap<String, Kind>, HashSet<String>) {
-    static MAP: OnceLock<(HashMap<String, Kind>, HashSet<String>)> = OnceLock::new();
+fn formulas() -> &'static (Names<Kind>, HashSet<String>) {
+    static MAP: OnceLock<(Names<Kind>, HashSet<String>)> = OnceLock::new();
     MAP.get_or_init(|| {
         let map: HashMap<String, Kind> = FORMULAS.iter().flat_map(|(kind, names)| names.split('|').map(|s| (fold(s), *kind))).collect();
         let first = map.keys().map(|k| k.split(' ').next().unwrap_or("").to_string()).collect();
-        (map, first)
+        (Names::new(map), first)
     })
 }
 
 /// The formula that a sentence begins with, and where it ends there.
 pub fn formula(text: &str) -> Option<(Kind, usize)> {
     let (map, first) = formulas();
+    if !map.may(text) {
+        return None;
+    }
     let (mut key, mut found, mut at) = (String::new(), None, 0);
     for _ in 0..6 {
         // Words of one formula stand close to each other.
-        let Some(from) = text[at..].find(char::is_alphanumeric).filter(|n| *n <= 4).map(|n| at + n) else { break };
-        let to = from + text[from..].find(|c: char| !c.is_alphanumeric()).unwrap_or(text.len() - from);
+        let Some(from) = text[at..].find(is_word).filter(|n| *n <= 4).map(|n| at + n) else { break };
+        let to = from + text[from..].find(|c: char| !is_word(c)).unwrap_or(text.len() - from);
         let word = fold(&text[from..to]);
         if key.is_empty() {
             if !first.contains(&word) {
@@ -295,9 +345,9 @@ pub fn formula(text: &str) -> Option<(Kind, usize)> {
     found
 }
 
-fn poses() -> &'static HashMap<String, Pos> {
-    static MAP: OnceLock<HashMap<String, Pos>> = OnceLock::new();
-    MAP.get_or_init(|| POS.iter().rev().flat_map(|(pos, names)| names.split('|').map(|s| (fold(s), *pos))).collect())
+fn poses() -> &'static Names<Pos> {
+    static MAP: OnceLock<Names<Pos>> = OnceLock::new();
+    MAP.get_or_init(|| Names::new(POS.iter().rev().flat_map(|(pos, names)| names.split('|').map(|s| (fold(s), *pos))).collect()))
 }
 
 /// Longest caption worth looking up, in bytes of its folded form.
@@ -309,23 +359,26 @@ pub fn mark(text: &str) -> Option<Mark> {
     if text.is_empty() || text.len() > LONGEST {
         return None;
     }
-    let key = fold(text);
     let map = groups();
-    map.get(&key).copied()
+    if !map.may(text) {
+        return None;
+    }
+    map.get(&fold(text)).copied()
 }
 
 /// A caption with a word after it: "Synonyms of happy", "same as glad", "see joy".
 pub fn lead(text: &str) -> Option<(Mark, &str)> {
     let map = groups();
     let text = text.trim();
-    if !beginnings().contains(&fold(text.split_once(' ')?.0)) {
+    let first = text.split_once(' ')?.0;
+    if !map.may(first) || !beginnings().contains(&fold(first)) {
         return None;
     }
     // The longest caption: "see also joy" is not about "also joy".
     let ends = text.char_indices().filter(|c| c.1 == ' ').map(|c| c.0).take(3).collect::<Vec<_>>();
     let (at, m) = ends.iter().rev().find_map(|at| Some((*at, *map.get(&fold(&text[..*at]))?)))?;
     // "s", "v", "a" are too short to be told from other words.
-    if text[..at].chars().filter(|c| c.is_alphabetic()).count() < 2 {
+    if text[..at].chars().filter(|c| is_letter(*c)).count() < 2 {
         return None;
     }
     let rest = text[at..].trim_start();
@@ -344,16 +397,15 @@ pub fn pos(text: &str) -> Option<Pos> {
     }
     let map = poses();
     let text = text.split(['[', '(', '<']).find(|t| !t.trim().is_empty()).unwrap_or("");
-    let key = fold(text.trim_matches(|c: char| !c.is_alphanumeric()));
-    if let Some(p) = map.get(&key) {
-        return Some(*p);
+    let of = |s: &str| Some(s.trim_matches(|c: char| !is_word(c))).filter(|s| map.may(s)).and_then(|s| map.get(&fold(s))).copied();
+    if let Some(p) = of(text) {
+        return Some(p);
     }
     // "n, pl", "adj & adv", "transitive verb": the first or the last word tells.
     let parts: Vec<&str> = text.split([',', ';', '&', '/', ' ']).filter(|p| !p.trim().is_empty()).collect();
     if parts.len() > 5 || parts.len() < 2 {
         return None;
     }
-    let of = |s: &str| map.get(&fold(s.trim_matches(|c: char| !c.is_alphanumeric()))).copied();
     of(parts[0]).or_else(|| of(parts[parts.len() - 1]).filter(|_| parts[parts.len() - 1].chars().count() > 2))
 }
 

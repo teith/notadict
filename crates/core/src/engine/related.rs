@@ -185,7 +185,7 @@ impl Engine {
                         Ok(Article::Html(html)) => {
                             read += html.len() + 200;
                             let (n, word) = if all > 1 { main_word(live, &docs[card], &html, e)? } else { (n, e.word) };
-                            if !roots.habits.heads || about(&Begins::of(&html), &fold(&word)) {
+                            if !roots.habits.heads || about(&html, &fold(&word)) {
                                 note(part, roots, n, &word, &html);
                             }
                         }
@@ -300,11 +300,35 @@ fn habits(info: &Info, live: &Live, filter: &Filter) -> Result<Habits> {
     Ok(Habits { own, wrapped: lines.wrapped(), apart: !own && said >= 10 && apart * 10 >= said * 6, prose, heads: heads * 10 >= read * 3, usual: usual.into_iter().map(|w| w.1).collect() })
 }
 
+/// The text of the first bytes of an article, and whether that is all of it.
+fn beginning(html: &str, most: usize) -> (String, bool) {
+    // Formats that know the headwords put them above the text.
+    let html = html.strip_prefix("<div class=\"heads\">").and_then(|h| h.split_once("</div>")).map_or(html, |h| h.1);
+    let mut end = html.len().min(most);
+    while !html.is_char_boundary(end) {
+        end -= 1;
+    }
+    // Not in the middle of a tag.
+    let part = &html[..end];
+    let part = part.rfind('<').filter(|at| !part[*at..].contains('>')).map_or(part, |at| &part[..at]);
+    (text::plain(part), end == html.len())
+}
+/// Pages may have a lot of markup before the first word.
+const FIRST: [usize; 3] = [160, 700, 6000];
+
 /// The first words of an article.
 struct Begins(String);
 impl Begins {
     fn of(html: &str) -> Self {
-        Begins(format!(" {} ", rel::opening(short(html), "").join(" ")))
+        let mut words = Vec::new();
+        for most in &FIRST[1..] {
+            let (text, all) = beginning(html, *most);
+            words = fulltext::words(&text).map(|w| w.0).take(20).collect();
+            if all || words.len() > 12 {
+                break;
+            }
+        }
+        Begins(format!(" {} ", words.join(" ")))
     }
     /// How many words are before a folded one.
     fn before(&self, fold: &str) -> Option<usize> {
@@ -312,9 +336,27 @@ impl Begins {
         Some(self.0[..at].split(' ').count() - 1)
     }
 }
-/// "Somber, sombre": the article is about both, but not about a phrase further on.
-fn about(begins: &Begins, fold: &str) -> bool {
-    begins.before(fold).is_some_and(|n| n < 8)
+/// "Somber, sombre", "destroy, destroyed": the article is about both, but not about a phrase
+/// further on. Most articles begin with their word, so that a few letters are enough to tell.
+fn about(html: &str, fold: &str) -> bool {
+    let word = format!(" {} ", spaced(fold));
+    for most in FIRST {
+        let (text, all) = beginning(html, most);
+        let mut begins = String::from(" ");
+        let mut count = 0;
+        for (w, _) in fulltext::words(&text).take(20) {
+            begins.push_str(&w);
+            begins.push(' ');
+            count += 1;
+            if begins.ends_with(&word) {
+                return true;
+            }
+        }
+        if all || count > 12 {
+            break;
+        }
+    }
+    false
 }
 
 /// The headword that an article of several ones begins with: "white", not "Abies concolor".
@@ -579,7 +621,7 @@ impl Near<'_> {
             let main = main.or_else(|| self.word(begins.0.split(' ').nth(1)?).filter(|_| heads));
             if let Some(main) = main.filter(|w| fold(w) != key) {
                 first.push(main);
-                if !about(&begins, &key) {
+                if !about(html, &key) {
                     *facts = Facts::default();
                 }
             }
