@@ -451,6 +451,22 @@ pub fn article(word: &str) -> bool {
     word.len() <= 12 && SET.get_or_init(all).contains(&*word.to_lowercase())
 }
 
+/// "Voy. aussi glad", "см. также"
+pub fn also(word: &str) -> bool {
+    word.len() <= 12 && matches!(&*word.to_lowercase(), "also" | "auch" | "aussi" | "ook" | "även" | "också" | "også" | "también" | "também" | "anche" | "też" | "także" | "též" | "také" | "также" | "тж" | "також")
+}
+
+/// "See below", "см. ниже": a place in the text and no word.
+pub fn elsewhere(text: &str) -> bool {
+    const PLACES: &str = "above|below|supra|infra|overleaf|there|here|ibid|ibidem|oben|unten|dort|hier|ebenda|ci-dessus|ci-dessous|plus haut|plus bas|arriba|abajo|sopra|sotto|acima|abaixo|\
+         boven|onder|aldaar|ovan|nedan|ovenfor|nedenfor|wyżej|niżej|tamże|výše|níže|tamtéž|выше|ниже|там же|вище|нижче|тамже|fent|lent|yllä|alla|yukarı|aşağı";
+    // Most pieces are longer.
+    text.len() <= 20 && {
+        let text = text.to_lowercase();
+        also(&text) || PLACES.split('|').any(|p| p == text)
+    }
+}
+
 /// "Cyganić (imperfective) ocyganić" are two verbs of one meaning.
 pub fn aspect(text: &str) -> bool {
     matches!(&*fold(text.trim()), "imperfective" | "perfective" | "impf" | "imperf" | "ipf" | "pf" | "perf" | "ndk" | "dk" | "несов" | "сов" | "нсв" | "св")
@@ -462,7 +478,7 @@ pub fn anything(word: &str) -> bool {
 }
 
 /// A caption with a word after it: "Synonyms of happy", "same as glad", "see joy".
-pub fn lead(text: &str) -> Option<(Mark, &str)> {
+pub fn lead(text: &str) -> Option<(Mark, &str, &str)> {
     let map = groups();
     let text = text.trim();
     let first = text.split_once(' ')?.0;
@@ -472,13 +488,13 @@ pub fn lead(text: &str) -> Option<(Mark, &str)> {
     // The longest caption: "see also joy" is not about "also joy".
     let ends = text.char_indices().filter(|c| c.1 == ' ').map(|c| c.0).take(3).collect::<Vec<_>>();
     let (at, m) = ends.iter().rev().find_map(|at| Some((*at, *map.get(&fold(&text[..*at]))?)))?;
+    let (name, rest) = (&text[..at], text[at..].trim_start());
     // "s", "v", "a" are too short to be told from other words, and "se livre" is a verb.
-    if text[..at].chars().filter(|c| is_letter(*c)).count() < 2 || (is_word_too(&text[..at]) && !text[..at].ends_with(['.', ':'])) {
+    if name.chars().filter(|c| is_letter(*c)).count() < 2 || (is_word_too(name) && !name.ends_with(['.', ':'])) {
         return None;
     }
-    let rest = text[at..].trim_start();
     // "Contrary to nature" and "opposite in effect" name no opposite.
-    let adjective = matches!(&*fold(&text[..at]), "opposite" | "contrary" | "contraire" | "contrario");
+    let adjective = matches!(&*fold(name), "opposite" | "contrary" | "contraire" | "contrario");
     if adjective && !["de ", "du ", "d'", "d’"].iter().any(|s| rest.starts_with(s)) {
         return None;
     }
@@ -487,7 +503,7 @@ pub fn lead(text: &str) -> Option<(Mark, &str)> {
         Some((first, tail)) if small.contains(&first) => tail,
         _ => rest.strip_prefix("d'").or(rest.strip_prefix("d’")).unwrap_or(rest),
     };
-    Some((m, rest.trim()))
+    Some((m, name, rest.trim()))
 }
 
 /// The part of speech that a caption names: "adj.", "сущ.", "v. t.", "n [C]".
@@ -593,8 +609,8 @@ mod tests {
         }
         assert_eq!((mark("Übersetzungen:"), mark("Ähnliche Wörter (Deutsch):")), (Some(Mark::Other), Some(Mark::Other)));
         assert_eq!(mark("see how it goes"), None);
-        assert_eq!(lead("Synonyms of happy"), Some((Mark::Group(Kind::Syn), "happy")));
-        assert_eq!(lead("see also joy"), Some((Mark::Group(Kind::See), "joy")));
+        assert_eq!(lead("Synonyms of happy"), Some((Mark::Group(Kind::Syn), "Synonyms", "happy")));
+        assert_eq!(lead("see also joy"), Some((Mark::Group(Kind::See), "see also", "joy")));
         assert_eq!(mark("happy"), None);
     }
 

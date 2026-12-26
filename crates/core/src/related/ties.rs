@@ -11,7 +11,7 @@
 use crate::{bad, io::read_vec, Result, Source};
 
 /// To be raised when the same dictionary has to get other files.
-pub const VERSION: &str = "DICTTI08";
+pub const VERSION: &str = "DICTTI09";
 const HEAD: u64 = 16;
 /// Pairs in a part.
 const PART: usize = 2_000_000;

@@ -392,6 +392,8 @@ struct Scope {
     depth: u8,
     /// Only links right after the caption count.
     tight: bool,
+    /// The caption has a colon: what follows is a list and nothing else.
+    listed: bool,
 }
 
 /// How the articles of a dictionary are written.
@@ -1354,7 +1356,7 @@ impl Reader<'_> {
                         self.facts.rels.truncate(since);
                         continue;
                     }
-                    scope = Some(Scope { kind, at: a.from, depth: a.depth, tight: a.after != Sep::Colon && next_link && a.look.style == 0 && matches!(kind, Some(Kind::See | Kind::Syn | Kind::Ant)) });
+                    scope = Some(Scope { kind, at: a.from, depth: a.depth, tight: a.after != Sep::Colon && next_link && a.look.style == 0 && matches!(kind, Some(Kind::See | Kind::Syn | Kind::Ant)), listed: a.after == Sep::Colon });
                     begin = i;
                     prose = false;
                     self.sense += 1;
@@ -1386,7 +1388,7 @@ impl Reader<'_> {
                             self.facts.rels.push(Rel { kind, word, sense: self.sense });
                         }
                         if short {
-                            scope = Some(Scope { kind: Some(kind), at: a.from, depth: a.depth, tight: false }).filter(|_| a.after == Sep::Item);
+                            scope = Some(Scope { kind: Some(kind), at: a.from, depth: a.depth, tight: false, listed: false }).filter(|_| a.after == Sep::Item);
                             (begin, prose) = (i, false);
                         }
                         continue;
@@ -1520,27 +1522,35 @@ impl Reader<'_> {
                 self.subject("", part);
                 continue;
             }
-            // "Syn.: obs. gladsome": the list goes on after such a mark, but not in "cf. Goth. glad".
-            let foreign = kind == Kind::See && part.starts_with(char::is_uppercase);
-            let goes_on = |n: &&Atom| n.depth == a.depth && text[n.from..].starts_with(char::is_lowercase) && (foreign || conjunction(part) || !captioned(&text[n.from..n.to]));
-            let after = next.filter(|_| !part.contains(' ') && a.after == Sep::Stop && text[a.to..].starts_with('.')).filter(goes_on);
+            // "Syn.: obs. gladsome": the list goes on after such a mark, but not in "cf. also Goth. glad".
+            let word = if kind == Kind::See { also(part) } else { part };
+            let foreign = kind == Kind::See && word.starts_with(char::is_uppercase);
+            // "[Cf. It. Gesuita]": languages have short names, and a remark on the origin is in brackets.
+            let origin = kind == Kind::See && a.depth > 0 && word.chars().count() <= 5;
+            let goes_on = |n: &&Atom| {
+                let caption = || captioned(&text[n.from..n.to]);
+                let lower = n.depth == a.depth && text[n.from..].starts_with(char::is_lowercase);
+                (lower && (foreign || conjunction(part) || !caption())) || (origin && n.depth >= a.depth && !caption())
+            };
+            let after = next.filter(|_| !word.contains(' ') && (a.after == Sep::Stop || origin) && text[a.to..].starts_with('.')).filter(goes_on);
             // "См. калибр. калиберный", "Syn.: quick, swift. usu. with at".
-            if after.is_some_and(|n| !self.is_whole(part) || (kind != Kind::See && self.item(&text[n.from..n.to]).is_some())) {
+            if after.is_some_and(|n| !self.is_whole(word) || (kind != Kind::See && self.item(&text[n.from..n.to]).is_some())) {
                 if foreign {
                     scope = None;
                 } else if matches!(mark(part), Some(Mark::Group(other @ (Kind::Syn | Kind::Ant))) if other != kind) {
                     // "Glad, ant. sad": nobody knows what the rest is.
-                    scope = Some(Scope { kind: None, at: a.from, depth: a.depth, tight: false });
+                    scope = Some(Scope { kind: None, at: a.from, depth: a.depth, tight: false, listed: false });
                 }
                 continue;
             }
             // "Mephitic air <i>(old)</i> or <i>(history)</i>".
             let joins = !matches!(a.before, Sep::Item | Sep::Colon | Sep::End) || !matches!(a.after, Sep::Item | Sep::Stop | Sep::End);
-            if joins && a.look.kind.is_none() && conjunction(part) {
+            let link_before = i >= 2 && atoms[i - 2].look.link > 0;
+            // "<a>Glad</a>, and, less often, <a>merry</a>".
+            if (joins || link_before) && a.look.kind.is_none() && conjunction(part) {
                 continue;
             }
             // "and" between two links, "the" before one.
-            let link_before = i >= 2 && atoms[i - 2].look.link > 0;
             if a.look.kind.is_none() && (next_link || (a.before == Sep::Look && link_before)) {
                 continue;
             }
@@ -1582,8 +1592,14 @@ impl Reader<'_> {
             if count > ITEM {
                 prose = true;
                 if scope.is_some() && a.look.kind.is_none() {
-                    scope = Some(Scope { kind: None, at: a.from, depth: a.depth, tight: false });
+                    scope = Some(Scope { kind: None, at: a.from, depth: a.depth, tight: false, listed: false });
                 }
+                continue;
+            }
+            // "See below", "see <a>glad</a>; also, illustrations of <a>merry</a>".
+            if kind == Kind::See && scope.as_ref().is_some_and(|s| !s.listed) && labels::elsewhere(word) {
+                taken[i - 1] = true;
+                scope = scope.filter(|_| labels::also(word));
                 continue;
             }
             if a.depth == 0 || a.look.kind.is_some() || scope.as_ref().is_some_and(|s| s.depth >= a.depth) {
@@ -1745,18 +1761,23 @@ impl Reader<'_> {
             return (crate::fold(text) != self.own).then_some(m);
         }
         // "Synonyms of happy" over the article "happy".
-        let (m, rest) = labels::lead(text)?;
+        let (m, _, rest) = labels::lead(text)?;
         (crate::fold(rest) == self.own).then_some(m)
     }
 
     /// A word right after its caption: "same as glad", "see joy", "Synonyme de citharède".
     fn told(&mut self, text: &str, by: Option<Kind>) -> Option<(Kind, String)> {
-        let (Mark::Group(kind), rest) = labels::lead(text)? else { return None };
-        if by.is_some() || !matches!(kind, Kind::Syn | Kind::Ant | Kind::See) || (self.custom.foreign && kind == Kind::Ant) || crate::fold(rest) == self.own || mark(rest).is_some() {
+        let (Mark::Group(kind), name, rest) = labels::lead(text)? else { return None };
+        if by.is_some() || !matches!(kind, Kind::Syn | Kind::Ant | Kind::See) || (self.custom.foreign && kind == Kind::Ant) || crate::fold(rest) == self.own || mark(rest).is_some() || labels::elsewhere(rest) {
             return None;
         }
-        // "Ant hill"
-        if matches!(text.split(' ').next(), Some(first @ ("ant" | "ants" | "Ant" | "Ants")) if self.item(first).is_some()) {
+        // "To see red" under "see", and "see red" where that is a headword. Greek has a "sy`n" too.
+        if crate::fold(name) == self.own || name.contains('`') || (self.known)(text) {
+            return None;
+        }
+        // "Ant hill", "ant, bee", and "syn" is a son in Polish and sight in Swedish.
+        let word = kind != Kind::See && name.chars().count() <= 4 && name.chars().all(is_letter) && name.contains(char::is_lowercase);
+        if (word || name.ends_with([',', ';'])) && self.item(name).is_some() {
             return None;
         }
         Some((kind, self.item_of(rest, kind != Kind::See)?))
@@ -1820,6 +1841,10 @@ impl Reader<'_> {
             return None;
         }
         let from = a.from + len;
+        // "A kind of magic" is only an example under "kind".
+        if self.own.len() > 2 && text[a.from..from].split(|c: char| !is_word(c)).any(|w| crate::fold(w) == self.own) {
+            return None;
+        }
         let mut at = n + atoms[n..].iter().position(|a| a.to > from)?;
         // "Opposed to an <a>idealist</a>".
         if text[from.max(atoms[at].from)..atoms[at].to].split_whitespace().all(labels::article) {
@@ -1940,7 +1965,7 @@ impl Reader<'_> {
             Some(a) if a.look.link > 0 => true,
             Some(a) => {
                 let part = &text[a.from..a.to];
-                matches!(mark(part), Some(Mark::Group(Kind::See))) || self.item(part).is_some()
+                matches!(mark(part), Some(Mark::Group(Kind::See))) || self.item(also(part)).is_some()
             }
             None => false,
         }
@@ -2064,6 +2089,10 @@ impl Reader<'_> {
         if part.is_empty() || part.len() > 80 || (part.len() <= 2 && part.chars().count() == 1) {
             return None;
         }
+        // "<a>jdn./etw. befördern</a>"
+        if part.len() <= 4 && part.starts_with(char::is_lowercase) && is_object(&crate::fold(part)) {
+            return None;
+        }
         if (self.known)(part) {
             return Some(part.to_string());
         }
@@ -2098,6 +2127,7 @@ impl Reader<'_> {
     }
 
     fn items(&mut self, kind: Kind, part: &str) -> Vec<String> {
+        let part = if kind == Kind::See { also(part) } else { part };
         if let Some(w) = self.item_of(part, kind != Kind::See) {
             return vec![w];
         }
@@ -2414,6 +2444,11 @@ fn letter_in_brackets(text: &str) -> bool {
         2 => matches!(&b[..2], b"ae" | b"oe" | b"AE" | b"OE") || (b[..2].iter().all(code) && b.get(3).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'[')),
         _ => false,
     }
+}
+
+/// "Aussi glad" without the "also".
+fn also(part: &str) -> &str {
+    part.split_once(' ').filter(|p| labels::also(p.0)).map_or(part, |p| p.1.trim_start())
 }
 
 /// The first bytes of a text: nothing may look through all of a long line for each piece of it.
@@ -2913,6 +2948,60 @@ mod tests {
             ("joint (= glad)", ""),
         ] {
             assert_eq!(rels(line, words), want, "{line}");
+        }
+    }
+
+    /// Places in the text are no words, and "somebody" is a part of a phrase.
+    #[test]
+    fn references_to_no_word() {
+        let words = "glad merry sad above below also aussi oben ниже также радостный jdn etw befördern see_red ant bee as it dial and with sw choose";
+        for (line, want) in [
+            ("A house. See below.", ""),
+            ("a house (see above)", ""),
+            ("siehe oben, glad", ""),
+            ("дом, см. ниже", ""),
+            ("See {glad}; also, a picture", "See:glad"),
+            ("See {glad}; also, {merry}, {sad}", "See:glad See:merry See:sad"),
+            ("дом, см. также ниже", ""),
+            ("дом, см. также радостный", "See:радостный"),
+            ("Voy. aussi glad", "See:glad"),
+            // Here they are words.
+            ("See also: above, glad", "See:above See:glad"),
+            ("see <a href=\"below\">below</a>", "See:below"),
+            ("a mood, see glad", "See:glad"),
+            ("be angry, see red", ""),
+            ("ant, bee", ""),
+            // Where a word comes from.
+            ("[F. Jesuite; cf. It. Gesuita.]", ""),
+            ("[Cf. AS. [thorn][=o]den a whirlwind]", ""),
+            ("[OE. dusc; cf. dial. Sw. duska to drizzle]", ""),
+            ("[Gr. ?; sy`n with + ? a course]", ""),
+            ("[See Choose. Cf. Merry.]", "See:Choose See:Merry"),
+            ("[See Glad.] A mood", "See:Glad"),
+            ("called also {glad}, and, less often, happy", "Syn:glad"),
+            ("Synonyms: <a href=\"x\">jdn./etw. befördern</a>, <a href=\"glad\">glad</a>", "Syn:befördern Syn:glad"),
+        ] {
+            assert_eq!(rels(line, words), want, "{line}");
+        }
+    }
+
+    /// Some words are captions of other articles, or stand in formulas.
+    #[test]
+    fn captions_that_are_words() {
+        let words = "see voir clair glad joy syn marnotrawny magic";
+        for (own, line, want) in [
+            ("voir", "voir clair", ""),
+            ("see", "to see joy", ""),
+            ("see", "see also joy", "See:joy"),
+            ("syn", "syn marnotrawny", ""),
+            ("ojciec", "syn marnotrawny", ""),
+            ("ojciec", "SYN glad", "Syn:glad"),
+            ("kind", "a kind of magic", ""),
+            ("trick", "a kind of magic", "Broader:magic"),
+        ] {
+            let facts = read(line, own, Custom::default(), &mut |w| words.split(' ').any(|x| x == crate::fold(w)));
+            let got: Vec<_> = facts.rels.iter().map(|r| format!("{:?}:{}", r.kind, r.word)).collect();
+            assert_eq!(got.join(" "), want, "{own}: {line}");
         }
     }
 
