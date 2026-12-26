@@ -29,16 +29,53 @@ const icons: Plugin = {
   load: (id) => id.endsWith('/lib/icons.ts') ? Object.entries(drawn).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)};\n`).join('') : undefined,
 };
 
-/** Runs a part of the app. One that is not there yet is read first, and its importer waits for a promise of it. */
-const runtime = `var parts = {}, told = {}, folder = document.currentScript.src.replace(/[^/]*$/, '');
-function part(name, run) {
-  var exports = {};
+interface Node { type: string; start: number; end: number; name?: string; left?: Node; argument?: Node }
+/** Calls `f` with every node of a script. */
+function visit(node: unknown, f: (x: Node) => void) {
+  if (!node || typeof node !== 'object') return;
+  if ('type' in node) f(node as Node);
+  for (const v of Object.values(node)) visit(v, f);
+}
+
+/**
+ * Android 7 knows no private fields. What replaces them there, for each a map from objects to values,
+ * took a good part of the time until the first frame, on new browsers too. So they become plain ones.
+ */
+const plainFields: Plugin = {
+  name: 'plain-fields',
+  transform: { order: 'post', handler(code, id) {
+    if (!/\/node_modules\/svelte\/|\.svelte(\.ts)?$/.test(id) || !/[.\s]#\w/.test(code)) return;
+    const fields: Node[] = [], asked = new Set<Node | undefined>();
+    visit(this.parse(code), (x) => {
+      if (x.type === 'PrivateIdentifier') fields.push(x);
+      // `#field in object`
+      if (x.type === 'BinaryExpression') asked.add(x.left);
+    });
+    for (const x of fields.sort((a, b) => b.start - a.start)) {
+      code = code.slice(0, x.start) + (asked.has(x) ? `'$${x.name}'` : `$${x.name}`) + code.slice(x.end);
+    }
+    return { code, map: null };
+  } },
+};
+
+/**
+ * A part of the app runs when somebody needs it for the first time. One that is not there yet is read
+ * first, and its importer waits for a promise of it.
+ */
+const runtime = `var parts = {}, waiting = {}, told = {}, folder = document.currentScript.src.replace(/[^/]*$/, '');
+function part(name, run, now) {
+  waiting[name] = run;
+  if (now) take(name);
+  if (told[name]) told[name](take(name));
+}
+function take(name) {
+  var run = waiting[name], exports = parts[name] = {};
+  delete waiting[name];
   run(require, exports);
-  parts[name] = exports;
-  if (told[name]) told[name](exports);
+  return exports;
 }
 function require(name) {
-  return parts[name] || (parts[name] = new Promise(function (done, fail) {
+  return waiting[name] ? take(name) : parts[name] || (parts[name] = new Promise(function (done, fail) {
     var script = document.createElement('script');
     told[name] = done;
     script.src = folder + name;
@@ -48,6 +85,25 @@ function require(name) {
 }
 window.part = part;
 `;
+
+/** How the bundler writes what a part gives to others: a function for each name. */
+const GIVEN = /Object\.defineProperty\(exports,\s*["'`]([\w$]+)["'`],\s*\{\s*enumerable:\s*(?:!0|true),\s*get:\s*function\s*\(\)\s*\{\s*return ([\w$]+);?\s*\}\s*\}\)/;
+/**
+ * It does so because a name may get another value. Most never do and are given as they are here, for
+ * older browsers read each function on its own when it is called.
+ */
+function given(code: string, tree: unknown) {
+  const changed = new Set<string>();
+  visit(tree, (x) => {
+    const to = /^(AssignmentExpression|For(In|Of)Statement)$/.test(x.type) ? x.left : x.type === 'UpdateExpression' ? x.argument : undefined;
+    // Better too many than too few: names of other scopes are taken along.
+    if (to?.type !== 'MemberExpression') visit(to, (y) => y.name && changed.add(y.name));
+  });
+  // At the end of a part all names have their values.
+  return code.replace(new RegExp(`(?:${GIVEN.source}[,;\\s]*)+$`), (end) =>
+    end.replace(new RegExp(GIVEN, 'g'), (all, name, own) => changed.has(own) ? all : `exports.${name}=${own}`));
+}
+
 /**
  * The app itself must start on the WebView of Android 7, which knows no modules: what it begins with
  * are plain scripts, and the rest are scripts that it adds when it needs them.
@@ -57,17 +113,21 @@ const plainScripts: Plugin = {
   apply: 'build',
   generateBundle: { order: 'post', handler(_, files) {
     const chunks = Object.values(files).filter((f) => f.type === 'chunk'), entry = chunks.find((c) => c.isEntry)!;
-    const wrapped = (c: (typeof chunks)[number]) => `part("./${c.fileName.replace(/.*\//, '')}", (function (require, exports) {\n${c.code}}));\n`;
+    const called = (name: string) => chunks.find((c) => c.fileName === name)!;
+    const wrapped = (c: (typeof chunks)[number]) =>
+      `part("./${c.fileName.replace(/.*\//, '')}", (function (require, exports) {\n${given(c.code, this.parse(c.code))}})${c === entry ? ', true' : ''});\n`;
     const begin = new Set<(typeof chunks)[number]>();
     // Each after those that it cannot do without.
     const add = (c: (typeof chunks)[number]) => {
-      for (const name of c.imports) add(chunks.find((x) => x.fileName === name)!);
+      for (const name of c.imports) add(called(name));
       begin.add(c);
     };
+    // The entry asks for the app when its texts are there, and by then the app should have been read.
+    for (const name of entry.dynamicImports) add(called(name));
     add(entry);
     for (const c of chunks) {
       if (begin.has(c)) continue;
-      const lost = c.imports.find((name) => !chunks.some((x) => x.fileName === name && begin.has(x)));
+      const lost = c.imports.find((name) => !begin.has(called(name)));
       if (lost) this.error(`${c.fileName} needs ${lost}, which may not be there yet`);
       c.code = wrapped(c);
     }
@@ -76,7 +136,7 @@ const plainScripts: Plugin = {
     const scripts: string[] = [];
     for (const c of begin) {
       code += wrapped(c);
-      // Not worth a script of its own. And the entry has nothing in it but a call of the app.
+      // Not worth a script of its own. And the entry has little more in it than a call of the app.
       if (c !== entry && (code.length < 5000 || c.name === 'app')) {
         delete files[c.fileName];
         continue;
@@ -106,7 +166,7 @@ const together: Plugin = {
 export default defineConfig(({ mode }) => ({
   root: import.meta.dirname,
   base: './',
-  plugins: [svelte(), icons, plainScopes, mode === 'web' ? together : plainScripts, { name: 'title', transformIndexHtml: (html: string) => html.replace('%NAME%', conf.productName) }],
+  plugins: [svelte(), icons, plainFields, plainScopes, mode === 'web' ? together : plainScripts, { name: 'title', transformIndexHtml: (html: string) => html.replace('%NAME%', conf.productName) }],
   // Left and right change places under [dir=rtl], so styles are written for one direction only.
   css: { postcss: { plugins: [rtl({ mode: Mode.override })] } },
   define: { __APP_NAME__: JSON.stringify(conf.productName), __APP_VERSION__: JSON.stringify(conf.version) },
@@ -120,13 +180,15 @@ export default defineConfig(({ mode }) => ({
         outDir: '../dist/app', emptyOutDir: true, target: 'chrome51', modulePreload: false, cssCodeSplit: false,
         rolldownOptions: {
           checks: { emptyImportMeta: false },
+          transform: { assumptions: { setPublicClassFields: true, noDocumentAll: true } },
           output: {
-            format: 'cjs', strictExecutionOrder: true,
+            format: 'cjs',
             // Each takes along all that it needs, and the three come out nearly the same size.
+            // What older browsers lack comes first of all.
             codeSplitting: { groups: [
-              { name: 'svelte', test: /\/node_modules\/(svelte|esm-env|clsx)\//, priority: 2 },
+              { name: 'svelte', test: /\/node_modules\/(svelte|esm-env|clsx)\/|\/ui\/src\/old\.ts$/, priority: 2 },
               { name: 'card', test: /\/ui\/src\/lib\/Card\.svelte$/, priority: 1 },
-              { name: 'app', test: /\/ui\/src\/(main\.ts|App\.svelte)$/ },
+              { name: 'app', test: /\/ui\/src\/App\.svelte$/ },
             ] },
           },
         },
