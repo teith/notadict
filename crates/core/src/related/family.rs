@@ -135,6 +135,25 @@ impl Set {
     }
 }
 
+/// Remembers what was met at least once. Most pairs of endings are met only once and are of
+/// no use, but a map of all of them would take a hundred megabytes.
+struct Once(Vec<u64>);
+impl Once {
+    fn new(words: usize) -> Once {
+        Once(vec![0; (words.min(STRETCH * STRETCHES) * 8).next_power_of_two()])
+    }
+    /// Whether it was met before. One new pair in a hundred looks as if it was.
+    fn again(&mut self, key: u64) -> bool {
+        let bits = self.0.len() * 64 - 1;
+        [key as usize & bits, (key >> 32) as usize & bits].into_iter().fold(true, |all, i| {
+            let (word, bit) = (&mut self.0[i / 64], 1 << (i % 64));
+            let had = *word & bit != 0;
+            *word |= bit;
+            all && had
+        })
+    }
+}
+
 /// Stems of three, four, five, six and more letters are counted apart: a
 /// short one is a word by chance far more often.
 const LEVELS: usize = 5;
@@ -220,7 +239,9 @@ pub struct Learner {
     set: Set,
     at: usize,
     ends: Map<u32>,
+    /// Pairs of ends met twice and more.
     pairs: Map<(u32, u64, u64, u8)>,
+    once: Once,
     end_total: Total,
     /// Beginnings by the length of what follows: how many words, how many of them leave a word.
     starts: Map<(u32, u32, u8)>,
@@ -243,7 +264,8 @@ impl Learner {
     pub fn new(words: Words) -> Self {
         let set = Set::new(&words);
         let back = backwards(&words);
-        Learner { words, back, set, at: 0, ends: Map::default(), pairs: Map::default(), end_total: Total::default(), starts: Map::default(), lengths: [0; LEVELS], start_total: Total::default(), letters: Map::default(), joints: HashMap::new(), compounds: (0, 0) }
+        let once = Once::new(words.len());
+        Learner { words, back, set, once, at: 0, ends: Map::default(), pairs: Map::default(), end_total: Total::default(), starts: Map::default(), lengths: [0; LEVELS], start_total: Total::default(), letters: Map::default(), joints: HashMap::new(), compounds: (0, 0) }
     }
     fn stretches(&self) -> usize {
         self.words.len().div_ceil(STRETCH).min(STRETCHES)
@@ -300,7 +322,10 @@ impl Learner {
                     continue;
                 }
                 let (a, b) = (mix(sum(&w[p..])), mix(sum(&v[p..])));
-                self.pairs.entry(turn(p, a, b)).or_insert((0, a, b, level(p) as u8)).0 += 1;
+                let turn = turn(p, a, b);
+                if self.once.again(turn) {
+                    self.pairs.entry(turn).or_insert((1, a, b, level(p) as u8)).0 += 1;
+                }
             }
         }
     }
@@ -365,7 +390,7 @@ impl Learner {
     /// The words again, their rules and their order by the ends.
     pub fn finish(self) -> (Words, Rules, Vec<u32>) {
         let pack = |times: u32, chance: f32| [small(log(times as f32)), small(log(chance))];
-        let ends = self.pairs.iter().filter(|(_, p)| p.0 > 1).map(|(k, (y, a, b, l))| {
+        let ends = self.pairs.iter().map(|(k, (y, a, b, l))| {
             let n = |h: &u64| self.ends[&h.wrapping_add(*l as u64)];
             (*k, pack(*y, chance(n(a), n(b), &self.end_total, *l as usize)))
         });
@@ -760,6 +785,8 @@ mod tests {
             wrong += found.iter().filter(|w| !mine.contains(w)).count();
             missed += mine.iter().filter(|w| !found.contains(w)).count();
         }
+        // The wrong ones are chance neighbours of the invented stems. In the app the articles
+        // settle such pairs, here there are none.
         assert!(right > 80 && wrong * 8 < right && missed * 20 < right, "{right} right, {wrong} wrong, {missed} missed");
 
         // What was learnt is the same after it was written down.

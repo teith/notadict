@@ -811,6 +811,8 @@ impl Near<'_> {
         /// of derived words of seven languages.
         const ENOUGH: f32 = 1.2;
         const LEAST: f32 = -2.0;
+        /// The same for a word that articles say nothing for.
+        const ALONE: f32 = 2.0;
         /// Articles read for one word.
         const ASKED: usize = 32;
         let usual = &open.roots.habits.usual;
@@ -819,7 +821,7 @@ impl Near<'_> {
         let mut mine = Speech::default();
         articles.iter().zip(all).for_each(|(html, facts)| mine.add(html, facts, key, usual));
         let mut asked = 0;
-        for k in found.iter_mut().filter(|k| k.sure < ENOUGH) {
+        for k in found.iter_mut().filter(|k| k.sure < ALONE) {
             let text = String::from_utf16_lossy(&k.word);
             let mut other = Speech::default();
             if asked < ASKED {
@@ -830,8 +832,9 @@ impl Near<'_> {
                 }
             }
             let named = other.names(&k.word, &w).max(mine.names(&w, &k.word)) - if k.compound { 0.5 } else { 0.0 };
-            let said = if mine.said.is_disjoint(&other.said) { 0.0 } else if own_language { 0.9 } else { 1.5 };
-            k.sure += named.max(said) + 0.4 * named.min(said).max(0.0);
+            let said = mine.echoes(&other, family::common(&k.word, &w)) * if own_language { 0.6 } else { 1.0 };
+            let help = named.max(said) + 0.4 * named.min(said).max(0.0);
+            k.sure += if help > 0.0 { help } else { ENOUGH - ALONE };
         }
         found.retain(|k| k.sure >= ENOUGH);
         // Compounds come after the words made of this one alone: there can be hundreds.
@@ -840,6 +843,12 @@ impl Near<'_> {
         for k in found {
             let back = family::common(&k.word, &w) < family::SHORT;
             let Some((word, same)) = self.written(&String::from_utf16_lossy(&k.word), shown, back) else { continue };
+            // The last part of a compound says what it is: "spezifisch" is not a kind of "Fisch".
+            let large = |w: &str| w.starts_with(char::is_uppercase);
+            let (long, short) = if k.word.len() > w.len() { (word.as_str(), shown) } else { (shown, word.as_str()) };
+            if k.compound && back && !large(long) && large(short) {
+                continue;
+            }
             // "Schonzeit" has nothing to do with "schön", but "häuslich" has with "Haus".
             if same || (!k.compound && k.sure >= ENOUGH + 0.8) {
                 self.show("family", "", word);
@@ -910,15 +919,30 @@ impl Manner for Nothing {
 struct Speech {
     /// The first words of the text and their places in it.
     words: Vec<(Vec<u16>, usize)>,
-    /// Beginnings of the longest words of translations.
-    said: HashSet<Vec<u16>>,
+    /// The longest words of translations.
+    said: Vec<Vec<u16>>,
 }
 impl Speech {
     fn add(&mut self, html: &str, facts: &Facts, word: &str, usual: &[String]) {
         let words = rel::opening(html, word).into_iter().enumerate().filter(|(_, w)| !usual.contains(w));
         self.words.extend(words.filter_map(|(i, w)| Some((letters(&w)?, i))));
         let longest = |m: rel::Meaning| m.key.split(' ').filter_map(letters).max_by_key(Vec::len);
-        self.said.extend(facts.meanings(word, &Nothing).into_iter().take(8).filter_map(longest).map(|w| w[..w.len().min(4)].to_vec()));
+        self.said.extend(facts.meanings(word, &Nothing).into_iter().take(8).filter_map(longest));
+    }
+
+    /// How much it says for a word that a translation of it begins as one of this word does:
+    /// "ужас" and "ужасный". Loanwords share a beginning by chance, and in the translation
+    /// too: "апокопа" and "апокриф" have no more in common than the words themselves have.
+    fn echoes(&self, other: &Speech, same: usize) -> f32 {
+        let share = |x: &[u16], y: &[u16]| {
+            let both = family::common(x, y);
+            if both < 4 && both < x.len().max(y.len()) {
+                return 0.0;
+            }
+            let part = 2.0 * both as f32 / (x.len() + y.len()) as f32;
+            (6.0 * (part - 0.55) + if both > same { 0.8 } else { 0.0 }).min(2.0)
+        };
+        self.said.iter().flat_map(|x| other.said.iter().map(move |y| share(x, y))).fold(0.0, f32::max)
     }
 
     /// How much it says for the other word that the article of `of` has it, or has
