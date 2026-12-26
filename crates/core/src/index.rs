@@ -27,7 +27,7 @@ const MANY: usize = 32;
 /// What takes longer to read was not in memory.
 const SLOW: Duration = Duration::from_micros(50);
 /// From a slow disk this much comes sooner than a piece somewhere else.
-const NEAR: u64 = 32 << 10;
+const NEAR: u64 = 64 << 10;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -87,13 +87,19 @@ impl IndexBuilder {
             }
         }
         let at = out.len() as u64;
-        out[..8].copy_from_slice(MAGIC);
-        out[8..12].copy_from_slice(&(self.rows.len() as u32).to_le_bytes());
-        out[12..16].copy_from_slice(&(self.rows.len().div_ceil(BLOCK) as u32).to_le_bytes());
-        out[16..24].copy_from_slice(&at.to_le_bytes());
+        out[..HEAD].copy_from_slice(&head(self.rows.len() as u32, self.rows.len().div_ceil(BLOCK) as u32, at));
         out.extend(table);
         out
     }
+}
+
+fn head(count: u32, blocks: u32, table: u64) -> [u8; HEAD] {
+    let mut out = [0; HEAD];
+    out[..8].copy_from_slice(MAGIC);
+    out[8..12].copy_from_slice(&count.to_le_bytes());
+    out[12..16].copy_from_slice(&blocks.to_le_bytes());
+    out[16..].copy_from_slice(&table.to_le_bytes());
+    out
 }
 
 pub struct Index {
@@ -111,16 +117,19 @@ pub struct Index {
 /// Position and first key of each block, as they are in the file: a string for each would take
 /// far longer to make than all the reading.
 struct Table {
-    data: Vec<u8>,
+    /// Other things may be there too.
+    data: Arc<Vec<u8>>,
+    place: Range<usize>,
     /// Where the row of each block begins.
     rows: Vec<u32>,
 }
 impl Table {
-    fn read(data: Vec<u8>, n: u32) -> Result<Self> {
-        let mut rows = Vec::with_capacity((n as usize).min(data.len()));
-        let mut p = Parser(&data);
+    fn read(data: Arc<Vec<u8>>, place: Range<usize>, n: u32) -> Result<Self> {
+        let mut rows = Vec::with_capacity((n as usize).min(place.len()));
+        let Some(mine) = data.get(..place.end).filter(|d| place.start <= d.len()) else { return bad("index is cut") };
+        let mut p = Parser(&mine[place.start..]);
         for _ in 0..n {
-            rows.push((data.len() - p.0.len()) as u32);
+            rows.push((place.end - p.0.len()) as u32);
             p.var()?;
             let len = p.var()? as usize;
             match p.0.get(len..) {
@@ -128,7 +137,7 @@ impl Table {
                 None => return bad("index is cut"),
             }
         }
-        Ok(Table { data, rows })
+        Ok(Table { data, place, rows })
     }
     fn row(&self, i: usize) -> Parser<'_> {
         Parser(&self.data[self.rows[i] as usize..])
@@ -163,21 +172,47 @@ impl Table {
     }
 }
 
+/// One without any entries.
+impl Default for Index {
+    fn default() -> Self {
+        Self::open(Arc::new(IndexBuilder::default().build())).unwrap()
+    }
+}
+
 impl Index {
     pub fn open(src: Source) -> Result<Self> {
-        let len = src.len();
         let mut head = [0; HEAD];
         src.read_at(0, &mut head)?;
-        if &head[..8] != MAGIC {
+        Self::with(src, &head)
+    }
+    fn with(src: Source, head: &[u8]) -> Result<Self> {
+        let len = src.len();
+        if head.len() < HEAD || &head[..8] != MAGIC {
             return bad("index has another version");
         }
         let count = u32::from_le_bytes(head[8..12].try_into().unwrap());
         let n = u32::from_le_bytes(head[12..16].try_into().unwrap());
-        let end = u64::from_le_bytes(head[16..24].try_into().unwrap());
+        let end = u64::from_le_bytes(head[16..HEAD].try_into().unwrap());
         if end > len {
             return bad("index is cut");
         }
         Ok(Index { src, count, n, end, len, table: OnceLock::new(), last: Default::default() })
+    }
+
+    /// All that is read before the first lookup, for `recall`.
+    pub fn outline(&self) -> Result<Vec<u8>> {
+        let table = self.table()?;
+        Ok([&head(self.count, self.n, self.end), &table.data[table.place.clone()]].concat())
+    }
+    /// The same as `open`, with nothing read but what is in this place already. It fails when the file is another one.
+    pub fn recall(src: Source, data: &Arc<Vec<u8>>, outline: Range<usize>) -> Result<Self> {
+        let index = Self::with(src, data.get(outline.clone()).unwrap_or_default())?;
+        let table = outline.start + HEAD..outline.end;
+        if index.len - index.end != table.len() as u64 {
+            return bad("index is another one");
+        }
+        let _ = index.table.set(Table::read(data.clone(), table, index.n)?);
+        Ok(index)
     }
 
     /// Reads what the first lookup would otherwise wait for.
@@ -191,7 +226,8 @@ impl Index {
         }
         let mut data = vec![0; (self.len - self.end) as usize];
         self.src.read_at(self.end, &mut data)?;
-        let t = Table::read(data, self.n)?;
+        let all = 0..data.len();
+        let t = Table::read(Arc::new(data), all, self.n)?;
         Ok(self.table.get_or_init(|| t))
     }
 

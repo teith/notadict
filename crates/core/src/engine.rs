@@ -125,10 +125,12 @@ struct Live {
     /// How our own files for it begin, see `cache_name`.
     own: String,
     store: Arc<dyn Store>,
+    /// When it was there the last time already.
+    outlines: Option<Arc<start::Outlines>>,
     files: Current,
     dict: OnceLock<Box<dyn Dictionary>>,
     opening: Mutex<()>,
-    words: Index,
+    words: OnceLock<Option<Index>>,
     inner: OnceLock<Option<Index>>,
     resources: OnceLock<Option<Index>>,
     texts: OnceLock<Option<Vec<fulltext::Part>>>,
@@ -366,7 +368,7 @@ impl Engine {
             let known = old.get(&id).filter(|s| {
                 s.info.size == size
                     && match s.info.state {
-                        State::Ready => s.live.is_some(),
+                        State::Ready => s.live.as_ref().is_some_and(|l| l.is_there()),
                         State::New => !again,
                         // It took long to find that out, and it would again.
                         State::Error => !again && s.info.failed == Self::beside(&files, &path),
@@ -390,7 +392,7 @@ impl Engine {
                 path,
             };
             let live = match self.open_dict(&files, &mut info) {
-                Ok(dict) => self.open_indexed(&mut info, Some(dict)),
+                Ok(dict) => self.open_indexed(&mut info, dict),
                 Err(e) => {
                     Self::fail(&files, &mut info, e.to_string());
                     None
@@ -403,6 +405,7 @@ impl Engine {
         self.start.forget();
         self.apply_settings();
         self.save_catalogue();
+        self.save_outlines();
         Ok(self.dicts())
     }
 
@@ -478,36 +481,37 @@ impl Engine {
         Ok(dict)
     }
 
-    /// Opens the index of a dictionary when there is one. Its own files can wait, unless they
-    /// are open already.
-    fn open_indexed(&self, info: &mut Info, dict: Option<Box<dyn Dictionary>>) -> Option<Arc<Live>> {
-        let new = dict.is_some();
+    /// Opens the index of a dictionary when there is one.
+    fn open_indexed(&self, info: &mut Info, dict: Box<dyn Dictionary>) -> Option<Arc<Live>> {
         info.state = State::New;
-        let words = self.store.get(&Self::cache_name(info, "words")).and_then(|s| Index::open(s).ok())?;
-        info.words = words.count;
+        let live = self.live_as(info, None);
+        info.words = live.index(&live.words, "words")?.count;
         info.state = State::Ready;
         info.error.clear();
         info.failed.clear();
+        info.texts = live.texts().is_some();
+        let _ = live.dict.set(dict);
+        Some(Arc::new(live))
+    }
+    /// Everything about it can wait.
+    fn live_as(&self, info: &Info, outlines: Option<Arc<start::Outlines>>) -> Live {
         let dir = info.path.rsplit_once('/').map_or(String::new(), |d| format!("{}/", d.0));
         let stem = formats::unpacked(&info.path);
-        let live = Live {
+        Live {
             path: info.path.clone(),
             own: Self::cache_name(info, ""),
             store: self.store.clone(),
+            outlines,
             files: self.files.clone(),
-            dict: dict.map_or_else(OnceLock::new, OnceLock::from),
+            dict: OnceLock::new(),
             opening: Mutex::default(),
-            words,
+            words: OnceLock::new(),
             inner: OnceLock::new(),
             resources: OnceLock::new(),
             texts: OnceLock::new(),
             zip: OnceLock::new(),
             dirs: vec![format!("{stem}.files/"), format!("{dir}res/"), dir],
-        };
-        if new {
-            info.texts = live.texts().is_some();
         }
-        Some(Arc::new(live))
     }
 
     /// Builds the index of one dictionary. Long: up to a minute on a phone.
@@ -526,13 +530,14 @@ impl Engine {
             dict.scan(&mut b)?;
             // It refers to entries by their numbers.
             self.drop_texts(&info);
+            self.drop_outlines();
             if b.has_resources {
                 self.store.put(&Self::cache_name(&info, "files"), &b.resources.build())?;
             }
             self.store.put(&Self::cache_name(&info, "inner"), &b.inner.build())?;
             // Written last: its presence means the index is complete.
             self.store.put(&Self::cache_name(&info, "words"), &b.words.build())?;
-            Ok(self.open_indexed(&mut info, Some(dict)))
+            Ok(self.open_indexed(&mut info, dict))
         };
         let live = match run() {
             Ok(Some(l)) => Some(l),
@@ -727,7 +732,7 @@ impl Engine {
         if words.is_empty() {
             // Without letters from the end, as many as it takes for something to match.
             let mut most = 0;
-            for common in each(dicts.iter().collect(), |(_, live)| live.words.common(key)) {
+            for common in each(dicts.iter().collect(), |(_, live)| live.words().common(key)) {
                 most = most.max(common?);
             }
             let short: String = key.char_indices().take_while(|(i, c)| i + c.len_utf8() <= most).map(|x| x.1).collect();
@@ -842,7 +847,7 @@ impl Engine {
         let (mask, key) = (Mask::new(filter), if filter.is_empty() { String::new() } else { fold(filter) });
         let mut words: Vec<String> = Vec::new();
         let mut next = None;
-        live.words.walk(from, |n, e| {
+        live.words().walk(from, |n, e| {
             let fits = match &mask {
                 Some(m) => m.fits(e.fold),
                 None => e.fold.contains(&key),
@@ -868,10 +873,10 @@ impl Engine {
         let (mut at, mut found) = (None, false);
         if let Some(word) = word {
             let key = fold(word);
-            let first = live.words.position(&key)?;
+            let first = live.words().position(&key)?;
             // Of words with the same letters the one in the same case: "Polish" and "polish".
             let mut same = None;
-            live.words.walk(first, |n, e| {
+            live.words().walk(first, |n, e| {
                 let fits = e.fold == key;
                 found |= fits;
                 if fits && e.word == word {
@@ -879,13 +884,13 @@ impl Engine {
                 }
                 fits && same.is_none()
             })?;
-            let n = same.unwrap_or(first.min(live.words.count.saturating_sub(1)));
+            let n = same.unwrap_or(first.min(live.words().count.saturating_sub(1)));
             from = n.saturating_sub(limit as u32 / 2);
             at = Some(n);
         }
         let mut words: Vec<(u32, String)> = Vec::new();
         let mut next = None;
-        live.words.walk(from, |n, e| {
+        live.words().walk(from, |n, e| {
             if words.last().is_some_and(|w| w.1 == e.word) {
                 return true;
             }
@@ -896,7 +901,7 @@ impl Engine {
             words.push((n, e.word.into()));
             true
         })?;
-        Ok(json!({ "words": words, "next": next, "at": at, "found": found, "count": live.words.count }))
+        Ok(json!({ "words": words, "next": next, "at": at, "found": found, "count": live.words().count }))
     }
 
     fn live(&self, id: &str) -> Result<(Info, Arc<Live>)> {
@@ -1063,7 +1068,7 @@ fn written(dicts: &Dicts, forms: &[String]) -> Vec<Result<Vec<(usize, String)>>>
     let keys: Vec<&str> = order.iter().map(|i| forms[*i].as_str()).collect();
     each(dicts.iter().collect(), |(_, live)| {
         let mut mine: Vec<(usize, String)> = Vec::new();
-        live.words.among(&keys, |at, e| {
+        live.words().among(&keys, |at, e| {
             if mine.last().is_none_or(|w| w.0 != order[at] || w.1 != e.word) {
                 mine.push((order[at], e.word.into()));
             }
@@ -1077,7 +1082,7 @@ fn written(dicts: &Dicts, forms: &[String]) -> Vec<Result<Vec<(usize, String)>>>
 fn collect(dicts: &Dicts, key: &str, limit: usize, fits: impl Fn(&str) -> bool + Sync) -> Result<Found> {
     let all = each(dicts.iter().collect(), |(_, live)| -> Result<_> {
         let mut mine: Vec<(String, String)> = Vec::new();
-        live.words.prefix(key, |e| {
+        live.words().prefix(key, |e| {
             if fits(e.fold) && mine.last().is_none_or(|w| w.0 != e.fold || w.1 != e.word) {
                 mine.push((e.fold.into(), e.word.into()));
             }
@@ -1131,7 +1136,7 @@ fn two_mistakes(dicts: &Dicts, key: &str) -> Result<Vec<(String, usize)>> {
     let start = want[0].to_string();
     let all = each(dicts.iter().collect(), |(_, live)| -> Result<_> {
         let mut mine = HashSet::new();
-        live.words.prefix(&start, |e| {
+        live.words().prefix(&start, |e| {
             if near(&want, e.fold) {
                 mine.insert(e.word.to_string());
             }
@@ -1172,7 +1177,20 @@ impl Live {
     }
 
     fn index<'a>(&self, cell: &'a OnceLock<Option<Index>>, kind: &str) -> Option<&'a Index> {
-        cell.get_or_init(|| Index::open(self.store.get(&format!("{}{kind}", self.own))?).ok()).as_ref()
+        let open = || {
+            let file = self.store.get(&format!("{}{kind}", self.own))?;
+            let known = self.outlines.as_ref().and_then(|o| o.recall(&*self.store, kind, &self.own, &file));
+            known.or_else(|| Index::open(file).ok())
+        };
+        cell.get_or_init(open).as_ref()
+    }
+    /// When its index is lost, there are none until somebody asks whether it is there.
+    fn words(&self) -> &Index {
+        static NONE: OnceLock<Index> = OnceLock::new();
+        self.index(&self.words, "words").unwrap_or_else(|| NONE.get_or_init(Index::default))
+    }
+    fn is_there(&self) -> bool {
+        self.index(&self.words, "words").is_some()
     }
     /// Phrases by their second, third and further words.
     fn inner(&self) -> Option<&Index> {
@@ -1194,7 +1212,7 @@ impl Live {
         out: &mut Vec<String>,
         depth: u32,
     ) -> Result<()> {
-        let mut entries: Vec<Entry> = self.words.exact(&fold(word))?;
+        let mut entries: Vec<Entry> = self.words().exact(&fold(word))?;
         // "Polish" before "polish" when that is what was asked for.
         entries.sort_by_key(|e| e.word != word);
         if redirected && entries.first().is_some_and(|e| e.word == word) {

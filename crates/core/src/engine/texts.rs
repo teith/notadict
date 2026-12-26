@@ -48,7 +48,7 @@ impl Engine {
             }
             self.drop_texts(&info);
             let mut docs = Vec::new();
-            live.words.walk(0, |n, e| {
+            live.words().walk(0, |n, e| {
                 docs.push((e.loc, n));
                 true
             })?;
@@ -62,7 +62,7 @@ impl Engine {
             let (loc, n) = j.docs[j.at];
             j.at += 1;
             // One damaged article should not leave the others unfound.
-            let Some(e) = live.words.get(n)? else { continue };
+            let Some(e) = live.words().get(n)? else { continue };
             if let Ok(Article::Html(html)) = live.dict()?.article(&e.word, loc) {
                 read += html.len() + 200;
                 j.part.add(n, &text::plain(&html));
@@ -94,11 +94,11 @@ impl Engine {
 
     /// Opens a dictionary anew after its files of ours have changed.
     fn reopen(&self, id: &str) -> Result<()> {
-        let (mut info, _) = self.live(id)?;
-        let live = self.open_indexed(&mut info, None);
-        info.texts = live.as_ref().is_some_and(|l| l.texts().is_some());
+        let (mut info, old) = self.live(id)?;
+        let live = Arc::new(self.live_as(&info, old.outlines.clone()));
+        info.texts = live.texts().is_some();
         if let Some(slot) = self.slots.write().unwrap().iter_mut().find(|s| s.info.id == id) {
-            *slot = Slot { info: Info { enabled: slot.info.enabled, ..info }, live };
+            *slot = Slot { info: Info { enabled: slot.info.enabled, ..info }, live: Some(live) };
         }
         self.save_catalogue();
         Ok(())
@@ -128,7 +128,7 @@ impl Engine {
                     break 'all;
                 }
                 left -= 1;
-                let Some(e) = live.words.get(n)? else { continue };
+                let Some(e) = live.words().get(n)? else { continue };
                 let Ok(Article::Html(html)) = live.dict()?.article(&e.word, e.loc) else { continue };
                 if let Some(s) = query.snippet(&text::plain(&html)) {
                     hits.push(json!({ "id": info.id, "name": info.meta.name, "word": e.word, "text": s }));

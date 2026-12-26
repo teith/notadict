@@ -2,7 +2,11 @@
 //! another app waits for dictionaries.
 
 use super::*;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use crate::index::{put_str, put_var, Parser};
+use std::{
+    ops::Range,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+};
 
 /// What was found the last time, so that a start does not open every dictionary just to learn its name.
 #[derive(Serialize, Deserialize)]
@@ -14,6 +18,44 @@ struct Catalogue {
 }
 const CATALOGUE: &str = "catalogue.json";
 const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " 1");
+
+/// How the indexes of all dictionaries begin and end, those of a kind in one file. With hundreds of dictionaries a start
+/// would wait for a disk that goes from one to the next.
+#[derive(Default)]
+pub(super) struct Outlines([OnceLock<Places>; KINDS.len()]);
+/// The indexes that a search for words goes through. A word that is found needs only the first ones.
+const KINDS: [&str; 2] = ["words", "inner"];
+/// A file and what is where in it, by the beginning of the names of an index.
+type Places = (Arc<Vec<u8>>, HashMap<String, Range<usize>>);
+
+impl Outlines {
+    fn name(kind: &str) -> String {
+        format!("outlines.{kind}")
+    }
+    fn all(&self, store: &dyn Store, kind: &str) -> Option<&Places> {
+        let read = || {
+            let data = io::read_all(&*store.get(&Self::name(kind))?).ok()?;
+            let mut places = HashMap::new();
+            let mut p = Parser(&data);
+            while !p.0.is_empty() {
+                let (own, len) = (p.str().ok()?.to_string(), p.var().ok()? as usize);
+                let from = data.len() - p.0.len();
+                p.0 = p.0.get(len..)?;
+                places.insert(own, from..from + len);
+            }
+            Some((Arc::new(data), places))
+        };
+        let mine = &self.0[KINDS.iter().position(|k| *k == kind)?];
+        Some(mine.get_or_init(|| read().unwrap_or_default()))
+    }
+    fn has(&self, store: &dyn Store, kind: &str, own: &str) -> bool {
+        self.all(store, kind).is_some_and(|a| a.1.contains_key(own))
+    }
+    pub fn recall(&self, store: &dyn Store, kind: &str, own: &str, file: &Source) -> Option<Index> {
+        let (data, places) = self.all(store, kind)?;
+        Index::recall(file.clone(), data, places.get(own)?.clone()).ok()
+    }
+}
 
 /// How the interface asked the last time: most likely it asks the same way about the next word.
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -41,6 +83,8 @@ pub(super) struct Start {
     written: Mutex<Vec<u8>>,
     /// The dictionaries are from the catalogue of another version and have to be opened anew.
     outdated: AtomicBool,
+    /// As they are in their file.
+    outlines: Mutex<Arc<Outlines>>,
     habits: Mutex<Option<Habits>>,
     expected: Mutex<Option<Expected>>,
     /// The last expected word, when no dictionary has it.
@@ -222,7 +266,11 @@ impl Engine {
         let jobs = spellers.iter().map(|s| Job::Speller(s)).chain(active.iter().map(|d| Job::Words(&d.1))).collect();
         each(jobs, |job| match job {
             Job::Speller(s) => _ = self.morph(s),
-            Job::Words(live) => _ = live.words.warm(),
+            // The file itself takes no longer than the search in it.
+            Job::Words(live) => match &live.outlines {
+                Some(o) if o.has(&*self.store, "words", &live.own) => {}
+                _ => _ = live.words().warm(),
+            },
         });
     }
 
@@ -235,11 +283,13 @@ impl Engine {
         *self.start.written.lock().unwrap() = data;
         self.start.outdated.store(c.version != VERSION, Relaxed);
         *self.spellers.write().unwrap() = c.spellers.into_iter().map(|(path, sizes)| Speller::new(path, sizes)).collect();
-        let slot = |mut info: Info| {
-            let live = if info.state == State::Ready { self.open_indexed(&mut info, None) } else { None };
+        let outlines = Arc::new(Outlines::default());
+        *self.start.outlines.lock().unwrap() = outlines.clone();
+        let slot = |info: Info| {
+            let live = (info.state == State::Ready).then(|| Arc::new(self.live_as(&info, Some(outlines.clone()))));
             Slot { info, live }
         };
-        let slots = each(c.dicts, slot);
+        let slots: Vec<_> = c.dicts.into_iter().map(slot).collect();
         let known = !slots.is_empty();
         *self.slots.write().unwrap() = slots;
         self.apply_settings();
@@ -259,6 +309,35 @@ impl Engine {
         if *written != data && self.store.put(CATALOGUE, &data).is_ok() {
             *written = data;
         }
+    }
+
+    /// For the next start. Nobody waits for it.
+    pub(super) fn save_outlines(&self) {
+        // Whoever makes an index calls `drop_outlines` and has not come to the end yet.
+        let Ok(_one) = self.indexing.try_lock() else { return };
+        let lives: Vec<_> = self.slots.read().unwrap().iter().filter_map(|s| s.live.clone()).collect();
+        let saved = self.start.outlines.lock().unwrap().clone();
+        for kind in KINDS {
+            let same = saved.all(&*self.store, kind).is_some_and(|a| a.1.len() == lives.len() && lives.iter().all(|l| a.1.contains_key(&l.own)));
+            if same {
+                continue;
+            }
+            let mut out = Vec::new();
+            for live in &lives {
+                let index = if kind == "words" { Some(live.words()) } else { live.inner() };
+                let outline = index.and_then(|i| i.outline().ok()).unwrap_or_default();
+                put_str(&mut out, &live.own);
+                put_var(&mut out, outline.len() as u64);
+                out.extend(outline);
+            }
+            let _ = self.store.put(&Outlines::name(kind), &out);
+            *self.start.outlines.lock().unwrap() = Arc::default();
+        }
+    }
+    /// To be called before an index becomes another one under the same name.
+    pub(super) fn drop_outlines(&self) {
+        KINDS.iter().for_each(|kind| self.store.remove(&Outlines::name(kind)));
+        *self.start.outlines.lock().unwrap() = Arc::default();
     }
 
     // ---- questions that are known in advance
