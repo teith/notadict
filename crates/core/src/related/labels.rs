@@ -124,7 +124,7 @@ const GROUPS: &[(Kind, &str)] = &[
     ),
     (
         Kind::Family,
-        "word family|word families|derived terms|derived term|derived words|derived|deriv|derivative|derivatives|derivations|\
+        "word family|word families|derived terms|derived term|derived words|derived|deriv|derivatives|derivations|\
          derivationally related forms|derivationally related|related terms|related forms|related form|related adjective|cognates|cognate|\
          other parts of speech|root family|compound family|\
          wortfamilie|wortbildungen|wortbildung|ableitung|ableitungen|abgeleitete begriffe|verkleinerungsformen|weibliche wortformen|männliche wortformen|\

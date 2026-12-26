@@ -363,6 +363,8 @@ struct Section {
 
 struct Scope {
     kind: Option<Kind>,
+    /// Where the caption begins.
+    at: usize,
     depth: u8,
     /// Only links right after the caption count.
     tight: bool,
@@ -992,7 +994,7 @@ impl Reader<'_> {
             // Another look in the middle of a word does not cut it, a link does.
             let next = self.runs.get(i + 1);
             let cuts = next.is_none_or(|n| {
-                n.look.link != run.look.link || n.look.role != run.look.role || text[..run.end].ends_with(' ') || text[run.end..].starts_with(' ') || text[..run.end].ends_with(|c: char| !is_word(c))
+                n.look.link != run.look.link || n.look.role != run.look.role || text[run.end..].starts_with(|c: char| !is_word(c) && !matches!(c, '-' | '\'' | '’')) || text[..run.end].ends_with(|c: char| !is_word(c))
             });
             if cuts {
                 push(from, run.end, Look { link: if braces { BRACES } else { run.look.link }, ..run.look }, &mut before, if next.is_none() { Sep::End } else { Sep::Look }, depth);
@@ -1137,6 +1139,8 @@ impl Reader<'_> {
         let before = self.facts.rels.len();
         let own = if self.line <= 3 { self.own_pieces(text, atoms) } else { 0 };
         let mut taken: Vec<bool> = (0..atoms.len()).map(|i| i < own).collect();
+        // Where the text after the headword begins.
+        let start = atoms.get(own).map_or(0, |a| a.from);
         let mut scope = self.carry.take();
         // Long pieces are sentences: a list does not go on after one.
         let mut prose = false;
@@ -1184,7 +1188,7 @@ impl Reader<'_> {
                         self.facts.rels.truncate(since);
                         continue;
                     }
-                    scope = Some(Scope { kind, depth: a.depth, tight: a.after != Sep::Colon && next_link && a.look.style == 0 && kind == Some(Kind::See) });
+                    scope = Some(Scope { kind, at: a.from, depth: a.depth, tight: a.after != Sep::Colon && next_link && a.look.style == 0 && kind == Some(Kind::See) });
                     prose = false;
                     self.sense += 1;
                     found_here = self.facts.rels.len();
@@ -1194,7 +1198,9 @@ impl Reader<'_> {
                 let starts = matches!(a.before, Sep::Stop | Sep::Bracket | Sep::End | Sep::Dash | Sep::Item | Sep::Colon);
                 if starts && !matches!(a.after, Sep::Look | Sep::Colon) && scope.is_none() {
                     if let Some((kind, word)) = self.told(part, a.look.kind) {
-                        self.facts.rels.push(Rel { kind, word, sense: self.sense });
+                        if !(kind == Kind::See && self.of_phrase(&text[start..a.from], &word)) {
+                            self.facts.rels.push(Rel { kind, word, sense: self.sense });
+                        }
                         continue;
                     }
                 }
@@ -1262,11 +1268,13 @@ impl Reader<'_> {
                 let word = self.target(&target, part);
                 taken[i - 1] = kind.is_some_and(|k| k != Kind::See || word.is_some());
                 let Some(word) = word else { continue };
+                let phrase = kind == Some(Kind::See) && scope.as_ref().is_some_and(|s| s.at >= start && self.of_phrase(&text[start..s.at], &word));
                 match kind {
+                    Some(_) if phrase => self.facts.links.push(Link { word, inside: true, after: String::new() }),
                     Some(kind) => self.facts.rels.push(Rel { kind, word, sense: self.sense }),
                     None if a.look.table => {}
                     None => {
-                        let inside = in_sentence(text, atoms, i - 1);
+                        let inside = in_sentence(atoms, i - 1);
                         let after = if self.facts.links.len() < 12 { last_words(&text[..a.from]) } else { String::new() };
                         self.facts.links.push(Link { word, inside, after });
                     }
@@ -1335,12 +1343,15 @@ impl Reader<'_> {
             if count > ITEM {
                 prose = true;
                 if scope.is_some() && a.look.kind.is_none() {
-                    scope = Some(Scope { kind: None, depth: a.depth, tight: false });
+                    scope = Some(Scope { kind: None, at: a.from, depth: a.depth, tight: false });
                 }
                 continue;
             }
             if a.depth == 0 || a.look.kind.is_some() || scope.as_ref().is_some_and(|s| s.depth >= a.depth) {
                 for word in self.items(kind, part) {
+                    if kind == Kind::See && scope.as_ref().is_some_and(|s| s.at >= start && self.of_phrase(&text[start..s.at], &word)) {
+                        continue;
+                    }
                     // Proverbs are sentences: a word between two commas there is not a phrase.
                     if kind != Kind::Phrase || word.contains(' ') || a.look.kind.is_some() {
                         self.facts.rels.push(Rel { kind, word, sense: self.sense });
@@ -1365,7 +1376,7 @@ impl Reader<'_> {
         // "Syn: glad, merry," goes on in the next line.
         let open = text.trim_end().ends_with([',', ';']);
         let deep = self.deep;
-        self.carry = scope.filter(|s| s.kind.is_some() && !s.tight && (open || (s.depth > 0 && deep >= s.depth)));
+        self.carry = scope.filter(|s| s.kind.is_some() && !s.tight && (open || (s.depth > 0 && deep >= s.depth))).map(|s| Scope { at: 0, ..s });
         if base.is_none() && self.facts.rels.len() == found_here {
             self.pieces(text, atoms, &taken, indent);
         }
@@ -1430,6 +1441,22 @@ impl Reader<'_> {
             return None;
         }
         Some((kind, self.item_of(rest, kind != Kind::See)?))
+    }
+
+    /// "White house (see white)": a phrase is described at another word of it, and that word
+    /// has nothing to do with "house".
+    fn of_phrase(&self, before: &str, to: &str) -> bool {
+        let to = crate::fold(to);
+        // With another ending: "отказать от дома" has "дом".
+        let begins = |w: &str, of: &str| {
+            let (same, long) = (w.chars().zip(of.chars()).take_while(|(a, b)| a == b).count(), of.chars().count());
+            same >= if long < 3 { long } else { (long - 1).min(3) } && same * 2 >= long
+        };
+        if to.contains(' ') || akin(&to, &self.own) {
+            return false;
+        }
+        let words: Vec<String> = before.rsplit(|c: char| !is_word(c)).filter(|w| !w.is_empty()).take(12).map(crate::fold).collect();
+        words.iter().any(|w| begins(w, &to)) && words.iter().any(|w| begins(w, &self.own))
     }
 
     /// A sentence that says nothing but how another word is related to this one: its kind,
@@ -1674,8 +1701,11 @@ impl Reader<'_> {
             // "/kˈɒp/"
             let sound = part.contains(['ˈ', 'ˌ', 'ː']) || (last.to - atoms[i].from > part.len() + 1 && text[atoms[i].from..].starts_with('/') && text[..last.to].ends_with('/'));
             // A full stop in the middle of a sentence: "книжн. радостный".
+            let short_form = text[last.to..].starts_with('.') && text[last.to + 1..].trim_start_matches(|c: char| !is_word(c)).starts_with(char::is_lowercase);
             // So it is before a comma: "чешск., польск. dom".
-            let short_form = text[last.to..].starts_with('.') && (text[last.to + 1..].starts_with([',', ';']) || text[last.to + 1..].trim_start_matches(|c: char| !is_word(c)).starts_with(char::is_lowercase));
+            let short_form = short_form || (text[..last.to].ends_with('.') && text[last.to..].starts_with([',', ';']));
+            // "<i>L. Girard</i>"
+            let name = i > 0 && atoms[i].look.style != 0 && atoms[i].look.style == atoms[i - 1].look.style && atoms[i - 1].after == Sep::Stop && is_initial(&text[atoms[i - 1].from..atoms[i - 1].to]);
             if atoms[i].depth == 0 {
                 if atoms[i].before == Sep::Dash && (said || from < self.facts.pieces.len()) {
                     self.facts.pieces[from..].iter_mut().for_each(|p| p.alone = alone);
@@ -1706,7 +1736,7 @@ impl Reader<'_> {
                 let sign = |(i, c): (usize, char)| matches!(c, ' ' | '-' | '\'' | '’') || (c == '.' && part[i + 1..].starts_with(' ')) || unicode_normalization::char::is_combining_mark(c);
                 let short = (1..=3).contains(&(count - objects)) && part.chars().count() > 1 && part.char_indices().all(|c| is_letter(c.1) || sign(c)) && pos(part).is_none();
                 // A colon after it makes it a mark, not a meaning.
-                let mark = last.after == Sep::Colon || (short_form && count < 3) || labels::formula(part).is_some();
+                let mark = last.after == Sep::Colon || (short_form && count < 3) || name || labels::formula(part).is_some();
                 let look = atoms[i..j].iter().any(|a| a.look.style != 0);
                 self.facts.plain += if look { 0 } else { count as u32 };
                 self.facts.count += if head || cited { 0 } else { count as u32 };
@@ -1757,6 +1787,12 @@ impl Reader<'_> {
         let one = atoms.iter().filter(|a| a.depth == 0).count() == 1 && self.facts.pieces.len() == had + 1;
         self.facts.tail = one && atoms.last().is_some_and(|a| a.before == Sep::Bracket && a.after == Sep::End);
     }
+}
+
+/// The "J" of "J. Fletcher".
+fn is_initial(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars.next().is_some_and(char::is_uppercase) && chars.next().is_none()
 }
 
 /// "i", "xi", "vii" and others below a hundred.
@@ -1832,10 +1868,9 @@ fn last_words(text: &str) -> String {
 }
 
 /// A link with other words on either side and nothing between.
-fn in_sentence(text: &str, atoms: &[Atom], n: usize) -> bool {
+fn in_sentence(atoms: &[Atom], n: usize) -> bool {
     let before = n > 0 && atoms[n].before == Sep::Look && atoms[n - 1].look.role == Role::Text;
     let after = atoms[n].after == Sep::Look && atoms.get(n + 1).is_some_and(|a| a.look.role == Role::Text);
-    let _ = text;
     before || after
 }
 
@@ -1887,6 +1922,8 @@ mod tests {
         assert_eq!(of("heureux, content; happy birthday", "happy", false), "heureux|content");
         assert_eq!(of("vlk, krk; jmd", "Wolf", false), "vlk|krk");
         assert_eq!(of("heureux; content, Plaut. Mil. ii. 3, 24; joyeux, Martial, xi. 24", "happy", false), "heureux|content|joyeux");
+        assert_eq!(of("чешск., польск. дом, жилище; в.-луж., н.-луж. dom; чешск. dům", "house", false), "дом|жилище");
+        assert_eq!(of("<i style=\"color:blue\">Ils se répandent souvent à la surface</i>, <i style=\"color:red\">L. Girard</i>, <i style=\"color:green\">Journ. offic.</i>. heureux", "happy", false), "heureux");
         assert_eq!(of("carve sth. out; provide for sb.; sth. new; give sth. to sb.", "schnitzen", false), "carve sth. out|provide for sb.|new|give sth. to sb.");
         assert_eq!(of("Glad, bien sûr! /ɡlˈad/<br>heureux", "glad bien sur", false), "heureux");
         assert_eq!(of("Happy /hˈapi/<br>happy, joyeux", "happy", false), "joyeux");
@@ -1950,6 +1987,8 @@ mod tests {
             ("<div><i>Types</i></div><div>a <b>rescue</b> <b>coup</b> word</div>", "a rescue coup word", ""),
             ("<div><i>Types</i></div><div><b>rescue</b> <b>coup</b> words</div>", "a rescue coup word", ""),
             ("<div><i>Types</i></div><div>rescue, coup</div>", "a rescue coup word", "Narrower:rescue Narrower:coup"),
+            // A phrase with this word is described at another word of it.
+            ("Word. 1. a building. white word (see white). Word of joys (see <a href=\"entry://joy\">joy</a>). 2. a home; see house. Black words - see black; see also hut", "white joy house black hut", "See:house See:hut"),
             // Names of pages.
             ("<p>See also: <a href=\"entry://give-up\">give up</a>, <a href=\"entry://the-mayflower\">Mayflower</a>, <a href=\"entry://well-off\">well-off</a></p>", "give_up the_mayflower the-mayflower give-up well-off", "See:give up See:the mayflower See:well-off"),
         ] {

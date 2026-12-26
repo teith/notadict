@@ -166,11 +166,16 @@ impl Engine {
                         return false;
                     }
                     filter.add(&e.fold);
+                    let bare = bare(&e.fold);
+                    if bare.len() < e.fold.len() {
+                        filter.add(bare);
+                        filter.add(&numbered(bare));
+                    }
                     let main = marks.as_ref().map_or(mains.has(n), |m| m.binary_search(&mark(&e.word, e.loc)).is_ok());
                     if main && marks.is_some() {
                         mains.add(n);
                     }
-                    if let Some(w) = letters(&e.fold).filter(|_| main && words.len() < SINGLE) {
+                    if let Some(w) = letters(bare).filter(|_| main && words.len() < SINGLE) {
                         words.push(&w);
                     }
                     *at = n + 1;
@@ -737,6 +742,23 @@ fn unnumbered(fold: &str) -> &str {
     let bare = fold.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ' ' | '(' | ')'));
     if bare.is_empty() { fold } else { bare }
 }
+/// "Bank 2" and "bank.2" without the number that tells one word from another that is written
+/// the same. In "mp3" it is a part of the name.
+fn bare(fold: &str) -> &str {
+    if !fold.ends_with(|c: char| c.is_ascii_digit()) {
+        return fold;
+    }
+    let bare = unnumbered(fold);
+    let number = &fold[bare.len()..];
+    let digits = number.bytes().filter(u8::is_ascii_digit).count();
+    let glued = digits == number.len();
+    let word = bare.chars().rev().take_while(|c| c.is_alphabetic()).take(SHORT).count() == SHORT;
+    if word && digits <= if glued { 2 } else { 3 } { bare } else { fold }
+}
+/// What the filter has for a word that is in the list with numbers.
+fn numbered(bare: &str) -> String {
+    format!("{bare}#")
+}
 /// A folded text without signs, its words parted by single spaces.
 fn spaced(fold: &str) -> String {
     fold.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
@@ -833,6 +855,52 @@ impl Near<'_> {
         self.open.is_none_or(|o| o.roots.mains.has(n))
     }
 
+    /// Entries of a folded word with numbers: "bank 1", "bank 2".
+    fn twins(&self, key: &str) -> Result<Vec<(u32, Entry)>> {
+        let mut found = Vec::new();
+        if self.open.is_none_or(|o| !o.roots.filter.maybe(&numbered(key))) {
+            return Ok(found);
+        }
+        for start in [format!("{key} "), key.to_string()] {
+            for i in 1..=9 {
+                let before = found.len();
+                self.live.words.those(&format!("{start}{i}"), |n, e| {
+                    if bare(&e.fold) == key {
+                        found.push((n, e));
+                    }
+                    found.len() < before + ARTICLES
+                })?;
+                if found.len() == before && i > 1 {
+                    break;
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// The entries of a folded word. A dictionary may have it only with numbers, or "bank" may
+    /// do nothing but lead to "bank 1" and "bank 2".
+    fn entries_of(&self, key: &str) -> Result<Vec<(u32, Entry)>> {
+        let mut found = self.live.words.some(key, SAME)?;
+        if !found.iter().any(|e| self.main(e.0)) {
+            found.extend(self.twins(key)?);
+        }
+        Ok(found)
+    }
+
+    /// A folded word without its number, if that is the same word: "bank" is not there, or
+    /// leads to "bank 1". "March 17" is not "march".
+    fn without_number(&self, key: &str) -> Result<Option<String>> {
+        let bare = bare(key);
+        if bare.len() == key.len() {
+            return Ok(None);
+        }
+        let mut mains = self.live.words.some(bare, SAME)?;
+        mains.retain(|e| self.main(e.0));
+        let same = mains.is_empty() || self.twins(bare)?.iter().any(|t| mains.iter().any(|e| e.1.loc == t.1.loc));
+        Ok(same.then(|| bare.to_string()))
+    }
+
     /// How a folded headword is written, best of all like the text, and whether it is a main one.
     fn look(&self, key: &str, text: Option<&str>) -> Option<(String, bool)> {
         if self.open.is_some_and(|o| !o.roots.filter.maybe(key)) {
@@ -842,7 +910,7 @@ impl Near<'_> {
         if let Some(w) = self.words.borrow().get(key).filter(|w| fits(w)) {
             return w.clone();
         }
-        let found = self.live.words.some(key, SAME).unwrap_or_default();
+        let found = self.entries_of(key).unwrap_or_default();
         // "Grave" is not "-grave".
         let tests: [&dyn Fn(&(u32, Entry)) -> bool; 5] = [&|e| Some(&*e.1.word) == text, &|e| text.is_some_and(|t| e.1.word.eq_ignore_ascii_case(t)), &|e| self.main(e.0) && whole(&e.1.word), &|e| whole(&e.1.word), &|_| true];
         let best = tests.iter().find_map(|t| found.iter().find(|e| t(e))).map(|e| (e.1.word.clone(), found.iter().any(|e| self.main(e.0))));
@@ -889,6 +957,9 @@ impl Near<'_> {
         };
         // A list of all forms has the German "der" for each noun.
         let mut entries = self.live.words.some(&key, 5000)?;
+        if entries.is_empty() {
+            entries = self.entries_of(&key)?;
+        }
         entries.sort_by_key(|e| (near(e), e.1.word != word));
         while let Some(first) = entries.first().map(near) {
             let rest = entries.split_off(entries.partition_point(|e| near(e) == first));
@@ -965,7 +1036,15 @@ impl Near<'_> {
         if let Some(bare) = word.trim_end_matches(|c: char| c.is_ascii_digit()).strip_suffix('_').filter(|b| b.len() + 1 < word.len()) {
             word = self.word(bare).unwrap_or(word);
         }
-        let key = fold(&word);
+        let mut key = fold(&word);
+        let bare = bare(&key);
+        if bare.len() < key.len() {
+            // "Bank 1" and "bank 2" are "bank", if that leads to them.
+            let (its, all) = [key.as_str(), bare].map(|k| self.live.words.some(k, SAME).unwrap_or_default()).into();
+            if let Some((_, e)) = all.into_iter().find(|(n, e)| !self.main(*n) || its.iter().any(|o| o.1.loc == e.loc)) {
+                (key, word) = (e.fold, e.word);
+            }
+        }
         // An affix is close only to affixes.
         let fits = whole(&word) || !whole(&self.shown);
         if fits && unnumbered(&key) != unnumbered(&self.key) && word.chars().count() <= 60 && word.split_whitespace().count() <= 7 && rel::writing(&key) == self.writing {
@@ -978,6 +1057,11 @@ impl Near<'_> {
         let Some(shown) = self.word(word) else { return Ok(None) };
         let mut own = self.own(word)?;
         self.shown = shown;
+        // Other articles write the word without its number, or with it.
+        let mut names = vec![self.key.clone()];
+        if let Some(bare) = self.without_number(&self.key)? {
+            self.key = bare;
+        }
         // What belongs to a word belongs to its forms.
         let form = own.html.is_empty() && !own.of.is_empty();
         // "Have" stands among the forms of verbs, for all of them have forms with it.
@@ -991,11 +1075,21 @@ impl Near<'_> {
             let main = self.own(main)?;
             (own.html, own.places) = (main.html, main.places);
         }
-        let alone = !own.html.is_empty() || own.of.is_empty();
-        for w in own.of.iter().take(4).filter(|_| !alone) {
-            own.html.extend(self.own(w)?.html);
+        // "Bank" may only lead to "bank 1" and "bank 2".
+        let twins = !own.of.is_empty() && own.of.iter().all(|w| bare(&fold(w)) == self.key);
+        let alone = !own.html.is_empty() || own.of.is_empty() || twins;
+        if own.html.is_empty() {
+            for w in own.of.iter().take(4) {
+                let main = self.own(w)?;
+                own.html.extend(main.html);
+                own.places.extend(main.places.into_iter().filter(|_| twins));
+            }
         }
         let (key, shown) = (self.key.clone(), self.shown.clone());
+        names.push(key.clone());
+        names.extend(own.of.iter().filter(|_| twins).map(|w| fold(w)));
+        names.sort();
+        names.dedup();
         let own_language = match self.open {
             Some(o) => o.roots.habits.own,
             None => !info.meta.from.is_empty() && info.meta.from == info.meta.to,
@@ -1017,7 +1111,7 @@ impl Near<'_> {
             let main = card.iter().filter(|w| begins.first(&fold(w))).max_by_key(|w| w.len()).cloned();
             // Some files have a copy of the article for each of its words.
             let main = main.or_else(|| self.word(begins.0.split(' ').nth(1)?).filter(|_| heads));
-            if let Some(main) = main.filter(|w| fold(w) != key) {
+            if let Some(main) = main.filter(|w| bare(&fold(w)) != key) {
                 first.push(main);
                 if !about(html, &key) {
                     *facts = Facts::default();
@@ -1064,9 +1158,13 @@ impl Near<'_> {
         }
 
         // What other articles say. A word with other marks is another word: "schon", "schön".
+        let others = self.live.words.some(&key, SAME)?.into_iter().filter(|e| !own.places.contains(&e.1.loc)).map(|e| e.1.word);
+        let others: Vec<String> = others.filter(|w| !same_marks(w, &shown, false)).collect();
         let mine = marks(&shown);
-        let others: Vec<u8> = self.live.words.some(&key, SAME)?.iter().filter(|e| !own.places.contains(&e.1.loc)).map(|e| marks(&e.1.word)).filter(|m| *m != mine).collect();
-        let mut named = self.named(&key, |m| !others.contains(&m))?;
+        let mut named = Vec::new();
+        for name in &names {
+            named.extend(self.named(name, |m| m == mine || others.iter().all(|w| marks(w) != m))?);
+        }
         let mark = a_mark(&named);
         let references = named.iter().filter(|n| n.1 == Kind::See as u8 || n.1 == FORM).count();
         named.retain(|(_, note)| match note {
@@ -1092,9 +1190,9 @@ impl Near<'_> {
         }
 
         if alone {
-            self.family(&key, &shown, own_language, &own, &all)?;
+            self.family(&key, &shown, own_language, &own, &all, &others)?;
         }
-        self.phrases(&key, &shown, &own.places)?;
+        self.phrases(&key, &others)?;
         later.into_iter().for_each(|(kind, w)| self.show(kind, "", w));
 
         // "Went" leads to "go", but "Haus" is a word by itself, though a form of "hausen" too.
@@ -1259,7 +1357,7 @@ impl Near<'_> {
     /// Words of one root. The headwords alone tell how likely two words are akin, and
     /// articles speak for the doubtful ones: one names the other word, or both have a
     /// translation with the same beginning.
-    fn family(&mut self, key: &str, shown: &str, own_language: bool, own: &Own, all: &[Facts]) -> Result<()> {
+    fn family(&mut self, key: &str, shown: &str, own_language: bool, own: &Own, all: &[Facts], others: &[String]) -> Result<()> {
         let (Some(open), Some(w)) = (self.open, letters(key)) else { return Ok(()) };
         /// How sure a word has to be when articles say nothing for it, and the least that
         /// they can help. Fitted on lists of derived words of twelve languages.
@@ -1286,8 +1384,11 @@ impl Near<'_> {
         found.sort_by(|a, b| compound(a).cmp(&compound(b)).then(b.sure.total_cmp(&a.sure)));
         found.truncate(SHOWN);
         let keys: Vec<String> = found.iter().map(|k| String::from_utf16_lossy(&k.word)).collect();
-        let entries: Vec<Vec<(u32, Entry)>> = keys.iter().map(|k| self.live.words.some(k, SAME).unwrap_or_default()).collect();
+        let entries: Vec<Vec<(u32, Entry)>> = keys.iter().map(|k| self.entries_of(k).unwrap_or_default()).collect();
         let forms = self.only_forms(key, own, &keys, &entries)?;
+        // Other words that differ from this one by marks alone. "Mütter" is a form of "Mutter".
+        let mut others: Vec<&String> = others.iter().filter(|w| whole(w)).collect();
+        let mut asked = false;
         for ((k, entries), _) in found.iter().zip(&entries).zip(forms).filter(|(_, form)| !form) {
             let back = family::common(&k.word, &w) < SHORT;
             let Some((word, same)) = self.written(entries, shown, back) else { continue };
@@ -1298,8 +1399,22 @@ impl Near<'_> {
                 continue;
             }
             // "Schonzeit" has nothing to do with "schön", but "häuslich" has with "Haus".
-            if same || (!k.compound && k.sure >= ALONE) {
+            if same {
                 self.show("family", "", word);
+            } else if !k.compound && k.sure >= ALONE {
+                // "Förderlich" belongs to "fördern", where "fordern" is a word too.
+                let theirs = |others: &[&String]| others.iter().any(|o| same_marks(&word, o, back));
+                if theirs(&others) && !std::mem::replace(&mut asked, true) {
+                    let mut of = Vec::new();
+                    for o in &others {
+                        of.push(self.own(o)?.of);
+                    }
+                    let mut of = of.into_iter();
+                    others.retain(|_| of.next().is_none_or(|of| !of.iter().any(|w| w == shown)));
+                }
+                if !theirs(&others) {
+                    self.show("family", "", word);
+                }
             }
         }
         Ok(())
@@ -1309,23 +1424,27 @@ impl Near<'_> {
     /// of an answer.
     fn speeches(&self, words: &[String], usual: &[String]) -> Result<Vec<Speech>> {
         const ASKED: usize = 32;
+        const PIECES: usize = 5;
         const BYTES: usize = 800_000;
         let mut all: Vec<Speech> = words.iter().map(|_| Speech::default()).collect();
-        let mut places = Vec::new();
-        for (i, w) in words.iter().take(ASKED).enumerate() {
-            let mut entries = self.live.words.some(w, SAME)?;
+        let (mut places, mut pieces) = (Vec::new(), HashSet::new());
+        let heavy = self.live.dict.heavy();
+        for (i, w) in words.iter().enumerate().take(if heavy { ASKED * 2 } else { ASKED }) {
+            let mut entries = self.entries_of(w)?;
             entries.retain(|e| self.main(e.0));
-            places.extend(entries.into_iter().take(4).map(|(_, e)| (e.loc, i, e)));
+            for (_, e) in entries.into_iter().take(4) {
+                // Where unpacking takes long, only words in the pieces that the first ones need.
+                if !heavy || pieces.len() < PIECES || pieces.contains(&e.loc.0) {
+                    pieces.insert(e.loc.0);
+                    places.push((e.loc, i, e));
+                }
+            }
         }
         // Neighbours in the file are unpacked together.
         places.sort_by_key(|p| (p.0, p.1));
-        let (mut read, mut pieces) = (0, 0);
-        let mut last = None;
-        for (loc, i, e) in places {
-            if last != Some(loc.0) {
-                (last, pieces) = (Some(loc.0), pieces + 1);
-            }
-            if read > BYTES || (pieces > 8 && self.live.dict.heavy()) {
+        let mut read = 0;
+        for (_, i, e) in places {
+            if read > BYTES {
                 break;
             }
             let mut found = Vec::new();
@@ -1374,13 +1493,11 @@ impl Near<'_> {
     }
 
     /// Headwords with the word in them.
-    fn phrases(&mut self, key: &str, shown: &str, places: &[Place]) -> Result<()> {
+    fn phrases(&mut self, key: &str, others: &[String]) -> Result<()> {
         if key.chars().count() < 2 {
             return Ok(());
         }
         // "Wenn schon, denn schon" is not about "schön": that is another word here.
-        let others = self.live.words.some(key, SAME)?.into_iter().filter(|e| !places.contains(&e.1.loc)).map(|e| e.1.word);
-        let others: Vec<String> = others.filter(|w| !same_marks(w, shown, false)).collect();
         let marked = |phrase: &str| {
             let mut parts = phrase.split(|c: char| !is_word(c)).filter(|w| fold(w) == key).peekable();
             parts.peek().is_none() || parts.any(|w| others.iter().all(|o| !same_marks(o, w, false)))
@@ -1391,6 +1508,8 @@ impl Near<'_> {
             found.push((e.fold, e.word));
             found.len() < 300
         })?;
+        // "Voilé, ée" and "Bank, die" are words with their grammar.
+        found.retain(|f| f.1.split_once(", ").is_none_or(|(_, end)| end.chars().filter(|c| c.is_alphabetic()).count() > 4 || end.contains(' ')));
         if let Some(inner) = &self.live.inner {
             let mut looked = 0;
             inner.prefix(key, |e| {
@@ -1503,7 +1622,7 @@ impl Headwords for Near<'_> {
         let list = kept.unwrap_or_else(|| {
             let mut words = Words::default();
             let _ = self.live.words.keys(&String::from_utf16_lossy(with), |n, k| {
-                if let Some(w) = letters(k).filter(|_| self.main(n)) {
+                if let Some(w) = letters(bare(k)).filter(|_| self.main(n)) {
                     words.push(&w);
                 }
             });

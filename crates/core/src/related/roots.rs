@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{bad, io::read_vec, Result, Source};
 
-const MAGIC: &[u8; 8] = b"DICTKN04";
+const MAGIC: &[u8; 8] = b"DICTKN05";
 const HEAD: usize = 8 + 9 + 32;
 const BLOCK: usize = 32;
 

@@ -190,6 +190,11 @@ impl Index {
         self.starting(prefix, |_, e| f(e.own()))
     }
 
+    /// The same with the numbers of entries.
+    pub fn those(&self, prefix: &str, mut f: impl FnMut(u32, Entry) -> bool) -> Result<()> {
+        self.starting(prefix, |n, e| f(n, e.own()))
+    }
+
     /// The keys alone, as [`Self::prefix`] visits them, for going through many of them quickly.
     pub fn keys(&self, prefix: &str, mut f: impl FnMut(u32, &str)) -> Result<()> {
         self.starting(prefix, |n, e| {
