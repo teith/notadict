@@ -1,10 +1,16 @@
 //! Search in the text of articles: building the index bit by bit, and asking it.
 
 use super::*;
-use crate::fulltext::{Part, PartBuilder, Query};
+use crate::{
+    crew::{cores, together},
+    fulltext::{self, Part, PartBuilder, Query, PART},
+};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 /// Bytes of articles read in one call, so that others get their turn.
 const STEP: usize = 3 << 20;
+/// So many threads read them. One is left for the reader, who may go on meanwhile.
+const HANDS: usize = 4;
 
 /// An index that is being built.
 pub(super) struct Job {
@@ -12,9 +18,9 @@ pub(super) struct Job {
     /// Places of articles with the first entry that leads there, in the order of the file.
     docs: Vec<((u64, u64), u32)>,
     at: usize,
-    part: PartBuilder,
+    /// Each thread has its own.
+    part: Vec<PartBuilder>,
     parts: usize,
-    size: usize,
 }
 
 /// All parts of the index, when it is complete. `own` is how the names of the files begin.
@@ -54,24 +60,42 @@ impl Engine {
             })?;
             docs.sort_unstable();
             docs.dedup_by_key(|d| d.0);
-            *job = Some(Job { id: id.into(), docs, at: 0, part: Default::default(), parts: 0, size: 0 });
+            *job = Some(Job { id: id.into(), docs, at: 0, part: vec![], parts: 0 });
         }
         let j = job.as_mut().unwrap();
-        let mut read = 0;
-        while j.at < j.docs.len() && read < STEP && !j.part.full() {
-            let (loc, n) = j.docs[j.at];
-            j.at += 1;
-            // One damaged article should not leave the others unfound.
-            let Some(e) = live.words().get(n)? else { continue };
-            if let Ok(Article::Html(html)) = live.dict()?.article(&e.word, loc) {
-                read += html.len() + 200;
-                j.part.add(n, &text::plain(&html));
+        let dict = live.dict()?;
+        // The next article, how much has been read, and how large the part is.
+        let state = Mutex::new((j.at, 0, j.part.iter().map(PartBuilder::size).sum::<usize>()));
+        let free = Mutex::new(std::mem::take(&mut j.part));
+        let hands = cores().saturating_sub(1).clamp(1, HANDS);
+        together(hands, || {
+            let mut part = free.lock().unwrap().pop().unwrap_or_default();
+            let (mut read, mut size) = (0, part.size());
+            loop {
+                let mut now = state.lock().unwrap();
+                now.1 += read;
+                now.2 += part.size() - size;
+                if now.1 >= STEP * hands || now.2 >= PART {
+                    break;
+                }
+                let Some(&(loc, n)) = j.docs.get(now.0) else { break };
+                now.0 += 1;
+                drop(now);
+                (read, size) = (200, part.size());
+                let Ok(Some(e)) = live.words().get(n) else { continue };
+                // One damaged article should not leave the others unfound.
+                if let Ok(Ok(Article::Html(html))) = catch_unwind(AssertUnwindSafe(|| dict.article(&e.word, loc))) {
+                    read += html.len();
+                    part.add(n, &text::plain(&html));
+                }
             }
-        }
+            free.lock().unwrap().push(part);
+        });
+        let (at, _, size) = state.into_inner().unwrap();
+        (j.at, j.part) = (at, free.into_inner().unwrap());
         let end = j.at == j.docs.len();
-        if (end || j.part.full()) && !j.part.is_empty() {
-            let (words, lists) = std::mem::take(&mut j.part).build();
-            j.size += words.len() + lists.len();
+        if size > 0 && (end || size >= PART) {
+            let (words, lists) = fulltext::build(std::mem::take(&mut j.part));
             self.store.put(&Self::cache_name(&info, &format!("list{}", j.parts)), &lists)?;
             self.store.put(&Self::cache_name(&info, &format!("text{}", j.parts)), &words)?;
             j.parts += 1;
