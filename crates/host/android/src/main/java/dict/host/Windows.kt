@@ -113,12 +113,13 @@ fun renew(activity: Activity) {
     expect(activity)
     val page = pages[activity] ?: return
     if (activity is Popup) {
-        shape(activity)
         if (page.name !in coming) {
             cover(activity, null)
             coming[page.name] = WeakReference(activity)
             uncoverLater(activity, page.view)
         }
+        // As in onCreate, after `cover`: its background would be seen in the corners.
+        shape(activity)
     }
     tellWord(activity)
 }
