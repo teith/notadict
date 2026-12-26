@@ -126,16 +126,6 @@ struct Info {
     failed: String,
 }
 
-impl Info {
-    /// What the interface hears of it: whether there may be a picture instead of where that is.
-    /// Most have none, and with hundreds of them the questions would add up.
-    fn told(&self) -> Value {
-        let mut all = json!(self);
-        all["picture"] = json!(self.picture.is_some() || formats::may_have_icon(&self.path));
-        all
-    }
-}
-
 #[derive(Clone)]
 struct Slot {
     info: Info,
@@ -460,7 +450,7 @@ impl Engine {
     }
 
     fn dicts(&self) -> Value {
-        json!(self.slots.read().unwrap().iter().map(|s| s.info.told()).collect::<Vec<_>>())
+        json!(self.slots.read().unwrap().iter().map(|s| &s.info).collect::<Vec<_>>())
     }
 
     /// Looks at the files again. With `quick` what is known is enough: from another window, or
@@ -659,7 +649,7 @@ impl Engine {
             return bad("no such dictionary");
         };
         if info.state == State::Ready && !again {
-            return Ok(info.told());
+            return Ok(json!(info));
         }
         let files = self.files.read().unwrap().clone();
         let mut run = || -> Result<Option<Arc<Live>>> {
@@ -699,7 +689,7 @@ impl Engine {
         }
         drop((slots, look));
         self.save_catalogue();
-        Ok(info.told())
+        Ok(json!(info))
     }
 
     /// Every file of a dictionary, the main one first.

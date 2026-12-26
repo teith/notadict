@@ -4,7 +4,7 @@
   import { readable, textOf, type Article } from './lib/article';
   import type { FrameMessage } from './lib/Card.svelte';
   import { bar, buttons, places, type ButtonId, type Place } from './lib/bars.svelte';
-  import DictIcon, { learn } from './lib/DictIcon.svelte';
+  import DictIcon from './lib/DictIcon.svelte';
   import { drop, favorites, keep, kept } from './lib/favorites.svelte.ts';
   import { fit } from './lib/fit';
   import Grip from './lib/Grip.svelte';
@@ -67,7 +67,6 @@
   /** Missing until they are known. */
   let suggestions = $state.raw<Suggestions & { query: string }>();
   let dicts = $state<Dict[]>([]);
-  $effect.pre(() => learn(dicts));
   let loaded = $state(false);
   /** Ids of the dictionaries being indexed, with commas between them. */
   let working = $state('');

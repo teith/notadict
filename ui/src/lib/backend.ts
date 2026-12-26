@@ -23,8 +23,6 @@ export interface Dict {
   error: string;
   /** The text of articles is indexed. */
   texts: boolean;
-  /** It may have a picture of its own, see `icon`. */
-  picture: boolean;
 }
 export interface Suggestions {
   /** `inner` words have the query in the middle. */
