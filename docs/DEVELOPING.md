@@ -62,6 +62,8 @@ Some dictionaries list every form of every word. StarDict keeps forms in `.syn` 
 
 Wikis have a page for each form. What stands there before the link to the main word ("genitive singular of"), and what else such pages say, is learned from a thousand articles before all are read (`Forms`). Only a page that says next to nothing else is one: "Made from the verb to glad" stands in real articles as well.
 
+Wikis also link the words of a phrase one by one. Links side by side in a list are one item, "außer Haus" and not "außer" and "Haus" (`Reader::phrase`): the phrase is shown if it is a headword, otherwise nothing is.
+
 Words that differ by marks or by a capital letter alone are different words: "schon" and "schön", "Mutter" and "mutter". `fold` makes them one, so each pair in `.ties` keeps how the text was written (`spelled`). Lists with small letters only have it from their articles (`capitals`). The number of a homonym is no part of the word (`bare`): "bank 1", "LIVRE.2" and "buy_1" are answered as "bank", "LIVRE" and "buy", but "March 17" is not "march".
 
 Files are made with little memory whatever the size of the dictionary, and nothing in an answer grows with it: every list that is read has a limit. Try a change on a dictionary with millions of entries too.
