@@ -178,6 +178,8 @@ impl Facts {
     pub fn meanings(&self, word: &str, of: &dyn Manner) -> Vec<Meaning> {
         let mine = writing(word);
         let own = of.own();
+        // In long texts most of what stands between two commas is a part of a sentence.
+        let strict = own || of.prose();
         if own && of.prose() && self.count > 12 {
             return vec![];
         }
@@ -225,7 +227,7 @@ impl Facts {
             if out.len() == MEANINGS {
                 break;
             }
-            if (own && !(defines(p) && !clause(p.part))) || (writing(&p.text) != mine) != foreign || (!p.text.contains(' ') && object(&p.text)) || (!p.alone && native.contains(&p.line)) {
+            if (strict && !(defines(p) && !clause(p.part))) || (writing(&p.text) != mine) != foreign || (!p.text.contains(' ') && object(&p.text)) || (!p.alone && native.contains(&p.line)) {
                 continue;
             }
             let key = crate::fold(&p.text);
@@ -1565,6 +1567,8 @@ impl Reader<'_> {
         let mut head = !self.headed && atoms.iter().find(|a| a.look.role == Role::Text).is_some_and(|a| self.is_own(&text[a.from..a.to]));
         // A translation may be the same word: "cadence: cadence, rhythm".
         self.headed |= self.line <= 2 && !self.is_own(text) && crate::fold(text).strip_prefix(self.own.as_str()).is_some_and(|t| t.is_empty() || t.starts_with(' '));
+        // Pieces that stand right before this one, and which are names cut short: "Plaut. Mil. ii. 3".
+        let mut near: Vec<bool> = Vec::new();
         // "1", "II", "1°"
         let counts = |s: &str| s.len() <= 4 && s.chars().all(|c| c.is_ascii_digit() || matches!(c, 'I' | 'V' | 'X' | '°'));
         while i < atoms.len() {
@@ -1595,7 +1599,16 @@ impl Reader<'_> {
                 alone &= !cited && !head && !(open && atoms[i].before == Sep::Bracket);
                 open = last.after == Sep::Bracket && plain(i) && !number && !letter;
             }
-            if atoms[i].depth == 0 && plain(i) && !number && !letter && !sound {
+            // "Martial, xi. 24"
+            let place_cited = || lower_numeral(part) && text[last.to..].trim_start_matches(['.', ',', ' ']).starts_with(|c: char| c.is_ascii_digit());
+            if atoms[i].depth == 0 && plain(i) && place_cited() {
+                // The name before it is not a meaning.
+                let names = near.iter().rev().skip(1).take_while(|cut| **cut).count() + !near.is_empty() as usize;
+                let left = self.facts.pieces.len() - names;
+                self.facts.pieces.truncate(left);
+                (from, start) = (from.min(left), start.min(left));
+                near.clear();
+            } else if atoms[i].depth == 0 && plain(i) && !number && !letter && !sound {
                 let count = part.split_whitespace().count();
                 // "Give sth. to sb." has two words of its own.
                 let objects = if count > 1 { part.split_whitespace().filter(|w| object(w)).count() } else { 0 };
@@ -1607,10 +1620,12 @@ impl Reader<'_> {
                 self.facts.plain += if look { 0 } else { count as u32 };
                 self.facts.count += if head || cited { 0 } else { count as u32 };
                 if short && !mark {
+                    near.push(count == 1 && part.starts_with(char::is_uppercase) && text[last.to..].starts_with('.'));
                     let cut = objects > 0 && text[last.to..].starts_with('.') && object(part);
                     self.facts.pieces.push(Piece { text: if cut { format!("{part}.") } else { part.to_string() }, pos: self.pos, alone: true, place, plain: !look, whole: true, indent, line: self.line, part: self.part, sentence: self.sentence });
                 } else if !mark && part.chars().any(is_letter) {
                     (alone, whole) = (false, false);
+                    near.clear();
                 }
             }
             i = j;
@@ -1651,6 +1666,12 @@ impl Reader<'_> {
         let one = atoms.iter().filter(|a| a.depth == 0).count() == 1 && self.facts.pieces.len() == had + 1;
         self.facts.tail = one && atoms.last().is_some_and(|a| a.before == Sep::Bracket && a.after == Sep::End);
     }
+}
+
+/// "i", "xi", "vii" and others below a hundred.
+fn lower_numeral(text: &str) -> bool {
+    let (tens, ones) = text.split_at(text.find(['i', 'v']).unwrap_or(text.len()));
+    ["", "x", "xx", "xxx", "xl", "l", "lx", "lxx", "lxxx", "xc"].contains(&tens) && ["", "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix"].contains(&ones)
 }
 
 fn kind_of(a: &Atom) -> Option<Kind> {
@@ -1762,6 +1783,7 @@ mod tests {
         assert_eq!(of("счастливый; happy man; ради кого-л.; что-л., книжн. удачный", "happy", false), "счастливый|удачный");
         assert_eq!(of("heureux, content; happy birthday", "happy", false), "heureux|content");
         assert_eq!(of("vlk, krk; jmd", "Wolf", false), "vlk|krk");
+        assert_eq!(of("heureux; content, Plaut. Mil. ii. 3, 24; joyeux, Martial, xi. 24", "happy", false), "heureux|content|joyeux");
         assert_eq!(of("carve sth. out; provide for sb.; sth. new; give sth. to sb.", "schnitzen", false), "carve sth. out|provide for sb.|new|give sth. to sb.");
         assert_eq!(of("Glad, bien sûr! /ɡlˈad/<br>heureux", "glad bien sur", false), "heureux");
         assert_eq!(of("Happy /hˈapi/<br>happy, joyeux", "happy", false), "joyeux");

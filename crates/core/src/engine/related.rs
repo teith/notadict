@@ -858,6 +858,11 @@ impl Near<'_> {
         self.shown = shown;
         // What belongs to a word belongs to its forms.
         let form = own.html.is_empty() && !own.of.is_empty();
+        // "Have" stands among the forms of verbs, for all of them have forms with it.
+        own.of.truncate(if form { CARD } else if own.of.len() > 4 { 0 } else { 4 });
+        if let Some(main) = own.of.first().filter(|_| form) {
+            self.writing = rel::writing(main);
+        }
         if let ([main], true) = (&own.of[..], form) {
             (self.key, self.shown) = (fold(main), main.clone());
             let main = self.own(main)?;
@@ -965,7 +970,7 @@ impl Near<'_> {
 
         // In a list of all forms they are its forms, and no words close to it.
         let few = card.len() <= CARD && !self.open.is_some_and(|o| o.forms());
-        for w in first.into_iter().chain(own.under).chain(own.of.iter().cloned()).chain(card.into_iter().filter(|_| few)) {
+        for w in first.into_iter().chain(own.under).chain(card.into_iter().filter(|_| few)).filter(|w| !own.of.contains(w)) {
             self.show("card", "", w);
         }
         for inside in [false, true] {
@@ -975,13 +980,16 @@ impl Near<'_> {
                 }
             }
         }
-        if form {
-            // The word it is a form of comes before everything.
+        if !own.of.is_empty() {
+            // The words it is a form of come before everything.
             let list = &mut self.groups.list;
+            for g in list.iter_mut() {
+                g.parts.iter_mut().for_each(|p| p.1.retain(|w| !own.of.contains(w)));
+                g.parts.retain(|p| !p.1.is_empty());
+            }
+            list.retain(|g| !g.parts.is_empty());
             let mut card = list.iter().position(|g| g.kind == "card").map_or(Group { kind: "card", parts: vec![(String::new(), vec![])] }, |i| list.remove(i));
-            let words = &mut card.parts[0].1;
-            words.retain(|w| !own.of.contains(w));
-            words.splice(0..0, own.of);
+            card.parts[0].1.splice(0..0, own.of);
             list.insert(0, card);
         }
         Ok(Some(shown))

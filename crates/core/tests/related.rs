@@ -252,8 +252,9 @@ fn a_form_of_a_word_has_what_the_word_has() {
         ("spot", "<i>v</i> видеть", vec!["spotted"]),
         ("walk", "<i>v</i> идти", vec!["walked", "walks"]),
     ].map(|(w, text, forms)| (w.into(), text.into(), forms)).into();
-    // Every verb has forms with "have".
-    words.extend((0..200).map(|i| (format!("verb{i:03}"), format!("<i>v</i> глагол {i}"), vec!["have"])));
+    // Every verb has forms with "have", and some have them with "be", which has an article too.
+    words.push(("be".into(), "<i>v</i> быть".into(), vec!["is"]));
+    words.extend((0..200).map(|i| (format!("verb{i:03}"), format!("<i>v</i> глагол {i}"), if i < 10 { vec!["be", "have"] } else { vec!["have"] })));
     let book = stardict("Little", &words);
     // Before anything is made: only what the article says.
     assert_eq!(book.ask("went")["word"], "went");
@@ -263,5 +264,5 @@ fn a_form_of_a_word_has_what_the_word_has() {
     assert_eq!(book.of("went"), "card: go; same: [идти] walk");
     assert_eq!(book.of("saw"), "card: see");
     assert_eq!(book.of("seen"), "card: see; same: [видеть] spot");
-    assert_eq!(book.of("have"), "");
+    assert_eq!((book.of("have").as_str(), book.of("be").as_str(), book.of("is").as_str()), ("", "", "card: be"));
 }
