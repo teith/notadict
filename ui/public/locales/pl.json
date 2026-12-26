@@ -124,6 +124,15 @@
  "filter": "Filtr, można użyć * i ?",
  "kindWords": "Słowa",
  "texts": "W treści haseł",
+ "prepRelated": "Słowa pokrewne",
+ "prepRelatedAbout": "Synonimy, wyrazy o wspólnym rdzeniu i wyrażenia obok artykułu",
+ "prepTexts": "Szukanie w artykułach",
+ "prepTextsAbout": "Znajduje słowa i zwroty w przykładach i definicjach. Zajmie około {0} MB",
+ "prepNow": "Przygotowuję, {0}",
+ "prepReady": "Gotowe słowniki: {0}",
+ "prepAll": "Gotowe dla wszystkich słowników",
+ "prepWaits": "Czeka na swoją kolej",
+ "prepFailed": "Pozostałych nie udało się odczytać",
  "textsHow": "Znajduje słowo lub frazę wewnątrz haseł: w przykładach, definicjach i tłumaczeniach.",
  "textsAny": "słowa w dowolnym miejscu hasła",
  "textsPhrase": "w cudzysłowie: słowa obok siebie",
@@ -512,8 +521,5 @@
  "speakFrom": "Nagranie z „{0}”",
  "noteAddTo": "Dodaj notatkę do „{0}”",
  "noteEditTo": "Edytuj notatkę do „{0}”",
- "saveAnkiAbout": "Na karty Anki trafia hasło z pierwszego słownika, który ma dane słowo, w kolejności wyszukiwania.",
- "relAhead": "Przygotowuję słowa pokrewne: {0}",
- "setRelatedAhead": "Przygotowywanie słów pokrewnych z wyprzedzeniem",
- "setRelatedAheadAbout": "Po indeksowaniu słowniki są czytane w całości, gdy aplikacja jest otwarta i nikt jej nie dotyka. W przeciwnym razie słownik jest czytany, gdy po raz pierwszy otwiera się jego słowa pokrewne"
+ "saveAnkiAbout": "Na karty Anki trafia hasło z pierwszego słownika, który ma dane słowo, w kolejności wyszukiwania."
 }

@@ -124,6 +124,15 @@
  "filter": "筛选，可用 * 和 ?",
  "kindWords": "词条",
  "texts": "在词条正文中",
+ "prepRelated": "相关词",
+ "prepRelatedAbout": "显示在词条旁的同义词、同根词和短语",
+ "prepTexts": "在词条正文中搜索",
+ "prepTextsAbout": "在例句和释义中查找单词和短语。约占用 {0} MB",
+ "prepNow": "正在准备，{0}",
+ "prepReady": "已就绪的词典：{0}",
+ "prepAll": "所有词典均已就绪",
+ "prepWaits": "排队等候中",
+ "prepFailed": "其余词典无法读取",
  "textsHow": "在词条正文中查找单词或短语，包括例句、释义和译文。",
  "textsAny": "词语可出现在词条任意位置",
  "textsPhrase": "加引号：词语相连",
@@ -512,8 +521,5 @@
  "speakFrom": "“{0}”的录音",
  "noteAddTo": "为“{0}”添加笔记",
  "noteEditTo": "编辑“{0}”的笔记",
- "saveAnkiAbout": "Anki 卡片采用第一部收录该词的词典中的词条，词典顺序与搜索时相同。",
- "relAhead": "正在准备相关词：{0}",
- "setRelatedAhead": "提前准备相关词",
- "setRelatedAheadAbout": "建立索引后，在应用打开且无人操作时通读词典。关闭时，第一次打开某部词典的相关词时才读取它"
+ "saveAnkiAbout": "Anki 卡片采用第一部收录该词的词典中的词条，词典顺序与搜索时相同。"
 }

@@ -124,6 +124,15 @@
  "filter": "Lọc, dùng được * và ?",
  "kindWords": "Từ",
  "texts": "Trong nội dung mục từ",
+ "prepRelated": "Từ liên quan",
+ "prepRelatedAbout": "Từ đồng nghĩa, từ cùng gốc và cụm từ bên cạnh mục từ",
+ "prepTexts": "Tìm trong bài viết",
+ "prepTextsAbout": "Tìm từ và cụm từ trong ví dụ và định nghĩa. Chiếm khoảng {0} MB",
+ "prepNow": "Đang chuẩn bị, {0}",
+ "prepReady": "Từ điển đã sẵn sàng: {0}",
+ "prepAll": "Đã sẵn sàng cho mọi từ điển",
+ "prepWaits": "Đang chờ đến lượt",
+ "prepFailed": "Không đọc được các từ điển còn lại",
  "textsHow": "Tìm từ hoặc cụm từ bên trong mục từ: trong ví dụ, định nghĩa và bản dịch.",
  "textsAny": "các từ ở bất kỳ đâu trong mục từ",
  "textsPhrase": "trong dấu ngoặc kép: các từ liền nhau",
@@ -512,8 +521,5 @@
  "speakFrom": "Bản ghi âm của “{0}”",
  "noteAddTo": "Thêm ghi chú cho “{0}”",
  "noteEditTo": "Sửa ghi chú của “{0}”",
- "saveAnkiAbout": "Thẻ Anki lấy mục từ của từ điển đầu tiên có từ đó, theo thứ tự tìm kiếm.",
- "relAhead": "Đang chuẩn bị từ liên quan: {0}",
- "setRelatedAhead": "Chuẩn bị trước từ liên quan",
- "setRelatedAheadAbout": "Sau khi lập chỉ mục, từ điển được đọc toàn bộ khi ứng dụng đang mở và không ai chạm vào. Nếu tắt, từ điển được đọc khi mở từ liên quan của nó lần đầu tiên"
+ "saveAnkiAbout": "Thẻ Anki lấy mục từ của từ điển đầu tiên có từ đó, theo thứ tự tìm kiếm."
 }

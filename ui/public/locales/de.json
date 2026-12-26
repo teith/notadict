@@ -124,6 +124,15 @@
  "filter": "Filter, * und ? möglich",
  "kindWords": "Wörter",
  "texts": "In Artikeltexten",
+ "prepRelated": "Verwandte Wörter",
+ "prepRelatedAbout": "Synonyme, Wörter mit gleichem Stamm und Wendungen neben dem Artikel",
+ "prepTexts": "Suche in Artikeln",
+ "prepTextsAbout": "Findet Wörter und Wendungen in Beispielen und Erklärungen. Braucht etwa {0} MB",
+ "prepNow": "Wird vorbereitet, {0}",
+ "prepReady": "Fertige Wörterbücher: {0}",
+ "prepAll": "Für alle Wörterbücher fertig",
+ "prepWaits": "Wartet, bis es an der Reihe ist",
+ "prepFailed": "Die übrigen konnten nicht gelesen werden",
  "textsHow": "Findet ein Wort oder eine Wendung in den Artikeln: in Beispielen, Erklärungen und Übersetzungen.",
  "textsAny": "die Wörter irgendwo im Artikel",
  "textsPhrase": "in Anführungszeichen: die Wörter direkt nacheinander",
@@ -512,8 +521,5 @@
  "speakFrom": "Aufnahme aus „{0}“",
  "noteAddTo": "Notiz zu „{0}“ hinzufügen",
  "noteEditTo": "Notiz zu „{0}“ bearbeiten",
- "saveAnkiAbout": "Auf die Anki-Karten kommt der Artikel aus dem ersten Wörterbuch, das das Wort enthält, in der Reihenfolge der Suche.",
- "relAhead": "Verwandte Wörter werden vorbereitet: {0}",
- "setRelatedAhead": "Verwandte Wörter im Voraus vorbereiten",
- "setRelatedAheadAbout": "Nach der Indexierung werden die Wörterbücher ganz gelesen, solange die App offen ist und nicht berührt wird. Sonst wird ein Wörterbuch gelesen, wenn darin zum ersten Mal verwandte Wörter geöffnet werden"
+ "saveAnkiAbout": "Auf die Anki-Karten kommt der Artikel aus dem ersten Wörterbuch, das das Wort enthält, in der Reihenfolge der Suche."
 }

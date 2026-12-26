@@ -124,6 +124,15 @@
  "filter": "Filtro, aceita * e ?",
  "kindWords": "Palavras",
  "texts": "No texto dos verbetes",
+ "prepRelated": "Palavras relacionadas",
+ "prepRelatedAbout": "Sinônimos, palavras da mesma raiz e expressões ao lado do artigo",
+ "prepTexts": "Pesquisa nos artigos",
+ "prepTextsAbout": "Encontra palavras e frases em exemplos e definições. Ocupa cerca de {0} MB",
+ "prepNow": "Preparando, {0}",
+ "prepReady": "Dicionários prontos: {0}",
+ "prepAll": "Pronto para todos os dicionários",
+ "prepWaits": "Aguarda a sua vez",
+ "prepFailed": "Não foi possível ler os demais",
  "textsHow": "Encontra uma palavra ou frase dentro dos artigos: em exemplos, definições e traduções.",
  "textsAny": "as palavras em qualquer parte do artigo",
  "textsPhrase": "entre aspas: as palavras seguidas",
@@ -512,8 +521,5 @@
  "speakFrom": "Gravação de “{0}”",
  "noteAddTo": "Adicionar nota a “{0}”",
  "noteEditTo": "Editar a nota de “{0}”",
- "saveAnkiAbout": "Os cartões do Anki recebem o verbete do primeiro dicionário que tem a palavra, na ordem da busca.",
- "relAhead": "Preparando palavras relacionadas: {0}",
- "setRelatedAhead": "Preparar palavras relacionadas com antecedência",
- "setRelatedAheadAbout": "Depois da indexação, os dicionários são lidos por inteiro enquanto o app está aberto e ninguém toca nele. Se não, um dicionário é lido quando suas palavras relacionadas são abertas pela primeira vez"
+ "saveAnkiAbout": "Os cartões do Anki recebem o verbete do primeiro dicionário que tem a palavra, na ordem da busca."
 }

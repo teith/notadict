@@ -124,6 +124,15 @@
  "filter": "Süzgeç, * ve ? kullanılabilir",
  "kindWords": "Sözcükler",
  "texts": "Madde metinlerinde",
+ "prepRelated": "İlgili sözcükler",
+ "prepRelatedAbout": "Maddenin yanında eş anlamlılar, aynı kökten sözcükler ve deyimler",
+ "prepTexts": "Maddelerde arama",
+ "prepTextsAbout": "Örneklerde ve tanımlarda sözcük ve ifade bulur. Yaklaşık {0} MB yer kaplar",
+ "prepNow": "Hazırlanıyor, {0}",
+ "prepReady": "Hazır sözlükler: {0}",
+ "prepAll": "Tüm sözlükler için hazır",
+ "prepWaits": "Sırasını bekliyor",
+ "prepFailed": "Diğerleri okunamadı",
  "textsHow": "Bir sözcüğü ya da ifadeyi maddelerin içinde bulur: örneklerde, tanımlarda ve çevirilerde.",
  "textsAny": "sözcükler maddenin herhangi bir yerinde",
  "textsPhrase": "tırnak içinde: sözcükler yan yana",
@@ -512,8 +521,5 @@
  "speakFrom": "“{0}” sözlüğünden kayıt",
  "noteAddTo": "“{0}” için not ekle",
  "noteEditTo": "“{0}” notunu düzenle",
- "saveAnkiAbout": "Anki kartlarına, arama sırasına göre sözcüğün bulunduğu ilk sözlüğün maddesi girer.",
- "relAhead": "İlgili sözcükler hazırlanıyor: {0}",
- "setRelatedAhead": "İlgili sözcükleri önceden hazırla",
- "setRelatedAheadAbout": "Dizinlemeden sonra sözlükler, uygulama açıkken ve kimse dokunmuyorken baştan sona okunur. Kapalıysa bir sözlük, ilgili sözcükleri ilk kez açıldığında okunur"
+ "saveAnkiAbout": "Anki kartlarına, arama sırasına göre sözcüğün bulunduğu ilk sözlüğün maddesi girer."
 }

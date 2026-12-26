@@ -124,6 +124,15 @@
  "filter": "Filtr, lze použít * a ?",
  "kindWords": "Slova",
  "texts": "V textu hesel",
+ "prepRelated": "Příbuzná slova",
+ "prepRelatedAbout": "Synonyma, slova se stejným kořenem a fráze vedle článku",
+ "prepTexts": "Hledání v článcích",
+ "prepTextsAbout": "Najde slova a fráze v příkladech a výkladech. Zabere asi {0} MB",
+ "prepNow": "Připravuji, {0}",
+ "prepReady": "Připravené slovníky: {0}",
+ "prepAll": "Připraveno pro všechny slovníky",
+ "prepWaits": "Čeká, až přijde na řadu",
+ "prepFailed": "Ostatní se nepodařilo přečíst",
  "textsHow": "Najde slovo nebo frázi uvnitř hesel: v příkladech, výkladech i překladech.",
  "textsAny": "slova kdekoli v hesle",
  "textsPhrase": "v uvozovkách: slova hned za sebou",
@@ -512,8 +521,5 @@
  "speakFrom": "Nahrávka z „{0}“",
  "noteAddTo": "Přidat poznámku k „{0}“",
  "noteEditTo": "Upravit poznámku k „{0}“",
- "saveAnkiAbout": "Na kartičky pro Anki se dostane heslo z prvního slovníku, který slovo obsahuje, v pořadí hledání.",
- "relAhead": "Připravuji příbuzná slova: {0}",
- "setRelatedAhead": "Připravovat příbuzná slova předem",
- "setRelatedAheadAbout": "Po indexování se slovníky celé přečtou, když je aplikace otevřená a nikdo se jí nedotýká. Jinak se slovník čte, až se v něm příbuzná slova otevřou poprvé"
+ "saveAnkiAbout": "Na kartičky pro Anki se dostane heslo z prvního slovníku, který slovo obsahuje, v pořadí hledání."
 }

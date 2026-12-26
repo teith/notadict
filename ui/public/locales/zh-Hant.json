@@ -124,6 +124,15 @@
  "filter": "篩選，可用 * 和 ?",
  "kindWords": "詞條",
  "texts": "在詞條內文中",
+ "prepRelated": "相關詞",
+ "prepRelatedAbout": "顯示在詞條旁的同義詞、同根詞和片語",
+ "prepTexts": "在詞條內文中搜尋",
+ "prepTextsAbout": "在例句和釋義中尋找單字和片語。約佔用 {0} MB",
+ "prepNow": "正在準備，{0}",
+ "prepReady": "已就緒的詞典：{0}",
+ "prepAll": "所有詞典均已就緒",
+ "prepWaits": "排隊等候中",
+ "prepFailed": "其餘詞典無法讀取",
  "textsHow": "在詞條內文中尋找單字或片語，包括例句、釋義和譯文。",
  "textsAny": "詞語可出現在詞條任意位置",
  "textsPhrase": "加引號：詞語相連",
@@ -512,8 +521,5 @@
  "speakFrom": "「{0}」的錄音",
  "noteAddTo": "為「{0}」加入筆記",
  "noteEditTo": "編輯「{0}」的筆記",
- "saveAnkiAbout": "Anki 卡片採用第一部收錄該字的辭典中的詞條，辭典順序與搜尋時相同。",
- "relAhead": "正在準備相關詞：{0}",
- "setRelatedAhead": "提前準備相關詞",
- "setRelatedAheadAbout": "建立索引後，在應用程式開啟且無人操作時通讀辭典。關閉時，第一次開啟某部辭典的相關詞時才讀取它"
+ "saveAnkiAbout": "Anki 卡片採用第一部收錄該字的辭典中的詞條，辭典順序與搜尋時相同。"
 }

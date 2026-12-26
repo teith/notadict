@@ -124,6 +124,15 @@
  "filter": "Filtro, admite * y ?",
  "kindWords": "Palabras",
  "texts": "En los artículos",
+ "prepRelated": "Palabras relacionadas",
+ "prepRelatedAbout": "Sinónimos, palabras de la misma raíz y expresiones junto al artículo",
+ "prepTexts": "Búsqueda en los artículos",
+ "prepTextsAbout": "Encuentra palabras y frases en ejemplos y definiciones. Ocupa unos {0} MB",
+ "prepNow": "Preparando, {0}",
+ "prepReady": "Diccionarios listos: {0}",
+ "prepAll": "Listo para todos los diccionarios",
+ "prepWaits": "Espera su turno",
+ "prepFailed": "No se pudieron leer los demás",
  "textsHow": "Encuentra una palabra o frase dentro de los artículos: en ejemplos, definiciones y traducciones.",
  "textsAny": "las palabras en cualquier parte del artículo",
  "textsPhrase": "entre comillas: las palabras seguidas",
@@ -512,8 +521,5 @@
  "speakFrom": "Grabación de «{0}»",
  "noteAddTo": "Añadir una nota a «{0}»",
  "noteEditTo": "Editar la nota de «{0}»",
- "saveAnkiAbout": "Las tarjetas de Anki llevan el artículo del primer diccionario que tiene la palabra, en el orden de búsqueda.",
- "relAhead": "Preparando palabras relacionadas: {0}",
- "setRelatedAhead": "Preparar las palabras relacionadas de antemano",
- "setRelatedAheadAbout": "Después de indexar, los diccionarios se leen enteros mientras la aplicación está abierta y nadie la toca. Si no, un diccionario se lee cuando se abren sus palabras relacionadas por primera vez"
+ "saveAnkiAbout": "Las tarjetas de Anki llevan el artículo del primer diccionario que tiene la palabra, en el orden de búsqueda."
 }

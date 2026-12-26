@@ -124,6 +124,15 @@
  "filter": "Filtro, anche con * e ?",
  "kindWords": "Parole",
  "texts": "Nelle voci",
+ "prepRelated": "Parole affini",
+ "prepRelatedAbout": "Sinonimi, parole con la stessa radice ed espressioni accanto alla voce",
+ "prepTexts": "Ricerca nelle voci",
+ "prepTextsAbout": "Trova parole e frasi negli esempi e nelle definizioni. Occupa circa {0} MB",
+ "prepNow": "Preparazione, {0}",
+ "prepReady": "Dizionari pronti: {0}",
+ "prepAll": "Pronto per tutti i dizionari",
+ "prepWaits": "In attesa del proprio turno",
+ "prepFailed": "Non è stato possibile leggere gli altri",
  "textsHow": "Trova una parola o una frase dentro gli articoli: in esempi, definizioni e traduzioni.",
  "textsAny": "le parole in qualsiasi punto dell’articolo",
  "textsPhrase": "tra virgolette: le parole di seguito",
@@ -512,8 +521,5 @@
  "speakFrom": "Registrazione da «{0}»",
  "noteAddTo": "Aggiungi una nota a «{0}»",
  "noteEditTo": "Modifica la nota di «{0}»",
- "saveAnkiAbout": "Le schede di Anki ricevono la voce dal primo dizionario che contiene la parola, nell’ordine di ricerca.",
- "relAhead": "Preparazione delle parole affini: {0}",
- "setRelatedAhead": "Preparare in anticipo le parole affini",
- "setRelatedAheadAbout": "Dopo l’indicizzazione i dizionari vengono letti per intero finché l’app è aperta e nessuno la tocca. Altrimenti un dizionario viene letto quando si aprono per la prima volta le sue parole affini"
+ "saveAnkiAbout": "Le schede di Anki ricevono la voce dal primo dizionario che contiene la parola, nell’ordine di ricerca."
 }

@@ -124,6 +124,15 @@
  "filter": "Filter, * and ? work",
  "kindWords": "Words",
  "texts": "In articles",
+ "prepRelated": "Related words",
+ "prepRelatedAbout": "Synonyms, words of one root and phrases beside an article",
+ "prepTexts": "Search in articles",
+ "prepTextsAbout": "Finds words and phrases in examples and definitions. Takes about {0} MB",
+ "prepNow": "Preparing, {0}",
+ "prepReady": "Dictionaries ready: {0}",
+ "prepAll": "Ready for all dictionaries",
+ "prepWaits": "Waits for its turn",
+ "prepFailed": "The others could not be read",
  "textsHow": "Finds a word or a phrase inside articles: in examples, definitions and translations.",
  "textsAny": "the words anywhere in an article",
  "textsPhrase": "in quotes: the words side by side",
@@ -512,8 +521,5 @@
  "speakFrom": "Recording from “{0}”",
  "noteAddTo": "Add a note to “{0}”",
  "noteEditTo": "Edit the note to “{0}”",
- "saveAnkiAbout": "Anki cards get the article from the first dictionary that has the word, in the order of search.",
- "relAhead": "Preparing related words: {0}",
- "setRelatedAhead": "Prepare related words in advance",
- "setRelatedAheadAbout": "After indexing, dictionaries are read whole while the app is open and not being touched. Otherwise a dictionary is read when its related words are opened for the first time"
+ "saveAnkiAbout": "Anki cards get the article from the first dictionary that has the word, in the order of search."
 }

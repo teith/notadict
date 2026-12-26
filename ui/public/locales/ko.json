@@ -124,6 +124,15 @@
  "filter": "필터, *와 ? 사용 가능",
  "kindWords": "단어",
  "texts": "본문에서",
+ "prepRelated": "관련어",
+ "prepRelatedAbout": "문서 옆에 표시되는 동의어, 어근이 같은 단어, 표현",
+ "prepTexts": "본문 검색",
+ "prepTextsAbout": "예문과 뜻풀이에서 단어와 구를 찾습니다. 약 {0} MB를 차지합니다",
+ "prepNow": "준비 중, {0}",
+ "prepReady": "준비된 사전: {0}",
+ "prepAll": "모든 사전 준비 완료",
+ "prepWaits": "차례를 기다리는 중",
+ "prepFailed": "나머지는 읽을 수 없었습니다",
  "textsHow": "본문 안에서 단어나 구를 찾습니다. 예문, 뜻풀이, 번역까지 찾습니다.",
  "textsAny": "본문 어디에나 있는 단어",
  "textsPhrase": "따옴표 안: 붙어 있는 단어",
@@ -512,8 +521,5 @@
  "speakFrom": "“{0}”의 녹음",
  "noteAddTo": "“{0}”에 메모 추가",
  "noteEditTo": "“{0}” 메모 편집",
- "saveAnkiAbout": "Anki 카드에는 검색 순서대로 그 단어가 있는 첫 번째 사전의 항목이 들어갑니다.",
- "relAhead": "관련어 준비 중: {0}",
- "setRelatedAhead": "관련어 미리 준비하기",
- "setRelatedAheadAbout": "색인을 만든 뒤 앱이 열려 있고 아무도 만지지 않는 동안 사전 전체를 읽습니다. 끄면 그 사전의 관련어를 처음 열 때 읽습니다"
+ "saveAnkiAbout": "Anki 카드에는 검색 순서대로 그 단어가 있는 첫 번째 사전의 항목이 들어갑니다."
 }

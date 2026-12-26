@@ -124,6 +124,15 @@
  "filter": "Filtru, merg și * și ?",
  "kindWords": "Cuvinte",
  "texts": "În textul articolelor",
+ "prepRelated": "Cuvinte înrudite",
+ "prepRelatedAbout": "Sinonime, cuvinte cu aceeași rădăcină și expresii lângă articol",
+ "prepTexts": "Căutare în articole",
+ "prepTextsAbout": "Găsește cuvinte și expresii în exemple și definiții. Ocupă circa {0} MB",
+ "prepNow": "Se pregătește, {0}",
+ "prepReady": "Dicționare gata: {0}",
+ "prepAll": "Gata pentru toate dicționarele",
+ "prepWaits": "Își așteaptă rândul",
+ "prepFailed": "Celelalte nu au putut fi citite",
  "textsHow": "Găsește un cuvânt sau o expresie în interiorul articolelor: în exemple, definiții și traduceri.",
  "textsAny": "cuvintele oriunde în articol",
  "textsPhrase": "între ghilimele: cuvintele alăturate",
@@ -512,8 +521,5 @@
  "speakFrom": "Înregistrare din „{0}”",
  "noteAddTo": "Adaugă o notă la „{0}”",
  "noteEditTo": "Modifică nota la „{0}”",
- "saveAnkiAbout": "Pe cardurile Anki ajunge articolul din primul dicționar care conține cuvântul, în ordinea căutării.",
- "relAhead": "Se pregătesc cuvinte înrudite: {0}",
- "setRelatedAhead": "Pregătește din timp cuvintele înrudite",
- "setRelatedAheadAbout": "După indexare, dicționarele sunt citite în întregime cât timp aplicația este deschisă și nimeni nu o atinge. Altfel, un dicționar este citit când cuvintele înrudite din el se deschid prima dată"
+ "saveAnkiAbout": "Pe cardurile Anki ajunge articolul din primul dicționar care conține cuvântul, în ordinea căutării."
 }

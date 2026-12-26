@@ -124,6 +124,15 @@
  "filter": "絞り込み（* と ? が使えます）",
  "kindWords": "見出し語",
  "texts": "記事の本文",
+ "prepRelated": "関連語",
+ "prepRelatedAbout": "記事の横に表示される同義語、同じ語根の語、成句",
+ "prepTexts": "記事内の検索",
+ "prepTextsAbout": "用例や語釈の中の語句を探します。約{0} MB使用します",
+ "prepNow": "準備中、{0}",
+ "prepReady": "準備済みの辞書：{0}",
+ "prepAll": "すべての辞書で準備完了",
+ "prepWaits": "順番待ち",
+ "prepFailed": "残りは読み込めませんでした",
  "textsHow": "記事の中の語句を探します。用例、語釈、訳語も対象です。",
  "textsAny": "記事のどこかにすべての語",
  "textsPhrase": "引用符で囲む：語が連続",
@@ -512,8 +521,5 @@
  "speakFrom": "「{0}」の録音",
  "noteAddTo": "「{0}」にメモを追加",
  "noteEditTo": "「{0}」のメモを編集",
- "saveAnkiAbout": "Anki カードには、検索と同じ順番で、その単語が載っている最初の辞書の記事が入ります。",
- "relAhead": "関連語を準備中：{0}",
- "setRelatedAhead": "関連語をあらかじめ準備する",
- "setRelatedAheadAbout": "索引の作成後、アプリが開いていて操作されていない間に辞書全体を読み込みます。オフの場合は、その辞書の関連語を初めて開いたときに読み込みます"
+ "saveAnkiAbout": "Anki カードには、検索と同じ順番で、その単語が載っている最初の辞書の記事が入ります。"
 }

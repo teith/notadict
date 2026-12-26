@@ -124,6 +124,15 @@
  "filter": "Filter, ook met * en ?",
  "kindWords": "Woorden",
  "texts": "In artikelen",
+ "prepRelated": "Verwante woorden",
+ "prepRelatedAbout": "Synoniemen, woorden met dezelfde stam en uitdrukkingen naast het artikel",
+ "prepTexts": "Zoeken in artikelen",
+ "prepTextsAbout": "Vindt woorden en zinsdelen in voorbeelden en definities. Neemt ongeveer {0} MB in",
+ "prepNow": "Voorbereiden, {0}",
+ "prepReady": "Woordenboeken klaar: {0}",
+ "prepAll": "Klaar voor alle woordenboeken",
+ "prepWaits": "Wacht op zijn beurt",
+ "prepFailed": "De andere konden niet worden gelezen",
  "textsHow": "Vindt een woord of zin in de artikelen: in voorbeelden, definities en vertalingen.",
  "textsAny": "de woorden ergens in het artikel",
  "textsPhrase": "tussen aanhalingstekens: de woorden naast elkaar",
@@ -512,8 +521,5 @@
  "speakFrom": "Opname uit ‘{0}’",
  "noteAddTo": "Notitie bij ‘{0}’ toevoegen",
  "noteEditTo": "Notitie bij ‘{0}’ bewerken",
- "saveAnkiAbout": "Op Anki-kaarten komt het artikel uit het eerste woordenboek met het woord, in de volgorde van het zoeken.",
- "relAhead": "Verwante woorden voorbereiden: {0}",
- "setRelatedAhead": "Verwante woorden vooraf klaarzetten",
- "setRelatedAheadAbout": "Na het indexeren worden de woordenboeken helemaal gelezen zolang de app open is en niet wordt aangeraakt. Anders wordt een woordenboek gelezen wanneer de verwante woorden ervan voor het eerst worden geopend"
+ "saveAnkiAbout": "Op Anki-kaarten komt het artikel uit het eerste woordenboek met het woord, in de volgorde van het zoeken."
 }

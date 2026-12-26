@@ -124,6 +124,15 @@
  "filter": "Szűrő, * és ? is használható",
  "kindWords": "Szavak",
  "texts": "A szócikkek szövegében",
+ "prepRelated": "Rokon szavak",
+ "prepRelatedAbout": "Szinonimák, azonos tövű szavak és kifejezések a szócikk mellett",
+ "prepTexts": "Keresés a szócikkekben",
+ "prepTextsAbout": "Szavakat és kifejezéseket talál a példákban és a magyarázatokban. Körülbelül {0} MB helyet foglal",
+ "prepNow": "Előkészítés, {0}",
+ "prepReady": "Kész szótárak: {0}",
+ "prepAll": "Minden szótárhoz kész",
+ "prepWaits": "Sorára vár",
+ "prepFailed": "A többit nem sikerült beolvasni",
  "textsHow": "Szót vagy kifejezést keres a szócikkeken belül: példákban, magyarázatokban és fordításokban.",
  "textsAny": "a szavak bárhol a szócikkben",
  "textsPhrase": "idézőjelben: a szavak egymás után",
@@ -512,8 +521,5 @@
  "speakFrom": "Hangfelvétel innen: „{0}”",
  "noteAddTo": "Jegyzet hozzáadása: „{0}”",
  "noteEditTo": "Jegyzet szerkesztése: „{0}”",
- "saveAnkiAbout": "Az Anki-kártyákra az első olyan szótár szócikke kerül, amelyben megvan a szó, a keresés sorrendjében.",
- "relAhead": "Rokon szavak előkészítése: {0}",
- "setRelatedAhead": "Rokon szavak előkészítése előre",
- "setRelatedAheadAbout": "Indexelés után az alkalmazás végigolvassa a szótárakat, amíg nyitva van, és senki sem ér hozzá. Különben egy szótárat akkor olvas végig, amikor először nyitják meg benne a rokon szavakat"
+ "saveAnkiAbout": "Az Anki-kártyákra az első olyan szótár szócikke kerül, amelyben megvan a szó, a keresés sorrendjében."
 }

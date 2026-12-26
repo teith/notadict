@@ -124,6 +124,15 @@
  "filter": "Filter, även med * och ?",
  "kindWords": "Ord",
  "texts": "I artiklarnas text",
+ "prepRelated": "Besläktade ord",
+ "prepRelatedAbout": "Synonymer, ord med samma rot och uttryck bredvid artikeln",
+ "prepTexts": "Sökning i artiklar",
+ "prepTextsAbout": "Hittar ord och fraser i exempel och förklaringar. Tar ungefär {0} MB",
+ "prepNow": "Förbereder, {0}",
+ "prepReady": "Klara ordböcker: {0}",
+ "prepAll": "Klart för alla ordböcker",
+ "prepWaits": "Väntar på sin tur",
+ "prepFailed": "De övriga kunde inte läsas",
  "textsHow": "Hittar ett ord eller en fras inne i artiklarna: i exempel, förklaringar och översättningar.",
  "textsAny": "orden var som helst i artikeln",
  "textsPhrase": "inom citattecken: orden intill varandra",
@@ -512,8 +521,5 @@
  "speakFrom": "Inspelning från ”{0}”",
  "noteAddTo": "Lägg till anteckning till ”{0}”",
  "noteEditTo": "Ändra anteckningen till ”{0}”",
- "saveAnkiAbout": "Anki-korten får artikeln från den första ordboken som har ordet, i sökordningen.",
- "relAhead": "Förbereder besläktade ord: {0}",
- "setRelatedAhead": "Förbered besläktade ord i förväg",
- "setRelatedAheadAbout": "Efter indexeringen läses hela ordböckerna medan appen är öppen och ingen rör den. Annars läses en ordbok när dess besläktade ord öppnas för första gången"
+ "saveAnkiAbout": "Anki-korten får artikeln från den första ordboken som har ordet, i sökordningen."
 }
