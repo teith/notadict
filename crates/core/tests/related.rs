@@ -599,21 +599,52 @@ fn words_of_one_article() {
     assert_eq!(stardict("Little fr-en", &words).ready().of("cliché"), "card: clichés");
 }
 
+/// Files of dictd: headwords and the article that they lead to.
+fn dictd(articles: &[(&[&str], &str)]) -> Book {
+    let digits = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let number = |n: usize| [n >> 12, n >> 6, n].map(|d| digits[d % 64] as char).iter().collect::<String>();
+    let (mut index, mut text) = (Vec::new(), String::new());
+    for (words, article) in articles {
+        index.extend(words.iter().map(|w| format!("{w}\t{}\t{}\n", number(text.len()), number(article.len()))));
+        text += article;
+    }
+    index.sort();
+    Book::of_files(&[("d.index", index.concat().as_bytes()), ("d.dict", text.as_bytes())]).ready()
+}
+
+/// "Marsh hawk" has some lines of its own in the article "marsh". In some files it leads to that
+/// article, in others it has a copy of it.
+#[test]
+fn phrases_in_the_article_of_their_word() {
+    let marsh = "Marsh, n. A tract of soft wet land; a swamp.\n\n   {Marsh hawk}. (Zool.)\n   (a) A bird of prey. Called also {hen harrier}, and {mouse hawk}.\n\n   {Marsh fever}, ague.\n";
+    let others = [
+        ("Ague", "Ague, n. An illness that comes back.\n"),
+        ("Hawk", "Hawk, n. A bird of prey.\n"),
+        ("Hen harrier", "Hen harrier, n. (Zool.) See {Harrier}.\n"),
+        ("Mouse hawk", "Mouse hawk, n. See {Hawk}.\n"),
+        ("Swamp", "Swamp, n. Wet land.\n"),
+    ];
+    let words = ["Marsh", "Marsh fever", "Marsh hawk"];
+    let mut articles: Vec<(&[&str], &str)> = vec![(&words, marsh)];
+    articles.extend(others.iter().map(|(word, text)| (std::slice::from_ref(word), *text)));
+    let leads = dictd(&articles);
+
+    let ar = |word: &str, text: &str| format!("<ar><k>{word}</k>\n{}</ar>\n", text.replace('{', "<kref>").replace('}', "</kref>"));
+    let copies: String = words.iter().map(|w| ar(w, marsh)).chain(others.iter().map(|(w, text)| ar(w, text))).collect();
+    let copies = Book::new("w.xdxf", &format!("<?xml version=\"1.0\"?>\n<xdxf lang_from=\"ENG\" lang_to=\"ENG\" format=\"visual\"><full_name>Little</full_name>\n{copies}</xdxf>")).ready();
+    assert_eq!(leads.of("Marsh hawk"), "syn: Hen harrier, Mouse hawk; card: Marsh, Marsh fever");
+    assert_eq!(copies.of("Marsh hawk"), "syn: Hen harrier, Mouse hawk; card: Marsh");
+    assert_eq!(copies.of("Marsh fever"), "near: Ague; card: Marsh");
+    for b in [leads, copies] {
+        assert_eq!(b.of("Marsh"), "phrase: Marsh hawk, Marsh fever; link: Hen harrier, Mouse hawk");
+        assert_eq!(b.of("Mouse hawk"), "syn: Marsh hawk; see: Hawk");
+    }
+}
+
 /// The lists of dictd leave out hyphens, and several of their words may have one article.
 #[test]
 fn headwords_of_dictd() {
-    let book = |articles: &[(&[&str], &str)]| {
-        let digits = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let number = |n: usize| [n >> 12, n >> 6, n].map(|d| digits[d % 64] as char).iter().collect::<String>();
-        let (mut index, mut text) = (Vec::new(), String::new());
-        for (words, article) in articles {
-            index.extend(words.iter().map(|w| format!("{w}\t{}\t{}\n", number(text.len()), number(article.len()))));
-            text += article;
-        }
-        index.sort();
-        Book::of_files(&[("d.index", index.concat().as_bytes()), ("d.dict", text.as_bytes())]).ready()
-    };
-    let b = book(&[
+    let b = dictd(&[
         (&["ash"], "ash /æʃ/ n\n  зола\n"),
         (&["ashbin"], "ash-bin /ˈæʃbɪn/ n\n  пепельница\n"),
         (&["ashtray"], "ash-tray /ˈæʃtreɪ/ n\n  пепельница\n"),
@@ -626,7 +657,7 @@ fn headwords_of_dictd() {
     let words = "後口 あとくち aftertaste,後味 あとあじ aftertaste,水 みず water,火 ひ fire,山 やま mountain,川 かわ river,空 そら sky,木 き tree,石 いし stone,花 はな flower,鳥 とり bird,魚 さかな fish";
     let words: Vec<Vec<&str>> = words.split(',').map(|w| w.split(' ').collect()).collect();
     let texts: Vec<String> = words.iter().map(|w| format!("{} {said}, {} /ato/ (noun)\n1. {}\n", w[0], w[1], w[2])).collect();
-    let b = book(&words.iter().zip(&texts).map(|(w, text)| (&w[..2], text.as_str())).collect::<Vec<_>>());
+    let b = dictd(&words.iter().zip(&texts).map(|(w, text)| (&w[..2], text.as_str())).collect::<Vec<_>>());
     assert_eq!(b.of("後口"), "same: [aftertaste] 後味; card: あとくち");
     assert_eq!(b.of("あとくち"), "same: [aftertaste] 後味; card: 後口");
 }

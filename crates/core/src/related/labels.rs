@@ -480,6 +480,18 @@ pub fn so_on(text: &str) -> &str {
     ENDS.iter().find_map(|end| bare.strip_suffix(end)).filter(|rest| rest.contains(is_letter)).unwrap_or(text)
 }
 
+/// "Clean; as, a clean face; hence, honest": after examples comes another meaning.
+pub fn another(text: &str) -> bool {
+    let first = text.split(' ').next().unwrap_or(text);
+    matches!(first, "hence" | "also" | "especially" | "esp" | "specifically" | "specif" | "sometimes" | "often" | "usually" | "figuratively" | "fig")
+}
+
+/// "See {Grain weevil}, under {Weevil}", "under 2d {But}": the name of an article comes after it.
+pub fn under(text: &str) -> bool {
+    let first = text.split(' ').find(|w| *w != "and");
+    first.is_some_and(|w| matches!(w, "under" | "unter" | "sous" | "onder" | "bajo" | "sotto" | "sob" | "pod" | "под"))
+}
+
 /// "See below", "см. ниже", "see usage notes", "see page 12", "см. рис. 3": a place in the text and
 /// no word. `after` is what follows this piece.
 pub fn elsewhere(text: &str, after: &str) -> bool {

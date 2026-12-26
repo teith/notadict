@@ -282,8 +282,18 @@ impl Reading {
                 }
                 // Some files have a copy of an article for each form of its word. Who is close to
                 // "faculty" need not be told of "faculties" too.
-                if !facts.form && (named || !roots.habits.heads || about(&html, &fold(&word))) {
-                    note(&mut told.notes, roots, n, &word, &facts);
+                let key = fold(&word);
+                match facts.phrase(&key).filter(|_| !named && roots.habits.heads && !Begins::of(&html).first(&key)) {
+                    Some(own) => note(&mut told.notes, roots, n, &word, &own),
+                    None if !facts.form && (named || !roots.habits.heads || about(&html, &key)) => note(&mut told.notes, roots, n, &word, &facts),
+                    None => {}
+                }
+                // Other phrases that lead to the same article.
+                let phrases = if all > 1 { facts.phrases() } else { Default::default() };
+                for (key, facts) in phrases.iter().filter(|(k, facts)| **k != key && !(facts.rels.is_empty() && facts.pieces.is_empty())) {
+                    for (n, e) in live.words().some(key, SAME)?.into_iter().filter(|(_, e)| e.loc == loc) {
+                        note(&mut told.notes, roots, n, &e.word, facts);
+                    }
                 }
                 Ok(html.len() + LITTLE)
             }
@@ -1595,11 +1605,17 @@ impl Near<'_> {
             // Some files have a copy of the article for each of its words. One that begins with
             // "launch sites" is not about "launch".
             let main = main.or_else(|| self.word(begins.0.split(' ').nth(1)?).filter(|_| heads && !begins.first(&key)));
+            let mut about_it = true;
             if let Some(main) = main.filter(|w| bare(&fold(w)) != key && !again(&shown, &fold(w))) {
                 first.push(main);
-                if !about(html, &key) {
-                    *facts = Facts::default();
-                }
+                about_it = about(html, &key);
+            }
+            // "Marsh hawk" has some lines of its own there, also in the second part of a long
+            // article that some files have cut.
+            if let Some(own) = facts.phrase(&key).filter(|_| !begins.first(&key)) {
+                *facts = own;
+            } else if !about_it {
+                *facts = Facts::default();
             }
         }
         let classes: HashSet<u8> = classes(&all);

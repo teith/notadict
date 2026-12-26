@@ -20,6 +20,7 @@ use crate::{
 };
 pub use labels::{Kind, Mark, Pos};
 use labels::{class, mark, pos, Class};
+use std::collections::BTreeMap;
 
 /// A word that an article names.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +61,21 @@ pub struct Link {
     pub after: String,
 }
 
+/// "{Marsh hawk}, or {Hen harrier} (Zool.), a hawk; called also {mouse hawk}" under "marsh".
+#[derive(Debug, Clone)]
+pub struct Entry {
+    pub names: Vec<String>,
+    pub facts: Facts,
+}
+impl Entry {
+    /// What it says of one of its names: the other ones mean the same.
+    fn of(&self, key: &str) -> Facts {
+        let others = self.names.iter().map(|n| Rel { kind: Kind::Syn, word: n.clone(), sense: 0 });
+        let rels = others.chain(self.facts.rels.iter().cloned()).filter(|r| crate::fold(&r.word) != key).collect();
+        Facts { rels, ..self.facts.clone() }
+    }
+}
+
 /// A short piece of a definition or a translation between two commas.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Piece {
@@ -93,12 +109,14 @@ pub enum Place {
     Later,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Facts {
     pub rels: Vec<Rel>,
     /// Pages with words on one subject, and how the article calls them.
     pub pages: Vec<(String, String)>,
     pub links: Vec<Link>,
+    /// Phrases that have an entry inside the article.
+    pub inside: Vec<Entry>,
     /// Other forms of the word, as its article begins with them: "Battle, v. i. [imp. & p. p.
     /// {Battled}]".
     pub forms: Vec<String>,
@@ -125,6 +143,16 @@ pub struct Facts {
     pub link_lines: u32,
     /// The last line has nothing but something in brackets and one piece without a full stop.
     tail: bool,
+}
+
+/// How much there was of the facts before a line.
+#[derive(Default)]
+struct Size {
+    rels: usize,
+    pieces: usize,
+    mixed: usize,
+    plain: u32,
+    count: u32,
 }
 
 /// A translation or a short explanation, folded, to be compared with those of other words.
@@ -180,6 +208,52 @@ impl Facts {
         if self.tail && self.lines > 1 {
             self.pieces.pop();
         }
+    }
+
+    /// What the article says of the phrases that have an entry inside it, by their keys.
+    pub fn phrases(&self) -> BTreeMap<String, Facts> {
+        let mut all: BTreeMap<String, Facts> = BTreeMap::new();
+        for entry in &self.inside {
+            for key in entry.names.iter().map(|n| crate::fold(n)) {
+                let said = entry.of(&key);
+                all.entry(key).or_default().add(said);
+            }
+        }
+        all
+    }
+    /// The same of one of them.
+    pub fn phrase(&self, key: &str) -> Option<Facts> {
+        let entries = self.inside.iter().filter(|e| e.names.iter().any(|n| crate::fold(n) == key));
+        entries.map(|e| e.of(key)).reduce(|mut all, more| {
+            all.add(more);
+            all
+        })
+    }
+    fn size(&self) -> Size {
+        Size { rels: self.rels.len(), pieces: self.pieces.len(), mixed: self.mixed.len(), plain: self.plain, count: self.count }
+    }
+    /// What some lines have added, as facts of a phrase.
+    fn since(&self, had: &Size) -> Facts {
+        let of_word = |r: &&Rel| matches!(r.kind, Kind::Phrase | Kind::Family);
+        Facts {
+            rels: self.rels[had.rels..].iter().filter(|r| !of_word(r)).cloned().collect(),
+            pieces: self.pieces[had.pieces..].to_vec(),
+            mixed: self.mixed[had.mixed..].to_vec(),
+            plain: self.plain - had.plain,
+            count: self.count - had.count,
+            ..Facts::default()
+        }
+    }
+    fn forget_pieces(&mut self, had: &Size) {
+        self.pieces.truncate(had.pieces);
+        self.mixed.truncate(had.mixed);
+        (self.plain, self.count, self.tail) = (had.plain, had.count, false);
+    }
+    fn add(&mut self, more: Facts) {
+        self.rels.extend(more.rels);
+        self.pieces.extend(more.pieces);
+        self.mixed.extend(more.mixed);
+        (self.plain, self.count) = (self.plain + more.plain, self.count + more.count);
     }
 
     /// What the pieces mean the word is.
@@ -424,6 +498,20 @@ pub struct Custom<'a> {
     pub usual: &'a [String],
 }
 
+/// What some lines of an article tell of.
+#[derive(Debug, Clone, Copy)]
+struct Told {
+    /// How deep the first of them stands.
+    indent: u16,
+    /// A phrase with the word of the article. Otherwise it is that word, inside the article of
+    /// another one.
+    longer: bool,
+    /// It is a headword.
+    known: bool,
+    /// What it is stands right after it.
+    said: bool,
+}
+
 struct Reader<'k> {
     known: &'k mut dyn FnMut(&str) -> bool,
     custom: Custom<'k>,
@@ -439,8 +527,14 @@ struct Reader<'k> {
     section: Option<Section>,
     /// A list that the line before did not finish.
     carry: Option<Scope>,
-    /// How deep the line stands that has begun to tell of a phrase, see `is_inner`.
-    inner: Option<u16>,
+    /// What the lines tell of when it is not the word of the article, see `names`.
+    entry: Option<Told>,
+    /// Names that stand on a line of their own, and how deep.
+    title: Option<(Vec<String>, u16)>,
+    /// Nothing was there yet but headwords that the format puts above the article.
+    above: bool,
+    /// The article begins with another word.
+    other: bool,
     sense: u32,
     line: u32,
     /// Brackets that the line has left open.
@@ -483,7 +577,7 @@ pub fn opening(html: &str, word: &str, most: usize) -> Vec<String> {
 /// `gather`: how many of the first words are wanted. `only`: nothing after them is of interest.
 fn go(html: &str, word: &str, custom: Custom, known: &mut dyn FnMut(&str) -> bool, gather: usize, only: bool) -> Facts {
     let affix = word.starts_with(['-', '‑', '–']) || word.ends_with(['-', '‑', '–']);
-    let mut r = Reader { known, custom, own: crate::fold(word), affix, facts: Facts::default(), text: String::new(), runs: vec![], links: vec![], atoms: vec![], section: None, carry: None, inner: None, sense: 0, line: 0, deep: 0, pos: None, part: 0, sentence: 0, number: false, counted: 0, headed: false, shut: 0, synonyms: 0, gather: if only { usize::MAX } else { gather } };
+    let mut r = Reader { known, custom, own: crate::fold(word), affix, facts: Facts::default(), text: String::new(), runs: vec![], links: vec![], atoms: vec![], section: None, carry: None, entry: None, title: None, above: true, other: false, sense: 0, line: 0, deep: 0, pos: None, part: 0, sentence: 0, number: false, counted: 0, headed: false, shut: 0, synonyms: 0, gather: if only { usize::MAX } else { gather } };
     let mut stack: Vec<Open> = Vec::new();
     let mut look = Look::default();
     let mut elements = 0;
@@ -495,6 +589,8 @@ fn go(html: &str, word: &str, custom: Custom, known: &mut dyn FnMut(&str) -> boo
     let mut pre_wide = false;
     // The last line has spaces at its end.
     let mut blank = false;
+    // Where our own list of the headwords ends.
+    let heads = html.find("</div>").filter(|_| html.starts_with("<div class=\"heads\">")).unwrap_or(0);
     let mut rest = html;
     while !rest.is_empty() && !(only && r.facts.words.len() >= gather) {
         let at = rest.find(['<', '&']).unwrap_or(rest.len());
@@ -623,7 +719,7 @@ fn go(html: &str, word: &str, custom: Custom, known: &mut dyn FnMut(&str) -> boo
             indent += 1;
         }
         if name.len() == 2 && name.as_bytes()[0].eq_ignore_ascii_case(&b'h') && matches!(name.as_bytes()[1], b'1'..=b'6') {
-            head = name.as_bytes()[1] - b'0';
+            head = if html.len() - rest.len() < heads { ABOVE } else { name.as_bytes()[1] - b'0' };
         }
         elements += 1;
         apply(name, attrs, elements, &mut look, &mut indent, &mut r.links);
@@ -821,6 +917,8 @@ const BLOCK: &[&str] = &[
     "article", "aside", "header", "footer", "nav", "main", "details", "summary", "figure", "figcaption", "center", "pre", "hgroup", "body", "html", "head", "title", "form", "fieldset",
     "address",
 ];
+/// The level of a heading with a headword. "Ant wren" above the article "wren" is no caption.
+const ABOVE: u8 = 9;
 const BOLD: &[&str] = &["b", "strong", "th", "dt", "h1", "h2", "h3", "h4", "h5", "h6"];
 const ITALIC: &[&str] = &["i", "em", "cite", "dfn", "var"];
 const OTHER: &[&str] = &["u", "small", "big", "sup", "sub", "abbr", "acronym", "s", "strike", "code", "tt", "kbd", "mark", "summary", "a", "rt", "rp"];
@@ -1179,15 +1277,57 @@ impl Reader<'_> {
 
     fn walk(&mut self, atoms: &[Atom], head: u8, indent: u16) {
         let text = std::mem::take(&mut self.text);
-        let (had, goes_on) = (self.facts.rels.len(), self.carry.is_some());
+        let goes_on = self.carry.is_some();
+        let had = self.facts.size();
         self.walk_text(&text, atoms, head, indent);
         if !goes_on {
-            self.inner = self.inner.filter(|under| indent > *under && head == 0).or_else(|| self.is_inner(&text, atoms).then_some(indent));
+            // "{Marsh hawk}. (Zool.)", and in the next lines "(a) A hawk", "(b) The marsh harrier."
+            let part = text.trim_start().strip_prefix('(').is_some_and(|t| t.starts_with(|c: char| c.is_ascii_alphanumeric()) && t[1..].starts_with(')'));
+            let under = |line: u16| (indent > line || (indent == line && part)) && head == 0;
+            self.entry = self.entry.filter(|e| under(e.indent));
+            let title = self.title.take().filter(|(_, line)| under(*line));
+            if self.entry.is_none_or(|e| !e.longer) {
+                let titled = title.is_some();
+                let (names, line) = title.unwrap_or_else(|| (self.names(&text, atoms), indent));
+                // An article that begins with its word is about that one.
+                let own = self.other && names.iter().any(|name| crate::fold(name) == self.own);
+                let longer = names.first().is_some_and(|name| self.is_longer(name));
+                if atoms.len() == 1 && !titled {
+                    // "{To lay to}" may have its meanings in the next lines. "Layer: {protocol
+                    // layer}" is a reference.
+                    self.title = (own || longer).then_some((names, line));
+                } else if longer || own {
+                    if names.len() == 1 && one_by_one(&text, atoms) {
+                        self.facts.forget_pieces(&had);
+                    }
+                    let plain = |a: &Atom| a.depth == 0 && a.look.role == Role::Text && a.look.link == 0 && a.look.style == 0;
+                    let said = !titled && atoms.iter().any(|a| plain(a) && !conjunction(&text[a.from..a.to]) && pos(&text[a.from..a.to]).is_none() && a.to - a.from > 2);
+                    self.entry = Some(Told { indent: line, longer, known: (self.known)(&names[0]), said });
+                    self.facts.inside.push(Entry { names, facts: Facts::default() });
+                }
+            }
+            if self.above && head != ABOVE {
+                self.above = false;
+                self.other = crate::fold(start(&text, 200)).strip_prefix(self.own.as_str()).is_none_or(|t| t.starts_with(is_word));
+            }
         }
-        if self.inner.is_some() && self.facts.rels.len() > had {
+        if let Some(e) = self.entry {
+            let mut more = self.facts.since(&had);
+            // "{Jujube paste}, the jelly of the jujube". What is set deeper, "[1913 Webster] Jujitsu",
+            // tells of it only when its own line says nothing.
+            if e.said && indent > e.indent {
+                more.forget_pieces(&Size::default());
+            }
+            self.facts.inside.last_mut().unwrap().facts.add(more);
+        }
+        if self.entry.is_some_and(|e| e.longer && e.known) {
+            // "{Green sickness}, chlorosis" does not mean that "green" is that.
+            self.facts.forget_pieces(&had);
+        }
+        if self.entry.is_some_and(|e| e.longer) && self.facts.rels.len() > had.rels {
             // Its links are still links of the article.
-            let links: Vec<String> = self.links.iter().map(|l| crate::fold(l)).collect();
-            for r in self.facts.rels.split_off(had) {
+            let links: Vec<String> = atoms.iter().filter(|a| a.look.link > 0).map(|a| crate::fold(&self.address(&text, a))).collect();
+            for r in self.facts.rels.split_off(had.rels) {
                 match r.kind {
                     Kind::Phrase | Kind::Family => self.facts.rels.push(r),
                     _ if links.contains(&crate::fold(&r.word)) => self.facts.links.push(Link { word: r.word, inside: true, after: String::new() }),
@@ -1198,24 +1338,50 @@ impl Reader<'_> {
         self.text = text;
     }
 
-    /// "<b>Head money</b>, a kind of tax": this line, and those set deeper under it, tell of a
-    /// phrase with the word, not of the word itself.
-    fn is_inner(&self, text: &str, atoms: &[Atom]) -> bool {
-        let Some(a) = atoms.first().filter(|a| a.look.link > 0 || a.look.style != 0) else { return false };
-        // What it is has to follow: "<b>Dutch leaf</b>, or <b>Dutch gold</b>, a kind of brass". After a
-        // definition may stand a link, or a list that has a class of its own.
+    /// "<b>Head money</b>, a kind of tax": what the line, and those set deeper under it, tell of.
+    /// "<b>Dutch leaf</b>, or <b>Dutch gold</b>" has two names, but "<b>Adiabatic line</b> or
+    /// <b>curve</b>" only a half of the second one.
+    fn names(&mut self, text: &str, atoms: &[Atom]) -> Vec<String> {
+        let Some(a) = atoms.first().filter(|a| a.look.link > 0 || a.look.style != 0) else { return vec![] };
+        // What it is has to follow: "<b>Dutch leaf</b>, or <b>Dutch gold</b>, a kind of brass", or
+        // stands in the next lines. After a definition may stand a link, or a list that has a
+        // class of its own.
         let same = |b: &Atom| (b.look.link > 0, b.look.style) == (a.look.link > 0, a.look.style) || conjunction(&text[b.from..b.to]);
-        let told = atoms.iter().find(|b| !same(b)).is_some_and(|b| b.look.link == 0 && b.look.kind.is_none());
+        let told = atoms.iter().find(|b| !same(b)).map_or(atoms.len() == 1, |b| b.look.link == 0 && b.look.kind.is_none());
         // And the phrase is all that looks so, not the beginning of a quote.
         let whole = a.look.link > 0 || self.runs.iter().find(|r| r.end >= a.to).is_none_or(|r| !text[a.to..r.end].contains(is_letter));
         if !told || !whole || a.depth > 0 || a.look.role != Role::Text || a.look.kind.is_some() || self.section.is_some() || a.to - a.from > 100 {
-            return false;
+            return vec![];
         }
-        let phrase = crate::fold(&text[a.from..a.to]);
-        // "<b>See glad</b> [web]"
-        if phrase.split(' ').next().is_some_and(|w| mark(w).is_some()) {
-            return false;
+        // "{Marsh St. John's-wort}" is one name, though a full stop is in it.
+        let links = &self.links;
+        let name = |a: &Atom| {
+            let part = &text[a.from..a.to];
+            let link = links.get((a.look.link as usize).wrapping_sub(1)).filter(|l| l.strip_prefix(part).is_some_and(|l| l.starts_with(". ")));
+            link.map_or(part, |l| l.as_str()).to_string()
+        };
+        let mut names = vec![name(a)];
+        // "<b>See glad</b> [web]", but "{Ant bird}, a bird that lives on ants".
+        if names[0].split(' ').next().is_some_and(|w| mark(w).is_some()) && !(a.look.link > 0 && (self.known)(&names[0])) {
+            return vec![];
         }
+        for pair in atoms.windows(2).take_while(|p| same(&p[1])).take(LISTED) {
+            let [b, c] = pair else { break };
+            if c.look.link > 0 || c.look.style != 0 {
+                let gap = &text[b.to..c.from];
+                let after_or = either(gap.trim_matches([' ', ','])) || either(&text[b.from..b.to]);
+                let comma = gap.contains(',') || text[..b.from].trim_end().ends_with(',');
+                if after_or && comma && text[c.from..c.to].contains(' ') && c.to - c.from <= 100 {
+                    names.push(name(c));
+                }
+            }
+        }
+        names
+    }
+
+    /// A phrase with the word.
+    fn is_longer(&self, phrase: &str) -> bool {
+        let phrase = crate::fold(phrase);
         // "Hold something over" is "hold over".
         let any = |w: &str| labels::article(w) || is_object(w) || labels::anything(w) || w == "somebody";
         let words = |s: &str| s.split(' ').filter(|w| !any(w)).map(str::to_string).collect::<Vec<_>>();
@@ -1270,7 +1436,7 @@ impl Reader<'_> {
                 return;
             }
         }
-        if whole.len() < 90 && (!linked || head > 0) {
+        if whole.len() < 90 && (!linked || head > 0) && head != ABOVE {
             // "Nothing found? Similar words:"
             let said = self.mark(whole).or_else(|| self.mark(whole.rsplit_once("? ")?.1));
             let captive = head > 0 || colon || (one_look && first.look.style != 0) || matches!(said, Some(Mark::Group(k)) if k != Kind::See && whole.chars().count() >= 5);
@@ -1583,6 +1749,13 @@ impl Reader<'_> {
             if let Some(s) = &scope {
                 // "Called also <a>glad</a>, or the <a>merry</a>".
                 if s.tight && !part.split(' ').all(|w| conjunction(w) || labels::article(w)) {
+                    // "See <a>Grain weevil</a>, under <a>Weevil</a>": where that one is told of.
+                    if let Some(place) = next.filter(|n| s.kind == Some(Kind::See) && n.look.link > 0 && labels::under(part)) {
+                        let word = self.link(text, place);
+                        self.facts.links.extend(word.map(|word| Link { word, inside: true, after: String::new() }));
+                        taken[i] = true;
+                        i += 1;
+                    }
                     scope = None;
                     continue;
                 }
@@ -2534,12 +2707,18 @@ impl Reader<'_> {
         let mut cited = false;
         // The last piece ended where a bracket opened.
         let mut open = false;
+        // "Used in directing soldiers; as, aim; fire; shoulder arms": the word stands with these.
+        let mut example = false;
         // "HAPPY, happier, happiest, adj.": forms of the word, up to the first full stop.
-        let mut head = !self.headed && atoms.iter().find(|a| a.look.role == Role::Text).is_some_and(|a| self.is_own(&text[a.from..a.to]));
+        // But "{Marsh fever}, ague" under "marsh" tells what it is.
+        let entry = self.other && self.own.contains(' ') && atoms.first().is_some_and(|a| a.look.link > 0 || a.look.style != 0);
+        let mut head = !self.headed && !entry && atoms.iter().find(|a| a.look.role == Role::Text).is_some_and(|a| self.is_own(&text[a.from..a.to]));
         // A translation may be the same word: "cadence: cadence, rhythm".
         self.headed |= self.line <= 2 && !self.is_own(text) && crate::fold(text).strip_prefix(self.own.as_str()).is_some_and(|t| t.is_empty() || t.starts_with(' '));
         // Pieces that stand right before this one, and which are names cut short: "Plaut. Mil. ii. 3".
         let mut near: Vec<bool> = Vec::new();
+        // The number of the piece after the last of them.
+        let mut beside = usize::MAX;
         // "1", "II", "1°"
         let counts = |s: &str| s.len() <= 4 && s.chars().all(|c| c.is_ascii_digit() || matches!(c, 'I' | 'V' | 'X' | '°'));
         while i < atoms.len() {
@@ -2567,6 +2746,15 @@ impl Reader<'_> {
             let short_form = short_form || (text[..last.to].ends_with('.') && text[last.to..].starts_with([',', ';']));
             // "<i>L. Girard</i>"
             let name = i > 0 && atoms[i].look.style != 0 && atoms[i].look.style == atoms[i - 1].look.style && atoms[i - 1].after == Sep::Stop && is_initial(&text[atoms[i - 1].from..atoms[i - 1].to]);
+            if atoms[i].depth == 0 && i > 0 {
+                let gap = &text[atoms[i - 1].to..atoms[i].from];
+                let new = gap.contains(';');
+                // "According to, as, by" are translations.
+                let phrase = || atoms.get(j).is_some_and(|b| text[b.from..b.to].contains(' '));
+                example |= part == "as" && text[last.to..].starts_with(',') && (new || (gap.contains(',') && phrase()));
+                // "As, a clean face; hence, honest".
+                example &= !(new && labels::another(part));
+            }
             if atoms[i].depth == 0 {
                 if atoms[i].before == Sep::Dash && (said || from < self.facts.pieces.len()) {
                     self.facts.pieces[from..].iter_mut().for_each(|p| p.alone = alone);
@@ -2575,6 +2763,7 @@ impl Reader<'_> {
                     (start, cited) = (from, true);
                     self.part += 1;
                     self.sentence += 1;
+                    near.clear();
                 }
                 // "To make (somebody) glad" is longer than "to make" and "glad".
                 alone &= !cited && !head && !(open && atoms[i].before == Sep::Bracket);
@@ -2583,13 +2772,15 @@ impl Reader<'_> {
             // "Martial, xi. 24"
             let place_cited = || lower_numeral(part) && text[last.to..].trim_start_matches(['.', ',', ' ']).starts_with(|c: char| c.is_ascii_digit());
             if atoms[i].depth == 0 && plain(i) && ((strays && near.last() == Some(&true)) || place_cited()) {
-                // The name before it is not a meaning.
-                let names = if strays { near.iter().rev().take_while(|cut| **cut).count() } else { near.iter().rev().skip(1).take_while(|cut| **cut).count() + !near.is_empty() as usize };
+                // The name before it is not a meaning. "Obstinate. --Ex. xxxii. 9": it may have been
+                // left out already.
+                let last = (!strays && beside == i) as usize;
+                let names = near.iter().rev().skip(last).take_while(|cut| **cut).count() + last;
                 let left = self.facts.pieces.len() - names;
                 self.facts.pieces.truncate(left);
                 (from, start) = (from.min(left), start.min(left));
                 near.clear();
-            } else if atoms[i].depth == 0 && plain(i) && !number && !letter && !sound {
+            } else if atoms[i].depth == 0 && plain(i) && !number && !letter && !sound && !example {
                 let count = part.split_whitespace().count();
                 // "Give sth. to sb." has two words of its own.
                 let objects = if count > 1 { part.split_whitespace().filter(|w| object(w)).count() } else { 0 };
@@ -2597,10 +2788,17 @@ impl Reader<'_> {
                 let short = (1..=3).contains(&(count - objects)) && part.chars().count() > 1 && part.char_indices().all(|c| is_letter(c.1) || sign(c)) && pos(part).is_none();
                 // A colon after it makes it a mark, not a meaning.
                 let mark = last.after == Sep::Colon || (short_form && count < 3) || name || labels::formula(part).is_some_and(|f| f.0 & labels::FORM > 0);
+                // "See --Matt. xxiii. 27"
+                let mark = mark || (last.after == Sep::Dash && matches!(labels::mark(part), Some(Mark::Group(Kind::See))));
+                // "Same as <a>Locomotive</a>, 2, above".
+                let refers = |n: usize| i >= n && taken[i - n] && atoms[i - n].look.link > 0;
+                let follows = refers(1) || (refers(2) && counts(&text[atoms[i - 1].from..atoms[i - 1].to]));
+                let mark = mark || (follows && count == 1 && labels::elsewhere(part, &text[last.to..]));
                 let look = atoms[i..j].iter().any(|a| a.look.style != 0);
                 self.facts.plain += if look { 0 } else { count as u32 };
                 self.facts.count += if head || cited { 0 } else { count as u32 };
                 if short && !mark {
+                    beside = j;
                     near.push(count <= 2 && part.rsplit(' ').next().is_some_and(|w| w.starts_with(char::is_uppercase)) && text[last.to..].starts_with('.'));
                     let cut = objects > 0 && text[last.to..].starts_with('.') && object(part);
                     self.facts.pieces.push(Piece { text: if cut { format!("{part}.") } else { part.to_string() }, pos: self.pos, alone: true, place, plain: !look, whole: true, indent, line: self.line, part: self.part, sentence: self.sentence });
@@ -2626,12 +2824,12 @@ impl Reader<'_> {
             if stops {
                 self.facts.pieces[start..].iter_mut().for_each(|p| p.whole = whole);
                 one_word = short;
-                (start, whole, head) = (from, true, false);
+                (start, whole, head, example) = (from, true, false, false);
                 self.sentence += 1;
             }
             if number || (letter && marked && !cited) {
                 self.facts.numbered |= number;
-                (head, cited) = (false, false);
+                (head, cited, example) = (false, false, false);
                 place = Place::Sense;
             } else if part_ends {
                 place = Place::Line;
@@ -2671,6 +2869,17 @@ fn is_form(word: &str, of: &str) -> bool {
 /// "ant.", "see also fast"
 fn captioned(text: &str) -> bool {
     mark(text).is_some() || labels::lead(text).is_some()
+}
+
+/// "{Air port}, {Bridle port}, etc. See under {Air}, {Bridle}": phrases of one word, none of
+/// which tells what another is.
+fn one_by_one(text: &str, atoms: &[Atom]) -> bool {
+    let part = |a: &Atom| &text[a.from..a.to];
+    let see = |a: &Atom| part(a).split(' ').next().is_some_and(|w| matches!(mark(w), Some(Mark::Group(Kind::See))));
+    let list: Vec<&Atom> = atoms.iter().filter(|a| a.depth == 0).take(LISTED).collect();
+    // "And", "etc."
+    let names = list.iter().take_while(|a| a.look.link > 0 || part(a).len() < 5).count();
+    names > 1 && list[1].look.link > 0 && list.get(names).is_some_and(|a| see(a))
 }
 
 /// The link in "10^{2} = 100" and "x^{n}", while "{C}" is a language and the word "a" may be linked in a wiki.
@@ -2816,6 +3025,10 @@ fn with_reading(text: &str) -> Option<[&str; 2]> {
     (kana(words[1]) && !kana(words[0]) && parts.all(|p| p.bytes().all(|b| b.is_ascii_digit()))).then_some(words)
 }
 
+/// Words between two names of one thing.
+fn either(text: &str) -> bool {
+    matches!(text, "or" | "ou" | "oder" | "или" | "o" | "czyli")
+}
 /// Words that join the parts of a list.
 fn conjunction(text: &str) -> bool {
     text.len() <= 8 && matches!(crate::fold(text).as_str(), "and" | "or" | "und" | "oder" | "et" | "ou" | "y" | "o" | "e" | "и" | "или" | "a" | "i" | "also" | "auch" | "тж")
@@ -2904,6 +3117,15 @@ mod tests {
         assert_eq!(of("glad, merry; a thing of wood, metal", "happy", true), "glad|merry");
         assert_eq!(of("of the kind of; as, glad, merry", "happy", true), "");
         assert_eq!(of("a thing, e. g. wood, metal; glad", "happy", true), "glad");
+        // Examples go on to the end of the sentence or to another meaning. A translation has no
+        // sentence for them.
+        assert_eq!(of("used of people; as, wood; metal; a glad day.<br>Merry", "happy", true), "Merry");
+        assert_eq!(of("glad; as, a house of wood; metal; hence, merry", "happy", true), "glad|merry");
+        assert_eq!(of("glad, as, a glad house; metal", "happy", true), "glad");
+        assert_eq!(of("glad, as, merry", "happy", false), "glad|merry");
+        // Whose words were before: the name may look like a mark, and stands after a dash.
+        assert_eq!(of("made well; glad. --Ex. xxxii. 9.<br>merry. --Martial, xi. 24", "happy", true), "glad|merry");
+        assert_eq!(of("Glad. --Prov. xi. 15<br>xi. 24. Merry", "happy", true), "Glad");
         assert_eq!(of("wood (kept) metal; glad (old); merry", "happy", true), "glad|merry");
         assert_eq!(of("wood, metal, taken from somewhere; merry", "happy", true), "merry");
         assert_eq!(of("1. Glad. Merry. Wood. 2. Metal.<br>wood", "happy", true), "Glad|Merry|Metal");
@@ -3142,6 +3364,52 @@ mod tests {
         assert_eq!(of(line(1, quote) + &line(2, "Something green. Syn.: jolly"), "green").0, "Syn:jolly");
         // A list of synonyms may begin with a phrase.
         assert_eq!(of(line(1, "Syn:") + &line(1, "<a href=\"entry://emerald%20green\">emerald green</a>, <a href=\"entry://glad\">glad</a>"), "green").0, "Syn:emerald green Syn:glad");
+    }
+
+    /// What stands under a phrase inside an article is told of that phrase.
+    #[test]
+    fn entries_of_phrases() {
+        let linked = |text: &str| text.split('{').enumerate().map(|(i, t)| t.split_once('}').filter(|_| i > 0).map_or(t.to_string(), |(w, t)| format!("<a href=\"entry://{w}\">{w}</a>{t}"))).collect::<String>();
+        let of = |own: &str, lines: &str| {
+            let html: String = lines.split('\n').map(|l| if l.starts_with('<') { l.to_string() } else { format!("<p>{}</p>", linked(l)) }).collect();
+            let all = read(&html, own, Custom::default(), &mut |w| !w.starts_with("and ") && !w.starts_with("or "));
+            let list = |key: &str, f: &Facts| {
+                let rels = f.rels.iter().map(|r| format!("{:?}:{}", r.kind, r.word));
+                rels.chain(f.pieces.iter().filter(|p| p.alone && !key.starts_with(&crate::fold(&p.text))).map(|p| p.text.clone())).collect::<Vec<_>>().join(", ")
+            };
+            let phrases = all.phrases().into_iter().map(|(key, f)| format!("; {key} = {}", list(&key, &f)));
+            list(own, &all) + &phrases.collect::<String>()
+        };
+        let marsh = "Marsh, n. A tract of soft wet land, covered with water. See {Mere}.\n\
+                     {Marsh hawk}. (Zool.)\n(a) A hawk native of America and Europe. Called also {hen harrier}, and {mouse hawk}.\n(b) The bird of a marsh.\n\
+                     {Marsh tea}. (Bot.) Same as {Labrador tea}.\n{Marsh fever}, ague; malaria.\nIt has a long history in England.";
+        let phrases = "marsh fever = ague, malaria; marsh hawk = Syn:hen harrier, Syn:mouse hawk; marsh tea = Syn:Labrador tea";
+        assert_eq!(of("marsh", marsh), format!("See:Mere; {phrases}"));
+        // So it is in a copy of the article that the file has for the phrase.
+        assert!(of("marsh hawk", marsh).ends_with("; marsh hawk = Syn:hen harrier, Syn:mouse hawk"));
+        // An article that begins with its word is about nothing else.
+        assert_eq!(of("marsh hawk", "Marsh hawk, a bird that lives there.\n{Marsh hawk}, a hawk; -- called also {mouse hawk}."), "Syn:mouse hawk");
+
+        for (own, lines, want) in [
+            // Meanings may stand below the phrase. Alone in an article it is a reference.
+            ("green", "The colour of growing grass.\n{Green vitriol}\n(a) Sulphate of iron.\n(b) Same as {copperas}.\nSee {Blue}.", "See:Blue, Green vitriol; green vitriol = Syn:copperas, Sulphate of iron"),
+            ("layer", "layer\n{protocol layer}", "protocol layer"),
+            // Two names of one thing, and one name with a half of another.
+            ("dutch", "Of the people of Holland.\n{Dutch leaf}, or {Dutch gold}, a kind of brass in thin leaves. See {Orsedew}.", "; dutch gold = Syn:Dutch leaf, See:Orsedew; dutch leaf = Syn:Dutch gold, See:Orsedew"),
+            ("line", "A thread, or a mark of a pen.\n{Adiabatic line} or {curve}, a curve of the relation of two things. See {Heat}.", "; adiabatic line = See:Heat"),
+            ("marsh", "A tract of soft wet land.\n{Marsh St. John's-wort} (Bot.), an American herb with small leaves; -- called also {water herb}.", "; marsh st johns wort = Syn:water herb"),
+            // A word that is a caption in other places.
+            ("ant", "An insect that lives in the ground.\n{Ant bird}, a bird that lives on ants. Called also {ant shrike}.", "; ant bird = Syn:ant shrike"),
+            ("wren", "<div class=\"heads\"><h3>Ant wren</h3><h3>Wren</h3></div>\nWren, a small bird that sings. See {Kinglet}.\n{Ant wren}, a bird of South America.", "See:Kinglet; ant wren = "),
+            // Where something is told of is no meaning of it.
+            ("corn", "The seeds of some plants.\n{Corn weevil}. See {Grain weevil}, under {Weevil}.\n{Corn bug}. Same as {Chinch}, 2, above.", "; corn bug = Syn:Chinch; corn weevil = See:Grain weevil"),
+            // A list of phrases that are explained elsewhere, and a real meaning.
+            ("port", "A place where ships come in.\n{Air port}, {Bridle port}, etc. See under {Air}, {Bridle}.\n{Port bar}, boom. See {Harbor}.", "; air port = ; port bar = See:Harbor, boom"),
+            // The next headword may stick to the end of an article.
+            ("jujube", "A sweet fruit of some trees.\n{Jujube paste}, the dried jelly of the fruit.\n<ul><li>[1913 Webster] Jujutsu</li><li>Jujitsu</li></ul>", "; jujube paste = "),
+        ] {
+            assert_eq!(of(own, lines), want, "{lines}");
+        }
     }
 
     /// Words of one phrase may look different, and the first of them alone is not meant.
