@@ -19,7 +19,7 @@ class App : Application() {
 
   override fun onTrimMemory(level: Int) {
     super.onTrimMemory(level)
-    trim(level)
+    trim(this, level)
   }
 
   companion object {

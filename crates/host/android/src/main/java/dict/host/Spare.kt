@@ -194,9 +194,7 @@ fun leave(activity: Activity): Boolean {
     val own = page.view.context === activity
     // A page that has never drawn itself may not do so the next time either.
     val drawn = coming.remove(page.name) == null
-    // It is let go when the system runs short, see `trim`. A phone with little of it needs it most.
-    val memory = ActivityManager.MemoryInfo().also((activity.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)::getMemoryInfo)
-    if (activity is Popup && activity.isFinishing && drawn && spare == null && !memory.lowMemory) {
+    if (activity is Popup && activity.isFinishing && drawn && spare == null && !scarce(activity)) {
         (page.view.context as Popup).heir = null
         spare = Spare(page.view, page.name, activity)
         return own
@@ -206,9 +204,17 @@ fun leave(activity: Activity): Boolean {
     return false
 }
 
-/** To be called from onTrimMemory of the application. */
-fun trim(level: Int) {
-    if (level < ComponentCallbacks2.TRIM_MEMORY_MODERATE && level != ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) return
+/** The system has hardly any memory left and begins to close apps. */
+private fun scarce(context: Context) =
+    ActivityManager.MemoryInfo().also((context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)::getMemoryInfo).lowMemory
+
+/**
+ * To be called from onTrimMemory of the application. A phone with little memory needs the page for the next popup most,
+ * and it is there that Android asks for memory all the time: with only a few apps in it, even the one that was used last
+ * hears that it is next to go. So the page stays until there is really none left.
+ */
+fun trim(context: Context, level: Int) {
+    if (level != ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL && (level < ComponentCallbacks2.TRIM_MEMORY_MODERATE || !scarce(context))) return
     spare?.drop()
     spare = null
 }
