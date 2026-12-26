@@ -123,6 +123,7 @@
  "relRead": "더 찾기",
  "relMinutes": "약 {0}분 걸립니다",
  "relAhead": "관련어 준비 중: {0}",
+ "relHeld": "관련어: {0}, 일시중지됨",
  "filter": "필터, *와 ? 사용 가능",
  "kindWords": "단어",
  "texts": "본문에서",

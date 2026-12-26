@@ -123,6 +123,7 @@
  "relRead": "Több keresése",
  "relMinutes": "kb. {0} percig tart",
  "relAhead": "Rokon szavak előkészítése: {0}",
+ "relHeld": "Rokon szavak: {0}, szünetel",
  "filter": "Szűrő, * és ? is használható",
  "kindWords": "Szavak",
  "texts": "A szócikkek szövegében",

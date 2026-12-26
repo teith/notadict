@@ -123,6 +123,7 @@
  "relRead": "Trouver plus",
  "relMinutes": "prend environ {0} min",
  "relAhead": "Préparation des mots associés : {0}",
+ "relHeld": "Mots associés : {0}, en pause",
  "filter": "Filtre, avec * et ?",
  "kindWords": "Mots",
  "texts": "Dans les articles",

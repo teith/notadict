@@ -123,6 +123,7 @@
  "relRead": "Encontrar mais",
  "relMinutes": "leva cerca de {0} min",
  "relAhead": "Preparando palavras relacionadas: {0}",
+ "relHeld": "Palavras relacionadas: {0}, em pausa",
  "filter": "Filtro, aceita * e ?",
  "kindWords": "Palavras",
  "texts": "No texto dos verbetes",

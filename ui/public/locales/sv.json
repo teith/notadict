@@ -123,6 +123,7 @@
  "relRead": "Hitta fler",
  "relMinutes": "tar cirka {0} min",
  "relAhead": "Förbereder besläktade ord: {0}",
+ "relHeld": "Besläktade ord: {0}, pausat",
  "filter": "Filter, även med * och ?",
  "kindWords": "Ord",
  "texts": "I artiklarnas text",

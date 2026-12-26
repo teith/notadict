@@ -123,6 +123,7 @@
  "relRead": "Najít víc",
  "relMinutes": "potrvá asi {0} min",
  "relAhead": "Připravuji příbuzná slova: {0}",
+ "relHeld": "Příbuzná slova: {0}, pozastaveno",
  "filter": "Filtr, lze použít * a ?",
  "kindWords": "Slova",
  "texts": "V textu hesel",

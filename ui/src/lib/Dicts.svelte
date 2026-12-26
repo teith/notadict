@@ -158,7 +158,9 @@
   /** The dictionary is read for its related words. Its row tells that in words when it takes longer than a moment. */
   const read = (d: Dict) => {
     const work = atWork.has(d.id) ? undefined : works.get(d.id);
-    return work && !work.waits ? { part: part(work), said: work.left !== undefined } : undefined;
+    // What stands still is only told of when it will go on by itself.
+    if (!work || work.waits || (work.held && !(prefs.relatedAhead && d.enabled))) return;
+    return { part: part(work), said: work.held || work.left !== undefined, held: work.held };
   };
 </script>
 
@@ -166,9 +168,9 @@
   {const now = $derived(read(d))}
   <button class={['text', { off: !d.enabled }]} onclick={() => oninfo(d)}>
     <DictIcon id={d.id} name={d.name} {dark} ready={d.state === 'ready'} size={26} />
-    <span><b dir="auto">{d.name}</b><small class={{ bad: d.state === 'error' }}>{#if now?.said}{t('relAhead', `${Math.round(now.part * 100)}%`)}{:else}{#if by === 'date' && changed(d)}{date(new Date(changed(d)!), { day: 'numeric', month: 'short', year: 'numeric' })}&ensp;{/if}{formatName(d.format)}{#if d.from || d.to}&ensp;{pairName(d.from, d.to, '?')}{/if}&ensp;{status(d)}{/if}</small></span>
+    <span><b dir="auto">{d.name}</b><small class={{ bad: d.state === 'error' }}>{#if now?.said}{t(now.held ? 'relHeld' : 'relAhead', `${Math.round(now.part * 100)}%`)}{:else}{#if by === 'date' && changed(d)}{date(new Date(changed(d)!), { day: 'numeric', month: 'short', year: 'numeric' })}&ensp;{/if}{formatName(d.format)}{#if d.from || d.to}&ensp;{pairName(d.from, d.to, '?')}{/if}&ensp;{status(d)}{/if}</small></span>
   </button>
-  {#if atWork.has(d.id)}<span class="bar"></span>{:else if now}<span class="read" style:transform={`scaleX(${now.part})`}></span>{/if}
+  {#if atWork.has(d.id)}<span class="bar"></span>{:else if now && !now.held}<span class="read" style:transform={`scaleX(${now.part})`}></span>{/if}
   <input type="checkbox" role="switch" aria-label={d.name} checked={on} onchange={(e) => toggle(d, e.currentTarget.checked)} />
 {/snippet}
 

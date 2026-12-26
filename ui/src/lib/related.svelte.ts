@@ -61,9 +61,15 @@ export interface Work {
   left?: number;
   /** It waits to be told that it may take so long. */
   waits?: boolean;
+  /** Nobody goes on with it for now: something else comes first. */
+  held?: boolean;
 }
 /** Work that is under way or waits, by ids of dictionaries. */
 export const works = new SvelteMap<string, Work>();
+/** All work stands still, or all but that on one dictionary. */
+function hold(but?: string) {
+  for (const [id, work] of works) if (id !== but && !work.held) works.set(id, { ...work, held: true });
+}
 /** How much of the whole work that is. */
 export const part = (work: Work) => (work.stage === 'list' ? 0.1 * work.done : 0.1 + 0.9 * work.done);
 /** Grows when there is more to find in a dictionary than before. */
@@ -157,7 +163,10 @@ async function run() {
     await seen();
     const mine = turns[0] as string | undefined;
     if (!mine) {
-      const pause = free() ? touched + QUIET - performance.now() : QUIET;
+      const may = free();
+      // That may take hours, and a bar that does not move would look as if the app hung.
+      if (!may) hold();
+      const pause = may ? touched + QUIET - performance.now() : QUIET;
       if (pause > 0) {
         await rest(pause);
         continue;
@@ -207,8 +216,10 @@ async function run() {
     // Then it is read together with the others, or when the reader says so.
     ahead ||= long && prefs.relatedAhead;
     works.set(id, { stage, done, left, waits: long && !ahead });
+    hold(id);
     await rest(pause);
   }
+  hold();
   SIGNS.forEach((s) => removeEventListener(s, touch, true));
   document.removeEventListener('visibilitychange', keep);
   running = false;

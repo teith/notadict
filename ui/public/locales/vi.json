@@ -123,6 +123,7 @@
  "relRead": "Tìm thêm",
  "relMinutes": "mất khoảng {0} phút",
  "relAhead": "Đang chuẩn bị từ liên quan: {0}",
+ "relHeld": "Từ liên quan: {0}, tạm dừng",
  "filter": "Lọc, dùng được * và ?",
  "kindWords": "Từ",
  "texts": "Trong nội dung mục từ",

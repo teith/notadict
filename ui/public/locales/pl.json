@@ -123,6 +123,7 @@
  "relRead": "Znajdź więcej",
  "relMinutes": "potrwa około {0} min",
  "relAhead": "Przygotowuję słowa pokrewne: {0}",
+ "relHeld": "Słowa pokrewne: {0}, wstrzymano",
  "filter": "Filtr, można użyć * i ?",
  "kindWords": "Słowa",
  "texts": "W treści haseł",

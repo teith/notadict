@@ -123,6 +123,7 @@
  "relRead": "Cari lebih banyak",
  "relMinutes": "perlu sekitar {0} mnt",
  "relAhead": "Menyiapkan kata terkait: {0}",
+ "relHeld": "Kata terkait: {0}, dijeda",
  "filter": "Filter, bisa dengan * dan ?",
  "kindWords": "Kata",
  "texts": "Dalam teks artikel",

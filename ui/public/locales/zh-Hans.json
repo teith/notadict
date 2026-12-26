@@ -123,6 +123,7 @@
  "relRead": "查找更多",
  "relMinutes": "约需 {0} 分钟",
  "relAhead": "正在准备相关词：{0}",
+ "relHeld": "相关词：{0}，已暂停",
  "filter": "筛选，可用 * 和 ?",
  "kindWords": "词条",
  "texts": "在词条正文中",

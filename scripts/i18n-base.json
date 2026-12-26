@@ -123,6 +123,7 @@
  "relRead": "Find more",
  "relMinutes": "takes about {0} min",
  "relAhead": "Preparing related words: {0}",
+ "relHeld": "Related words: {0}, paused",
  "filter": "Filter, * and ? work",
  "kindWords": "Words",
  "texts": "In articles",
