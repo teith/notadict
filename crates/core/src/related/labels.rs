@@ -4,7 +4,10 @@
 //! not words of the language: a caption counts only where a caption can stand.
 
 use crate::fold::fold;
-use std::{collections::HashMap, sync::OnceLock};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::OnceLock,
+};
 
 /// How words of a group belong to the word of the article. The order is that of the
 /// groups on the screen, and the first one a word gets into is the one it stays in.
@@ -225,6 +228,12 @@ fn groups() -> &'static HashMap<String, Mark> {
     })
 }
 
+/// First words of captions that have several.
+fn beginnings() -> &'static HashSet<String> {
+    static SET: OnceLock<HashSet<String>> = OnceLock::new();
+    SET.get_or_init(|| groups().keys().map(|k| k.split(' ').next().unwrap_or("").to_string()).collect())
+}
+
 fn poses() -> &'static HashMap<String, Pos> {
     static MAP: OnceLock<HashMap<String, Pos>> = OnceLock::new();
     MAP.get_or_init(|| POS.iter().rev().flat_map(|(pos, names)| names.split('|').map(|s| (fold(s), *pos))).collect())
@@ -248,6 +257,9 @@ pub fn mark(text: &str) -> Option<Mark> {
 pub fn lead(text: &str) -> Option<(Mark, &str)> {
     let map = groups();
     let text = text.trim();
+    if !beginnings().contains(&fold(text.split_once(' ')?.0)) {
+        return None;
+    }
     // The longest caption: "see also joy" is not about "also joy".
     let ends = text.char_indices().filter(|c| c.1 == ' ').map(|c| c.0).take(3).collect::<Vec<_>>();
     let (at, m) = ends.iter().rev().find_map(|at| Some((*at, *map.get(&fold(&text[..*at]))?)))?;
