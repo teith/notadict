@@ -85,7 +85,6 @@ pub struct Roots {
     pub habits: Habits,
     /// How many entries the list of headwords had.
     pub entries: u32,
-    words: u32,
     /// For each block: where its first word is among `firsts`, where the block is in the file.
     table: Vec<(u32, u32)>,
     firsts: Vec<u8>,
@@ -174,7 +173,7 @@ impl Roots {
         }
         let is = |bit: u8| head[16] >> bit & 1 != 0;
         let habits = Habits { own: is(0), wrapped: is(1), apart: is(2), prose: is(3), heads: is(4), small: is(5), usual };
-        Ok(Roots { rules, habits, entries, words, filter, table, firsts, blocks, cards, src })
+        Ok(Roots { rules, habits, entries, filter, table, firsts, blocks, cards, src })
     }
 
     fn first(&self, block: usize) -> &[u8] {
@@ -260,13 +259,6 @@ impl Roots {
         }
         Ok(out)
     }
-
-    pub fn len(&self) -> usize {
-        self.words as usize
-    }
-    pub fn is_empty(&self) -> bool {
-        self.words == 0
-    }
 }
 
 impl Manner for Roots {
@@ -320,7 +312,7 @@ mod tests {
         let habits = Habits { own: true, wrapped: true, apart: false, prose: false, heads: false, small: true, usual: vec!["of".into(), "и".into()] };
         let file = build(&words, &order, &rules, &filter, &habits, 3000, cards);
         let roots = Roots::open(Arc::new(file)).unwrap();
-        assert!(roots.habits.bits() == habits.bits() && roots.habits.wrapped && !roots.habits.apart && roots.habits.usual == habits.usual && roots.entries == 3000 && roots.len() == 3000);
+        assert!(roots.habits.bits() == habits.bits() && roots.habits.wrapped && !roots.habits.apart && roots.habits.usual == habits.usual && roots.entries == 3000);
         assert!(all.iter().all(|x| roots.filter.maybe(&String::from_utf16_lossy(x))));
         let wrong = (0..10_000).filter(|i| roots.filter.maybe(&format!("no {i}"))).count();
         assert!(wrong < 200, "{wrong}");

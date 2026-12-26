@@ -207,13 +207,19 @@ impl Index {
 
     /// All entries whose key equals `key`.
     pub fn exact(&self, key: &str) -> Result<Vec<Entry>> {
+        self.some(key, usize::MAX)
+    }
+
+    /// The first entries whose key equals `key`: lists of all forms of words may have
+    /// thousands of them.
+    pub fn some(&self, key: &str, most: usize) -> Result<Vec<Entry>> {
         let mut out = Vec::new();
         self.prefix(key, |e| {
             let same = e.fold == key;
             if same {
                 out.push(e);
             }
-            same
+            same && out.len() < most
         })?;
         Ok(out)
     }

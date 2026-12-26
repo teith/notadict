@@ -967,14 +967,18 @@ impl Live {
         seen: &mut HashSet<(u64, u64)>,
         out: &mut Vec<String>,
         depth: u32,
+        most: usize,
     ) -> Result<()> {
-        let mut entries: Vec<Entry> = self.words.exact(&fold(word))?;
+        let mut entries: Vec<Entry> = self.words.some(&fold(word), most.saturating_mul(4))?;
         // "Polish" before "polish" when that is what was asked for.
         entries.sort_by_key(|e| e.word != word);
         if redirected && entries.first().is_some_and(|e| e.word == word) {
             entries.retain(|e| e.word == word);
         }
         for e in entries {
+            if out.len() >= most {
+                break;
+            }
             if !seen.insert(e.loc) {
                 continue;
             }
@@ -982,10 +986,10 @@ impl Live {
                 Article::Html(h) => out.push(h),
                 Article::Redirect(target) if depth < 8 => {
                     let before = out.len();
-                    self.collect(&target, true, seen, out, depth + 1)?;
+                    self.collect(&target, true, seen, out, depth + 1, most)?;
                     // It may lead to a place in an article.
                     if let Some((word, place)) = target.split_once('#').filter(|t| out.len() == before && !t.0.is_empty()) {
-                        self.collect(word, true, seen, out, depth + 1)?;
+                        self.collect(word, true, seen, out, depth + 1, most)?;
                         if let Some(first) = out.get_mut(before) {
                             let mut mark = String::from("<i hidden data-notadict-place=\"");
                             formats::dsl::escape(&mut mark, place);
@@ -1003,7 +1007,7 @@ impl Live {
     fn articles(&self, words: &str) -> Result<Vec<String>> {
         let (mut articles, mut seen) = (Vec::new(), HashSet::new());
         for word in words.lines() {
-            self.collect(word, false, &mut seen, &mut articles, 0)?;
+            self.collect(word, false, &mut seen, &mut articles, 0, usize::MAX)?;
         }
         Ok(articles)
     }

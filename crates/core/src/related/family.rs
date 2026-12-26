@@ -91,23 +91,6 @@ impl Words {
         let to = self.at.get(i + 1).map_or(self.text.len(), |x| *x as usize);
         &self.text[self.at[i] as usize..to]
     }
-    /// The place of the first word that is not before the given one.
-    pub fn place(&self, word: &[u16]) -> usize {
-        let (mut lo, mut hi) = (0, self.len());
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            if self.get(mid) < word {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        lo
-    }
-    pub fn has(&self, word: &[u16]) -> bool {
-        let i = self.place(word);
-        i < self.len() && self.get(i) == word
-    }
 }
 
 /// All headwords by their hashes: is there such a word?
@@ -436,15 +419,6 @@ fn backwards(words: &Words) -> Vec<u32> {
 }
 
 impl Rules {
-    pub fn joints(&self) -> &[Vec<u16>] {
-        &self.joints
-    }
-    pub fn compounds(&self) -> f32 {
-        self.compounds.exp()
-    }
-    pub fn len(&self) -> (usize, usize) {
-        (self.ends.len(), self.starts.len() + self.letters.len())
-    }
     pub fn end(&self, stem: usize, a: &[u16], b: &[u16]) -> Seen {
         Self::seen(find(&self.ends, turn(stem, mix(sum(a)), mix(sum(b)))))
     }
@@ -729,7 +703,7 @@ mod tests {
             found.len()
         }
         fn has(&self, word: &[u16]) -> bool {
-            self.0.has(word)
+            (0..self.0.len()).any(|i| self.0.get(i) == word)
         }
     }
 

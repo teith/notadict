@@ -193,7 +193,6 @@ pub fn without_heading<'a>(text: &'a str, word: &str) -> &'a str {
         .map_or(text, |(_, rest)| rest.trim_start())
 }
 
-/// XDXF is close to HTML; only its own tags need replacing.
 /// What a type of a reference is called in classes of other formats: see `related::labels`.
 fn relation(kind: &str) -> Option<&'static str> {
     Some(match kind {
@@ -210,6 +209,7 @@ fn relation(kind: &str) -> Option<&'static str> {
     })
 }
 
+/// XDXF is close to HTML; only its own tags need replacing.
 pub fn to_html(out: &mut String, text: &str, abbr: &Abbreviations, logical: bool) {
     if logical {
         out.push_str("<div class=\"xd\">");
