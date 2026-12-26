@@ -39,8 +39,8 @@ struct Folder {
     uri: String,
     /// The time of its last change, or 0 when it has to be looked into again whatever that is.
     changed: i64,
-    /// `name/size/address` on a line for each, in the order of their names in lower case. An address that begins
-    /// with that of the folder goes without it, and then there is no `/` in it.
+    /// `name/size/address` on a line for each, in the order of their names in lower case, and those that are the same
+    /// then as they are. An address that begins with that of the folder goes without it, and then there is no `/` in it.
     files: String,
     folders: Vec<Folder>,
 }
@@ -84,27 +84,30 @@ impl Folder {
         self.folders.iter().for_each(|f| f.list(&here, all));
     }
 
-    /// `path` begins with the name of this folder and is in lower case.
-    fn find(&self, above: &str, path: &str) -> Option<File> {
-        let rest = path.strip_prefix(&self.name.to_lowercase())?.strip_prefix('/')?;
+    /// `path` begins with the name of this folder. Unless it has to be `exact`, it is in lower case.
+    fn find(&self, above: &str, path: &str, exact: bool) -> Option<File> {
+        let rest = if exact { path.strip_prefix(&self.name) } else { path.strip_prefix(&self.name.to_lowercase()) };
+        let rest = rest?.strip_prefix('/')?;
         let here = format!("{above}{}/", self.name);
         if rest.contains('/') {
-            return self.folders.iter().find_map(|f| f.find(&here, rest));
+            return self.folders.iter().find_map(|f| f.find(&here, rest, exact));
         }
-        let (name, size, address) = parts(self.line(rest)?)?;
+        let (name, size, address) = parts(self.line(rest, exact)?)?;
         let uri = if address.contains('/') { address.into() } else { format!("{}{address}", self.uri) };
         Some(File { path: here + name, uri, size })
     }
 
-    /// What is written about a file. The name is in lower case.
-    fn line(&self, name: &str) -> Option<&str> {
+    /// What is written about a file.
+    fn line(&self, name: &str, exact: bool) -> Option<&str> {
+        let place = |name| (str::to_lowercase(name), exact.then_some(name));
+        let wanted = place(name);
         let mut rest = &self.files[..];
         while !rest.is_empty() {
             // The line in the middle of what is left.
             let middle = rest.len() / 2;
             let from = rest.as_bytes()[..middle].iter().rposition(|b| *b == b'\n').map_or(0, |n| n + 1);
             let (line, after) = rest[from..].split_once('\n')?;
-            match line.split('/').next()?.to_lowercase().as_str().cmp(name) {
+            match place(line.split('/').next()?).cmp(&wanted) {
                 Ordering::Less => rest = after,
                 Ordering::Equal => return Some(line),
                 Ordering::Greater => rest = &rest[..from],
@@ -122,11 +125,11 @@ impl Folders {
         all
     }
 
-    /// A file by its path, whatever the case of its letters.
+    /// A file by its path. When there is none with this very path, the case of its letters does not matter.
     pub fn find(&self, path: &str) -> Option<File> {
-        let path = path.to_lowercase();
-        let old = || self.files.iter().find(|f| f.path.to_lowercase() == path).cloned();
-        self.roots.iter().find_map(|r| r.folder.find("", &path)).or_else(old)
+        let look = |path: &str, exact| self.roots.iter().find_map(|r| r.folder.find("", path, exact));
+        let old = |path: &str| self.files.iter().find(|f| f.path == path).or_else(|| self.files.iter().find(|f| f.path.to_lowercase() == path.to_lowercase())).cloned();
+        look(path, true).or_else(|| look(&path.to_lowercase(), false)).or_else(|| old(path))
     }
 
     /// What there is now. With `all` folders that seem to be the same are looked into too.
@@ -169,7 +172,7 @@ impl Walk<'_> {
                 let mut found = self.system.look(&uri)?;
                 // Only a cloud can have such names, and here they would be two files.
                 found.iter_mut().filter(|e| e.name.contains(['/', '\n'])).for_each(|e| e.name = e.name.replace(['/', '\n'], "_"));
-                found.sort_by_cached_key(|e| e.name.to_lowercase());
+                found.sort_by_cached_key(|e| (e.name.to_lowercase(), e.name.clone()));
                 for e in found {
                     match e.size {
                         Some(size) => {
@@ -221,8 +224,8 @@ mod tests {
             let files = known.list();
             // Whoever knows only the path finds the same.
             for (path, size) in &files {
-                let found = known.find(&path.to_uppercase()).unwrap();
-                assert_eq!((&found.path, &found.uri, found.size), (path, path, *size));
+                assert_eq!(known.find(path), Some(File { path: path.clone(), uri: path.clone(), size: *size }));
+                assert!(known.find(&path.to_uppercase()).is_some());
             }
             (files.iter().map(|f| format!("{} {}", f.0, f.1)).collect(), self.asked.take())
         }
@@ -341,6 +344,27 @@ mod tests {
         }
         for path in ["", "D", "D/", "D/.wav0", "/0.wav", "D/D/0.wav", "E/0.wav"] {
             assert_eq!(known.find(path), None, "{path}");
+        }
+    }
+
+    /// To delete one of them must not delete the other.
+    #[test]
+    fn names_that_differ_only_in_the_case_of_their_letters() {
+        let (disk, mut known) = disk();
+        let twins = ["d/B/", "d/B/b.mdx", "d/B/B.mdx", "d/B/res/", "d/B/res/1.PNG", "d/b/RES/", "d/b/RES/1.png", "d/b/B.MDX", "d/A.DSL", "d/A.dsl", "d/a.DSL"];
+        for (path, size) in twins.iter().zip(10..) {
+            disk.put(path, size, 1);
+        }
+        let old = Folders { files: disk.look(&mut known, false, HOUR).0.iter().map(|f| f.rsplit_once(' ').unwrap()).map(|(path, size)| File { path: path.into(), uri: path.into(), size: size.parse().unwrap() }).collect(), ..Default::default() };
+        let all = known.list();
+        assert_eq!(all.len(), 12);
+        for (path, size) in all {
+            for known in [&known, &old] {
+                assert_eq!(known.find(&path), Some(File { path: path.clone(), uri: path.clone(), size }));
+            }
+        }
+        for known in [&known, &old] {
+            assert!(known.find("D/b/Res/1.Png").is_some() && known.find("d/a.Dsl").is_some() && known.find("d/c.dsl").is_none());
         }
     }
 

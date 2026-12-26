@@ -130,7 +130,8 @@ impl Files {
     }
 
     fn uri(&self, path: &str) -> io::Result<String> {
-        self.folders().find(path).map(|f| f.uri).ok_or(io::ErrorKind::NotFound.into())
+        // Of this very file: it may be the one to delete.
+        self.folders().find(path).filter(|f| f.path == path).map(|f| f.uri).ok_or(io::ErrorKind::NotFound.into())
     }
 
     pub fn open(&self, path: &str) -> io::Result<File> {
