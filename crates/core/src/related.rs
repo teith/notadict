@@ -439,6 +439,8 @@ struct Reader<'k> {
     /// The element with a kind that has come to sentences: in a box with synonyms, notes and
     /// patterns of use stand after the list.
     shut: u32,
+    /// The last line that had a caption of synonyms in it.
+    synonyms: u32,
     /// How many of the first words are wanted.
     gather: usize,
 }
@@ -463,7 +465,7 @@ pub fn opening(html: &str, word: &str, most: usize) -> Vec<String> {
 /// `gather`: how many of the first words are wanted. `only`: nothing after them is of interest.
 fn go(html: &str, word: &str, custom: Custom, known: &mut dyn FnMut(&str) -> bool, gather: usize, only: bool) -> Facts {
     let affix = word.starts_with(['-', '‑', '–']) || word.ends_with(['-', '‑', '–']);
-    let mut r = Reader { known, custom, own: crate::fold(word), affix, facts: Facts::default(), text: String::new(), runs: vec![], links: vec![], atoms: vec![], section: None, carry: None, inner: None, sense: 0, line: 0, deep: 0, pos: None, part: 0, sentence: 0, number: false, counted: 0, headed: false, shut: 0, gather: if only { usize::MAX } else { gather } };
+    let mut r = Reader { known, custom, own: crate::fold(word), affix, facts: Facts::default(), text: String::new(), runs: vec![], links: vec![], atoms: vec![], section: None, carry: None, inner: None, sense: 0, line: 0, deep: 0, pos: None, part: 0, sentence: 0, number: false, counted: 0, headed: false, shut: 0, synonyms: 0, gather: if only { usize::MAX } else { gather } };
     let mut stack: Vec<Open> = Vec::new();
     let mut look = Look::default();
     let mut elements = 0;
@@ -1356,6 +1358,9 @@ impl Reader<'_> {
                     begin = i;
                     prose = false;
                     self.sense += 1;
+                    if kind == Some(Kind::Syn) {
+                        self.synonyms = self.line;
+                    }
                     if a.after == Sep::Colon {
                         note = kind.is_none() && matches!(mark(part), Some(Mark::Note));
                         if note {
@@ -1766,7 +1771,7 @@ impl Reader<'_> {
             return false;
         }
         let same = |text: &str| text.chars().zip(self.own.chars()).take_while(|(a, b)| a == b).count();
-        let (head, key) = (crate::fold(text), crate::fold(word));
+        let (head, key) = (crate::fold(start(text, self.own.len() * 2 + 12)), crate::fold(word));
         // The line begins with the word or its main one.
         if same(&head) < 3 {
             return false;
@@ -1921,7 +1926,7 @@ impl Reader<'_> {
             // By itself it may be "antiquated" or a name: "adj. ant. Feliz", "Ant. Palladio".
             _ => {
                 let after = next.is_some_and(|b| text[b.from..].starts_with(char::is_lowercase));
-                (upper && after) || atoms[..n].iter().any(|b| matches!(mark(&text[b.from..b.to]), Some(Mark::Group(Kind::Syn))))
+                (upper && after) || self.synonyms == self.line
             }
         };
         // "Emmet, pismire, ant."
@@ -2376,7 +2381,7 @@ fn is_sign(c: char) -> bool {
 
 /// A phrase goes on after another word for this piece: "a Scottish (or Scotch) reel".
 fn broken(text: &str, a: &Atom) -> bool {
-    let inner = text[a.to..].trim_start().strip_prefix(['(', '[']);
+    let inner = start(&text[a.to..], 80).trim_start().strip_prefix(['(', '[']);
     let Some((word, rest)) = inner.and_then(|t| t.split_once([')', ']'])) else { return false };
     word.split(' ').next().is_some_and(conjunction) && rest.trim_start().starts_with(is_word)
 }
@@ -2409,6 +2414,12 @@ fn letter_in_brackets(text: &str) -> bool {
         2 => matches!(&b[..2], b"ae" | b"oe" | b"AE" | b"OE") || (b[..2].iter().all(code) && b.get(3).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'[')),
         _ => false,
     }
+}
+
+/// The first bytes of a text: nothing may look through all of a long line for each piece of it.
+fn start(text: &str, most: usize) -> &str {
+    let end = (0..=text.len().min(most)).rev().find(|i| text.is_char_boundary(*i));
+    &text[..end.unwrap_or(0)]
 }
 
 /// How few brackets are open somewhere between two pieces, when so many are after the first.
@@ -2660,6 +2671,13 @@ mod tests {
             let counts = Counts(Default::default());
             facts.meanings("word", &counts);
             assert!(counts.0.get() <= facts.pieces.len() * 8, "{what}: {} for {}", counts.0.get(), facts.pieces.len());
+        }
+        // Looking through all of the line for each piece of it would take ten seconds here.
+        for one in ["ant. _; ", "Syn. _; ant. _. ", "= _; ", "(_ ", "[_ ", "{_ ", "{cf. _ ", "n. {word_}, ", "of {_} (syn. {_}) ", "Note: {_}. "] {
+            let html: String = (0..).map(|i| one.replace('_', &word(i))).scan(0, |size, s| { *size += s.len(); (*size < 200_000).then_some(s) }).collect();
+            let begun = std::time::Instant::now();
+            read(&html, "word", Custom::default(), &mut |_| true);
+            assert!(begun.elapsed().as_secs() < 4, "{one}: {:?}", begun.elapsed());
         }
     }
 
