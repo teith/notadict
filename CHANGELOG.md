@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 - The app opens faster, most of all on slow phones. Android draws the first screen itself, before the browser inside the app has started, and a word can be typed or tapped there at once. Dictionaries are made ready meanwhile, each opened only when it is needed, and the first search does not wait for them. After an update they are looked through anew, and that happens as soon as the update is there, not when the app is opened.
 - A word from another app is looked up while its window is still opening. The window shows the word and its buttons at once instead of riding in from the edge of the screen, and all articles together a moment later. The words after it open faster still: a window that was closed leaves its page ready for the next one.
@@ -12,7 +12,7 @@
 - Indexing takes much less memory, and it looks at how much the phone has. With enough of it everything is sorted in the memory; when it is short, or a dictionary has millions of words, a part goes to the disk for a while, so that Android does not close the app. Dictionaries that are indexed already stay as they are.
 - The search field no longer reads all words of all dictionaries when it is tapped.
 - The app takes the whole screen. Articles and lists go on behind the clock, the search, the tabs and the bar at the bottom, down to the very edge, and melt into the background under the clock. At the beginning and at the end of a page nothing is behind the bars. The bars stay where they are; with the setting "Hide the bars while scrolling" those of an article go away while it is scrolled down, tabs included, and come back when it is scrolled up.
-- The words of a dictionary beside its article. Swipe right over an article, or tap "Words" at the bottom: the list opens at the word being read, a tap opens another one next to it, and a swipe left closes the list. The handle at its edge leads through the whole dictionary and shows the first letters on the way; the name on top changes the dictionary. Words read this way do not go into the history, and "Previous word" leads to the one from which the leafing began.
+- The words of a dictionary beside its article. Swipe right over an article, or tap "Side panel" in the "More" menu: the list opens at the word being read, a tap opens another one next to it, and a swipe left closes the list. The button can also be put at the bottom or the top of the screen. The handle at its edge leads through the whole dictionary and shows the first letters on the way; the name on top changes the dictionary. Words read this way do not go into the history, and "Previous word" leads to the one from which the leafing began.
 - A swipe to that list has to go far and straight enough; otherwise the page scrolls as always. The article gets its new width out of sight, and the line you were reading stays where it was. Settings → Side panel: whether a swipe begins anywhere in an article, near the left edge, on the bar at the bottom or nowhere, and how far a finger has to go.
 - Related words beside an article: "Related" in the list of words shows what this dictionary itself says or lets one see about the word. Synonyms, antonyms, broader and narrower words, parts, words of the same subject and references, by the marks of each format (DSL, MDX, StarDict, Slob, XDXF, dictd, BGL, LSD, GLS) or by the words in the text ("Syn.", "син.", "то же, что", "called also", "opposed to", "a kind of"). In a bilingual dictionary, words with the same translation, meaning by meaning. Words of one root: the app learns how words are made from the list of the dictionary itself and checks doubtful ones with their articles; nothing about any language is built in. Phrases with the word.
 - Every word shown there is a word of this dictionary, so a tap always opens its article. The list stays while you read its words one after another; a second tap on a word shows the ones related to it.
@@ -31,6 +31,7 @@
 - "Keyboard right at the start" (Settings → Search) opens the app ready for typing. Off by default.
 - "Reset settings" (Settings → History and data) sets everything back to how it came. Dictionaries, their groups, favourites, notes, history and statistics stay.
 - Buttons of dictionaries whose scripts remember their settings work, such as "Examples", "Thesaurus" and "Collocations" in Longman 6 (`lm6.js`). Before, such a script stopped at its first line, because an article may not store anything. What it remembers lasts as long as the article is open.
+- Newer FreeDict files (dictd): "Synonyms", "see" and examples stand on lines of their own instead of at the end of the line above.
 - Phrases are found by the forms of their words, through the same Hunspell dictionaries as single words: `took out → take out`. This also works inside a longer selected text.
 
 ## 0.7.3
