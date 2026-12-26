@@ -231,6 +231,15 @@ impl Engine {
         let key = fold(word);
         let mut near = Near { live: &live, open: open.as_deref(), writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), groups: Groups::default() };
         let shown = near.find(&info, word)?;
+        if near.open.is_some_and(|o| o.roots.habits.small) {
+            let mut list = std::mem::take(&mut near.groups.list);
+            for w in list.iter_mut().flat_map(|g| &mut g.parts).flat_map(|p| &mut p.1) {
+                if let Some(there) = near.written_there(w) {
+                    *w = there;
+                }
+            }
+            near.groups.list = list;
+        }
         let part = |(by, words): &(String, Vec<String>)| json!({ "by": by, "words": words });
         let groups: Vec<_> = near.groups.list.iter().map(|g| json!({ "kind": g.kind, "parts": g.parts.iter().map(part).collect::<Vec<_>>() })).collect();
         Ok(json!({
@@ -252,6 +261,9 @@ fn habits(info: &Info, live: &Live, filter: &Filter) -> Result<Habits> {
     let (mut said, mut apart, mut named, mut heads, mut counts) = (0, 0, 0, 0, Vec::new());
     let mut words: HashMap<String, u32> = HashMap::new();
     let mut lines = rel::Lines::default();
+    // Headwords with a large letter, articles that write their word as the list does and those
+    // that write it with other letters.
+    let (mut large, mut alike, mut other) = (0, 0, 0);
     // Spots of a small dictionary overlap.
     let mut next = 0;
     for spot in 1..=SPOTS {
@@ -271,6 +283,12 @@ fn habits(info: &Info, live: &Live, filter: &Filter) -> Result<Habits> {
             named += !facts.pos.is_empty() as u32;
             counts.push(facts.count);
             heads += (Begins::of(&html).before(&e.fold) == Some(0)) as u32;
+            large += e.word.contains(char::is_uppercase) as u32;
+            match written_there(&html, &e.word) {
+                Some(w) if w == e.word => alike += 1,
+                Some(_) => other += 1,
+                None => {}
+            }
             apart += facts.pieces.iter().any(|p| rel::writing(&p.text) != mine) as u32;
             for p in facts.pieces.iter().filter(|p| !p.text.contains(' ')) {
                 pieces += 1;
@@ -296,8 +314,16 @@ fn habits(info: &Info, live: &Live, filter: &Filter) -> Result<Habits> {
         (from, to) => from == to,
     };
     counts.sort_unstable();
-    let prose = counts.get(counts.len() / 2).is_some_and(|n| *n > 20) && named * 5 < read;
-    Ok(Habits { own, wrapped: lines.wrapped(), apart: !own && said >= 10 && apart * 10 >= said * 6, prose, heads: heads * 10 >= read * 3, usual: usual.into_iter().map(|w| w.1).collect() })
+    Ok(Habits {
+        own,
+        wrapped: lines.wrapped(),
+        apart: !own && said >= 10 && apart * 10 >= said * 6,
+        prose: counts.get(counts.len() / 2).is_some_and(|n| *n > 20) && named * 5 < read,
+        heads: heads * 10 >= read * 3,
+        // Where all articles begin with a large letter it tells nothing.
+        small: large == 0 && other >= 3 && other * 20 >= read && alike * 20 >= other,
+        usual: usual.into_iter().map(|w| w.1).collect(),
+    })
 }
 
 /// The text of the first bytes of an article, and whether that is all of it.
@@ -335,6 +361,15 @@ impl Begins {
         let at = self.0.find(&format!(" {} ", spaced(fold)))?;
         Some(self.0[..at].split(' ').count() - 1)
     }
+}
+/// How an article that begins with its word writes it: "Haus", where the list has "haus".
+fn written_there(html: &str, word: &str) -> Option<String> {
+    let (text, _) = beginning(html, FIRST[0]);
+    let text = text.trim_start();
+    let mut rest = text.chars();
+    let same = word.chars().all(|a| rest.next().is_some_and(|b| a == b || a.to_lowercase().eq(b.to_lowercase())));
+    let ends = !rest.as_str().starts_with(crate::fold::is_word);
+    (same && ends).then(|| text[..text.len() - rest.as_str().len()].to_string())
 }
 /// "Somber, sombre", "destroy, destroyed": the article is about both, but not about a phrase
 /// further on. Most articles begin with their word, so that a few letters are enough to tell.
@@ -569,6 +604,15 @@ impl Near<'_> {
         let w = found.iter().find(|e| e.word == text).or(found.iter().find(|e| whole(&e.word))).or(found.first()).map(|e| e.word.clone());
         self.words.borrow_mut().insert(key, w.clone());
         w
+    }
+
+    /// A headword as its own article writes it.
+    fn written_there(&self, word: &str) -> Option<String> {
+        let own = self.live.words.exact(&fold(word)).ok()?;
+        own.iter().filter(|e| e.word == word).take(3).find_map(|e| match self.live.dict.article(&e.word, e.loc) {
+            Ok(Article::Html(html)) => written_there(&html, word),
+            _ => None,
+        })
     }
 
     /// Puts a word on the screen, unless it is the word itself, a sentence or not in the

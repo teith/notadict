@@ -67,8 +67,15 @@ pub struct Habits {
     pub prose: bool,
     /// An article begins with its word. One that begins with another word is about that one.
     pub heads: bool,
+    /// The list has small letters only, but articles write their words as they should be.
+    pub small: bool,
     /// Folded words that stand in many articles. They say nothing about any of them.
     pub usual: Vec<String>,
+}
+impl Habits {
+    fn bits(&self) -> u8 {
+        [self.own, self.wrapped, self.apart, self.prose, self.heads, self.small].iter().rev().fold(0, |bits, b| bits << 1 | *b as u8)
+    }
 }
 
 pub struct Roots {
@@ -110,7 +117,7 @@ pub fn build(words: &Words, order: &[u32], rules: &Rules, filter: &Filter, habit
     let mut out = MAGIC.to_vec();
     out.extend(entries.to_le_bytes());
     out.extend((words.len() as u32).to_le_bytes());
-    out.push(habits.own as u8 | (habits.wrapped as u8) << 1 | (habits.apart as u8) << 2 | (habits.prose as u8) << 3 | (habits.heads as u8) << 4);
+    out.push(habits.bits());
     for n in [usual.len(), rules.len(), filter.0.len() * 8, firsts.len(), blocks.len(), cards.len() * 8] {
         out.extend((n as u32).to_le_bytes());
     }
@@ -162,7 +169,9 @@ impl Roots {
         let table = table.chunks_exact(8).map(|c| (u32::from_le_bytes(c[..4].try_into().unwrap()), u32::from_le_bytes(c[4..].try_into().unwrap()))).collect();
         let firsts = read(next(firsts))?;
         let (blocks, cards) = (next(blocks), next(cards));
-        Ok(Roots { rules, habits: Habits { own: head[16] & 1 != 0, wrapped: head[16] & 2 != 0, apart: head[16] & 4 != 0, prose: head[16] & 8 != 0, heads: head[16] & 16 != 0, usual }, entries, words, filter, table, firsts, blocks, cards, src })
+        let is = |bit: u8| head[16] >> bit & 1 != 0;
+        let habits = Habits { own: is(0), wrapped: is(1), apart: is(2), prose: is(3), heads: is(4), small: is(5), usual };
+        Ok(Roots { rules, habits, entries, words, filter, table, firsts, blocks, cards, src })
     }
 
     fn first(&self, block: usize) -> &[u8] {
@@ -305,10 +314,10 @@ mod tests {
         while learner.step() < 1.0 {}
         let (words, rules, order) = learner.finish();
         let cards = vec![card((5, 1), 7), card((5, 1), 9), card((6, 1), 8)];
-        let habits = Habits { own: true, wrapped: true, apart: false, prose: false, heads: false, usual: vec!["of".into(), "и".into()] };
+        let habits = Habits { own: true, wrapped: true, apart: false, prose: false, heads: false, small: true, usual: vec!["of".into(), "и".into()] };
         let file = build(&words, &order, &rules, &filter, &habits, 3000, cards);
         let roots = Roots::open(Arc::new(file)).unwrap();
-        assert!(roots.habits.own && roots.habits.wrapped && !roots.habits.apart && roots.habits.usual == habits.usual && roots.entries == 3000 && roots.len() == 3000);
+        assert!(roots.habits.bits() == habits.bits() && roots.habits.wrapped && !roots.habits.apart && roots.habits.usual == habits.usual && roots.entries == 3000 && roots.len() == 3000);
         assert!(all.iter().all(|x| roots.filter.maybe(&String::from_utf16_lossy(x))));
         let wrong = (0..10_000).filter(|i| roots.filter.maybe(&format!("no {i}"))).count();
         assert!(wrong < 200, "{wrong}");

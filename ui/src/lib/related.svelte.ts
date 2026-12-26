@@ -54,8 +54,12 @@ const seen = () =>
 
 /** Somebody looks at this dictionary now. `all` lets work that waits go on. */
 export function prepare(id: string, all = false) {
+  const work = works.get(id);
   if (all) told.add(id);
-  if (works.get(id)?.waits && !told.has(id)) return;
+  if (work?.waits) {
+    if (!told.has(id)) return;
+    works.set(id, { ...work, waits: false });
+  }
   turns = [id, ...turns.filter((x) => x !== id)];
   if (!running) void run();
 }

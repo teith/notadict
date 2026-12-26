@@ -45,7 +45,14 @@
   /** Counts lists: each comes up softly. */
   let turn = $state(0);
   let work = $derived(works.get(dict));
+  /** How the list has the word being read. Some dictionaries write "haus" in the list of all
+      words and "Haus" in the article, and here words are as their articles have them. */
+  let read = $derived.by(() => {
+    const all = (got?.groups ?? []).flatMap((g) => g.parts.flatMap((p) => p.words));
+    return all.includes(word) ? word : (all.find((w) => w.toLowerCase() === word.toLowerCase()) ?? word);
+  });
   let stands = '';
+  const target = (w: string) => `${dict}\n${w.toLowerCase()}`;
   let asked = 0;
 
   async function show(to: string, anew: boolean) {
@@ -56,8 +63,10 @@
     const kept = anew ? undefined : anchor();
     got = r;
     centre = to;
-    turn++;
-    if (anew) whole = [];
+    if (anew) {
+      turn++;
+      whole = [];
+    }
     await tick();
     if (mine !== asked) return;
     if (kept) kept();
@@ -78,7 +87,7 @@
   }
 
   $effect(() => {
-    const to = `${dict}\n${word}`;
+    const to = target(word);
     untrack(() => {
       // Opened from here: the list goes on.
       if (to === stands) return;
@@ -93,17 +102,19 @@
     const id = dict;
     return () => leave(id);
   });
+  // What is still on its way has nowhere to go once the list is closed.
+  $effect(() => () => void asked++);
 
   function open(w: string) {
     // A second tap goes on from this word.
-    if (w === word) return void (w !== centre && show(w, true));
-    stands = `${dict}\n${w}`;
+    if (w === read) return void (w !== centre && show(w, true));
+    stands = target(w);
     onopen(w);
   }
   const minutes = (s: number) => t('relMinutes', number(Math.max(1, Math.round(s / 60))));
 </script>
 
-<div class="box" bind:this={box}>
+<div class={['box', { waits: work?.waits }]} bind:this={box}>
   {#key turn}
     <div class={['all', { still: prefs.reader }]}>
       {#if got && centre}
@@ -113,8 +124,8 @@
             {#each g.parts as p (p.id)}
               {#if p.by}<h3 dir="auto">{p.by}</h3>{/if}
               <div class="words">
-                {#each p.words as w (w)}<button data-word={w} class={{ on: w === word }} aria-current={w === word || undefined} dir="auto" onclick={() => open(w)}
-                    oncontextmenu={(e) => onapart(w, e)}>{w}{#if w === word && w !== centre}<Icon name="forward" />{/if}</button>{/each}{#if p.more}<button
+                {#each p.words as w (w)}<button data-word={w} class={{ on: w === read }} aria-current={w === read || undefined} dir="auto" onclick={() => open(w)}
+                    oncontextmenu={(e) => onapart(w, e)}>{w}{#if w === read && w !== centre}<Icon name="forward" />{/if}</button>{/each}{#if p.more}<button
                     class="more" onclick={() => (whole = [...whole, p.id])}>{t('relMore', number(p.more))}</button>{/if}
               </div>
             {/each}
@@ -126,13 +137,11 @@
       {/if}
     </div>
   {/key}
-  {#if work?.waits}
-    <div class="wait"><p>{t('relLong')}</p><button onclick={() => prepare(dict, true)}>{t('relRead')}<small>{minutes(work.left!)}</small></button></div>
-  {:else if work && got}
-    <p class="reading">{t('relReading')}</p>
-  {/if}
+  {#if work && !work.waits && got}<p class="reading">{t('relReading')}</p>{/if}
 </div>
-{#if work && !work.waits}<i class="line"><i style:transform={`scaleX(${work.stage === 'list' ? 0.1 * work.done : 0.1 + 0.9 * work.done})`}></i></i>{/if}
+{#if work?.waits}
+  <button class="wait" onclick={() => prepare(dict, true)}>{t('relRead')}<small>{minutes(work.left!)}</small></button>
+{:else if work}<i class="line"><i style:transform={`scaleX(${work.stage === 'list' ? 0.1 * work.done : 0.1 + 0.9 * work.done})`}></i></i>{/if}
 
 <style>
   .box {
@@ -187,15 +196,16 @@
   .words {
     display: flex;
     flex-wrap: wrap;
-    margin: 0 -8px 0 -4px;
+    margin: 0 -9px 0 -5px;
   }
   .words button,
   .more {
+    position: relative;
     display: flex;
     align-items: center;
     max-width: 100%;
     min-height: 34px;
-    padding: 4px 8px;
+    padding: 4px 9px;
     border-radius: 12px;
     font-size: 16px;
     line-height: 1.25;
@@ -207,15 +217,20 @@
   .more:active {
     background: var(--soft);
   }
+  /* Neither bolder nor wider than before: the other words must not move under the finger.
+     The arrow takes a little of the gap to the next word. */
   .words .on {
     background: var(--m3-secondary-container);
+    box-shadow: 4px 0 var(--m3-secondary-container);
     color: var(--m3-on-secondary-container);
-    font-weight: 600;
   }
   .words .on :global(svg) {
-    width: 16px;
-    height: 16px;
-    margin: 0 -4px 0 3px;
+    position: absolute;
+    top: 50%;
+    right: -5px;
+    width: 15px;
+    height: 15px;
+    margin-top: -7px;
   }
   .words .more,
   .more {
@@ -232,20 +247,30 @@
   .reading {
     font-size: 13px;
   }
-  .wait button {
-    width: 100%;
-    margin: 4px 0 0;
-    padding: 9px 14px;
-    border-radius: 16px;
+  /* Over the list, so that nothing moves when it comes; the end of the list can still be
+     brought above it. */
+  .wait {
+    position: absolute;
+    right: 8px;
+    bottom: calc(var(--below) + 10px);
+    left: 10px;
+    padding: 9px 12px;
+    border-radius: 18px;
     background: var(--m3-secondary-container);
+    box-shadow: var(--bar-shadow);
     color: var(--m3-on-secondary-container);
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 600;
-    line-height: 1.3;
+    line-height: 1.25;
     text-align: center;
+    animation: come 0.2s ease-out;
+  }
+  .waits {
+    padding-bottom: calc(var(--below) + 96px);
   }
   small {
     display: block;
+    margin-top: 2px;
     font-size: 12px;
     font-weight: 400;
   }
