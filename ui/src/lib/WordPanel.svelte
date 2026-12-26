@@ -7,7 +7,7 @@
   import { t } from './i18n';
   import Icon from './Icon.svelte';
   import RelatedWords from './RelatedWords.svelte';
-  import { prefs } from './settings.svelte.ts';
+  import { prefs, tiedSeen } from './settings.svelte.ts';
 
   let { dicts, dict = $bindable(), word, dark, below, onopen, onapart, onfail }: {
     /** Those that can be leafed through. */
@@ -39,6 +39,10 @@
   let held = $state(false);
   let hint = $state('');
   let choosing = $state(false);
+  /** Related words are seen, not all of them. */
+  let tied = $derived(tiedSeen());
+  /** One list needs no switch. */
+  let both = $derived(prefs.panelWords && prefs.panelTied);
   let chosen = $derived(dicts.find((d) => d.id === dict));
   /** The dictionary and the word that the list was brought to, or that was touched in it. */
   let stands = '';
@@ -131,7 +135,7 @@
   $effect(() => {
     const to = target(word);
     // Out of sight the list waits, and comes to the word when it is seen again.
-    if (prefs.panelRelated) return;
+    if (tied) return;
     untrack(() => {
       if (to === stands) return;
       const here = stands.startsWith(target(''));
@@ -155,7 +159,7 @@
   }
   async function choose(id: string) {
     dict = id;
-    if (prefs.panelRelated) return void (choosing = false);
+    if (tied) return void (choosing = false);
     stands = target(word);
     // The words of the old dictionary do not come up in between.
     await show({ word });
@@ -200,31 +204,33 @@
   }
 </script>
 
-<nav aria-label={chosen?.name}>
+<nav class={{ both }} aria-label={chosen?.name}>
   <div class="head">
     <button class="name" aria-expanded={choosing} onclick={() => (choosing = !choosing)}>
       {#if chosen}{#key dict}<DictIcon id={dict} name={chosen.name} {dark} size={22} />{/key}{/if}
       <b dir="auto">{chosen?.name ?? ''}</b><i class={{ choosing }}><Icon name="down" /></i>
     </button>
-    <div class="kinds" role="tablist" aria-label={chosen?.name}>
-      {#each ['relAll', 'related'] as const as name (name)}
-        <button role="tab" aria-selected={prefs.panelRelated === (name === 'related')} data-name={t(name)} onclick={() => (prefs.panelRelated = name === 'related')}>{t(name)}</button>
-      {/each}
-    </div>
+    {#if both}
+      <div class="kinds" role="tablist" aria-label={chosen?.name}>
+        {#each ['kindWords', 'related'] as const as name (name)}
+          <button role="tab" aria-selected={tied === (name === 'related')} data-name={t(name)} onclick={() => (prefs.panelRelated = name === 'related')}>{t(name)}</button>
+        {/each}
+      </div>
+    {/if}
   </div>
-  <div class={['list', { covered: choosing || prefs.panelRelated }]} bind:this={list} {onscroll}>
+  <div class={['list', { covered: choosing || tied }]} bind:this={list} {onscroll}>
     {#each words as w (w[0])}<button class={{ on: w[0] === at }} aria-current={w[0] === at || undefined} dir="auto" onclick={() => open(w)}
         oncontextmenu={(e) => onapart(w[1], e)}>{w[1]}</button>{/each}
   </div>
   <div class="track" bind:this={track}>
-    {#if count > 60 && !choosing && !prefs.panelRelated}
+    {#if count > 60 && !choosing && !tied}
       <div class={['handle', { held }]} data-still role="presentation" style:transform={`translateY(${part * (track ? room() : 0)}px)`}
         onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
         {#if held && hint}<output>{hint}</output>{/if}
       </div>
     {/if}
   </div>
-  {#if prefs.panelRelated && !choosing}<RelatedWords {dict} {word} {onopen} {onapart} {onfail} />{/if}
+  {#if tied && !choosing}<RelatedWords {dict} {word} {onopen} {onapart} {onfail} />{/if}
   {#if choosing}
     <div class="list dicts">
       {#each dicts as d (d.id)}
@@ -236,13 +242,16 @@
 
 <style>
   nav {
-    /* The name and the switch. */
-    --head: 96px;
+    --head: 50px;
     position: relative;
     display: flex;
     flex-direction: column;
     width: 100%;
     height: 100%;
+  }
+  /* The name and the switch. */
+  .both {
+    --head: 96px;
   }
   .head {
     display: flex;
@@ -387,7 +396,7 @@
   }
   /* A phone that lies on its side has no room for two rows: the name and the switch share one. */
   @media (max-height: 480px) and (min-width: 560px) {
-    nav {
+    .both {
       --head: 52px;
     }
     .head {

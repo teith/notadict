@@ -88,6 +88,10 @@ const defaults = {
   swipeFar: 1,
   /** The reader was told once that this can be set. */
   swipeTold: false,
+  /** All words of the dictionary are one of the lists in the side panel. */
+  panelWords: true,
+  /** Which list it opens with when it has both; empty for the one that was seen last. */
+  panelFirst: '' as '' | 'words' | 'related',
   /** The side panel shows related words, not all words of the dictionary. */
   panelRelated: false,
   /** Kinds of related words that are not shown. */
@@ -182,6 +186,20 @@ export function setTied(on: boolean) {
   prefs.panelTied = on;
   if (on) prefs.panel = prefs.tiedUsed = true;
 }
+/** Whether there is a side panel. Without any list it would be empty. */
+export const panelOn = () => prefs.panel && (prefs.panelWords || prefs.panelTied);
+export function setPanel(on: boolean) {
+  prefs.panel = on;
+  if (on && !panelOn()) prefs.panelWords = true;
+}
+/** Turns one of its lists on or off. With the last one the panel goes, and comes back with it. */
+export function setList(name: 'panelWords' | 'panelTied', on: boolean) {
+  if (!on && !prefs[name === 'panelWords' ? 'panelTied' : 'panelWords']) prefs.panel = false;
+  else if (name === 'panelTied') setTied(on);
+  else prefs.panelWords = on;
+}
+/** Which of the lists is on the screen. */
+export const tiedSeen = () => prefs.panelTied && (prefs.panelRelated || !prefs.panelWords);
 /** Everything as it comes with the app, but for what belongs to the dictionaries and to the history. */
 export function resetPrefs() {
   const { groups, group, picturesOffered, swipeTold, historySize } = prefs;

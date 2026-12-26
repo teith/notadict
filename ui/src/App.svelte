@@ -25,7 +25,7 @@
   import { dueCount } from './lib/learn.svelte';
   import SideArrows from './lib/SideArrows.svelte';
   import { opened } from './lib/opened';
-  import { cache, load, look, paint, painted, prefs, setSystemDynamic, setSystemFont, store, tiedOn } from './lib/settings.svelte.ts';
+  import { cache, load, look, paint, painted, panelOn, prefs, setSystemDynamic, setSystemFont, store, tiedOn } from './lib/settings.svelte.ts';
   import { play } from './lib/sound';
   import { countDict, countWord } from './lib/stats.svelte';
   import { reopen, step, turn, type Tab } from './lib/tabs';
@@ -86,7 +86,8 @@
   let popup = $state(false);
   let side = $state<Start['side']>();
   /** The list of words beside the article is open. Other screens cover it, and it is there again after them. */
-  let panel = $state(false);
+  let unfolded = $state(false);
+  let panel = $derived(unfolded && panelOn());
   let leafing = $derived(panel && screen.at === 'word' && !popup);
 
   const system = matchMedia('(prefers-color-scheme: dark)');
@@ -632,6 +633,13 @@
     panelDict = (id && shown.some((d) => d.id === id) ? id : page?.current) || leaves[0]?.id || '';
     return !!panelDict;
   }
+  /** The same for a panel that was closed: it opens with the list that is to be the first. */
+  function unfoldAnew(id?: string) {
+    if (!unfold(id)) return false;
+    // While it is on its way out its list is still seen.
+    if (prefs.panelFirst && pulled === undefined) prefs.panelRelated = prefs.panelFirst === 'related';
+    return true;
+  }
   /** A word that the dictionary of the list does not have: one that has it takes its place. */
   $effect(() => {
     const has = leafing ? found?.dicts ?? [] : [];
@@ -656,7 +664,7 @@
   function settle(open: boolean, speed?: number) {
     const to = open ? panelWidth : 0;
     if (wide || prefs.reader || (pulled ?? (leafing ? panelWidth : 0)) === to) {
-      panel = open;
+      unfolded = open;
       return still();
     }
     if (pulled === undefined) {
@@ -670,7 +678,7 @@
     const time = Math.round(speed === undefined ? 280 : Math.max(160, Math.min(280, (2 * way) / Math.max(speed, 0.01))));
     const first = speed === undefined ? 2 : (speed * time) / way;
     pace = `${time}ms cubic-bezier(0.3, ${Math.min(1, 0.3 * first).toFixed(2)}, 0.2, 1)`;
-    panel = open;
+    unfolded = open;
     led = false;
     gliding = true;
     pulled = to;
@@ -689,7 +697,7 @@
   let sure = $derived(SURE[prefs.swipeFar] ?? SURE[1]);
   /** Screens of electronic ink cannot keep up with a finger. */
   let swipes = $derived.by((): Rules | undefined => {
-    if (!prefs.swipe || prefs.reader || popup || overlay || !(leafing || reading)) return;
+    if (!panelOn() || !prefs.swipe || prefs.reader || popup || overlay || !(leafing || reading)) return;
     const zone = prefs.swipe === 'edge' && !leafing ? Math.round(width / 3) : 0;
     return { dir: leafing === language.rtl ? 1 : -1, start: sure.start, lean: sure.lean, zone };
   });
@@ -701,7 +709,7 @@
     const turned = language.rtl ? -1 : 1;
     const x = s.x * turned, speed = s.speed * turned;
     if (!led) {
-      if (s.end || !swipes || (!leafing && !unfold(id))) return;
+      if (s.end || !swipes || (!leafing && !unfoldAnew(id))) return;
       // It may be caught on its way.
       base = pulled === undefined ? (leafing ? panelWidth : 0) : Math.abs(stage.getBoundingClientRect().left - stage.parentElement!.getBoundingClientRect().left);
       still();
@@ -1076,11 +1084,11 @@
 
   /** The popup has one word and no sections. */
   const apart: ButtonId[] = ['words', 'newTab', 'tabs', 'note', 'favorites', 'progress', 'dicts', 'settings'];
-  const fitting = (at: Place) => bar(at).filter((id) => (!popup || !apart.includes(id)) && (id !== 'groups' || at !== 'top' || choosable));
+  const fitting = (at: Place) => bar(at).filter((id) => (!popup || !apart.includes(id)) && (id !== 'groups' || at !== 'top' || choosable) && (id !== 'words' || panelOn()));
   let placed = $derived([...fitting('top'), ...fitting('bottom')]);
   /** Buttons that the reader has taken off the bars, and those that never were there. */
   let spareHere = $derived((['search', 'words', 'toc', 'speak', 'prev', 'next', 'star', 'find', 'note', 'copy', 'copyArticle', 'share', 'groups', 'newTab', 'tabs'] as ButtonId[])
-    .filter((id) => !(id === 'groups' && !choosable) && !placed.includes(id) && !(popup && apart.includes(id)) && !(id === 'tabs' && tabs.length < 2) && !act(id).off));
+    .filter((id) => !(id === 'groups' && !choosable) && !placed.includes(id) && !(popup && apart.includes(id)) && !(id === 'tabs' && tabs.length < 2) && !(id === 'words' && !panelOn()) && !act(id).off));
 
   /** The same for all other screens: nothing there is about a word. Arrows are only of use on a bar. */
   let spareMain = $derived(places.main.offer.filter((id) =>
@@ -1103,7 +1111,7 @@
     switch (id) {
       case 'search': return { run: type };
       case 'toc': return { run: () => (coming ? undefined : raise('toc')), off: off && !muted.ids.length };
-      case 'words': return { run: () => (leafing ? settle(false) : reading && unfold() && settle(true)), off: off && !leafing, on: leafing };
+      case 'words': return { run: () => (leafing ? settle(false) : reading && unfoldAnew() && settle(true)), off: off && !leafing, on: leafing };
       case 'speak': return { run: then(speak), off };
       case 'prev': case 'next': {
         const to = (id === 'prev' ? now?.back : now?.next)?.slice(-1)[0]?.word;
