@@ -1,13 +1,13 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Base application theme. -->
-    <style name="Theme.dict_app" parent="Theme.AppCompat.DayNight.NoActionBar">
+    <style name="Theme.dict_app" parent="android:Theme.Material.Light.NoActionBar">
         <!-- What is seen before the page is drawn. -->
         <item name="android:windowBackground">@color/paper</item>
         <!-- The system would draw it before the app can tell its own colour: white before a dark app. -->
         <item name="android:windowDisablePreview">true</item>
         <!-- For the system's own dialogs, menus and marks of selected text. -->
-        <item name="colorPrimary">#12655F</item>
-        <item name="colorAccent">#12655F</item>
+        <item name="android:colorPrimary">#12655F</item>
+        <item name="android:colorAccent">#12655F</item>
     </style>
     <style name="Theme.dict_app.Popup">
         <item name="android:windowIsTranslucent">true</item>
