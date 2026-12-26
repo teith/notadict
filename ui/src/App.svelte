@@ -49,7 +49,7 @@
   let more = $state.raw<Partial<typeof import('./lib/more')>>({});
   let { ArticleMenu, ArticlePick, BarsEdit, DictInfo, Dicts, Favorites, GroupPick, Headwords, Help, NoteEdit,
     Progress, Reading, Review, Settings, Sheet, TabCards, Texts, WordPanel } = $derived(more);
-  const read = () => void import('./lib/more').then((all) => (more = all), () => {});
+  const read = () => import('./lib/more').then((all) => void (more = all), () => {});
 
   /** What has come with the page; for one that waits for its word, see Spare.kt, once more with that. */
   let first = $state.raw(backend.first);
@@ -303,7 +303,14 @@
   }
   /** Where the list of words is going to be. */
   let depth = $state(0);
+  let goal: Screen;
   function show(next: Screen, scroll: number) {
+    goal = next;
+    // Until the rest of the app has been read one sees what was there.
+    if (Sheet || ['home', 'search', 'word'].includes(next.at)) enter(next, scroll);
+    else void read().then(() => next === goal && enter(next, scroll));
+  }
+  function enter(next: Screen, scroll: number) {
     screen = next;
     depth = scroll;
     still();
@@ -851,12 +858,17 @@
     return next;
   }
   /** One by one, so that finished dictionaries can be used right away. */
-  async function index() {
+  async function index(look = false) {
     // It takes along those that have come meanwhile.
     if (working) return;
     const tried: string[] = [];
     // Whatever is left when the app is closed in the middle has to be offered again.
     store('offered', '');
+    if (look) {
+      // A file that was still being copied when the app was opened has grown since.
+      working = dicts.find(isNew)?.id ?? '';
+      await scan();
+    }
     for (let d; (d = dicts.find((d) => isNew(d) && !tried.includes(d.id))); ) {
       tried.push((working = d.id));
       const done = await backend.call('index', { id: working }).catch(fail);
@@ -887,7 +899,7 @@
     store('offered', offered);
     const run = () => {
       section('dicts');
-      void index();
+      void index(true);
     };
     say(count('unindexed', fresh.length), { label: t('index'), run }, 10000);
   }
@@ -1165,7 +1177,7 @@
     if (!waits && !lacking && (!first?.start.query || !['home', 'word'].includes(screen.at))) untrack(whole);
   });
   $effect(() => {
-    if (lacking) read();
+    if (lacking) void read();
   });
   later(read);
   later(() => void learnNames().catch(() => {}));
@@ -1366,7 +1378,7 @@
           {:else if screen.at === 'texts'}
             <Texts query={screen.query} {dicts} within={here} {building} onopen={openHit} onbuild={build} ontry={(q) => { query = q; seekTexts(); }} />
           {:else}
-            <Dicts bind:dicts bind:chosen={managed} {dark} {working} {busy} building={!!building} onadd={add} onrefresh={update} onbuild={build} onfolders={() => refresh()} onindex={index} onsay={say} oninfo={(d) => { about = d.id; raise('dict'); }} />
+            <Dicts bind:dicts bind:chosen={managed} {dark} {working} {busy} building={!!building} onadd={add} onrefresh={update} onbuild={build} onfolders={() => refresh()} onindex={() => index(true)} onsay={say} oninfo={(d) => { about = d.id; raise('dict'); }} />
           {/if}
         </main>
       {/if}
