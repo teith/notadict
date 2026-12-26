@@ -18,9 +18,15 @@ pub static ENGINE: OnceLock<Arc<Engine>> = OnceLock::new();
 /// Activities with this number need no page, they have got that of a closed one, see Spare.kt.
 pub const GUEST: jint = jint::MAX;
 
+// Written by the attribute over `run`.
 unsafe extern "C" {
-    /// Begins the thread that makes windows, which goes to `run`. The attribute over `run` writes it.
+    /// Begins the thread that makes windows, which goes to `run`.
     fn Java_io_github_teith_notadict_Rust_onFirstActivityCreate(_: JNIEnv, _: JClass);
+    fn Java_io_github_teith_notadict_Rust_onFirstActivityCreateWry();
+    fn Java_io_github_teith_notadict_Rust_onCreate();
+    fn Java_io_github_teith_notadict_Rust_onStart();
+    fn Java_io_github_teith_notadict_Rust_onResume();
+    fn Java_io_github_teith_notadict_Rust_onWindowFocusChanged();
 }
 
 /// tao begins that thread in the first activity, and the main thread waits for it there: whoever wants a thread
@@ -29,17 +35,30 @@ unsafe extern "C" {
 /// did not agree to that.
 static ACTIVITY: (Mutex<Option<bool>>, Condvar) = (Mutex::new(None), Condvar::new());
 
-/// The library has been read, and nobody could call anything in it yet.
+/// The library has been read, and nobody could call anything in it yet. What the main thread calls before the
+/// first frame is told to Java here. To find it by its name later, Java would have to wait until another
+/// thread has loaded the browser.
 #[unsafe(no_mangle)]
 extern "system" fn JNI_OnLoad(vm: JavaVM, _: *mut c_void) -> jint {
     guard(|| {
         let mut env = vm.get_env().unwrap();
-        let method = NativeMethod { name: "onFirstActivityCreate".into(), sig: "()V".into(), fn_ptr: activity as *mut c_void };
-        let agreed = env.register_native_methods("io/github/teith/notadict/Rust", &[method]).is_ok();
-        if !agreed {
-            let _ = env.exception_clear();
-        }
-        *ACTIVITY.0.lock().unwrap() = agreed.then_some(false);
+        let mut tell = |class: &str, name: &str, sig: &str, function: *const ()| {
+            let method = NativeMethod { name: name.into(), sig: sig.into(), fn_ptr: function as *mut c_void };
+            let agreed = env.register_native_methods(class, &[method]).is_ok();
+            if !agreed {
+                let _ = env.exception_clear();
+            }
+            agreed
+        };
+        let (rust, window) = ("io/github/teith/notadict/Rust", "(Lio/github/teith/notadict/WryActivity;)V");
+        tell(rust, "onCreate", window, Java_io_github_teith_notadict_Rust_onCreate as *const ());
+        tell(rust, "onStart", window, Java_io_github_teith_notadict_Rust_onStart as *const ());
+        tell(rust, "onResume", window, Java_io_github_teith_notadict_Rust_onResume as *const ());
+        tell(rust, "onWindowFocusChanged", &window.replace(')', "Z)"), Java_io_github_teith_notadict_Rust_onWindowFocusChanged as *const ());
+        tell(rust, "onFirstActivityCreateWry", "()V", Java_io_github_teith_notadict_Rust_onFirstActivityCreateWry as *const ());
+        tell("dict/host/Native", "missing", "(Ljava/lang/String;)Z", Java_dict_host_Native_missing as *const ());
+        tell("dict/host/Native", "drawn", "(IZ)V", Java_dict_host_Native_drawn as *const ());
+        *ACTIVITY.0.lock().unwrap() = tell(rust, "onFirstActivityCreate", "()V", activity as *const ()).then_some(false);
     });
     JNI_VERSION_1_6
 }

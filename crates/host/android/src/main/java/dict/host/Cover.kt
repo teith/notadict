@@ -99,7 +99,8 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
         gone = true
         page.setWillNotDraw(false)
         val remove = Runnable { (parent as? ViewGroup)?.removeView(this) }
-        if (sketch?.still == false) animate().alpha(0f).setDuration(FADE).withLayer().withEndAction(remove) else remove.run()
+        // The system makes a layer of it on its own. With withLayer the main thread would wait for that.
+        if (sketch?.still == false) animate().alpha(0f).setDuration(FADE).withEndAction(remove) else remove.run()
         val at = tap ?: return
         tap = null
         val now = SystemClock.uptimeMillis()
