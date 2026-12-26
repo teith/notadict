@@ -762,6 +762,7 @@ dependencies = [
  "flate2",
  "gif",
  "lewton",
+ "libc",
  "lzma-rs",
  "lzokay",
  "miniz_oxide 0.9.1",

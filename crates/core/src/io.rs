@@ -12,6 +12,8 @@ pub trait ReadAt: Send + Sync {
     fn len(&self) -> u64;
     /// Fills `buf` completely or fails.
     fn read_at(&self, pos: u64, buf: &mut [u8]) -> std::io::Result<()>;
+    /// This part is going to be read. What has to come from a disk may be on its way until then.
+    fn ahead(&self, _part: std::ops::Range<u64>) {}
 
     fn is_empty(&self) -> bool {
         self.len() == 0
@@ -42,6 +44,16 @@ impl ReadAt for std::fs::File {
     }
     fn read_at(&self, pos: u64, buf: &mut [u8]) -> std::io::Result<()> {
         std::os::unix::fs::FileExt::read_exact_at(self, buf, pos)
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn ahead(&self, part: std::ops::Range<u64>) {
+        // The system brings no more than this for one question.
+        const STEP: u64 = 128 << 10;
+        for pos in part.clone().step_by(STEP as usize) {
+            let len = STEP.min(part.end - pos);
+            // Only an advice: whether it was taken does not matter.
+            unsafe { libc::posix_fadvise(std::os::fd::AsRawFd::as_raw_fd(self), pos as _, len as _, libc::POSIX_FADV_WILLNEED) };
+        }
     }
 }
 
