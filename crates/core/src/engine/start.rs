@@ -2,6 +2,7 @@
 //! another app waits for dictionaries.
 
 use super::*;
+use crate::crew::side_by_side;
 use crate::index::{put_str, put_var, Parser};
 use std::{
     ops::Range,
@@ -110,6 +111,9 @@ enum Job<'a> {
 const FRESH: Duration = Duration::from_secs(20);
 /// How many articles are made in advance: as many as the interface loads at once.
 const FIRST: usize = 3;
+/// So many dictionaries that the reader has put in front are opened before a word needs them. Hardly any word has its
+/// first articles in others, and to open hundreds takes seconds.
+const FAVOURITES: usize = 8;
 /// How many dictionaries of a word may be seen in the first frame, and how much their pictures
 /// may weigh together.
 const SEEN: usize = 8;
@@ -156,6 +160,16 @@ impl Engine {
         }
     }
 
+    /// Gets ready for the next words. For hosts to call when nobody waits for anything, soon after the first page.
+    pub fn tidy(&self) {
+        // To open a file Android may have to begin a process of its own, which takes longer than all the rest of a word,
+        // and a phone with little memory ends it soon again. What is open stays open.
+        for (_, live) in self.chosen(&json!({ "dicts": self.habits().dicts })).iter().take(FAVOURITES) {
+            let _ = live.dict();
+        }
+        self.find_places();
+    }
+
     /// The same as `wake` when the word is known: another app has sent it.
     pub fn expect(&self, word: &str, origin: &str) {
         if !is_word(word) {
@@ -180,10 +194,9 @@ impl Engine {
             _ = guess.get_or_init(|| self.suggest(word, how.0, how.1, &dicts).map_err(|e| e.to_string()));
             return;
         }
-        // Whoever asks for one of them sooner makes it without waiting for this.
-        for ([id, word, look], page) in self.opening(word, found) {
-            page.get_or_init(|| self.served_page(&id, &word, &look, origin));
-        }
+        // Whoever asks for one of them sooner makes it without waiting for this. To open a dictionary takes the
+        // system longer than everything else, so that is done with all of them at the same time.
+        side_by_side(self.opening(word, found), |([id, word, look], page)| _ = page.get_or_init(|| self.served_page(&id, &word, &look, origin)));
         self.whole(word, origin);
     }
 

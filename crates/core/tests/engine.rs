@@ -2,7 +2,7 @@
 
 use dict_core::{Engine, Error, Look, ReadAt, Result, Source, Store, Vfs};
 use serde_json::{json, Value};
-use std::{collections::HashMap, path::PathBuf, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Arc, Mutex}};
+use std::{collections::HashMap, path::PathBuf, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Arc, Barrier, Mutex}};
 
 struct Fixtures;
 fn root() -> PathBuf {
@@ -370,6 +370,49 @@ fn a_start_leaves_dictionaries_alone() {
     assert_eq!(ask(&start(), "refresh", json!({ "quick": true })), (dicts, 0));
 }
 
+/// Finds a file without going through all of them, and counts how many times they were listed.
+struct Finds(Arc<Texts>, AtomicUsize);
+impl Vfs for Finds {
+    fn list(&self, how: Look) -> Vec<(String, u64)> {
+        self.1.fetch_add(1, SeqCst);
+        self.0.list(how)
+    }
+    fn find(&self, path: &str) -> Option<Option<(String, u64)>> {
+        Some(self.0.list(Look::Known).into_iter().find(|f| f.0.to_lowercase() == path.to_lowercase()))
+    }
+    fn open(&self, path: &str) -> Result<Source> {
+        self.0.open(path)
+    }
+}
+#[test]
+fn an_article_needs_no_list_of_all_files() {
+    // The other files are named in another case.
+    let texts = vec![("D/One.dsl", "#NAME \"One\"\n\ncat\n\t[p]n[/p] кошка [s]cat.png[/s]\n"), ("D/ONE_abrv.dsl", "#NAME \"a\"\n\nn\n\tnoun\n"), ("D/One.dsl.files/Cat.PNG", "picture")];
+    let (texts, store) = (Arc::new(Texts(texts)), Arc::new(Mem::default()));
+    let start = |finds: bool| {
+        let files = Arc::new(Finds(texts.clone(), AtomicUsize::new(0)));
+        (if finds { Engine::new(files.clone(), store.clone()) } else { Engine::new(texts.clone(), store.clone()) }, files)
+    };
+    let article = |e: &Engine, id: &Value| e.call("article", &json!({ "id": id, "word": "cat" })).unwrap()["html"].as_str().unwrap().to_string();
+    let (e, files) = start(true);
+    let id = e.call("refresh", &Value::Null).unwrap()[0]["id"].clone();
+    e.call("index", &json!({ "id": id })).unwrap();
+    let html = article(&e, &id);
+    assert!(html.contains("noun") && html.contains("data:image/png"), "{html}");
+    assert_eq!(files.1.load(SeqCst), 1);
+
+    let (e, files) = start(true);
+    e.wake();
+    assert_eq!((article(&e, &id), files.1.load(SeqCst)), (html.clone(), 0));
+    // The files that belong to a dictionary are only in the list.
+    let all = json!(["D/One.dsl", "D/ONE_abrv.dsl", "D/One.dsl.files/Cat.PNG"]);
+    assert_eq!(e.call("files", &json!({ "id": id })).unwrap(), all);
+    // Others find the same.
+    let (e, _) = start(false);
+    e.wake();
+    assert_eq!((article(&e, &id), e.call("files", &json!({ "id": id })).unwrap()), (html, all));
+}
+
 #[test]
 fn a_start_reads_the_outlines_of_all_indexes_at_once() {
     let (files, store, dicts) = watched();
@@ -441,6 +484,47 @@ fn two_who_ask_at_the_start_leave_dictionaries_alone() {
         both.into_iter().for_each(|one| assert_eq!(one.join().unwrap(), dicts));
     });
     assert_eq!(files.1.load(SeqCst), before);
+}
+
+/// One more file comes, and whoever opens it has to wait for something.
+struct Late(AtomicUsize, Barrier);
+impl Late {
+    const NAME: &str = "mdx/utf16.mdx";
+}
+impl Vfs for Late {
+    fn list(&self, how: Look) -> Vec<(String, u64)> {
+        Fixtures.list(how).into_iter().filter(|f| self.0.load(SeqCst) > 0 || f.0 != Self::NAME).collect()
+    }
+    fn open(&self, path: &str) -> Result<Source> {
+        if path == Self::NAME && self.0.swap(2, SeqCst) == 1 {
+            self.1.wait();
+            self.1.wait();
+        }
+        Fixtures.open(path)
+    }
+}
+#[test]
+fn a_look_at_the_files_knows_of_indexes_made_meanwhile() {
+    let files = Arc::new(Late(AtomicUsize::new(0), Barrier::new(2)));
+    let e = Engine::new(files.clone(), Arc::new(Mem::default()));
+    let ids: Vec<Value> = e.call("refresh", &Value::Null).unwrap().as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+    files.0.store(1, SeqCst);
+    std::thread::scope(|s| {
+        s.spawn(|| e.call("refresh", &Value::Null).unwrap());
+        files.1.wait();
+        let one = s.spawn(|| e.call("index", &json!({ "id": ids[0] })).unwrap());
+        // It may be over by now, or wait for the other one.
+        for _ in 0..10 {
+            if one.is_finished() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        files.1.wait();
+    });
+    let states: Vec<_> = e.call("dicts", &Value::Null).unwrap().as_array().unwrap().iter().map(|d| (d["id"] == ids[0], d["state"] == "ready")).collect();
+    assert_eq!(states.len(), ids.len() + 1);
+    assert!(states.iter().all(|(indexed, ready)| indexed == ready));
 }
 
 #[test]
@@ -701,4 +785,161 @@ fn pictures_from_sites_are_kept() {
     e.call("forget", &json!({ "id": id })).unwrap();
     assert!(e.serve("http://x", address).is_none());
     assert!(!store.0.lock().unwrap().keys().any(|k| k.ends_with(".picture")));
+}
+
+/// A Babylon file is packed as a whole, and an article may stand at its end.
+#[test]
+fn a_packed_file_is_not_unpacked_for_one_article() {
+    struct One(Vec<u8>, Arc<AtomicUsize>, &'static str);
+    impl Vfs for One {
+        fn list(&self, _: Look) -> Vec<(String, u64)> {
+            vec![(self.2.into(), self.0.len() as u64)]
+        }
+        fn open(&self, _: &str) -> Result<Source> {
+            Ok(Arc::new(Read(Arc::new(self.0.clone()), self.1.clone())))
+        }
+    }
+    let mut noise = 1u32;
+    let mut text = |len: usize| -> Vec<u8> {
+        let mut letter = || { noise = noise.wrapping_mul(1664525).wrapping_add(1013904223); b'a' + (noise >> 24) as u8 % 26 };
+        (0..len).map(|_| letter()).collect()
+    };
+    let mut data = Vec::new();
+    for i in 0..120u32 {
+        let (word, text) = (format!("word{i}"), text(50_000));
+        let entry = [&[word.len() as u8], word.as_bytes(), &50_000u16.to_be_bytes(), &text].concat();
+        data.push(1 << 4 | 1);
+        data.extend((entry.len() as u16).to_be_bytes());
+        data.extend(entry);
+    }
+    let mut z = flate2::write::GzEncoder::new(b"\x12\x34\0\x02\0\x06".to_vec(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut z, &data).unwrap();
+    let (file, reads) = (z.finish().unwrap(), Arc::new(AtomicUsize::new(0)));
+
+    let store = Arc::new(Mem::default());
+    let new = || Engine::new(Arc::new(One(file.clone(), reads.clone(), "a.bgl")), store.clone());
+    let places = || store.0.lock().unwrap().keys().find(|k| k.ends_with(".gzip")).cloned();
+    let read = |e: &Engine, word: &str| {
+        let id = e.call("refresh", &json!({ "quick": true })).unwrap()[0]["id"].as_str().unwrap().to_string();
+        let before = reads.load(SeqCst);
+        let html = html(e, &id, word);
+        assert!(html.contains(&format!("<h3>{word}</h3>")) && html.len() > 50_000, "{word}");
+        reads.load(SeqCst) - before
+    };
+    let e = new();
+    let id = e.call("refresh", &Value::Null).unwrap()[0]["id"].clone();
+    assert_eq!(e.call("index", &json!({ "id": id })).unwrap()["words"], 120);
+    let kept = places().unwrap();
+
+    // The next run knows where to begin.
+    let (e, all) = (new(), file.len() / (64 << 10));
+    let few = read(&e, "word119");
+    assert!(few < all / 2, "{few} reads of {all}");
+    assert!(read(&e, "word0") < 5);
+
+    // An older version did not write that down: the article is there all the same, and it is made up for.
+    store.remove(&kept);
+    let e = new();
+    assert!(read(&e, "word119") > all * 3 / 4);
+    assert!(places().is_none());
+    e.tidy();
+    let made = store.0.lock().unwrap()[&kept].clone();
+    assert!(read(&e, "word2") < all / 2);
+    // The same for a dictionary that nobody has used yet, and nothing is done twice.
+    store.remove(&kept);
+    let e = new();
+    e.call("refresh", &json!({ "quick": true })).unwrap();
+    e.tidy();
+    assert_eq!(store.0.lock().unwrap()[&kept], made);
+    let before = reads.load(SeqCst);
+    e.tidy();
+    assert_eq!(reads.load(SeqCst), before);
+
+    e.call("forget", &json!({ "id": id })).unwrap();
+    assert!(places().is_none());
+
+    // To open a Lingvo file in a plain gzip takes all of it, so that is enough.
+    let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut z, format!("#NAME \"D\"\n\nend\n\tlast {}", String::from_utf8(text(3_000_000)).unwrap()).as_bytes()).unwrap();
+    let file = z.finish().unwrap();
+    let new = || Engine::new(Arc::new(One(file.clone(), reads.clone(), "a.dsl.dz")), store.clone());
+    let e = new();
+    let id = e.call("refresh", &Value::Null).unwrap()[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(e.call("index", &json!({ "id": id })).unwrap()["state"], "ready");
+    store.remove(&places().unwrap());
+    let e = new();
+    e.call("refresh", &json!({ "quick": true })).unwrap();
+    assert!(html(&e, &id, "end").contains("last ") && places().is_some());
+}
+
+#[test]
+fn an_article_opens_only_what_it_needs() {
+    /// Remembers what was opened. One of the files may be out of reach.
+    struct Files(Vec<(&'static str, Vec<u8>)>, Arc<Mutex<Vec<String>>>, &'static str);
+    impl Vfs for Files {
+        fn list(&self, _: Look) -> Vec<(String, u64)> {
+            self.0.iter().map(|(name, data)| (name.to_string(), data.len() as u64)).collect()
+        }
+        fn open(&self, path: &str) -> Result<Source> {
+            self.1.lock().unwrap().push(path.into());
+            match self.0.iter().find(|f| f.0 == path && path != self.2) {
+                Some(f) => Ok(Arc::new(f.1.clone())),
+                None => Err(Error::Io(std::io::ErrorKind::PermissionDenied.into())),
+            }
+        }
+    }
+    let mdict = |name| std::fs::read(root().join("mdx").join(name)).unwrap();
+    let all = vec![
+        ("plain.mdd", mdict("plain.mdd")),
+        ("plain.mdx", mdict("plain.mdx")),
+        ("s.dict", b"text".to_vec()),
+        ("s.idx", b"word\0\0\0\0\0\0\0\0\x04".to_vec()),
+        ("s.ifo", b"StarDict's dict ifo file\nversion=2.4.2\nbookname=S\nwordcount=1\nidxfilesize=13\nsametypesequence=m\n".to_vec()),
+        ("s.syn", b"wort\0\0\0\0\0".to_vec()),
+    ];
+    let store = Arc::new(Mem::default());
+    let start = |lost| {
+        let opened = Arc::new(Mutex::new(vec![]));
+        (Engine::new(Arc::new(Files(all.clone(), opened.clone(), lost)), store.clone()), opened)
+    };
+    let ids = |e: &Engine, how: Value| {
+        let all = e.call("refresh", &how).unwrap();
+        ["plain.mdx", "s.ifo"].map(|path| all.as_array().unwrap().iter().find(|d| d["path"] == path).unwrap()["id"].as_str().unwrap().to_string())
+    };
+    let index = |e: &Engine, id: &str| {
+        let d = e.call("index", &json!({ "id": id })).unwrap();
+        (d["state"].as_str().unwrap().to_string(), d["words"].clone())
+    };
+
+    // A list of words that cannot be read is an error, not an empty dictionary.
+    let (e, _) = start("s.idx");
+    assert_eq!(index(&e, &ids(&e, json!({}))[1]).0, "error");
+    let (e, _) = start("");
+    let [m, s] = ids(&e, json!({ "again": true }));
+    assert_eq!(index(&e, &s), ("ready".into(), json!(2)));
+    assert_eq!(index(&e, &m).0, "ready");
+
+    for lost in ["", "s.idx"] {
+        let (e, opened) = start(lost);
+        let taken = || std::mem::take(&mut *opened.lock().unwrap());
+        ids(&e, json!({ "quick": true }));
+        assert!(taken().is_empty());
+        assert!(html(&e, &s, "wort").contains("text"));
+        assert_eq!(taken(), ["s.ifo", "s.dict"]);
+        assert!(html(&e, &m, "WORD0001").contains("article 1<"));
+        assert_eq!(taken(), ["plain.mdx"]);
+        assert!(e.call("media", &json!({ "id": m, "name": "sound://uk/c.mp3" })).is_ok());
+        assert_eq!(taken(), ["plain.mdd"]);
+
+        // Later the next words find them open.
+        let (e, opened) = start(lost);
+        ids(&e, json!({ "quick": true }));
+        e.tidy();
+        let taken = || std::mem::take(&mut *opened.lock().unwrap());
+        assert_eq!(taken(), ["plain.mdx", "s.ifo", "s.dict"]);
+        html(&e, &s, "wort");
+        html(&e, &m, "WORD0001");
+        e.tidy();
+        assert!(taken().is_empty());
+    }
 }

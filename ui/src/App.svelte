@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { flushSync, tick, untrack } from 'svelte';
+  import { flushSync, setContext, tick, untrack } from 'svelte';
   import { backend, native, type Dict, type Found, type Start, type Suggestions, type TextHit } from './lib/backend';
   import { readable, textOf, type Article } from './lib/article';
   import type { FrameMessage } from './lib/Card.svelte';
@@ -19,8 +19,9 @@
   import { asked, parts, type PartId } from './lib/options/parts.svelte.ts';
   import Page from './lib/Page.svelte';
   import { SEATS, WordPage } from './lib/page.svelte.ts';
+  import { onscroll } from './lib/lists.svelte';
   import Rows from './lib/Rows.svelte';
-  import { due } from './lib/learn.svelte';
+  import { dueCount } from './lib/learn.svelte';
   import SideArrows from './lib/SideArrows.svelte';
   import { opened } from './lib/opened';
   import { cache, load, look, paint, painted, prefs, setSystemDynamic, setSystemFont, store } from './lib/settings.svelte.ts';
@@ -310,8 +311,9 @@
     }
     show(next, 0);
   }
-  /** Where the list of words is going to be. */
+  /** Where a list is going to be, for lists that are not there as a whole at once. */
   let depth = $state(0);
+  setContext('depth', () => depth);
   let goal: Screen;
   function show(next: Screen, scroll: number) {
     goal = next;
@@ -334,6 +336,8 @@
     }
     void ready.then(tick).then(() => {
       if (screen !== next) return;
+      // Another list on the same screen begins at its top.
+      depth = 0;
       const box = main ?? list;
       if (box) box.scrollTop = scroll;
     });
@@ -923,6 +927,8 @@
       working = [...now].join();
     };
     await Promise.all(Array.from({ length: hands }, work));
+    // A look at the folders meanwhile may have answered later than some of them, though it knows less.
+    await scan({ quick: true });
     working = '';
     settled = true;
     again();
@@ -1032,7 +1038,7 @@
   /** Nothing to search in yet. */
   let bare = $derived(loaded && !dicts.length);
   /** Words to repeat today. */
-  let waiting = $derived(due().length);
+  let waiting = $derived(dueCount());
   let showList = $derived((screen.at === 'search' || screen.at === 'home' || (wide && !full)) && !bare);
   /** Something is asked for that has not been read yet. */
   let lacking = $derived(!Sheet && (full || bare || leafing || moving || !!overlay));
@@ -1305,12 +1311,12 @@
     {/if}
   {:else}
     <!-- Nothing here waits for the dictionaries, or it would jump in a moment after the start. -->
-    {#if waiting && !popup && !bare}
+    {#if !popup && !bare && waiting}
       <div class="ideas"><button onclick={() => go({ at: 'review' })}><Icon name="note" />{t('reviewStart')}<small>{waiting}</small></button></div>
     {/if}
     {#if recent.length}
       <p class="hint"><span>{t('recent')}</span>{#if !popup}<button class="dice" aria-label={t('random')} title={t('random')} onclick={random}><Icon name="shuffle" /></button>{/if}<button onclick={clearHistory}>{t('clear')}</button></p>
-      <Rows words={recent} {depth} row={item} />
+      <Rows items={recent} id={(w) => w} row={item} />
     {:else if loaded}
       <p class="start">{t(native ? 'startApp' : 'startWeb')}</p>
       {#if !popup}
@@ -1419,7 +1425,7 @@
         <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} {dark} {below} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict); }} onfail={fail} />
       </div>
     {/if}
-    {#if showList && !leafing}<nav class="list" bind:this={list}>{@render words()}</nav>{/if}
+    {#if showList && !leafing}<nav class="list" bind:this={list} {onscroll}>{@render words()}</nav>{/if}
     <div class={['stage', { gone: showList && !wide, moving }]} bind:this={stage} style:transform={moving ? across(pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
       {#each pages as p (p.key)}
         <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} tall={tallest} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
@@ -1428,7 +1434,7 @@
           onmenu={(id) => { menuOf = id; raise('article'); }} similar={wide ? undefined : words} />
       {/each}
       {#if full || bare}
-        <main bind:this={main}>
+        <main bind:this={main} {onscroll}>
           {#if screen.at === 'settings' || screen.at === 'setting'}
             <Settings part={screen.at === 'setting' ? screen.part : undefined} {wide} onpart={(part) => go({ at: 'setting', part })}
               history={recent.length} onsave={saveHistory} onclear={clearHistory} onsay={say} onbars={() => go({ at: 'bars' })} onhelp={() => raise('help')} ondicts={() => { managed = ''; go({ at: 'dicts' }); }} ontexts={inTexts} />

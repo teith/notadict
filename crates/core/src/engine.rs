@@ -21,6 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod packed;
 mod pictures;
 mod related;
 mod start;
@@ -39,6 +40,15 @@ pub enum Look {
 /// The files the user gave us. Paths use `/` and are relative.
 pub trait Vfs: Send + Sync {
     fn list(&self, how: Look) -> Vec<(String, u64)>;
+    /// The path of a file as it really is, whatever the case of the letters in this one, and its size. None from those
+    /// who cannot tell without going through the whole list, for then it is kept here.
+    fn find(&self, _path: &str) -> Option<Option<(String, u64)>> {
+        None
+    }
+    /// Like `open`, for what articles can do without: it may be opened when somebody reads it.
+    fn later(&self, path: &str) -> Result<Source> {
+        self.open(path)
+    }
     fn open(&self, path: &str) -> Result<Source>;
 }
 
@@ -52,7 +62,7 @@ pub trait Store: Send + Sync {
 /// Lets formats find companions whatever the letter case of their names.
 struct Files {
     vfs: Arc<dyn Vfs>,
-    /// Asked for when the first file is opened: a start can do without.
+    /// By their paths in lower case. Asked for when it is needed first: a start can do without.
     real: OnceLock<HashMap<String, (String, u64)>>,
 }
 impl Files {
@@ -68,16 +78,21 @@ impl Files {
     fn real(&self) -> &HashMap<String, (String, u64)> {
         self.real.get_or_init(|| Self::by_name(self.vfs.list(Look::Known)))
     }
+    fn real_path(&self, path: &str) -> Result<String> {
+        let found = self.vfs.find(path).unwrap_or_else(|| self.real().get(&path.to_lowercase()).cloned());
+        found.map(|f| f.0).ok_or(Error::Io(std::io::ErrorKind::NotFound.into()))
+    }
 }
 impl Vfs for Files {
     fn list(&self, _: Look) -> Vec<(String, u64)> {
-        self.real().values().cloned().collect()
+        self.real.get().map_or_else(|| self.vfs.list(Look::Known), |real| real.values().cloned().collect())
     }
     fn open(&self, path: &str) -> Result<Source> {
-        match self.real().get(&path.to_lowercase()) {
-            Some(f) => self.vfs.open(&f.0),
-            None => Err(Error::Io(std::io::ErrorKind::NotFound.into())),
-        }
+        self.vfs.open(&self.real_path(path)?)
+    }
+    fn later(&self, path: &str) -> Result<Source> {
+        let (vfs, path) = (self.vfs.clone(), self.real_path(path)?);
+        Ok(Arc::new(io::Later::new(move || vfs.open(&path))))
     }
 }
 
@@ -149,12 +164,17 @@ impl Work<'_> {
     /// When there is no room left, only the dictionary that began first goes on, and the others wait with what they
     /// have. How much that will be, no size of a file tells.
     fn takes(&mut self, memory: usize) {
-        if memory < self.told + PORTION {
+        if memory.abs_diff(self.told) < PORTION {
             return;
         }
+        let less = memory < self.told;
         self.told = memory;
         let mut now = self.all.now();
         now.iter_mut().filter(|w| w.0 == self.id).for_each(|w| w.1 = memory);
+        if less {
+            // It has put its lists away, and there is room for others.
+            self.all.over.notify_all();
+        }
         let _now = self.all.over.wait_while(now, |now| now[0].0 != self.id && now.iter().map(|w| w.1).sum::<usize>() > TOGETHER);
     }
 }
@@ -191,6 +211,13 @@ fn dictionaries_indexed_together_share_the_memory() {
     assert!(works.now().is_empty());
     // Each may take one portion more than there is room for.
     assert!(most.into_inner().unwrap() <= TOGETHER + 24 * PORTION);
+
+    // What the first one has put away is room for the next.
+    let (mut first, mut next) = (works.begin("first"), works.begin("next"));
+    first.takes(TOGETHER);
+    first.takes(0);
+    next.takes(TOGETHER);
+    assert_eq!(works.now().iter().map(|w| w.1).collect::<Vec<_>>(), [0, TOGETHER]);
 }
 
 /// A dictionary to search in. Words need only our own index of them. The rest is opened when it
@@ -398,6 +425,7 @@ impl Engine {
                     self.drop_texts(&info);
                     self.drop_related(&info);
                 }
+                self.drop_places(s("id"));
                 self.drop_pictures(s("id"))
             }
             "files" => self.belongings(s("id")),
@@ -454,16 +482,16 @@ impl Engine {
         });
         let mut paths: Vec<_> = list.iter().filter(|f| formats::is_main_file(&f.0)).cloned().collect();
         paths.sort();
-        let sizes: HashMap<String, u64> = list.iter().map(|f| (f.0.to_lowercase(), f.1)).collect();
+        let files = Arc::new(Files::known(self.vfs.clone(), list));
         // Many programs have files called `.index`.
         paths.retain(|f| match f.0.to_lowercase().strip_suffix(".index") {
-            Some(base) => [".dict", ".dict.dz"].iter().any(|e| sizes.contains_key(&format!("{base}{e}"))),
+            Some(base) => [".dict", ".dict.dz"].iter().any(|e| files.real().contains_key(&format!("{base}{e}"))),
             None => true,
         });
-        paths.extend(formats::sounds::folders(&list, &paths));
-        self.meet_spellers(&list, &sizes);
-        let files = Arc::new(Files::known(self.vfs.clone(), list));
-        *self.files.write().unwrap() = files.clone();
+        paths.extend(formats::sounds::folders(files.real().values(), &paths));
+        self.meet_spellers(&files);
+        // Whoever finds files without a list needs no other one after this.
+        *self.files.write().unwrap() = if self.vfs.find("").is_some() { Arc::new(Files::new(self.vfs.clone())) } else { files.clone() };
 
         let old: HashMap<String, Slot> =
             // Copies: other windows go on searching meanwhile.
@@ -517,9 +545,10 @@ impl Engine {
     }
 
     /// Hunspell dictionaries among the files. Those that are the same stay open.
-    fn meet_spellers(&self, list: &[(String, u64)], sizes: &HashMap<String, u64>) {
-        let words = |rules: &str| sizes.get(&(rules[..rules.len() - 4].to_lowercase() + ".dic")).copied().unwrap_or(0);
-        let mut found: Vec<_> = list.iter().filter(|f| f.0.to_lowercase().ends_with(".aff")).map(|f| (f.0.clone(), (f.1, words(&f.0)))).collect();
+    fn meet_spellers(&self, files: &Files) {
+        let words = |rules: &str| files.real().get(&(rules.to_string() + ".dic")).map_or(0, |f| f.1);
+        let speller = |(name, f): (&String, &(String, u64))| Some((f.0.clone(), (f.1, words(name.strip_suffix(".aff")?))));
+        let mut found: Vec<_> = files.real().iter().filter_map(speller).collect();
         found.sort();
         let mut spellers = self.spellers.write().unwrap();
         let mut old = std::mem::take(&mut *spellers);
@@ -597,6 +626,7 @@ impl Engine {
         info.error.clear();
         info.failed.clear();
         info.texts = live.texts().is_some();
+        live.opened(&*dict);
         let _ = live.dict.set(dict);
         Some(Arc::new(live))
     }
@@ -660,12 +690,14 @@ impl Engine {
         if let Some(chosen) = chosen {
             (info.meta.from, info.meta.to) = chosen;
         }
+        // Whoever looks at the files now puts back what was there when that began.
+        let look = self.looking.lock().unwrap_or_else(|e| e.into_inner());
         let mut slots = self.slots.write().unwrap();
         if let Some(slot) = slots.iter_mut().find(|s| s.info.id == id) {
             info.enabled = slot.info.enabled;
             *slot = Slot { info: info.clone(), live };
         }
-        drop(slots);
+        drop((slots, look));
         self.save_catalogue();
         Ok(json!(info))
     }
@@ -1078,7 +1110,7 @@ impl Engine {
         if data.len() < 1 << 20 {
             let mut kept = self.served.lock().unwrap_or_else(|e| e.into_inner());
             kept.push((key, data.clone()));
-            while kept.len() > 40 {
+            while kept.len() > 40 || kept.iter().map(|k| k.1.len()).sum::<usize>() > 4 << 20 {
                 kept.remove(0);
             }
         }
@@ -1279,7 +1311,7 @@ impl Live {
             if self.dict.get().is_none() {
                 let files = self.files.read().unwrap().clone();
                 // When it does not open, the next article tries again: a card may be back by then.
-                let _ = self.dict.set(formats::open(&*files, &self.path)?);
+                let _ = self.dict.set(self.open(&files)?);
             }
         }
         Ok(&**self.dict.get().unwrap())

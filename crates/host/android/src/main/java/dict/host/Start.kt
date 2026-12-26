@@ -1,17 +1,22 @@
 package dict.host
 
+import android.Manifest
 import android.app.Activity
 import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.HardwareRenderer
 import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
+import android.provider.Settings
 import android.system.Os
 import android.util.Log
+import android.view.InputDevice
+import android.view.ViewConfiguration
 import android.webkit.WebSettings
 import androidx.profileinstaller.ProfileInstaller
 import androidx.webkit.Profile
@@ -50,6 +55,8 @@ internal object Native {
     @JvmStatic external fun warm()
     /** Opens all dictionaries for a new version of the app. */
     @JvmStatic external fun renew()
+    /** Gets ready for the next words. */
+    @JvmStatic external fun tidy()
     /** The first frame of a window is on the screen, so its page may be made. `first` is the window that the process began with. */
     @JvmStatic external fun drawn(window: Int, first: Boolean)
     /** From now on the main thread does what Rust asks it for. */
@@ -64,8 +71,8 @@ internal const val SOON = 10_000L
 private val warm = AtomicBoolean()
 private val settled = AtomicBoolean()
 
-/** As many as are busy at a time: with the library, the disk, the browser, the looks of Android 12, a sketch and the table of files. */
-private const val HANDS = 6
+/** As many as are busy at a time: with the library, the disk, the browser, the looks of Android 12, a sketch, the table of files and questions. */
+private const val HANDS = 7
 private val hands = AtomicBoolean()
 private val jobs = LinkedBlockingQueue<() -> Unit>()
 /** Those that need Rust, until it is there. */
@@ -119,6 +126,7 @@ fun begin(context: Context, library: String) {
     // too, stands still for 20 ms: Linux waits until nobody can be looking into the old table. So a thread that
     // nobody waits for makes it large enough at once. Others go on meanwhile, as long as the old one has room.
     work { Os.close(Os.dup2(FileDescriptor.`in`, 1023)) }
+    work { askAhead(app) }
     work {
         System.loadLibrary(library)
         work(Native::windows)
@@ -134,13 +142,39 @@ fun begin(context: Context, library: String) {
     work { readAhead(app) }
 }
 
+/**
+ * To make the first window, the main thread asks the system this and that and waits for every answer, on a slow phone
+ * for some milliseconds each. The answers stay in the process, so another thread asks before it.
+ */
+private fun askAhead(app: Context) {
+    val questions = listOf<() -> Any?>(
+        // Every view needs this, and this needs the manager of windows, which a window needs before all else.
+        { ViewConfiguration.get(app) },
+        // For a window itself.
+        { Settings.Global.getString(app.contentResolver, "render_shadows_in_compositor") },
+        { Settings.Global.getString(app.contentResolver, "force_resizable_activities") },
+        { app.packageManager.hasSystemFeature("android.software.picture_in_picture") },
+        // For its views.
+        { app.getSystemService(Context.ACCESSIBILITY_SERVICE) },
+        { app.getSystemService(Context.INPUT_METHOD_SERVICE) },
+        // For the browser.
+        { app.getSystemService(Context.CONNECTIVITY_SERVICE) },
+        { app.getSystemService(Context.BATTERY_SERVICE) },
+        // And for a page, for which it wants to know among other things whether one of the input devices is a mouse.
+        { app.checkPermission(Manifest.permission.INTERNET, Process.myPid(), Process.myUid()) },
+        { app.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) },
+        { Settings.System.getString(app.contentResolver, Settings.System.TEXT_SHOW_PASSWORD) },
+        { InputDevice.getDeviceIds().forEach(InputDevice::getDevice) },
+    )
+    // Not every version asks all of them, or lets an app do it.
+    for (ask in questions) runCatching(ask)
+}
+
 /** To be called from onCreate of the application: the system lets nobody load the browser before. */
-@androidx.annotation.OptIn(WebViewCompat.ExperimentalAsyncStartUp::class)
 fun beginBrowser(app: Application) {
     beginLooks(app)
     // Its code only. What it does on the main thread waits until there is something on the screen.
-    val config = WebViewStartUpConfig.Builder { work(it::run) }.setShouldRunUiThreadStartUpTasks(false).build()
-    WebViewCompat.startUpWebView(app, config) {}
+    startUpWebView(app, false) {}
 }
 
 /** Finds the word that a window is opened for while the window is only being made. */
@@ -166,9 +200,47 @@ internal fun isMissing(word: String) = synchronized(jobs) { early == null } && N
 internal fun drawn(activity: Activity, window: Int, first: Boolean) {
     Native.drawn(window, first)
     if (!first) return
-    // Starts the browser, which takes long, while Rust prepares the window. That is the way of WebViewCompat too.
-    runCatching { WebSettings.getDefaultUserAgent(activity.applicationContext) }
+    val context = activity.applicationContext
+    // Settings of the browser, which waits until each has been read.
+    work { for (name in listOf("WebViewChromiumPrefs", "WebViewProfilePrefsDefault")) context.getSharedPreferences(name, Context.MODE_PRIVATE) }
+    // It takes long to start, so it begins while Rust prepares the window.
+    if (activity !is Popup && startInPieces(context)) return
+    // That is the way of WebViewCompat too.
+    runCatching { WebSettings.getDefaultUserAgent(context) }
     runCatching(::beginPages)
+}
+
+/** The browser is starting in pieces. */
+private var starting = false
+/** Rust has asked for the main thread meanwhile. */
+private var wanted = false
+/** The page waits for that no longer than this, in milliseconds. */
+private const val ENOUGH = 2000L
+
+/**
+ * When a newer browser is asked for by another thread, it gives the main thread back again and again while it starts,
+ * and whoever has begun to type on the first screen sees the letters at once. But the first page would need all that
+ * is left of the start in one go, so it comes after that. In a popup there is nothing to type into, only an article to
+ * wait for. False when the browser starts in one piece.
+ */
+private fun startInPieces(context: Context): Boolean {
+    if (!canBrowser("ASYNC_WEBVIEW_STARTUP")) return false
+    starting = true
+    val end = Runnable {
+        if (!starting) return@Runnable
+        starting = false
+        runCatching(::beginPages)
+        if (wanted) Native.answer()
+    }
+    startUpWebView(context, true, end::run)
+    // Whatever is left then, the page starts itself.
+    main.postDelayed(end, ENOUGH)
+    return true
+}
+
+/** Rust is about to make the first window, for which it needs the main thread. */
+internal fun answerRust() {
+    if (starting) wanted = true else Native.answer()
 }
 
 /**
@@ -177,36 +249,48 @@ internal fun drawn(activity: Activity, window: Int, first: Boolean) {
  * but making that takes the main thread as long as is won.
  */
 private fun beginPages() {
-    val browser = WebViewGlueCommunicator.getFactory()
-    if (!BoundaryInterfaceReflectionUtil.containsFeature(browser.webViewFeatures, "WARM_UP_RENDERER_PROCESS")) return
+    if (!canBrowser("WARM_UP_RENDERER_PROCESS")) return
     // This is Profile.warmUpRendererProcess of the library, which it has since a version that is not for Android 5 any more.
-    val profile = browser.profileStore.getOrCreateProfile(Profile.DEFAULT_PROFILE_NAME)
+    val profile = WebViewGlueCommunicator.getFactory().profileStore.getOrCreateProfile(Profile.DEFAULT_PROFILE_NAME)
     val face = Class.forName("org.chromium.support_lib_boundary.ProfileBoundaryInterface", false, profile.javaClass.classLoader)
     profile.invoke(profile, face.getMethod("warmUpRendererProcess"), null)
 }
 
+private fun canBrowser(what: String) = runCatching { BoundaryInterfaceReflectionUtil.containsFeature(WebViewGlueCommunicator.getFactory().webViewFeatures, what) }.getOrDefault(false)
+
+/** What needs the main thread only when `whole`. */
+@androidx.annotation.OptIn(WebViewCompat.ExperimentalAsyncStartUp::class)
+private fun startUpWebView(context: Context, whole: Boolean, done: () -> Unit) {
+    val config = WebViewStartUpConfig.Builder { work(it::run) }.setShouldRunUiThreadStartUpTasks(whole).build()
+    WebViewCompat.startUpWebView(context, config) { done() }
+}
+
 /** The first page is on the screen, and nobody waits for anything. */
 internal fun settle() {
+    warmUp()
+    if (settled.getAndSet(true)) return
+    // Sooner than somebody has typed a word.
+    main.postDelayed({ behind(Native::tidy) }, 1000)
     // By then the browser has done what it had put off.
-    if (!settled.getAndSet(true)) main.postDelayed({
+    main.postDelayed({
         work { writeDown(Direct.context) }
         // Android compiles what a start goes through, sooner or later.
         work { ProfileInstaller.writeProfile(Direct.context) }
     }, 3000)
-    warmUp()
 }
 
 /** Somebody is going to look for a word. */
 internal fun warmUp() {
-    if (warm.getAndSet(true)) return
-    workWithRust {
-        // Not as important as what the reader does now.
-        Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT + 4 * Process.THREAD_PRIORITY_LESS_FAVORABLE)
-        try {
-            Native.warm()
-        } finally {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
-        }
+    if (!warm.getAndSet(true)) behind(Native::warm)
+}
+
+/** For what is not as important as what the reader does now. */
+private fun behind(todo: () -> Unit) = workWithRust {
+    Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT + 4 * Process.THREAD_PRIORITY_LESS_FAVORABLE)
+    try {
+        todo()
+    } finally {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
     }
 }
 

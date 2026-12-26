@@ -450,14 +450,24 @@ internal fun side(activity: Activity): Boolean? = when {
 /** The screen with its bars: at the top with the clock, at the bottom with the buttons. */
 private class Screen(val width: Int, val height: Int, val top: Int, val bottom: Int)
 
-@Suppress("DEPRECATION")
+/** As they were when the activities had these configurations: the system has to be asked for most of it. */
+private val screens = WeakHashMap<Activity, Pair<Configuration, Screen>>()
+
 private fun screen(activity: Activity): Screen {
+    val now = activity.resources.configuration
+    screens[activity]?.let { (then, screen) -> if (then == now) return screen }
+    return measure(activity).also { screens[activity] = Configuration(now) to it }
+}
+
+@Suppress("DEPRECATION")
+private fun measure(activity: Activity): Screen {
     if (Build.VERSION.SDK_INT >= 30) {
-        val m = activity.windowManager.currentWindowMetrics
+        val manager = activity.windowManager
+        val whole = manager.maximumWindowMetrics
         // Not those of the window: a small one has no bars over it.
-        val bars = activity.windowManager.maximumWindowMetrics.windowInsets
-            .getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-        return Screen(m.bounds.width(), m.bounds.height(), bars.top, bars.bottom)
+        val bars = whole.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+        val bounds = (if (activity.isInMultiWindowMode) manager.currentWindowMetrics else whole).bounds
+        return Screen(bounds.width(), bounds.height(), bars.top, bars.bottom)
     }
     val res = activity.resources
     fun bar(name: String) = res.getIdentifier(name, "dimen", "android").let { if (it > 0) res.getDimensionPixelSize(it) else 0 }

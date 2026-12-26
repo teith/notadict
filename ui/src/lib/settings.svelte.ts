@@ -1,5 +1,6 @@
 // What the reader has chosen. Kept in the browser storage of the app itself.
 import type { ButtonId, Place } from './bars.svelte';
+import * as colors from './colors';
 import { later } from './later';
 import {
   applySchemeToRoot,
@@ -219,6 +220,11 @@ function schemeOf(dark: boolean) {
 /** What the colours of a theme come from. */
 export const tint = (dark: boolean) => schemeOf(dark).of;
 const learnColors = async () => void (build ??= (await import('./scheme')).buildColorScheme);
+// Those that the app comes with need no counting.
+for (const dark of [true, false]) {
+  const { config, theme, of } = schemeOf(dark), own = dark ? colors.dark : colors.light;
+  if (JSON.stringify(config) === JSON.stringify(own.config)) counted[theme] = { of, scheme: own.scheme };
+}
 /** The app starts when it has colours for both themes. */
 export const colored = [true, false].every((dark) => counted[schemeOf(dark).theme]) ? Promise.resolve() : learnColors().then(() => [true, false].forEach(activeScheme));
 

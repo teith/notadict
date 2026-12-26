@@ -69,7 +69,7 @@ internal object Direct {
     @JvmStatic
     fun answer(@Suppress("UNUSED_PARAMETER") none: String): String? {
         // The page comes before all that has gathered while the browser was starting.
-        main.postAtFrontOfQueue(Native::answer)
+        main.postAtFrontOfQueue(::answerRust)
         return null
     }
 

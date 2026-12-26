@@ -10,6 +10,7 @@
   import { part, works } from './related.svelte.ts';
   import { prefs, type Group } from './settings.svelte.ts';
   import Pull from './Pull.svelte';
+  import Rows from './Rows.svelte';
   import Sortable from './Sortable.svelte';
 
   let { dicts = $bindable(), chosen = $bindable(), dark, working, busy, building, onadd, oninfo, onfolders, onrefresh, onindex, onbuild, onsay }: {
@@ -211,7 +212,7 @@
   {/if}
   {#if group && others.length}
     <h2 class="rest">{t(members.length ? 'groupOthers' : 'groupChoose')}</h2>
-    <ul class="grouped">{#each others as d (d.id)}<li>{@render line(d, false)}</li>{/each}</ul>
+    <ul class="grouped"><Rows items={others} id={(d) => d.id}>{#snippet row(d)}<li>{@render line(d, false)}</li>{/snippet}</Rows></ul>
   {/if}
   {#if !shown.length && !others.length}<p class="busy">{t('nothing')}</p>{/if}
 {/if}

@@ -1,6 +1,6 @@
 <script lang="ts">
   // A text from another app or the clipboard: every word opens with a touch.
-  import { kept } from './favorites.svelte.ts';
+  import { favorites } from './favorites.svelte.ts';
   import { t } from './i18n';
   import { noteOf } from './notes.svelte';
 
@@ -27,8 +27,9 @@
     return out;
   }
   let lines = $derived(text.split(/\n+/).filter((l) => l.trim()).map(cut));
+  let starred = $derived(new Set(favorites.folders.flatMap((f) => f.words)));
   /** Words that wear a mark already. */
-  const mine = (w: string) => kept(w) || kept(w.toLowerCase()) || !!noteOf(w);
+  const mine = (w: string) => starred.has(w) || starred.has(w.toLowerCase()) || !!noteOf(w);
 </script>
 
 <article>
