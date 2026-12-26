@@ -3059,7 +3059,7 @@ impl Reader<'_> {
                 let comma = |gap: &str| gap.contains([',', '，', '،']);
                 let only = || (i == 0 || !comma(&text[atoms[i - 1].to..atoms[i].from])) && atoms.get(j).is_none_or(|b| !comma(&text[last.to..b.from]));
                 let small = (count == 4 && only() && part.split(' ').next().is_some_and(labels::article)) as usize;
-                let short = !ending && !goes_on && (1..=3).contains(&(count - objects - small)) && part.chars().count() > 1 && part.char_indices().all(|c| is_letter(c.1) || sign(c)) && !named;
+                let short = !ending && !goes_on && (1..=3).contains(&count.saturating_sub(objects + small)) && part.chars().count() > 1 && part.char_indices().all(|c| is_letter(c.1) || sign(c)) && !named;
                 // A colon after it makes it a mark, not a meaning.
                 let mark = last.after == Sep::Colon || (short_form && count < 3) || name || labels::formula(part).is_some_and(|f| f.0 & labels::FORM > 0);
                 // "See --Matt. xxiii. 27"
@@ -3525,6 +3525,8 @@ mod tests {
         assert_eq!(texts("legs, arms, or wings of unusual size"), "");
         assert_eq!(texts("Record, state, note, register, and all that is told"), "");
         assert_eq!(texts("Record, state, and that is all of it, note, register"), "");
+        // An article and three marks of objects leave no word at all.
+        assert_eq!(texts("s jdn jdm etw"), "");
         // An article is not counted, unless the sentence goes on.
         assert_eq!(texts("a source of income; glad"), "a source of income, glad");
         assert_eq!(texts("a village in Iclod, Cluj County, Romania; glad"), "glad");
