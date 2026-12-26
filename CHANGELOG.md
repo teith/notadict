@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Related words: many more translations and synonyms are read. Up to now a translation could be missed when it was the last one before the number of the next meaning, when it stood at the very end of an article, when a mark of gender stood between its words, when it began like the mark of a part of speech ("a spider", "с трудом"), or when a longer expression stood in the same list. Verbs of Czech dictionaries were not read at all.
+- Related words: fewer that have nothing to do with the word. Explanations such as "jemand, der singt" or "то, что…" and lists of subjects before a colon are no longer taken for translations. Dictionaries made from Wiktionary have such an explanation under each translation; the synonyms in it are shown instead.
+- Related words: French and Spanish headwords with the end of another form ("ogival, ale", "amigo, ga") have words of one root and phrases too. In Cambridge dictionaries, words with an article of two parts ("can", "part") have their subjects again. In Webster's, phrases no longer get the synonyms of other phrases from the same article.
+- Dictionaries are prepared for related words anew once after this update, if you use them.
+
 ## 0.8.0
 
 - The app opens faster, most of all on slow phones. Android draws the first screen itself, before the browser inside the app has started, and a word can be typed or tapped there at once. Dictionaries are made ready meanwhile, each opened only when it is needed, and the first search does not wait for them. After an update they are looked through anew, and that happens as soon as the update is there, not when the app is opened.

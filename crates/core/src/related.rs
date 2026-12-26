@@ -568,6 +568,8 @@ struct Reader<'k> {
     above: bool,
     /// The article begins with another word.
     other: bool,
+    /// The phrase that it begins with, folded, when the first line tells what it is.
+    first: Option<String>,
     sense: u32,
     line: u32,
     /// Brackets that the line has left open.
@@ -614,7 +616,7 @@ pub fn opening(html: &str, word: &str, most: usize) -> Vec<String> {
 /// `gather`: how many of the first words are wanted. `only`: nothing after them is of interest.
 fn go(html: &str, word: &str, custom: Custom, known: &mut dyn FnMut(&str) -> bool, gather: usize, only: bool) -> Facts {
     let affix = word.starts_with(['-', '‑', '–']) || word.ends_with(['-', '‑', '–']);
-    let mut r = Reader { known, custom, own: crate::fold(word), affix, facts: Facts::default(), text: String::new(), runs: vec![], links: vec![], atoms: vec![], section: None, carry: None, entry: None, title: None, above: true, other: false, sense: 0, line: 0, deep: 0, pos: None, part: 0, sentence: 0, number: false, counted: 0, translated: (0, 0), next: false, headed: false, shut: 0, synonyms: 0, gather: if only { usize::MAX } else { gather } };
+    let mut r = Reader { known, custom, own: crate::fold(word), affix, facts: Facts::default(), text: String::new(), runs: vec![], links: vec![], atoms: vec![], section: None, carry: None, entry: None, title: None, above: true, other: false, first: None, sense: 0, line: 0, deep: 0, pos: None, part: 0, sentence: 0, number: false, counted: 0, translated: (0, 0), next: false, headed: false, shut: 0, synonyms: 0, gather: if only { usize::MAX } else { gather } };
     let mut stack: Vec<Open> = Vec::new();
     let mut look = Look::default();
     let mut elements = 0;
@@ -874,7 +876,11 @@ fn has_room(wide: usize, full: usize, next: &str) -> bool {
 /// In a text with such lines: a sentence that has not ended.
 fn goes_on(line: &str, next: &str) -> bool {
     let next = next.trim_start();
-    !line.trim_end().ends_with(['.', ';', ':', '!', '?', '|']) && next.starts_with(|c: char| c.is_lowercase() || matches!(c, '(' | '{' | '.' | ','))
+    !line.trim_end().ends_with(['.', ';', ':', '!', '?', '|']) && next.starts_with(|c: char| c.is_lowercase() || matches!(c, '(' | '{' | '.' | ',')) && !is_lettered(next)
+}
+/// "(a) A hawk", "(2) A harrier".
+fn is_lettered(line: &str) -> bool {
+    line.trim_start().strip_prefix('(').is_some_and(|t| t.starts_with(|c: char| c.is_ascii_alphanumeric()) && t[1..].starts_with(')'))
 }
 /// Whether a line of a wrapped text is the last one of its paragraph. Two spaces at the end
 /// say so in some files, in others only the next line tells.
@@ -884,7 +890,7 @@ fn ends(line: &str, blank: bool, next: &str) -> bool {
     // "1.\nGlad"
     let number = !line.contains(is_letter) && !line.trim().is_empty();
     // "2) Glad", and "2: glad", but not "12:30".
-    let counted = bare.len() < next.len() && (bare.starts_with(['.', ')', '°']) || bare.starts_with(": "));
+    let counted = is_lettered(next) || bare.len() < next.len() && (bare.starts_with(['.', ')', '°']) || bare.starts_with(": "));
     next.is_empty() || (!number && (blank || counted || next.starts_with(['•', '♦', '◊', '■', '▪', '●'])))
 }
 
@@ -1418,16 +1424,19 @@ impl Reader<'_> {
         self.walk_text(&text, atoms, head, indent);
         if !goes_on {
             // "{Marsh hawk}. (Zool.)", and in the next lines "(a) A hawk", "(b) The marsh harrier."
-            let part = text.trim_start().strip_prefix('(').is_some_and(|t| t.starts_with(|c: char| c.is_ascii_alphanumeric()) && t[1..].starts_with(')'));
+            let part = is_lettered(&text);
             let under = |line: u16| (indent > line || (indent == line && part)) && head == 0;
             self.entry = self.entry.filter(|e| under(e.indent));
             let title = self.title.take().filter(|(_, line)| under(*line));
             if self.entry.is_none_or(|e| !e.longer) {
                 let titled = title.is_some();
                 let (names, line) = title.unwrap_or_else(|| (self.names(&text, atoms), indent));
+                if self.above && head != ABOVE {
+                    self.first = names.first().filter(|name| name.contains(' ') && (self.known)(name)).map(|name| crate::fold(name));
+                }
                 // An article that begins with its word is about that one.
                 let own = self.other && names.iter().any(|name| crate::fold(name) == self.own);
-                let longer = names.first().is_some_and(|name| self.is_longer(name));
+                let longer = names.first().is_some_and(|name| self.is_longer(name) || self.is_beside(name));
                 if atoms.len() == 1 && !titled {
                     // "{To lay to}" may have its meanings in the next lines. "Layer: {protocol
                     // layer}" is a reference.
@@ -1443,8 +1452,12 @@ impl Reader<'_> {
                 }
             }
             if self.above && head != ABOVE {
-                self.above = false;
-                self.other = crate::fold(start(&text, 200)).strip_prefix(self.own.as_str()).is_none_or(|t| t.starts_with(is_word));
+                let begins = start(&text, 200);
+                let own = |t: &str| crate::fold(t).strip_prefix(self.own.as_str()).is_some_and(|t| !t.starts_with(is_word));
+                // The number may have a line of its own.
+                let part = first_part(begins);
+                self.above = part == Some("") && !own(begins);
+                self.other = !self.above && !own(begins) && !part.is_some_and(own);
             }
         }
         if let Some(e) = self.entry {
@@ -1525,6 +1538,16 @@ impl Reader<'_> {
         // Longer ones are sentences: examples. And words of one root are in definitions:
         // "a building where things are stored" is no phrase with "storehouse".
         (own.len() + 1..=6.max(own.len() + 1)).contains(&parts.len()) && !own.is_empty() && own.iter().all(|o| parts.iter().any(|p| is_form(p, o)))
+    }
+
+    /// Some files cut long articles, and the second half of "white" begins with a phrase: "{White
+    /// elm}, a tree" is followed by "{White ensign}" and by all the others.
+    fn is_beside(&mut self, phrase: &str) -> bool {
+        let Some(first) = &self.first else { return false };
+        let key = crate::fold(phrase);
+        let shared = |w: &str| first.split(' ').any(|f| is_form(w, f));
+        let some = key.split(' ').any(|w| w.chars().count() > 2 && !labels::article(w) && shared(w));
+        some && key != self.own && !key.split(' ').all(shared) && (self.known)(phrase)
     }
 
     /// "ЧЕПРАК см. чапрак": the word of the article and a caption, with nothing between them.
@@ -3307,6 +3330,15 @@ fn start(text: &str, most: usize) -> &str {
     &text[..end.unwrap_or(0)]
 }
 
+/// "▪ I. can … ▪ II. can …": what follows the number of the first part, when an article has some.
+pub fn first_part(text: &str) -> Option<&str> {
+    let text = text.trim_start_matches(|c: char| !is_word(c)).strip_prefix(['I', '1'])?;
+    let rest = text.strip_prefix(['.', ')']).unwrap_or(text);
+    // Not in "I can" and "1.5".
+    let ends = rest.is_empty() || rest.starts_with('\n') || (rest.len() < text.len() && rest.starts_with(char::is_whitespace));
+    ends.then(|| rest.trim_start())
+}
+
 /// How few brackets are open somewhere between two pieces, when so many are after the first.
 fn lowest(between: &str, mut depth: u8) -> u8 {
     let mut least = depth;
@@ -3888,6 +3920,26 @@ mod tests {
         ] {
             assert_eq!(of(own, lines), want, "{lines}");
         }
+    }
+
+    /// The second half of a long article: it begins with a phrase, and the others follow.
+    #[test]
+    fn halves_of_articles() {
+        let link = |text: &str| text.split('{').map(|t| t.split_once('}').map_or(t.to_string(), |(w, t)| format!("<a href=\"entry://{w}\">{w}</a>{t}"))).collect::<String>();
+        let links = |lines: &str| lines.split('\n').map(|l| format!("<p>{}</p>", link(l))).collect::<String>();
+        let white = links("{White elm} (Bot.), a tall tree ({Ulmus}), the timber of which is hard.\n{White flag}. See {Truce}.\n{White moth}, a fair moth; -- called also {ermine moth}.");
+        let of = |own: &str, html: &str, unknown: &str| {
+            let all = read(html, own, Custom::default(), &mut |w| w != unknown);
+            let rels = |f: &Facts| f.rels.iter().map(|r| format!("{:?}:{}", r.kind, r.word)).collect::<Vec<_>>().join(" ");
+            (rels(&all), all.phrases().iter().map(|(key, f)| format!("{key} = {}", rels(f))).collect::<Vec<_>>().join("; "))
+        };
+        assert_eq!(of("white elm", &white, ""), ("".into(), "white flag = See:Truce; white moth = Syn:ermine moth".into()));
+        // A word that is in the first of them only has nothing to do with the others.
+        assert_eq!(of("ulmus", &white, "").0, "");
+        assert_eq!(of("white moth", &white, "").1, "white flag = See:Truce; white moth = Syn:ermine moth");
+        // Two translations, which are no headwords.
+        let year = read("<p><b>financial year</b> (econ.)</p><p><b>fiscal year</b> (econ.)</p>", "fiskalni rok", Custom::default(), &mut |w| w != "financial year");
+        assert_eq!((year.pieces.len(), year.inside.len()), (2, 0));
     }
 
     /// Words of one phrase may look different, and the first of them alone is not meant.

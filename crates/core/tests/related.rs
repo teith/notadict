@@ -627,6 +627,22 @@ fn dictd(articles: &[(&[&str], &str)]) -> Book {
     Book::of_files(&[("d.index", index.concat().as_bytes()), ("d.dict", text.as_bytes())]).ready()
 }
 
+/// "▪ I. can … ▪ II. can …": the number of its first part is not the word that an article is about.
+#[test]
+fn articles_of_two_parts() {
+    let part = |n: &str, text: &str| format!("\t[m0][b][c darkmagenta]▪ [u]{n}[/u][/c][/b][/m]\n{text}");
+    let topic = |of: &str| format!("\t[m3][c darkslategray][u]Thesaurus[/u][sup]+[/sup]:[/c] <<↑{of}>>[/m]\n");
+    let verb = "\t[m1][b]can[/b] [c]verb[/c][/m]\n\t[m2]to know how to do a thing[/m]\n";
+    let noun = "\t[m1][b]can[/b] [c]noun[/c][/m]\n\t[m2]a closed box of thin metal[/m]\n";
+    let can = part("I.", &format!("{verb}{}", topic("Abilities"))) + &part("II.", &format!("{noun}{}", topic("Boxes")));
+    let one = |word: &str, of: &str| format!("{word}\n\t[m1][b]{word}[/b] [c]noun[/c][/m]\n\t[m2]what the word {word} says of itself[/m]\n{}", topic(of));
+    let boxes = ["crate", "carton", "casket", "trunk"];
+    let body = format!("can\n{can}{}{}I\n\t[m1][b]I[/b] [c]pronoun[/c][/m]\n\t[m2]the person who speaks[/m]\n", boxes.map(|w| one(w, "Boxes")).concat(), one("talent", "Abilities"));
+    let b = Book::new("en.dsl", &dsl("English", "English", &body)).ready();
+    assert_eq!(b.of("crate"), "topic: [Boxes] can, carton, casket, trunk");
+    assert_eq!(b.of("can"), "topic: [Abilities] talent [Boxes] carton, casket, crate, trunk");
+}
+
 /// "Marsh hawk" has some lines of its own in the article "marsh". In some files it leads to that
 /// article, in others it has a copy of it.
 #[test]
@@ -647,7 +663,8 @@ fn phrases_in_the_article_of_their_word() {
     let ar = |word: &str, text: &str| format!("<ar><k>{word}</k>\n{}</ar>\n", text.replace('{', "<kref>").replace('}', "</kref>"));
     let copies: String = words.iter().map(|w| ar(w, marsh)).chain(others.iter().map(|(w, text)| ar(w, text))).collect();
     let copies = Book::new("w.xdxf", &format!("<?xml version=\"1.0\"?>\n<xdxf lang_from=\"ENG\" lang_to=\"ENG\" format=\"visual\"><full_name>Little</full_name>\n{copies}</xdxf>")).ready();
-    assert_eq!(leads.of("Marsh hawk"), "syn: Hen harrier, Mouse hawk; card: Marsh, Marsh fever");
+    // Nothing tells that the first file is in one language.
+    assert_eq!(leads.of("Marsh hawk"), "syn: Hen harrier, Mouse hawk; same: [A bird of prey] Hawk; card: Marsh, Marsh fever");
     assert_eq!(copies.of("Marsh hawk"), "syn: Hen harrier, Mouse hawk; card: Marsh");
     assert_eq!(copies.of("Marsh fever"), "near: Ague; card: Marsh");
     for b in [leads, copies] {

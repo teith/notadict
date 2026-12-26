@@ -945,23 +945,28 @@ fn unsaid(text: &str, all: bool) -> String {
 /// Pages may have a lot of markup before the first word.
 const FIRST: [usize; 3] = [160, 700, 6000];
 
-/// The first words of an article.
-struct Begins(String);
+/// The first words of an article, and whether the first one is only the number of its first part.
+struct Begins(String, bool);
 impl Begins {
     fn of(html: &str) -> Self {
-        let mut words = Vec::new();
+        let (mut words, mut part) = (Vec::new(), false);
         for most in &FIRST[1..] {
             let (text, all) = beginning(html, *most);
+            part = rel::first_part(&text).is_some();
             words = fulltext::words(&text).map(|w| w.0).take(20).collect();
             if all || words.len() > 12 {
                 break;
             }
         }
-        Begins(format!(" {} ", words.join(" ")))
+        Begins(format!(" {} ", words.join(" ")), part)
+    }
+    fn word(&self) -> Option<&str> {
+        self.0.split(' ').nth(1 + self.1 as usize)
     }
     /// Whether a folded headword comes first.
     fn first(&self, fold: &str) -> bool {
-        spelt(self.0.split(' '), fold)
+        let words = self.0.split(' ');
+        spelt(words.clone(), fold) || (self.1 && spelt(words.skip(2), fold))
     }
 }
 /// Whether the first of these words are a folded headword. Some lists have "yellowbellied" for
@@ -1631,7 +1636,7 @@ impl Near<'_> {
             let main = card.iter().filter(|w| begins.first(&fold(w))).max_by_key(|w| w.len()).cloned();
             // Some files have a copy of the article for each of its words. One that begins with
             // "launch sites" is not about "launch".
-            let main = main.or_else(|| self.word(begins.0.split(' ').nth(1)?).filter(|_| heads && !begins.first(&key)));
+            let main = main.or_else(|| self.word(begins.word()?).filter(|_| heads && !begins.first(&key)));
             let mut about_it = true;
             if let Some(main) = main.filter(|w| bare(&fold(w)) != key && !again(&shown, &fold(w))) {
                 first.push(main);
