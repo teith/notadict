@@ -44,9 +44,21 @@ cargo test             # the core
 npm run check          # types of the interface, after `npm run wasm`
 npm run i18n           # translations
 cargo run --release --example dictcli -p dict-core -- <folder> <cache> suggest '{"query":"horse"}'
+cargo run --release --example related -p dict-core -- <folder> <cache> happy sail     # related words of these
+cargo run --release --example related -p dict-core -- <folder> <cache> --new 300      # of 300 random ones, with times
 ```
 
 `cargo test --workspace` also builds the desktop app and needs GTK on Linux.
+
+## Related words
+
+- `related.rs` in the core reads one article: which words it names and what they are to its own word.
+- `related/labels.rs` has what dictionaries call such relations and parts of speech: "Syn.", "син.", "то же, что". A name that is missing is one more line there.
+- `related/family.rs` learns from a list of headwords how words of one root are made. Endings and prefixes of languages are not built in, and must not be.
+- `related/roots.rs` and `related/ties.rs` are the two files of a dictionary: `.kin` is made from its headwords, `.ties` from all its articles. When the same dictionary has to get other files after a change, raise the version in `MAGIC`.
+- `engine/related.rs` makes these files a step at a time, only while somebody looks at "Related", and puts an answer together.
+
+A word is shown only if it is a headword of the same dictionary. A group that is empty is better than a group with a wrong word in it: look at many random words of several dictionaries (the example `related`) after every change.
 
 ## Old WebViews
 
