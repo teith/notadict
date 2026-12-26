@@ -22,6 +22,7 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     // Newer versions need Android 6.
     implementation("androidx.webkit:webkit:1.14.0")
+    implementation("androidx.profileinstaller:profileinstaller:1.4.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation(project(":tauri-android"))
 }

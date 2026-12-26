@@ -368,6 +368,34 @@ fn a_start_leaves_dictionaries_alone() {
     assert_eq!(ask(&start(), "refresh", json!({ "quick": true })), (dicts, 0));
 }
 
+/// Takes a while to read what was found the last time.
+struct Sleepy(Arc<Mem>);
+impl Store for Sleepy {
+    fn get(&self, name: &str) -> Option<Source> {
+        if name == "catalogue.json" {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        self.0.get(name)
+    }
+    fn put(&self, name: &str, data: &[u8]) -> Result<()> {
+        self.0.put(name, data)
+    }
+    fn remove(&self, name: &str) {
+        self.0.remove(name)
+    }
+}
+#[test]
+fn two_who_ask_at_the_start_leave_dictionaries_alone() {
+    let (files, store, dicts) = watched();
+    let e = Engine::new(Arc::new(files.clone()), Arc::new(Sleepy(store)));
+    let before = files.1.load(SeqCst);
+    std::thread::scope(|s| {
+        let both = [(); 2].map(|_| s.spawn(|| e.call("refresh", &json!({ "quick": true })).unwrap()));
+        both.into_iter().for_each(|one| assert_eq!(one.join().unwrap(), dicts));
+    });
+    assert_eq!(files.1.load(SeqCst), before);
+}
+
 #[test]
 fn a_word_from_another_app_is_ready_when_asked_for() {
     let (files, store, dicts) = watched();

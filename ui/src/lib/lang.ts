@@ -1,6 +1,7 @@
 import { backend } from './backend';
 import { t } from './i18n';
 import { follow, language } from './language.svelte';
+import { cache, load } from './settings.svelte.ts';
 
 let names: Intl.DisplayNames | undefined;
 let namesIn = '';
@@ -11,11 +12,12 @@ function browserNames() {
 }
 
 let started = false;
-/** WebViews of some systems come without names of languages. */
+/** WebViews of some systems come without names of languages. It takes long to see, so once is enough. */
 export async function learnNames() {
   started = true;
-  const code = language.code;
-  if (browserNames() && browserNames()!.of('en') !== 'en') return;
+  const code = language.code, here = `${code} ${navigator.userAgent}`;
+  if (load('named', '') === here) return;
+  if (browserNames() && browserNames()!.of('en') !== 'en') return cache('named', here);
   const known = await backend.languageNames(await backend.call('codes', {}), code);
   if (code === language.code) language.names = known;
 }
