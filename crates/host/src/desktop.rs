@@ -151,6 +151,10 @@ impl<R: Runtime> Host<R> {
         Ok(())
     }
 
+    pub fn keyboard(&self, _: &WebviewWindow<R>) -> Result<(), String> {
+        Ok(())
+    }
+
     pub fn volume_keys(&self, _on: bool) -> Result<(), String> {
         Ok(())
     }

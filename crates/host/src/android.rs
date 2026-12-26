@@ -288,6 +288,11 @@ impl<R: Runtime> Host<R> {
         self.run_in::<Value>(w, "dock", json!({ "top": top, "smooth": smooth })).map(drop)
     }
 
+    /// Brings the keyboard for the field that has the focus in the page.
+    pub fn keyboard(&self, w: &WebviewWindow<R>) -> Result<(), String> {
+        self.run_in::<Value>(w, "keyboard", json!({})).map(drop)
+    }
+
     /// Whether the volume keys turn pages.
     pub fn volume_keys(&self, on: bool) -> Result<(), String> {
         self.run::<Value>("volumeKeys", json!({ "full": on })).map(drop)

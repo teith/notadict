@@ -209,6 +209,8 @@ export interface Backend {
   popupFull(full: boolean): void;
   /** Moves the popup to the top or to the bottom of the screen. */
   dock(top: boolean, smooth: boolean): void;
+  /** Brings the keyboard for the field that has the focus. A page may not do that before it was touched. */
+  keyboard?(): void;
   /** Volume keys turn pages while it is on. */
   volumeKeys(on: boolean): void;
   /** From the popup to the app itself. */
@@ -306,6 +308,7 @@ const app: Backend = {
   cover: page.first?.start.mark ? (name, text) => void invoke('cover', { name, text }) : undefined,
   popupFull: (full) => void invoke('popup_full', { full }),
   dock: (top, smooth) => void invoke('dock', { top, smooth }),
+  keyboard: () => void invoke('keyboard'),
   volumeKeys: (on) => void invoke('volume_keys', { on }),
   openMain: (word) => void invoke('open_main', { word }),
   close: () => void invoke('close'),

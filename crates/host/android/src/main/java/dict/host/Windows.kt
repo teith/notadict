@@ -21,6 +21,7 @@ import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
@@ -122,6 +123,21 @@ private fun tellEdges(activity: Activity) {
 /** The page cannot know it from its height: a small window grows when the keyboard comes, see `shape`. */
 private fun tellKeyboard(activity: Activity, up: Boolean) {
     pages[activity]?.tell("window.setKeyboard && setKeyboard($up)")
+}
+
+/**
+ * Brings the keyboard for the field that has the focus in the page. The browser does that by itself only
+ * after a touch. It hears of the field a little later than the page, and until then, or while the window is
+ * not in front, the system would refuse. When the reader has gone elsewhere meanwhile, nothing comes.
+ */
+internal fun bringKeyboard(activity: Activity, tries: Int = 40) {
+    val page = pages[activity]?.view ?: return
+    page.requestFocus()
+    // Before Android 8 the browser does not tell whether there is a field.
+    val ready = if (Build.VERSION.SDK_INT >= 26) page.onCheckIsTextEditor() else tries <= 34
+    val keyboard = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+    if (ready && page.hasWindowFocus() && keyboard.showSoftInput(page, InputMethodManager.SHOW_IMPLICIT)) return
+    if (tries > 0) main.postDelayed({ if (!activity.isDestroyed) bringKeyboard(activity, tries - 1) }, 50)
 }
 
 /**

@@ -102,6 +102,13 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
     }
 
     @Command
+    fun keyboard(invoke: Invoke) {
+        val activity = window(invoke)
+        activity.runOnUiThread { bringKeyboard(activity) }
+        invoke.resolve()
+    }
+
+    @Command
     fun volumeKeys(invoke: Invoke) {
         volumeKeys = invoke.getArgs().getBoolean("full")
         invoke.resolve()

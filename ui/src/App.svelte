@@ -1121,9 +1121,19 @@
     tab = 0;
     screen = { at: 'home' };
   }
+  /** For typing, right from the start. Without dictionaries there is no field. */
+  function ready() {
+    if (!input || !backend.keyboard) return;
+    input.focus();
+    backend.keyboard();
+  }
   /** The window was opened for this word, or for typing one. */
   function bring(word?: string) {
-    if (!word) return void (popup && tick().then(() => input?.focus()));
+    if (!word) {
+      if (popup) void tick().then(() => input?.focus());
+      else if (prefs.keyboard) void tick().then(ready);
+      return;
+    }
     // A word from another app does not take the place of one being read.
     if (!popup) tab = 0;
     take(word);
