@@ -1,6 +1,7 @@
 use crate::{
     adapt::Adapt,
     bad,
+    crew::each,
     fold::{base_forms, fold},
     formats::{self, resource_key, zip::Zip, Article, Dictionary, Meta, Sink},
     fulltext,
@@ -203,40 +204,6 @@ impl Sink for Builders {
 
 /// A base form, folded, and the name of the Hunspell dictionary that knows it.
 type Stem = (String, String);
-
-/// Does the same with every item, with help where there are threads and enough to do.
-fn each<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R> {
-    /// Even asking for the number of cores takes a while.
-    static CORES: OnceLock<usize> = OnceLock::new();
-    /// Making a thread takes a fifth of that, and sometimes a hundred times as long.
-    const ALONE: Duration = Duration::from_micros(500);
-    if cfg!(target_family = "wasm") || items.len() < 2 {
-        return items.into_iter().map(f).collect();
-    }
-    let mut done = Vec::new();
-    let mut rest = items.into_iter().enumerate();
-    // Mostly everything is known already. The longest work is in front, so this begins with the last one.
-    let since = Instant::now();
-    while since.elapsed() < ALONE {
-        let Some((i, item)) = rest.next_back() else { break };
-        done.push((i, f(item)));
-    }
-    let many = if rest.len() < 2 { 1 } else { rest.len().min(4).min(*CORES.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()))) };
-    let (rest, done) = (Mutex::new(rest), Mutex::new(done));
-    let work = || loop {
-        let next = rest.lock().unwrap().next();
-        let Some((i, item)) = next else { break };
-        let r = f(item);
-        done.lock().unwrap().push((i, r));
-    };
-    std::thread::scope(|s| {
-        (1..many).for_each(|_| _ = s.spawn(work));
-        work();
-    });
-    let mut done = done.into_inner().unwrap();
-    done.sort_by_key(|x| x.0);
-    done.into_iter().map(|x| x.1).collect()
-}
 
 /// The words of a text without the punctuation around them.
 fn pieces(text: &str) -> Vec<&str> {
