@@ -148,7 +148,8 @@ const plainScripts: Plugin = {
       scripts.push(`<script defer src="./${c.fileName}"></script>`);
     }
     const page = files['index.html'];
-    if (page?.type === 'asset') page.source = String(page.source).replace(/<script type="module".*?<\/script>/, scripts.join('\n    '));
+    // Nobody sees the icon of a page there, but WebView gets it and draws it as soon as it can.
+    if (page?.type === 'asset') page.source = String(page.source).replace(/<script type="module".*?<\/script>/, scripts.join('\n    ')).replace(/(<link rel="icon" href=)"[^"]*"/, '$1"data:,"');
     const read = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\/\/# sourceMappingURL.*/, '');
     this.emitFile({ type: 'asset', fileName: 'old.js', source: read('../node_modules/core-js-bundle/minified.js') + '\n' + read('./old.js') });
   } },
