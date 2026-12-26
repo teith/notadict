@@ -201,6 +201,10 @@ fn languages_phrases_typos_and_forms() {
     assert_eq!(within("cats", json!([one, two])), [one.clone(), two.clone()]);
     assert_eq!(within("cats", json!([two, one, "gone"])), [two.clone(), one.clone()]);
 
+    // One more in front of them, whether it was chosen or not.
+    let r = call("lookup", json!({ "word": "cats", "dicts": [one], "first": two }));
+    assert_eq!(r["dicts"].as_array().unwrap().iter().map(|d| &d["id"]).collect::<Vec<_>>(), [two, one]);
+
     // A phrase falls into the longest pieces that are known.
     let r = call("lookup", json!({ "word": "Big cats, in the dog house!" }));
     let parts: Vec<_> = r["parts"].as_array().unwrap().iter().map(|p| (p["text"].as_str().unwrap(), p["word"].as_str())).collect();
@@ -450,6 +454,9 @@ fn a_word_from_another_app_is_ready_when_asked_for() {
     e.expect("cats", "http://x");
     e.call("arrange", &json!({ "order": [], "off": [id] })).unwrap();
     assert_eq!(lookup(&e, "cats")["dicts"], json!([]));
+    // Unless the word comes from the list of that very dictionary.
+    let listed = e.call("lookup", &json!({ "word": "cats", "first": id })).unwrap();
+    assert_eq!(listed["dicts"][0]["id"], json!(id));
 }
 
 #[test]

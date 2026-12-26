@@ -34,6 +34,8 @@ export interface Suggestions {
 /** Which dictionaries to search in, in this order; all enabled ones by default. */
 export interface Within {
   dicts?: string[];
+  /** One more before them, even if it is off. */
+  first?: string;
 }
 export interface Folder {
   id: string;
@@ -266,9 +268,9 @@ const app: Backend = {
     };
     void invoke('shown');
   },
-  found: (word, { dicts }) => {
+  found: (word, { dicts, first }) => {
     const found = page.first?.found;
-    if (!fresh || found?.word !== word || String(found.dicts ?? '') !== String(dicts ?? '')) return;
+    if (!fresh || first || found?.word !== word || String(found.dicts ?? '') !== String(dicts ?? '')) return;
     fresh = false;
     return found;
   },

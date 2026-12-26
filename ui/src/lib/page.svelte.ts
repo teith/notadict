@@ -36,7 +36,7 @@ export class WordPage {
     const dicts = this.found?.dicts ?? [];
     if (this.everything) return dicts;
     // Without the word in that dictionary the others are better than nothing.
-    if (prefs.linkDict === 'only' && this.link && dicts[0]?.id === this.link) return dicts.slice(0, 1);
+    if (!this.listed && prefs.linkDict === 'only' && this.link && dicts[0]?.id === this.link) return dicts.slice(0, 1);
     return prefs.stopAfter ? dicts.slice(0, prefs.stopAfter) : dicts;
   });
   /** The dictionaries that have got the cards which were there before the word. */
@@ -59,8 +59,10 @@ export class WordPage {
   place = $state({ name: '', times: 0 });
   /** How many times it was followed when each dictionary last went there. */
   went: Record<string, number> = {};
+  /** The word comes from the list of that dictionary: it is the first one, whatever is set for links. */
+  listed = $state(false);
   private get link() {
-    return prefs.linkDict && this.from;
+    return (this.listed || prefs.linkDict) && this.from;
   }
   /** Where to go when enough of the page is there. */
   want: number;

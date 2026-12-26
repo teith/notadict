@@ -288,7 +288,7 @@ impl Engine {
     }
     fn answer(&self, word: &str, args: &Value, get: impl FnOnce(&mut Option<Found>) -> Option<Found>) -> Result<Value> {
         let ready = match &mut *self.start.expected() {
-            Some(e) if e.word == word && e.dicts == args["dicts"] => get(&mut e.found),
+            Some(e) if e.word == word && e.dicts == args["dicts"] && args["first"].is_null() => get(&mut e.found),
             _ => None,
         };
         match ready {

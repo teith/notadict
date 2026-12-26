@@ -11,6 +11,7 @@
   import { group, muted, within } from './lib/groups.svelte';
   import { count, t } from './lib/i18n';
   import { language } from './lib/language.svelte';
+  import { WordList } from './lib/headwords.svelte.ts';
   import Icon from './lib/Icon.svelte';
   import { learnNames } from './lib/lang';
   import { later } from './lib/later';
@@ -36,7 +37,7 @@
   type Screen =
     | { at: Section | 'tabs' | 'word' | 'review' | 'bars' }
     | { at: 'search'; query?: string }
-    | { at: 'headwords'; id: string }
+    | { at: 'headwords'; id: string; list: WordList }
     | { at: 'setting'; part: PartId }
     | { at: 'texts'; query: string }
     | { at: 'reading'; text: string };
@@ -144,12 +145,12 @@
   const anotherTab = () => 1 + Math.max(0, ...tabs.map((x) => x.id));
 
   /** Opens a word beside the one being read. */
-  function aside(word: string, behind = prefs.tabsBehind, from?: string) {
+  function aside(word: string, behind = prefs.tabsBehind, from?: string, listed = false) {
     const same = tabs.find((x) => x.word === word);
     if (same && same.id === tab) return;
     const id = same?.id ?? anotherTab();
-    if (same) reopen(same, from);
-    if (!same) tabs.splice(tabs.findIndex((x) => x.id === tab) + 1 || tabs.length, 0, { id, word, scroll: 0, from });
+    if (same) reopen(same, from, listed);
+    if (!same) tabs.splice(tabs.findIndex((x) => x.id === tab) + 1 || tabs.length, 0, { id, word, scroll: 0, from, listed });
     if (!behind) return openTab(id);
     const made = tabs.find((x) => x.id === id)!;
     // Ready before it is asked for.
@@ -208,6 +209,7 @@
       p = new WordPage(x.id, x.word, x.scroll, x.from);
       pages = [...pages, p];
     }
+    p.listed = !!x.listed;
     p.seen = ++clock;
     if (pages.length > ROOM) {
       const old = pages.filter((q) => q !== p && q !== page).sort((a, b) => a.seen - b.seen)[0];
@@ -233,16 +235,23 @@
     p.current = p.seats[0] ?? '';
     return answer;
   }
+  /** Where the word of a page is looked up: also in the dictionary whose list it comes from, if that one is off or not in the group. */
+  function scope(p: WordPage) {
+    const usual = within(dicts), { from } = p;
+    if (!p.listed || !from || muted.ids.includes(from)) return usual;
+    const ids = usual.dicts ?? dicts.filter((d) => d.enabled).map((d) => d.id);
+    return ids.includes(from) ? usual : { ...usual, first: from };
+  }
   async function fill(p: WordPage) {
     if (p.found) return p.found;
     // It is on the page in its first frame.
-    const there = backend.found?.(p.word, within(dicts));
+    const there = backend.found?.(p.word, scope(p));
     if (there) {
       p.made = Object.keys(there.pages).length;
       return put(p, there.answer);
     }
     // A word that is opened comes here twice.
-    const r = await (p.asked ??= backend.call('lookup', { word: p.word, ...within(dicts) }).catch(fail));
+    const r = await (p.asked ??= backend.call('lookup', { word: p.word, ...scope(p) }).catch(fail));
     p.asked = undefined;
     return r && put(p, r);
   }
@@ -427,7 +436,7 @@
     if (query && screen.at !== 'word') void suggest();
   }
   async function renew(p: WordPage) {
-    const r = await backend.call('lookup', { word: p.word, ...within(dicts) }).catch(fail);
+    const r = await backend.call('lookup', { word: p.word, ...scope(p) }).catch(fail);
     // The same answer must not disturb the reader.
     if (!r || JSON.stringify(r) === JSON.stringify(p.answer)) return;
     p.answer = r;
@@ -493,20 +502,20 @@
     input.focus();
   }
   /** With Ctrl, the middle button or a long press words open in a new tab. */
-  function open(word: string, e?: Event | boolean, from?: string) {
+  function open(word: string, e?: Event | boolean, from?: string, listed = false) {
     word = word.trim();
     if (!word) return;
     const apart = typeof e === 'object' ? e.type === 'contextmenu' || (e instanceof MouseEvent && (e.ctrlKey || e.metaKey || e.button === 1)) : e;
     if (typeof e === 'object' && apart) e.preventDefault();
-    if (apart && !popup) return aside(word, undefined, from);
+    if (apart && !popup) return aside(word, undefined, from, listed);
     if (prefs.eachTab && !popup && now && now.word !== word) {
-      aside(word, false, from);
+      aside(word, false, from, listed);
       return void arrive(true);
     }
-    if (now) turn(now, word, from);
+    if (now) turn(now, word, from, false, listed);
     else {
       tab = anotherTab();
-      tabs.push({ id: tab, word, scroll: 0 });
+      tabs.push({ id: tab, word, scroll: 0, from, listed });
     }
     go({ at: 'word' });
     void arrive(true);
@@ -574,7 +583,8 @@
       const word = m.word.trim();
       if (m.place !== undefined) anew(word, m.apart);
       // A word that was only tapped is looked up everywhere as usual; the one being read stays as it is.
-      open(word, m.apart, m.place !== undefined ? m.from : word === now?.word ? now.from : undefined);
+      const link = m.place !== undefined, same = word === now?.word;
+      open(word, m.apart, link ? m.from : same ? now!.from : undefined, !link && same && now!.listed);
       const to = m.place && (page?.word === word ? page : pages.find((q) => q.word === word));
       if (to) to.place = { name: m.place!, times: to.place.times + 1 };
     }
@@ -1393,7 +1403,8 @@
           {:else if screen.at === 'reading'}
             <Reading text={screen.text} onopen={open} />
           {:else if screen.at === 'headwords'}
-            {#each dicts.filter((d) => screen.at === 'headwords' && d.id === screen.id) as d (d.id)}<Headwords dict={d} onopen={open} onsay={say} />{/each}
+            {const { id, list } = $derived(screen)}
+            {#each dicts.filter((d) => d.id === id) as d (d.id)}<Headwords dict={d} {list} {depth} onopen={(word, e) => open(word, e, d.id, true)} onsay={say} />{/each}
           {:else if screen.at === 'texts'}
             <Texts query={screen.query} {dicts} within={here} {building} onopen={openHit} onbuild={build} ontry={(q) => { query = q; seekTexts(); }} />
           {:else}
@@ -1480,7 +1491,7 @@
   {:else if overlay === 'dict' && chosen}
     <Sheet title={chosen.name} onclose={lower}>
       <DictInfo dict={chosen} onchange={(all) => (dicts = all)} onreindex={() => reindex(chosen!)} onremove={() => remove(chosen!)}
-        onwords={() => go({ at: 'headwords', id: chosen!.id })}
+        onwords={() => go({ at: 'headwords', id: chosen!.id, list: new WordList() })}
         onbuild={() => { void build([chosen!.id]); lower(); }} building={!!building} />
     </Sheet>
   {:else if overlay === 'toc'}
