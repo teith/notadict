@@ -1,0 +1,1078 @@
+//! What an article itself says about words that belong together.
+//!
+//! Dictionaries tell it in few ways, whatever the format is:
+//! - the class of an element or the type of a reference (`<kref type="syn">`, `class="xr syn"`);
+//! - a caption before a list on the same line ("Synonyms: glad, merry", "см. радость");
+//! - a caption on a line of its own and lists under it, up to the next caption;
+//! - plain lists of words, in dictionaries that have nothing else.
+//!
+//! [`read`] goes through the page of an article once and finds all of them. It never
+//! guesses words: whatever it takes for one has to be `known`, a headword.
+
+mod labels;
+
+use crate::text::entity;
+pub use labels::{Kind, Mark, Pos};
+use labels::{class, mark, pos, Class};
+
+/// A word that an article names.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rel {
+    pub kind: Kind,
+    /// The headword to open, as the article spells it.
+    pub word: String,
+    /// Words of one line or of one sense have the same number.
+    pub sense: u32,
+}
+
+/// A link that the article says nothing about.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Link {
+    pub word: String,
+    /// It stands inside a sentence, as links of encyclopedias do.
+    pub inside: bool,
+}
+
+/// A short piece of a definition or a translation between two commas.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Piece {
+    pub text: String,
+    pub line: u32,
+}
+
+#[derive(Debug, Default)]
+pub struct Facts {
+    pub rels: Vec<Rel>,
+    pub links: Vec<Link>,
+    pub pos: Vec<Pos>,
+    /// Marks of grammar, style and domain as they are written.
+    pub tags: Vec<String>,
+    pub pieces: Vec<Piece>,
+    pub said: Vec<(Kind, String)>,
+    /// How the text begins, without examples and marks: folded words.
+    pub words: Vec<String>,
+    /// Lines of text, to tell a page that is a list of links from one that is an article.
+    pub lines: u32,
+    /// Lines that consist of a link and little else.
+    pub link_lines: u32,
+}
+
+/// Texts made from DICT files write links as `{word}`.
+const BRACES: u32 = u32::MAX;
+
+/// Words of an article that are kept to compare it with others.
+const WORDS: usize = 80;
+
+/// Longest list item, in words.
+const ITEM: usize = 4;
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+enum Role {
+    #[default]
+    Text,
+    Label,
+    Example,
+    Skip,
+}
+
+/// How a piece of text looks and what its elements say about it.
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
+struct Look {
+    /// 0 is the plain text of the article.
+    style: u32,
+    kind: Option<Kind>,
+    role: Role,
+    /// Number of the link, from 1; [`BRACES`] for a word in braces.
+    link: u32,
+}
+
+struct Open<'a> {
+    name: &'a str,
+    /// What was before the element.
+    look: Look,
+    block: bool,
+    indent: u16,
+    pre: bool,
+}
+
+struct Run {
+    end: usize,
+    look: Look,
+}
+
+/// What ends a piece of a line.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Sep {
+    /// Only another look: the same phrase goes on.
+    Look,
+    Item,
+    Colon,
+    /// The end of a sentence or of an abbreviation.
+    Stop,
+    Dash,
+    /// A bracket opens or closes.
+    Bracket,
+    End,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Atom {
+    from: usize,
+    to: usize,
+    look: Look,
+    before: Sep,
+    after: Sep,
+    depth: u8,
+}
+
+/// A caption on a line of its own is open.
+struct Section {
+    kind: Option<Kind>,
+    /// Level of the heading, 0 for a caption that only looks like one.
+    level: u8,
+    style: u32,
+    indent: u16,
+    lines: u32,
+    numbered: bool,
+}
+
+struct Scope {
+    kind: Option<Kind>,
+    depth: u8,
+    /// Only links right after the caption count.
+    tight: bool,
+}
+
+struct Reader<'k> {
+    known: &'k mut dyn FnMut(&str) -> bool,
+    /// The word of the article, folded: in the article "synonym" it is not a caption.
+    own: String,
+    facts: Facts,
+    text: String,
+    runs: Vec<Run>,
+    links: Vec<String>,
+    atoms: Vec<Atom>,
+    section: Option<Section>,
+    /// A list that the line before did not finish.
+    carry: Option<Scope>,
+    sense: u32,
+    line: u32,
+    /// Brackets that the line has left open.
+    deep: u8,
+}
+
+/// Everything the article of a word says about other words. `known` tells whether a text
+/// is a headword of the dictionary.
+pub fn read(html: &str, word: &str, known: &mut dyn FnMut(&str) -> bool) -> Facts {
+    let mut r = Reader { known, own: crate::fold(word), facts: Facts::default(), text: String::new(), runs: vec![], links: vec![], atoms: vec![], section: None, carry: None, sense: 0, line: 0, deep: 0 };
+    let mut stack: Vec<Open> = Vec::new();
+    let mut look = Look::default();
+    let mut indent = 0u16;
+    let mut head = 0u8;
+    // Line breaks of the text are line breaks on the page.
+    let mut pre = false;
+    let mut rest = html;
+    while !rest.is_empty() {
+        let at = rest.find(['<', '&']).unwrap_or(rest.len());
+        if pre {
+            for (i, line) in rest[..at].split('\n').enumerate() {
+                if i > 0 {
+                    r.end_line(head, indent);
+                }
+                r.put(line, look);
+            }
+        } else {
+            r.put(&rest[..at], look);
+        }
+        rest = &rest[at..];
+        if rest.is_empty() {
+            break;
+        }
+        if let Some(tail) = rest.strip_prefix('&') {
+            match entity(tail) {
+                Some((c, tail)) => {
+                    r.put(c.encode_utf8(&mut [0; 4]), look);
+                    rest = tail;
+                }
+                None => {
+                    r.put("&", look);
+                    rest = tail;
+                }
+            }
+            continue;
+        }
+        if let Some(tail) = rest.strip_prefix("<!--") {
+            rest = tail.split_once("-->").map_or("", |t| t.1);
+            continue;
+        }
+        let closes = rest.starts_with("</");
+        let tag = &rest[1 + closes as usize..];
+        if !tag.starts_with(|c: char| c.is_ascii_alphabetic() || c == '!' || c == '?') {
+            r.put("<", look);
+            rest = &rest[1..];
+            continue;
+        }
+        let name = &tag[..tag.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(tag.len())];
+        let Some(end) = tag_end(tag) else { break };
+        let attrs = &tag[name.len()..end];
+        rest = tag.get(end + 1..).unwrap_or("");
+        let shape = shape(name);
+        if closes {
+            // A stray closing tag closes nothing.
+            if let Some(i) = stack.iter().rposition(|o| o.name.eq_ignore_ascii_case(name)) {
+                let block = stack[i..].iter().any(|o| o.block);
+                if block {
+                    r.end_line(head, indent);
+                    head = 0;
+                }
+                look = stack[i].look;
+                indent = stack[i].indent;
+                pre = stack[i].pre;
+                stack.truncate(i);
+            } else if shape == Shape::Block {
+                r.end_line(head, indent);
+            }
+            continue;
+        }
+        match shape {
+            Shape::Raw => {
+                let close = format!("</{name}");
+                let at = rest.as_bytes().windows(close.len()).position(|w| w.eq_ignore_ascii_case(close.as_bytes()));
+                rest = at.map_or("", |i| &rest[i..]);
+                continue;
+            }
+            Shape::Break => {
+                r.end_line(head, indent);
+                continue;
+            }
+            Shape::Void => continue,
+            Shape::Inline | Shape::Block => {}
+        }
+        if shape == Shape::Block {
+            r.end_line(head, indent);
+            head = 0;
+            // Lists and tables of old pages often do not close their items.
+            let (same, inside): (&[&str], &[&str]) = match () {
+                _ if is(name, &["li"]) => (&["li"], &["ul", "ol"]),
+                _ if is(name, &["dt", "dd"]) => (&["dt", "dd"], &["dl"]),
+                _ if is(name, &["td", "th"]) => (&["td", "th"], &["table", "tr"]),
+                _ if is(name, &["tr"]) => (&["tr"], &["table"]),
+                _ if is(name, &["p"]) => (&["p"], &["div", "td", "li"]),
+                _ => (&[], &[]),
+            };
+            if let Some(i) = stack.iter().rposition(|o| is(o.name, same) || is(o.name, inside)).filter(|i| is(stack[*i].name, same)) {
+                look = stack[i].look;
+                indent = stack[i].indent;
+                pre = stack[i].pre;
+                stack.truncate(i);
+            }
+        }
+        if attrs.ends_with('/') && shape == Shape::Inline {
+            continue;
+        }
+        stack.push(Open { name, look, block: shape == Shape::Block, indent, pre });
+        pre |= is(name, &["pre"]) || attrs.contains("class=\"pre\"") || attrs.contains("pre-wrap");
+        if is(name, &["ul", "ol", "dl", "dd", "blockquote"]) {
+            indent += 1;
+        }
+        if name.len() == 2 && name.as_bytes()[0].eq_ignore_ascii_case(&b'h') && matches!(name.as_bytes()[1], b'1'..=b'6') {
+            head = name.as_bytes()[1] - b'0';
+        }
+        apply(name, attrs, &mut look, &mut indent, &mut r.links);
+    }
+    r.end_line(head, indent);
+    r.facts
+}
+
+#[derive(PartialEq, Clone, Copy)]
+enum Shape {
+    Inline,
+    Block,
+    Break,
+    Void,
+    Raw,
+}
+
+fn is(name: &str, of: &[&str]) -> bool {
+    of.iter().any(|n| n.eq_ignore_ascii_case(name))
+}
+
+fn shape(name: &str) -> Shape {
+    match () {
+        _ if is(name, &["br", "hr"]) => Shape::Break,
+        _ if is(name, &["script", "style", "template", "svg", "audio", "video", "select"]) => Shape::Raw,
+        _ if is(name, &["img", "input", "link", "meta", "wbr", "source", "col", "embed", "base"]) => Shape::Void,
+        _ if is(
+            name,
+            &[
+                "p", "div", "li", "ul", "ol", "dl", "dt", "dd", "td", "th", "tr", "table", "tbody", "thead", "tfoot", "caption", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6",
+                "section", "article", "aside", "header", "footer", "nav", "main", "details", "summary", "figure", "figcaption", "center", "pre", "hgroup", "body", "html", "head",
+                "title", "form", "fieldset", "address",
+            ],
+        ) =>
+        {
+            Shape::Block
+        }
+        _ => Shape::Inline,
+    }
+}
+
+/// Where a tag ends: a `>` inside quotes is a part of an attribute.
+fn tag_end(tag: &str) -> Option<usize> {
+    let mut quote = 0u8;
+    for (i, b) in tag.bytes().enumerate() {
+        match b {
+            b'"' | b'\'' if quote == 0 && i > 0 && tag.as_bytes()[..i].iter().rev().find(|c| !c.is_ascii_whitespace()) == Some(&b'=') => quote = b,
+            _ if b == quote && quote != 0 => quote = 0,
+            b'>' if quote == 0 => return Some(i),
+            _ => {}
+        }
+    }
+    tag.find('>')
+}
+
+/// Attributes of a tag, values without quotes and with entities as they are.
+fn attributes(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '/');
+        if rest.is_empty() {
+            return None;
+        }
+        let n = rest.find(|c: char| c.is_whitespace() || c == '=' || c == '/').unwrap_or(rest.len()).max(1);
+        // The first character may be of several bytes.
+        let n = (n..=rest.len()).find(|n| rest.is_char_boundary(*n))?;
+        let (key, tail) = rest.split_at(n);
+        let Some(value) = tail.trim_start().strip_prefix('=') else {
+            rest = tail;
+            return Some((key, ""));
+        };
+        let value = value.trim_start();
+        let (value, tail) = match value.chars().next() {
+            Some(q @ ('"' | '\'')) => value[1..].split_once(q).unwrap_or((&value[1..], "")),
+            _ => value.split_at(value.find(char::is_whitespace).unwrap_or(value.len())),
+        };
+        rest = tail;
+        Some((key, value))
+    })
+}
+
+/// Any number that differs for different looks.
+fn mix(seed: u32, text: &str) -> u32 {
+    text.bytes().fold(seed ^ 0x811c9dc5, |h, b| (h ^ b.to_ascii_lowercase() as u32).wrapping_mul(0x01000193)) | 1
+}
+
+/// Adds what an element says to the look of the text in it.
+fn apply(name: &str, attrs: &str, look: &mut Look, indent: &mut u16, links: &mut Vec<String>) {
+    // Bold is the same look whatever tag makes it.
+    let tag = match () {
+        _ if is(name, &["b", "strong", "th", "dt", "h1", "h2", "h3", "h4", "h5", "h6"]) => "b",
+        _ if is(name, &["i", "em", "cite", "dfn", "var"]) => "i",
+        _ if is(name, &["u", "small", "big", "sup", "sub", "abbr", "acronym", "s", "strike", "code", "tt", "kbd", "mark", "summary"]) => name,
+        _ => "",
+    };
+    if !tag.is_empty() {
+        look.style = mix(look.style, tag);
+    }
+    if is(name, &["abbr", "acronym"]) && look.role == Role::Text {
+        look.role = Role::Label;
+    }
+    if is(name, &["sup", "rt", "rp"]) {
+        look.role = Role::Skip;
+    }
+    if attrs.is_empty() {
+        return;
+    }
+    let anchor = is(name, &["a"]);
+    for (key, value) in attributes(attrs) {
+        if value.is_empty() {
+            continue;
+        }
+        if anchor && key.eq_ignore_ascii_case("href") {
+            links.push(address(value));
+            look.link = links.len() as u32;
+            continue;
+        }
+        let names = is(key, &["class", "unbox", "xt", "data-rel", "data-type", "type", "rel"]);
+        if names || key.eq_ignore_ascii_case("color") || key.eq_ignore_ascii_case("foreground") || key.eq_ignore_ascii_case("weight") {
+            if key.eq_ignore_ascii_case("class") && name.eq_ignore_ascii_case("div") {
+                if let Some(n) = value.strip_prefix('m').and_then(|n| n.parse::<u16>().ok()) {
+                    *indent += n;
+                    continue;
+                }
+            }
+            if !anchor || !key.eq_ignore_ascii_case("class") {
+                look.style = mix(look.style, value);
+            }
+        } else if key.eq_ignore_ascii_case("style") {
+            if ["bold", "color", "italic", "caps"].iter().any(|s| value.contains(s)) {
+                look.style = mix(look.style, value);
+            }
+            if value.replace(' ', "").to_ascii_lowercase().contains("display:none") {
+                look.role = Role::Skip;
+            }
+        }
+        if !names {
+            continue;
+        }
+        match class(value) {
+            Some(Class::Group(kind)) => look.kind = Some(kind),
+            Some(Class::Example) => look.role = Role::Example,
+            Some(Class::Skip) => look.role = Role::Skip,
+            Some(Class::Pos | Class::Label) if look.role == Role::Text => look.role = Role::Label,
+            _ => {}
+        }
+    }
+}
+
+/// The headword that a link leads to; empty when it leads elsewhere.
+fn address(href: &str) -> String {
+    let mut link = href.trim();
+    let mut inner = false;
+    for scheme in ["entry://", "bword://", "x-dictionary:d:", "mdict://", "dict://"] {
+        if link.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme)) {
+            link = &link[scheme.len()..];
+            inner = true;
+        }
+    }
+    if !inner && (link.contains("://") || link.starts_with("javascript:") || link.starts_with("data:") || link.starts_with("mailto:") || link.starts_with("//")) {
+        return String::new();
+    }
+    let link = link.trim_start_matches("./").trim_start_matches('/');
+    // "word#sense" and "word?level=2" are places and views of one article.
+    let link = link.split(['#', '?']).next().unwrap_or("");
+    let mut out = crate::render::url_decode(link);
+    if out.contains('&') {
+        out = crate::text::plain(&out);
+    }
+    // Wikis have files and special pages in the same space.
+    if out.ends_with(".ogg") || out.ends_with(".mp3") || out.ends_with(".wav") || out.ends_with(".png") || out.ends_with(".jpg") || out.ends_with(".svg") || out.ends_with(".css") || out.ends_with(".js") {
+        return String::new();
+    }
+    out.replace('_', " ").trim().to_string()
+}
+
+impl Reader<'_> {
+    fn put(&mut self, text: &str, look: Look) {
+        let start = self.text.len();
+        for c in text.chars() {
+            if c.is_whitespace() {
+                if !self.text.is_empty() && !self.text.ends_with(' ') {
+                    self.text.push(' ');
+                }
+            } else if !c.is_control() && !matches!(c, '\u{ad}' | '\u{200b}' | '\u{feff}') {
+                self.text.push(c);
+            }
+        }
+        if self.text.len() == start {
+            return;
+        }
+        match self.runs.last_mut() {
+            Some(r) if r.look == look => r.end = self.text.len(),
+            _ => self.runs.push(Run { end: self.text.len(), look }),
+        }
+    }
+
+    fn end_line(&mut self, head: u8, indent: u16) {
+        if self.text.trim().is_empty() {
+            self.text.clear();
+            self.runs.clear();
+            return;
+        }
+        self.line += 1;
+        self.facts.lines += 1;
+        self.split();
+        let atoms = std::mem::take(&mut self.atoms);
+        if !atoms.is_empty() {
+            self.walk(&atoms, head, indent);
+        }
+        self.atoms = atoms;
+        self.atoms.clear();
+        self.text.clear();
+        self.runs.clear();
+    }
+
+    /// Cuts the line into pieces between commas, brackets and changes of the look.
+    fn split(&mut self) {
+        let text = self.text.as_str();
+        let atoms = &mut self.atoms;
+        let (mut from, mut depth) = (0, 0u8);
+        let mut before = Sep::End;
+        let mut start = 0;
+        let mut push = |from: usize, to: usize, look: Look, before: &mut Sep, after: Sep, depth: u8| {
+            let part = &text[from..to];
+            let (a, b) = (from + part.len() - part.trim_start().len(), from + part.trim_end().len());
+            if a < b && text[a..b].contains(|c: char| c.is_alphanumeric() || is_sign(c)) {
+                atoms.push(Atom { from: a, to: b, look, before: *before, after, depth });
+                *before = after;
+            } else if let (Some(last), true) = (atoms.last_mut(), after != Sep::Look) {
+                // Two signs in a row: the stronger one stays.
+                if last.after == Sep::Look || after == Sep::Stop || after == Sep::Bracket || after == Sep::End {
+                    last.after = after;
+                }
+                *before = after;
+            } else if after != Sep::Look {
+                *before = after;
+            }
+        };
+        // Inside braces, unless they hold more than a word or a phrase.
+        let mut braces = false;
+        for (i, run) in self.runs.iter().enumerate() {
+            let run = &Run { end: run.end, look: Look { link: if braces { BRACES } else { run.look.link }, ..run.look } };
+            let piece = &text[start..run.end];
+            let mut chars = piece.char_indices().peekable();
+            let mut prev = text[..start].chars().next_back().unwrap_or(' ');
+            while let Some((n, c)) = chars.next() {
+                let at = start + n;
+                let end = at + c.len_utf8();
+                let next = chars.peek().map(|c| c.1).or_else(|| text[run.end..].chars().next()).unwrap_or(' ');
+                let sep = match c {
+                    // A digit on both sides is a number, not a list.
+                    ',' if prev.is_ascii_digit() && next.is_ascii_digit() => None,
+                    ',' | ';' | '、' | '，' | '；' | '،' | '؛' | '|' | '¦' | '•' | '■' | '♦' | '◆' | '▪' | '∙' | '●' | '‖' | '¶' | '□' | '·' if c != '·' || prev == ' ' => Some(Sep::Item),
+                    '/' if prev == ' ' && next == ' ' => Some(Sep::Item),
+                    ':' | '：' if !next.is_ascii_digit() && next != '/' => Some(Sep::Colon),
+                    '。' | '!' | '?' | '！' | '？' => Some(Sep::Stop),
+                    '.' if !next.is_alphanumeric() && next != ',' && next != '.' => Some(Sep::Stop),
+                    '—' | '–' if prev == ' ' || next == ' ' => Some(Sep::Dash),
+                    '-' if prev == ' ' && next == ' ' || prev == '-' || next == '-' => Some(Sep::Dash),
+                    '(' | '[' | '（' | '【' | '〔' | '<' => Some(Sep::Bracket),
+                    ')' | ']' | '）' | '】' | '〕' | '>' => Some(Sep::Bracket),
+                    _ if is_sign(c) => Some(Sep::Look),
+                    _ => None,
+                };
+                let braced = Look { link: if braces { BRACES } else { run.look.link }, ..run.look };
+                if c == '{' || (c == '}' && braces) {
+                    push(from, at, braced, &mut before, Sep::Look, depth);
+                    from = end;
+                    braces = c == '{' && run.look.link == 0 && text[end..].find('}').is_some_and(|n| n < 60);
+                    prev = c;
+                    continue;
+                }
+                if let Some(sep) = sep {
+                    push(from, at, braced, &mut before, sep, depth);
+                    from = end;
+                    match c {
+                        '(' | '[' | '（' | '【' | '〔' | '<' => depth = depth.saturating_add(1),
+                        ')' | ']' | '）' | '】' | '〕' | '>' => depth = depth.saturating_sub(1),
+                        _ if is_sign(c) => push(at, end, run.look, &mut before, Sep::Look, depth),
+                        _ => {}
+                    }
+                }
+                prev = c;
+            }
+            // Another look in the middle of a word does not cut it, a link does.
+            let next = self.runs.get(i + 1);
+            let cuts = next.is_none_or(|n| {
+                n.look.link != run.look.link || n.look.role != run.look.role || text[..run.end].ends_with(' ') || text[run.end..].starts_with(' ') || text[..run.end].ends_with(|c: char| !c.is_alphanumeric())
+            });
+            if cuts {
+                push(from, run.end, Look { link: if braces { BRACES } else { run.look.link }, ..run.look }, &mut before, if next.is_none() { Sep::End } else { Sep::Look }, depth);
+                from = run.end;
+            }
+            start = run.end;
+        }
+        self.deep = depth;
+    }
+
+    fn walk(&mut self, atoms: &[Atom], head: u8, indent: u16) {
+        let text = std::mem::take(&mut self.text);
+        self.walk_text(&text, atoms, head, indent);
+        self.text = text;
+    }
+
+    fn walk_text(&mut self, text: &str, atoms: &[Atom], head: u8, indent: u16) {
+        let visible = |a: &&Atom| a.look.role != Role::Skip;
+        let first = match atoms.iter().find(visible) {
+            Some(a) => a,
+            None => return,
+        };
+        let last = atoms.iter().rev().find(visible).unwrap();
+        let whole = &text[first.from..last.to];
+        let linked = atoms.iter().any(|a| a.look.link > 0);
+
+        // A caption on a line of its own.
+        let one_look = atoms.iter().filter(visible).all(|a| a.look.style == first.look.style);
+        let colon = matches!(last.after, Sep::Colon);
+        if whole.len() < 90 && !linked && head == 0 {
+            // "Synonyme de citharède" is a whole definition.
+            if let Some((kind, word)) = self.told(whole, kind_of(first)) {
+                self.sense += 1;
+                self.facts.rels.push(Rel { kind, word, sense: self.sense });
+                return;
+            }
+        }
+        if whole.len() < 90 && (!linked || head > 0) {
+            let said = self.mark(whole);
+            let captive = head > 0 || colon || (one_look && first.look.style != 0) || matches!(said, Some(Mark::Group(k)) if k != Kind::See && whole.chars().count() >= 5);
+            if captive {
+                match said {
+                    // "noun" and "phrase" under a word are its part of speech.
+                    Some(Mark::Group(Kind::Phrase)) if !colon && head == 0 && pos(whole).is_some() && !whole.ends_with('s') => {}
+                    Some(Mark::Group(kind)) => {
+                        self.facts.said.push((kind, format!("[{whole}]")));
+                        self.section = Some(Section { kind: Some(kind), level: head, style: first.look.style, indent, lines: 0, numbered: false });
+                        self.carry = None;
+                        return;
+                    }
+                    Some(Mark::Other) => {
+                        self.section = Some(Section { kind: None, level: head, style: first.look.style, indent, lines: 0, numbered: false });
+                        self.carry = None;
+                        return;
+                    }
+                    None => {
+                        let closes = self.section.as_ref().is_some_and(|s| if s.level > 0 { head > 0 && head <= s.level } else { head > 0 || (first.look.style == s.style && s.style != 0) || (colon && s.style == 0) });
+                        if closes {
+                            self.section = None;
+                            self.carry = None;
+                        }
+                    }
+                }
+            }
+        }
+        if head > 0 {
+            return;
+        }
+
+        // Does the line belong to the open caption?
+        for a in atoms.iter().filter(|a| a.look.role == Role::Text) {
+            if self.facts.words.len() >= WORDS {
+                break;
+            }
+            self.facts.words.extend(crate::fulltext::words(&text[a.from..a.to]).map(|w| w.0));
+        }
+        let numbered = whole.starts_with(|c: char| c.is_ascii_digit()) || whole.starts_with('[');
+        let mut base = None;
+        let mut quiet = false;
+        if let Some(s) = &mut self.section {
+            let mut stays = true;
+            if s.level == 0 {
+                if indent < s.indent {
+                    stays = false;
+                } else if indent == s.indent && s.lines > 0 {
+                    // Lines on the level of the caption: only while they look alike.
+                    stays = s.numbered == numbered && (numbered || lead(text, atoms));
+                }
+            }
+            if stays {
+                if s.lines == 0 {
+                    s.numbered = numbered;
+                }
+                s.lines += 1;
+                base = s.kind;
+                quiet = s.kind.is_none();
+            } else {
+                self.section = None;
+            }
+        }
+        if quiet {
+            // Translations, examples, sources: not about words close to this one.
+            self.carry = None;
+            return;
+        }
+
+        self.sense += 1;
+        let mut scope = self.carry.take();
+        // Long pieces are sentences: a list does not go on after one.
+        let mut prose = false;
+        let mut found_here = self.facts.rels.len();
+        let mut i = 0;
+        let mut only_links = linked;
+        let mut extra = 0;
+        while i < atoms.len() {
+            let a = atoms[i];
+            i += 1;
+            let part = &text[a.from..a.to];
+            if matches!(a.look.role, Role::Skip | Role::Example) {
+                continue;
+            }
+            if scope.as_ref().is_some_and(|s| a.depth < s.depth) {
+                scope = None;
+            }
+            let next = atoms.get(i);
+            let next_link = a.after == Sep::Look && next.is_some_and(|n| n.look.link > 0);
+
+            if a.look.link == 0 {
+                // A caption inside the line.
+                if let Some(kind) = self.caption(text, atoms, i - 1, next_link) {
+                    if kind.is_none() && base.is_some() && a.after == Sep::Colon {
+                        // "colloquial: glad" in a list of synonyms: a mark of what follows.
+                        if !prose {
+                            self.facts.rels.truncate(found_here);
+                        }
+                        continue;
+                    }
+                    if let Some(k) = kind {
+                        self.facts.said.push((k, text[a.from..].chars().take(60).collect()));
+                    }
+                    scope = Some(Scope { kind, depth: a.depth, tight: a.after != Sep::Colon && next_link && a.look.style == 0 && kind == Some(Kind::See) });
+                    prose = false;
+                    self.sense += 1;
+                    found_here = self.facts.rels.len();
+                    continue;
+                }
+                if a.after == Sep::Colon && base.is_some() && scope.is_none() {
+                    if !prose {
+                        self.facts.rels.truncate(found_here);
+                    }
+                    continue;
+                }
+                let starts = matches!(a.before, Sep::Stop | Sep::Bracket | Sep::End | Sep::Dash | Sep::Item | Sep::Colon);
+                if starts && !matches!(a.after, Sep::Look | Sep::Colon) && scope.is_none() {
+                    if let Some((kind, word)) = self.told(part, a.look.kind) {
+                        self.facts.said.push((kind, part.to_string()));
+                        self.facts.rels.push(Rel { kind, word, sense: self.sense });
+                        continue;
+                    }
+                }
+                if a.look.role == Role::Label || ((a.look.style != 0 || a.depth > 0) && pos(part).is_some()) {
+                    // Far from the word such letters are initials and numbers of volumes.
+                    if self.line <= 4 || i == 1 {
+                        self.tag(part);
+                    }
+                    continue;
+                }
+            }
+
+            let kind = a.look.kind.or(match &scope {
+                Some(s) => s.kind,
+                None => base,
+            });
+            let shut = scope.as_ref().is_some_and(|s| s.kind.is_none()) && a.look.kind.is_none();
+            if shut {
+                continue;
+            }
+            if a.look.link > 0 {
+                let target = if a.look.link == BRACES { part.to_string() } else { self.links[a.look.link as usize - 1].clone() };
+                // What stands before a colon in a list is a mark, even as a link.
+                let marks = base.is_some() && scope.is_none() && colon_follows(text, atoms, i - 1);
+                if marks {
+                    continue;
+                }
+                let Some(word) = self.target(&target, part) else { continue };
+                match kind {
+                    Some(kind) => self.facts.rels.push(Rel { kind, word, sense: self.sense }),
+                    None => {
+                        let inside = in_sentence(text, atoms, i - 1);
+                        self.facts.links.push(Link { word, inside });
+                    }
+                }
+                continue;
+            }
+            if let Some(s) = &scope {
+                if s.tight && !matches!(crate::fold(part).as_str(), "and" | "or" | "und" | "oder" | "et" | "ou" | "y" | "o" | "e" | "и" | "или" | "a" | "i" | "also" | "auch" | "тж") {
+                    scope = None;
+                    continue;
+                }
+            }
+            let Some(kind) = kind else {
+                extra += part.split_whitespace().count();
+                only_links = only_links && extra <= 6;
+                continue;
+            };
+            if prose && a.look.kind.is_none() {
+                continue;
+            }
+            // "and" between two links, "the" before one.
+            if a.look.kind.is_none() && (next_link || (a.before == Sep::Look && i >= 2 && atoms[i - 2].look.link > 0)) {
+                continue;
+            }
+            // Pieces of one phrase that only look different.
+            let mut j = i;
+            while atoms[j - 1].after == Sep::Look && atoms.get(j).is_some_and(|n| n.look.link == 0 && n.look.role == a.look.role) {
+                j += 1;
+            }
+            if j > i {
+                let joined = &text[a.from..atoms[j - 1].to];
+                if let Some(word) = self.item(joined) {
+                    self.facts.rels.push(Rel { kind, word, sense: self.sense });
+                    i = j;
+                    if atoms[j - 1].after == Sep::Stop {
+                        scope = None;
+                        prose = true;
+                    }
+                    continue;
+                }
+            }
+            let enumerator = part.len() <= 3 && part.chars().all(|c| c.is_ascii_digit());
+            if enumerator || (part.chars().count() == 1 && a.after == Sep::Bracket) {
+                self.sense += 1;
+                continue;
+            }
+            let count = part.split_whitespace().count();
+            if count > ITEM {
+                prose = true;
+                if scope.is_some() && a.look.kind.is_none() {
+                    scope = Some(Scope { kind: None, depth: a.depth, tight: false });
+                }
+                continue;
+            }
+            if a.depth == 0 || a.look.kind.is_some() || scope.as_ref().is_some_and(|s| s.depth >= a.depth) {
+                for word in self.items(kind, part) {
+                    // Proverbs are sentences: a word between two commas there is not a phrase.
+                    if kind != Kind::Phrase || word.contains(' ') || a.look.kind.is_some() {
+                        self.facts.rels.push(Rel { kind, word, sense: self.sense });
+                    }
+                }
+            }
+            if a.after == Sep::Stop && a.look.kind.is_none() {
+                prose = true;
+                if scope.is_some() {
+                    scope = None;
+                }
+            }
+        }
+        if only_links {
+            self.facts.link_lines += 1;
+        }
+        // "Syn: glad, merry," goes on in the next line.
+        let open = text.trim_end().ends_with([',', ';']);
+        let deep = self.deep;
+        self.carry = scope.filter(|s| s.kind.is_some() && !s.tight && (open || (s.depth > 0 && deep >= s.depth)));
+        if base.is_none() && self.facts.rels.len() == found_here {
+            self.pieces(text, atoms);
+        }
+    }
+
+    /// Whether the piece `n` of a line is a caption: a group, or `Some(None)` for any other.
+    fn caption(&mut self, text: &str, atoms: &[Atom], n: usize, next_link: bool) -> Option<Option<Kind>> {
+        let a = &atoms[n];
+        let part = &text[a.from..a.to];
+        if part.len() > 90 {
+            return None;
+        }
+        let starts = n == 0 || matches!(a.before, Sep::Stop | Sep::Bracket | Sep::End | Sep::Dash | Sep::Item | Sep::Colon);
+        // A caption without a colon does not look like the list after it.
+        let after = atoms.get(n + 1);
+        let apart = (a.look.style != 0 || a.look.role == Role::Label) && !matches!(a.after, Sep::Item | Sep::End) && after.is_none_or(|b| b.look.style != a.look.style || b.look.link > 0);
+        let said = self.mark(part);
+        let kind = match said {
+            Some(Mark::Group(kind)) => kind,
+            Some(Mark::Other) => return (a.after == Sep::Colon || (apart && a.before != Sep::Look)).then_some(None),
+            None => return None,
+        };
+        let abbreviated = part.chars().count() <= 4;
+        let fits = match () {
+            _ if a.after == Sep::Colon => starts || apart,
+            // In a sentence only these can stand right before a link: "part of", "is derived from" say something else.
+            _ if next_link => (starts && matches!(kind, Kind::See | Kind::Syn | Kind::Ant)) || apart,
+            // "phrase", "s." and "v." without a link are parts of speech.
+            _ if pos(part).is_some() => false,
+            _ if apart => kind != Kind::See || self.follows(text, atoms, n),
+            // "Syn. -- Glad; merry".
+            _ if n == 0 && matches!(kind, Kind::Syn | Kind::Ant) => matches!(a.after, Sep::Stop | Sep::Dash),
+            _ if starts && kind == Kind::See && a.after == Sep::Stop && abbreviated => self.follows(text, atoms, n),
+            _ => false,
+        };
+        fits.then_some(Some(kind))
+    }
+
+    fn mark(&self, text: &str) -> Option<Mark> {
+        if let Some(m) = mark(text) {
+            return Some(m).filter(|_| crate::fold(text) != self.own);
+        }
+        // "Synonyms of happy" over the article "happy".
+        let (m, rest) = labels::lead(text)?;
+        (crate::fold(rest) == self.own).then_some(m)
+    }
+
+    /// A word right after its caption: "same as glad", "see joy", "Synonyme de citharède".
+    fn told(&mut self, text: &str, by: Option<Kind>) -> Option<(Kind, String)> {
+        let (Mark::Group(kind), rest) = labels::lead(text)? else { return None };
+        if by.is_some() || !matches!(kind, Kind::Syn | Kind::Ant | Kind::See) || crate::fold(rest) == self.own || mark(rest).is_some() {
+            return None;
+        }
+        Some((kind, self.item_of(rest, kind != Kind::See)?))
+    }
+
+    /// The next piece is a headword.
+    fn follows(&mut self, text: &str, atoms: &[Atom], n: usize) -> bool {
+        match atoms.get(n + 1) {
+            Some(a) if a.look.link > 0 => true,
+            Some(a) => {
+                let part = &text[a.from..a.to];
+                matches!(mark(part), Some(Mark::Group(Kind::See))) || self.item(part).is_some()
+            }
+            None => false,
+        }
+    }
+
+    /// The headword that a link means: its address, or else its text.
+    fn target(&mut self, address: &str, text: &str) -> Option<String> {
+        if !address.is_empty() && (self.known)(address) {
+            return Some(address.to_string());
+        }
+        self.item(text)
+    }
+
+    /// A headword in a piece of a list, without what may stand around it.
+    fn item(&mut self, part: &str) -> Option<String> {
+        self.item_of(part, true)
+    }
+
+    fn item_of(&mut self, part: &str, bare: bool) -> Option<String> {
+        let part = part.trim_matches(|c: char| !c.is_alphanumeric() && !unicode_normalization::char::is_combining_mark(c));
+        // Letters of an alphabet by themselves are marks: "n", "p.", "I".
+        if part.is_empty() || part.len() > 80 || (part.len() <= 2 && part.chars().count() == 1) {
+            return None;
+        }
+        if (self.known)(part) {
+            return Some(part.to_string());
+        }
+        // "to rejoice", "das Glück": an article before the word.
+        if let Some((first, rest)) = part.split_once(' ').filter(|_| bare) {
+            let rest = rest.trim();
+            if first.chars().count() <= 3 && !first.chars().any(|c| c.is_ascii_digit()) && rest.chars().count() > 2 && (self.known)(rest) {
+                return Some(rest.to_string());
+            }
+            // "1 glad"
+            if first.chars().all(|c| c.is_ascii_digit()) && (self.known)(rest) {
+                return Some(rest.to_string());
+            }
+        }
+        // "bank1"
+        let bare = part.trim_end_matches(|c: char| c.is_numeric()).trim_end();
+        if bare.len() < part.len() && bare.chars().count() > 1 && (self.known)(bare) {
+            return Some(bare.to_string());
+        }
+        None
+    }
+
+    fn items(&mut self, kind: Kind, part: &str) -> Vec<String> {
+        if let Some(w) = self.item_of(part, kind != Kind::See) {
+            return vec![w];
+        }
+        let mut out = Vec::new();
+        for sign in [" or ", " and ", " oder ", " und ", " ou ", " et ", " или ", " и ", " y ", " o ", "/"] {
+            if part.contains(sign) {
+                out.extend(part.split(sign).filter_map(|p| self.item(p)));
+                break;
+            }
+        }
+        out
+    }
+
+    fn tag(&mut self, part: &str) {
+        let part = part.trim();
+        if let Some(p) = pos(part) {
+            if !self.facts.pos.contains(&p) {
+                self.facts.pos.push(p);
+            }
+        }
+        if part.len() <= 40 && !self.facts.tags.iter().any(|t| t == part) {
+            self.facts.tags.push(part.to_string());
+        }
+    }
+
+    /// Short pieces of a line that is not a list of a group: translations and one-word definitions.
+    fn pieces(&mut self, text: &str, atoms: &[Atom]) {
+        let mut i = 0;
+        while i < atoms.len() {
+            let mut j = i + 1;
+            while atoms[j - 1].after == Sep::Look && j < atoms.len() {
+                j += 1;
+            }
+            let group = &atoms[i..j];
+            i = j;
+            let a = &group[0];
+            if a.depth > 0 || group.iter().any(|a| a.look.role != Role::Text) {
+                continue;
+            }
+            // A colon after it makes it a mark, not a meaning.
+            if group[group.len() - 1].after == Sep::Colon {
+                continue;
+            }
+            let part = text[a.from..group[group.len() - 1].to].trim_matches(|c: char| !c.is_alphanumeric());
+            let count = part.split_whitespace().count();
+            if (1..=3).contains(&count) && part.chars().count() > 1 && part.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '\'' | '’') || unicode_normalization::char::is_combining_mark(c)) && pos(part).is_none() {
+                self.facts.pieces.push(Piece { text: part.to_string(), line: self.line });
+            }
+        }
+    }
+}
+
+fn kind_of(a: &Atom) -> Option<Kind> {
+    a.look.kind
+}
+
+/// Signs that stand for "see" and "the same as".
+fn is_sign(c: char) -> bool {
+    matches!(c, '→' | '⇒' | '➔' | '⇨' | '↑' | '↗' | '➡' | '☞' | '=' | '≈' | '≠')
+}
+
+/// A line that begins as a list: a short piece and a comma after it.
+fn lead(text: &str, atoms: &[Atom]) -> bool {
+    let mut it = atoms.iter().filter(|a| a.look.role == Role::Text);
+    it.next().is_some_and(|a| text[a.from..a.to].split_whitespace().count() <= ITEM && matches!(a.after, Sep::Item | Sep::End | Sep::Bracket))
+}
+
+/// The words after this one up to a comma are followed by a colon.
+fn colon_follows(text: &str, atoms: &[Atom], n: usize) -> bool {
+    let mut words = 0;
+    for a in &atoms[n..] {
+        match a.after {
+            Sep::Colon => return words <= 6,
+            Sep::Stop | Sep::End => return false,
+            _ => {}
+        }
+        words += text[a.from..a.to].split_whitespace().count();
+    }
+    false
+}
+
+/// A link with other words on either side and nothing between.
+fn in_sentence(text: &str, atoms: &[Atom], n: usize) -> bool {
+    let before = n > 0 && atoms[n].before == Sep::Look && atoms[n - 1].look.role == Role::Text;
+    let after = atoms[n].after == Sep::Look && atoms.get(n + 1).is_some_and(|a| a.look.role == Role::Text);
+    let _ = text;
+    before || after
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rels(html: &str, words: &str) -> String {
+        let words: Vec<String> = words.split(' ').map(|w| w.replace('_', " ")).collect();
+        let mut known = |w: &str| words.iter().any(|x| crate::fold(x) == crate::fold(w));
+        let facts = read(html, "word", &mut known);
+        facts.rels.iter().map(|r| format!("{:?}:{}", r.kind, r.word)).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn four_ways_to_tell_a_group() {
+        for (html, words, want) in [
+            // Classes.
+            ("<div class=\"xr syn\"><div class=\"ref\">froh</div></div>", "froh", "Syn:froh"),
+            ("<span class=\"xr-g\" xt=\"nsyn\"><a href=\"entry://glad\">glad</a></span>", "glad", "Syn:glad"),
+            // A caption on the line.
+            ("<div class=\"m2\">Syn: Courageous; gallant; stout-hearted. See <a href=\"entry://Gallant\">Gallant</a>.</div>", "courageous gallant stout_hearted", "Syn:Courageous Syn:gallant Syn:stout-hearted See:Gallant"),
+            ("<li><i>син.:</i> жилище, жильё, жилплощадь</li>", "жилище жилье", "Syn:жилище Syn:жильё"),
+            ("<p>Synonyme de citharède.</p>", "citharede", "Syn:citharède"),
+            ("Веселье. (см. радость)", "радость", "See:радость"),
+            ("[syn: {felicitous}, {happy}] [ant: {unhappy}]", "felicitous happy unhappy", "Syn:felicitous Syn:happy Ant:unhappy"),
+            ("adj 1: showing joy [syn: <a href=\"entry://felicitous\">felicitous</a>] [ant: <a href=\"entry://unhappy\">unhappy</a>]", "felicitous unhappy joy", "Syn:felicitous Ant:unhappy"),
+            // A caption on a line of its own.
+            ("<p><b>Synonymes</b></p><ol><li>béat</li><li>bienheureux</li></ol><p><b>Traductions</b></p><ol><li>happy</li></ol>", "beat bienheureux happy", "Syn:béat Syn:bienheureux"),
+            (
+                "<p style=\"font-weight:bold;\">Synonyme:</p><dl><dd>[1, 2] <i><a href=\"umgangssprachlich\">umgangssprachlich</a></i><i>:</i> <a href=\"Winde\">Winde</a></dd></dl>",
+                "umgangssprachlich winde",
+                "Syn:Winde",
+            ),
+            ("<tr><th>Antonym<td>asukha, dukkha<tr><th>Synonym<td>nikāma, phāsu<tr><th>Sanskrit<td>sukha", "asukha dukkha nikama phasu sukha", "Ant:asukha Ant:dukkha Syn:nikāma Syn:phāsu"),
+        ] {
+            assert_eq!(rels(html, words), want, "{html}");
+        }
+    }
+
+    #[test]
+    fn what_is_not_a_group() {
+        for (html, words) in [
+            ("I see <a href=\"entry://x\">x</a> it", "i it"),
+            ("<i>v.</i> glad", "glad"),
+            ("Translations: glad, merry", "glad merry"),
+        ] {
+            assert_eq!(rels(html, words), "", "{html}");
+        }
+    }
+}
