@@ -1,10 +1,12 @@
 package dict.host
 
+import android.Manifest
 import android.app.Activity
 import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.HardwareRenderer
 import android.net.Uri
 import android.os.Build
@@ -153,9 +155,13 @@ private fun askAhead(app: Context) {
         // For its views.
         { app.getSystemService(Context.ACCESSIBILITY_SERVICE) },
         { app.getSystemService(Context.INPUT_METHOD_SERVICE) },
-        // For the browser: it wants to know among other things whether there is a mouse, and asks about one device after another.
+        // For the browser.
         { app.getSystemService(Context.CONNECTIVITY_SERVICE) },
         { app.getSystemService(Context.BATTERY_SERVICE) },
+        // And for a page, for which it wants to know among other things whether one of the input devices is a mouse.
+        { app.checkPermission(Manifest.permission.INTERNET, Process.myPid(), Process.myUid()) },
+        { app.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) },
+        { Settings.System.getString(app.contentResolver, Settings.System.TEXT_SHOW_PASSWORD) },
         { InputDevice.getDeviceIds().forEach(InputDevice::getDevice) },
     )
     // Not every version asks all of them, or lets an app do it.
