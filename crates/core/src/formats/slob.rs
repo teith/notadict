@@ -216,6 +216,10 @@ impl Dictionary for Slob {
         Ok(Article::Html(html + &text))
     }
 
+    fn heavy(&self) -> bool {
+        self.packing == "lzma2"
+    }
+
     fn resource_at(&self, loc: (u64, u64)) -> Result<Vec<u8>> {
         Ok(self.item(loc)?.1)
     }

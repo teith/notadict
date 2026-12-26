@@ -967,38 +967,37 @@ impl Live {
         seen: &mut HashSet<(u64, u64)>,
         out: &mut Vec<String>,
         depth: u32,
-        most: usize,
     ) -> Result<()> {
-        let mut entries: Vec<Entry> = self.words.some(&fold(word), most.saturating_mul(4))?;
+        let mut entries: Vec<Entry> = self.words.exact(&fold(word))?;
         // "Polish" before "polish" when that is what was asked for.
         entries.sort_by_key(|e| e.word != word);
         if redirected && entries.first().is_some_and(|e| e.word == word) {
             entries.retain(|e| e.word == word);
         }
-        for e in entries {
-            if out.len() >= most {
-                break;
-            }
-            if !seen.insert(e.loc) {
-                continue;
-            }
-            match self.dict.article(&e.word, e.loc)? {
-                Article::Html(h) => out.push(h),
-                Article::Redirect(target) if depth < 8 => {
-                    let before = out.len();
-                    self.collect(&target, true, seen, out, depth + 1, most)?;
-                    // It may lead to a place in an article.
-                    if let Some((word, place)) = target.split_once('#').filter(|t| out.len() == before && !t.0.is_empty()) {
-                        self.collect(word, true, seen, out, depth + 1, most)?;
-                        if let Some(first) = out.get_mut(before) {
-                            let mut mark = String::from("<i hidden data-notadict-place=\"");
-                            formats::dsl::escape(&mut mark, place);
-                            first.insert_str(0, &(mark + "\"></i>"));
-                        }
+        entries.iter().try_for_each(|e| self.follow(e, seen, out, depth))
+    }
+
+    /// The article of an entry, or the one it leads to.
+    fn follow(&self, e: &Entry, seen: &mut HashSet<(u64, u64)>, out: &mut Vec<String>, depth: u32) -> Result<()> {
+        if !seen.insert(e.loc) {
+            return Ok(());
+        }
+        match self.dict.article(&e.word, e.loc)? {
+            Article::Html(h) => out.push(h),
+            Article::Redirect(target) if depth < 8 => {
+                let before = out.len();
+                self.collect(&target, true, seen, out, depth + 1)?;
+                // It may lead to a place in an article.
+                if let Some((word, place)) = target.split_once('#').filter(|t| out.len() == before && !t.0.is_empty()) {
+                    self.collect(word, true, seen, out, depth + 1)?;
+                    if let Some(first) = out.get_mut(before) {
+                        let mut mark = String::from("<i hidden data-notadict-place=\"");
+                        formats::dsl::escape(&mut mark, place);
+                        first.insert_str(0, &(mark + "\"></i>"));
                     }
                 }
-                Article::Redirect(_) => {}
             }
+            Article::Redirect(_) => {}
         }
         Ok(())
     }
@@ -1007,7 +1006,7 @@ impl Live {
     fn articles(&self, words: &str) -> Result<Vec<String>> {
         let (mut articles, mut seen) = (Vec::new(), HashSet::new());
         for word in words.lines() {
-            self.collect(word, false, &mut seen, &mut articles, 0, usize::MAX)?;
+            self.collect(word, false, &mut seen, &mut articles, 0)?;
         }
         Ok(articles)
     }

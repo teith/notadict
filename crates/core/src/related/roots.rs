@@ -1,11 +1,11 @@
 //! What is known of the headwords of a dictionary besides their list: how its words
-//! are formed, its words by their ends and which of them share an article. One file,
-//! made once from the headwords alone.
+//! are formed, its words by their ends and which of them are only forms of others. One
+//! file, made once from the headwords alone.
 //!
 //! ```text
 //! magic | u32 entries | u32 words | u8 habits
-//! | u32 usual | u32 rules | u32 filter | u32 firsts | u32 blocks | u32 cards     lengths of what follows
-//! usual words | rules | filter | (u32 first, u32 block)* | first word of each block* | blocks | cards
+//! | u32 usual | u32 rules | u32 filter | u32 mains | u32 firsts | u32 blocks     lengths of what follows
+//! usual words | rules | filter | mains | (u32 first, u32 block)* | first word of each block* | blocks
 //! ```
 //! Words in blocks are written from their ends, each without the letters it shares
 //! with the word before it.
@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{bad, io::read_vec, Result, Source};
 
-const MAGIC: &[u8; 8] = b"DICTKN01";
+const MAGIC: &[u8; 8] = b"DICTKN02";
 const HEAD: usize = 8 + 9 + 24;
 const BLOCK: usize = 32;
 
@@ -41,6 +41,29 @@ impl Filter {
     /// Whether there may be such a folded headword.
     pub fn maybe(&self, fold: &str) -> bool {
         self.places(fold.bytes()).all(|(at, bit)| self.0[at] & bit != 0)
+    }
+}
+
+/// Which entries are main headwords, when the dictionary tells them from forms and other
+/// names of theirs. Empty when all are.
+#[derive(Default)]
+pub struct Mains(Vec<u64>);
+impl Mains {
+    pub fn new(entries: usize) -> Self {
+        Mains(vec![0; entries.div_ceil(64)])
+    }
+    pub fn add(&mut self, n: u32) {
+        self.0[n as usize / 64] |= 1 << (n % 64);
+    }
+    pub fn has(&self, n: u32) -> bool {
+        self.0.is_empty() || self.0.get(n as usize / 64).is_some_and(|x| x >> (n % 64) & 1 != 0)
+    }
+    /// Whether the dictionary tells them from others.
+    pub fn told(&self) -> bool {
+        !self.0.is_empty()
+    }
+    pub fn count(&self) -> usize {
+        self.0.iter().map(|x| x.count_ones() as usize).sum()
     }
 }
 
@@ -83,6 +106,7 @@ pub struct Roots {
     /// All headwords, phrases too.
     pub filter: Filter,
     pub habits: Habits,
+    pub mains: Mains,
     /// How many entries the list of headwords had.
     pub entries: u32,
     /// For each block: where its first word is among `firsts`, where the block is in the file.
@@ -90,12 +114,10 @@ pub struct Roots {
     firsts: Vec<u8>,
     src: Source,
     blocks: (u64, u64),
-    cards: (u64, u64),
 }
 
-/// `order`: numbers of words from the ends, as the learner gives them. `cards`: headwords
-/// that share their articles with others.
-pub fn build(words: &Words, order: &[u32], rules: &Rules, filter: &Filter, habits: &Habits, entries: u32, mut cards: Vec<u64>) -> Vec<u8> {
+/// `order`: numbers of words from the ends, as the learner gives them.
+pub fn build(words: &Words, order: &[u32], rules: &Rules, filter: &Filter, mains: &Mains, habits: &Habits, entries: u32) -> Vec<u8> {
     let (mut table, mut firsts, mut blocks) = (Vec::new(), Vec::<u8>::new(), Vec::<u8>::new());
     let (mut last, mut now) = (Vec::<u8>::new(), Vec::<u8>::new());
     for (i, n) in order.iter().enumerate() {
@@ -111,36 +133,24 @@ pub fn build(words: &Words, order: &[u32], rules: &Rules, filter: &Filter, habit
         blocks.extend(&now[same..]);
         std::mem::swap(&mut last, &mut now);
     }
-    cards.sort_unstable();
     let (rules, usual) = (rules.save(), habits.usual.join("\n"));
     let mut out = MAGIC.to_vec();
     out.extend(entries.to_le_bytes());
     out.extend((words.len() as u32).to_le_bytes());
     out.push(habits.bits());
-    for n in [usual.len(), rules.len(), filter.0.len() * 8, firsts.len(), blocks.len(), cards.len() * 8] {
+    for n in [usual.len(), rules.len(), filter.0.len() * 8, mains.0.len() * 8, firsts.len(), blocks.len()] {
         out.extend((n as u32).to_le_bytes());
     }
     out.extend(usual.as_bytes());
     out.extend(rules);
-    filter.0.iter().for_each(|x| out.extend(x.to_le_bytes()));
+    filter.0.iter().chain(&mains.0).for_each(|x| out.extend(x.to_le_bytes()));
     table.iter().for_each(|(a, b)| {
         out.extend(a.to_le_bytes());
         out.extend(b.to_le_bytes());
     });
     out.extend(firsts);
     out.extend(blocks);
-    cards.iter().for_each(|c| out.extend(c.to_le_bytes()));
     out
-}
-
-/// The hash of the place of an article above, the number of a headword below.
-pub fn card(loc: (u64, u64), n: u32) -> u64 {
-    place(loc) | n as u64 & 0xff_ffff
-}
-fn place(loc: (u64, u64)) -> u64 {
-    let h = (loc.0 ^ 0x9e37_79b9_7f4a_7c15).wrapping_mul(0xd6e8_feb8_6659_fd93) ^ loc.1.rotate_left(32);
-    let h = (h ^ (h >> 32)).wrapping_mul(0xd6e8_feb8_6659_fd93);
-    (h ^ (h >> 29)) & !0xff_ffff
 }
 
 impl Roots {
@@ -151,7 +161,7 @@ impl Roots {
         }
         let num = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().unwrap());
         let (entries, words) = (num(8), num(12));
-        let [usual, rules, filter, firsts, blocks, cards] = [17, 21, 25, 29, 33, 37].map(|at| num(at) as u64);
+        let [usual, rules, filter, mains, firsts, blocks] = [17, 21, 25, 29, 33, 37].map(|at| num(at) as u64);
         let mut at = HEAD as u64;
         let mut next = |n: u64| {
             at += n;
@@ -160,20 +170,21 @@ impl Roots {
         let read = |(at, n): (u64, u64)| read_vec(&*src, at, n);
         let usual = String::from_utf8_lossy(&read(next(usual))?).lines().map(String::from).collect();
         let Some(rules) = Rules::load(&read(next(rules))?) else { return bad("the file of roots is cut") };
-        let filter = Filter(read(next(filter))?.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect());
+        let bits = |data: Vec<u8>| data.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect();
+        let (filter, mains) = (Filter(bits(read(next(filter))?)), Mains(bits(read(next(mains))?)));
         if filter.0.is_empty() {
             return bad("the file of roots is cut");
         }
         let table = read(next((words as u64).div_ceil(BLOCK as u64) * 8))?;
         let table = table.chunks_exact(8).map(|c| (u32::from_le_bytes(c[..4].try_into().unwrap()), u32::from_le_bytes(c[4..].try_into().unwrap()))).collect();
         let firsts = read(next(firsts))?;
-        let (blocks, cards) = (next(blocks), next(cards));
-        if src.len() != cards.0 + cards.1 {
+        let blocks = next(blocks);
+        if src.len() != blocks.0 + blocks.1 {
             return bad("the file of roots is cut");
         }
         let is = |bit: u8| head[16] >> bit & 1 != 0;
         let habits = Habits { own: is(0), wrapped: is(1), apart: is(2), prose: is(3), heads: is(4), small: is(5), usual };
-        Ok(Roots { rules, habits, entries, filter, table, firsts, blocks, cards, src })
+        Ok(Roots { rules, habits, mains, entries, filter, table, firsts, blocks, src })
     }
 
     fn first(&self, block: usize) -> &[u8] {
@@ -230,35 +241,6 @@ impl Roots {
         }
         Ok(count)
     }
-
-    /// Numbers of all headwords that lead to an article, if there are several.
-    pub fn sharing(&self, loc: (u64, u64)) -> Result<Vec<u32>> {
-        let want = place(loc);
-        let n = self.cards.1 / 8;
-        let read = |i: u64, n: u64| -> Result<Vec<u64>> {
-            Ok(read_vec(&*self.src, self.cards.0 + i * 8, n * 8)?.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect())
-        };
-        let (mut lo, mut hi) = (0, n);
-        while hi - lo > 64 {
-            let mid = (lo + hi) / 2;
-            if read(mid, 1)?[0] < want {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        let mut out = Vec::new();
-        let mut at = lo;
-        while at < n {
-            let part = read(at, (n - at).min(64))?;
-            at += part.len() as u64;
-            out.extend(part.iter().filter(|x| **x & !0xff_ffff == want).map(|x| (*x & 0xff_ffff) as u32));
-            if part.last().is_some_and(|x| *x & !0xff_ffff > want) {
-                break;
-            }
-        }
-        Ok(out)
-    }
 }
 
 impl Manner for Roots {
@@ -308,9 +290,10 @@ mod tests {
         let mut learner = Learner::new(words);
         while learner.step() < 1.0 {}
         let (words, rules, order) = learner.finish();
-        let cards = vec![card((5, 1), 7), card((5, 1), 9), card((6, 1), 8)];
+        let mut mains = Mains::new(3000);
+        [0, 7, 63, 64, 2999].into_iter().for_each(|n| mains.add(n));
         let habits = Habits { own: true, wrapped: true, apart: false, prose: false, heads: false, small: true, usual: vec!["of".into(), "и".into()] };
-        let file = build(&words, &order, &rules, &filter, &habits, 3000, cards);
+        let file = build(&words, &order, &rules, &filter, &mains, &habits, 3000);
         let roots = Roots::open(Arc::new(file)).unwrap();
         assert!(roots.habits.bits() == habits.bits() && roots.habits.wrapped && !roots.habits.apart && roots.habits.usual == habits.usual && roots.entries == 3000);
         assert!(all.iter().all(|x| roots.filter.maybe(&String::from_utf16_lossy(x))));
@@ -327,8 +310,8 @@ mod tests {
         assert_eq!(ends("jжж").0, 0);
         assert_eq!(ends("jjж"), (10, ('a'..='j').map(|c| format!("un{c}jjж")).collect()));
         assert!((900..1100).contains(&ends("ness").0) && ends("ness").1.is_empty());
-        assert_eq!(roots.sharing((5, 1)).unwrap(), [7, 9]);
-        assert!(roots.sharing((5, 2)).unwrap().is_empty());
+        assert_eq!((0..4000).filter(|n| roots.mains.has(*n)).collect::<Vec<_>>(), [0, 7, 63, 64, 2999]);
+        assert!(roots.mains.count() == 5 && Mains::default().has(12));
         assert_eq!(roots.rules.end(3, &w("abc")[3..], &w("ness")).times, rules.end(3, &[], &w("ness")).times);
     }
 }

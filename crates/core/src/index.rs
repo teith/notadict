@@ -112,21 +112,33 @@ impl Index {
         Ok(Index { src, count, blocks, end, last: Default::default() })
     }
 
-    /// Visits entries from the given number on, in order, until `f` returns false.
-    pub fn walk(&self, from: u32, mut f: impl FnMut(u32, Entry) -> bool) -> Result<()> {
-        for i in from as usize / BLOCK..self.blocks.len() {
+    /// Goes through entries from a block on, with their numbers, until `f` returns false.
+    fn scan(&self, block: usize, mut f: impl FnMut(u32, Raw) -> bool) -> Result<()> {
+        for i in block..self.blocks.len() {
             let data = self.block(i)?;
             let mut p = Parser(&data);
             let mut n = (i * BLOCK) as u32;
             while !p.0.is_empty() {
-                let e = p.entry()?;
-                if n >= from && !f(n, e.own()) {
+                if !f(n, p.entry()?) {
                     return Ok(());
                 }
                 n += 1;
             }
         }
         Ok(())
+    }
+
+    /// Visits entries from the given number on, in order, until `f` returns false.
+    pub fn walk(&self, from: u32, mut f: impl FnMut(u32, Entry) -> bool) -> Result<()> {
+        self.scan(from as usize / BLOCK, |n, e| n < from || f(n, e.own()))
+    }
+
+    /// Where the articles of all entries are.
+    pub fn places(&self, mut f: impl FnMut(u32, (u64, u64))) -> Result<()> {
+        self.scan(0, |n, e| {
+            f(n, e.loc);
+            true
+        })
     }
 
     /// The number of the first entry whose key is not before `key`; `count` when all are.
@@ -165,61 +177,48 @@ impl Index {
         Ok(last.1.clone())
     }
 
+    /// Goes through entries whose key starts with `prefix`.
+    fn starting(&self, prefix: &str, mut f: impl FnMut(u32, Raw) -> bool) -> Result<()> {
+        // Equal keys may begin in the block before the first one that matches.
+        let first = self.blocks.partition_point(|b| &*b.1 < prefix).saturating_sub(1);
+        self.scan(first, |n, e| if e.key.starts_with(prefix) { f(n, e) } else { e.key < prefix })
+    }
+
     /// Visits entries whose key starts with `prefix`, in order, until `f`
     /// returns false.
     pub fn prefix(&self, prefix: &str, mut f: impl FnMut(Entry) -> bool) -> Result<()> {
-        // Equal keys may begin in the block before the first one that matches.
-        let first = self.blocks.partition_point(|b| &*b.1 < prefix).saturating_sub(1);
-        for i in first..self.blocks.len() {
-            let data = self.block(i)?;
-            let mut p = Parser(&data);
-            while !p.0.is_empty() {
-                let e = p.entry()?;
-                if e.key.starts_with(prefix) {
-                    if !f(e.own()) {
-                        return Ok(());
-                    }
-                } else if e.key > prefix {
-                    return Ok(());
-                }
-            }
-        }
-        Ok(())
+        self.starting(prefix, |_, e| f(e.own()))
     }
 
     /// The keys alone, as [`Self::prefix`] visits them, for going through many of them quickly.
-    pub fn keys(&self, prefix: &str, mut f: impl FnMut(&str)) -> Result<()> {
-        let first = self.blocks.partition_point(|b| &*b.1 < prefix).saturating_sub(1);
-        for i in first..self.blocks.len() {
-            let data = self.block(i)?;
-            let mut p = Parser(&data);
-            while !p.0.is_empty() {
-                let e = p.entry()?;
-                if e.key.starts_with(prefix) {
-                    f(e.key);
-                } else if e.key > prefix {
-                    return Ok(());
-                }
-            }
-        }
-        Ok(())
+    pub fn keys(&self, prefix: &str, mut f: impl FnMut(u32, &str)) -> Result<()> {
+        self.starting(prefix, |n, e| {
+            f(n, e.key);
+            true
+        })
+    }
+
+    /// How many entries have a key that starts with `prefix`, to within two blocks.
+    pub fn about(&self, prefix: &str) -> usize {
+        let from = self.blocks.partition_point(|b| &*b.1 < prefix);
+        self.blocks[from..].partition_point(|b| b.1.starts_with(prefix)) * BLOCK
     }
 
     /// All entries whose key equals `key`.
     pub fn exact(&self, key: &str) -> Result<Vec<Entry>> {
-        self.some(key, usize::MAX)
+        Ok(self.some(key, usize::MAX)?.into_iter().map(|e| e.1).collect())
     }
 
-    /// The first entries whose key equals `key`: lists of all forms of words may have
-    /// thousands of them.
-    pub fn some(&self, key: &str, most: usize) -> Result<Vec<Entry>> {
+    /// The first entries whose key equals `key`, with their numbers. A list of all forms of
+    /// words may have thousands of them.
+    pub fn some(&self, key: &str, most: usize) -> Result<Vec<(u32, Entry)>> {
         let mut out = Vec::new();
-        self.prefix(key, |e| {
-            let same = e.fold == key;
+        self.starting(key, |n, e| {
+            let same = e.key == key && out.len() < most;
             if same {
-                out.push(e);
+                out.push((n, e.own()));
             }
-            same && out.len() < most
+            same
         })?;
         Ok(out)
     }
@@ -305,6 +304,17 @@ mod tests {
         let mut n = 0;
         ix.prefix("word01", |_| { n += 1; true }).unwrap();
         assert_eq!(n, 100);
+        let mut numbers = Vec::new();
+        ix.keys("word001", |n, k| numbers.push((n, k.to_string()))).unwrap();
+        assert_eq!((numbers.len(), &numbers[3]), (10, &(213, "word0013".to_string())));
+        let some: Vec<_> = ix.some("same", 70).unwrap().into_iter().map(|(n, e)| (n as u64, e.loc.0)).collect();
+        assert_eq!(some, (0..70).map(|i| (i, i)).collect::<Vec<_>>());
+        for (prefix, all) in [("word", 1000), ("same", 200), ("word0", 1000), ("word05", 100), ("x", 0), ("", 1200)] {
+            assert!(ix.about(prefix).abs_diff(all) <= 2 * BLOCK, "{prefix}: {}", ix.about(prefix));
+        }
+        let mut places = Vec::new();
+        ix.places(|n, loc| places.push((n, loc))).unwrap();
+        assert_eq!((places.len(), places[0], places[205]), (1200, (0, (0, 0)), (205, (5, 7))));
     }
 
     #[test]

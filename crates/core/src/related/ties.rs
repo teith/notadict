@@ -30,6 +30,8 @@ pub enum Space {
     Named,
     /// A subject that an article gives for its word.
     Topic,
+    /// Headwords of one article, by its place.
+    Card,
 }
 
 pub fn key(space: Space, text: &str) -> u64 {

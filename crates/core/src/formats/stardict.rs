@@ -65,6 +65,17 @@ impl StarDict {
             abbr: Abbreviations::new(),
         })
     }
+
+    /// The list of words without the `.syn` file.
+    fn words(&self, f: &mut dyn FnMut(&str, (u64, u64))) -> Result<()> {
+        let data = io::read_all(&*self.idx)?;
+        let n = if self.wide { 8 } else { 4 };
+        let mut rest = &data[..];
+        while let Some((word, nums)) = record(&mut rest, n + 4) {
+            f(&String::from_utf8_lossy(word), (be(&nums[..n]), be(&nums[n..])));
+        }
+        Ok(())
+    }
 }
 
 /// Cuts a zero-terminated string and `n` bytes after it.
@@ -85,15 +96,11 @@ impl Dictionary for StarDict {
     }
 
     fn scan(&self, sink: &mut dyn Sink) -> Result<()> {
-        let data = io::read_all(&*self.idx)?;
-        let n = if self.wide { 8 } else { 4 };
         let mut locs = Vec::new();
-        let mut rest = &data[..];
-        while let Some((word, nums)) = record(&mut rest, n + 4) {
-            let loc = (be(&nums[..n]), be(&nums[n..]));
-            sink.word(&String::from_utf8_lossy(word), loc);
+        self.words(&mut |word, loc| {
+            sink.word(word, loc);
             locs.push(loc);
-        }
+        })?;
         if let Some(syn) = &self.syn {
             let data = io::read_all(&**syn)?;
             let mut rest = &data[..];
@@ -104,6 +111,14 @@ impl Dictionary for StarDict {
             }
         }
         Ok(())
+    }
+
+    /// Forms are in the `.syn` file.
+    fn mains(&self, f: &mut dyn FnMut(&str, (u64, u64))) -> Result<bool> {
+        if self.syn.is_some() {
+            self.words(f)?;
+        }
+        Ok(self.syn.is_some())
     }
 
     fn article(&self, word: &str, (at, len): (u64, u64)) -> Result<Article> {

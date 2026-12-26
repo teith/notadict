@@ -6,7 +6,7 @@
 //! chance. The more regular a change is in this very dictionary, the surer
 //! two words that differ by it are of one root.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
 /// Shorter words have too many chance neighbours.
@@ -482,8 +482,9 @@ impl Rules {
 
 /// Where the headwords are.
 pub trait Headwords {
-    /// Single words that begin with the given letters.
-    fn beginning(&self, with: &[u16], f: &mut dyn FnMut(&[u16]));
+    /// Single words in their order that share the first letters with a word: [`SHORT`] of them,
+    /// or more where too many words do.
+    fn beginning(&self, word: &[u16], f: &mut dyn FnMut(&[u16]));
     /// Single words that end with the given letters: how many, and themselves if there are not more than `most`.
     fn ending(&self, with: &[u16], most: usize, f: &mut dyn FnMut(&[u16])) -> usize;
     fn has(&self, word: &[u16]) -> bool;
@@ -572,7 +573,7 @@ pub fn direct(rules: &Rules, list: &dyn Headwords, w: &[u16], least: f32) -> Vec
     let mut near: Vec<(Vec<u16>, usize)> = Vec::new();
     // How many words share so many first letters.
     let mut k = vec![0usize; n + 1];
-    list.beginning(&w[..SHORT], &mut |c| {
+    list.beginning(w, &mut |c| {
         let p = common(w, c);
         k[SHORT..=p].iter_mut().for_each(|k| *k += 1);
         if c != w && (p == n || p == c.len() || n - p <= 9 && c.len() - p <= 9 && p * 100 >= 45 * n.min(c.len())) {
@@ -620,12 +621,17 @@ pub fn direct(rules: &Rules, list: &dyn Headwords, w: &[u16], least: f32) -> Vec
     }
 
     // "Scarcity" is no "city" with a "scar": it comes from "scarce", which is nearer to it.
+    // Words that share more letters with a word stand beside it.
     let nearer = |c: &[u16], at: usize| {
-        near.iter().any(|(r, _)| {
+        let i = near.partition_point(|r| r.0[..] < *c);
+        let akin = |r: &&(Vec<u16>, usize)| common(&r.0, c) > at;
+        near[..i].iter().rev().take_while(akin).take(300).chain(near[i..].iter().take_while(akin).take(300)).any(|(r, _)| {
             let q = common(r, c);
-            q > at && r.len() < c.len() && q < r.len() && !list.has(&r[at..]) && turned(r.len(), c.len(), q, rules.end(q, &r[q..], &c[q..]), k[at], list.has(&c[..q]), rules.crowd(&c[..q], false)) >= SURE
+            r.len() < c.len() && q < r.len() && !list.has(&r[at..]) && turned(r.len(), c.len(), q, rules.end(q, &r[q..], &c[q..]), k[at], list.has(&c[..q]), rules.crowd(&c[..q], false)) >= SURE
         })
     };
+    // What the beginnings of the word itself are like.
+    let stems: Vec<(bool, f32)> = (0..=n).map(|p| if p < SHORT { (false, 0.0) } else { (list.has(&w[..p]), rules.crowd(&w[..p], false)) }).collect();
     for (c, p) in &near {
         let (p, m) = (*p, c.len());
         if p == n || p == m {
@@ -641,15 +647,13 @@ pub fn direct(rules: &Rules, list: &dyn Headwords, w: &[u16], least: f32) -> Vec
             }
             let other = whole.then(|| rules.start(short, tail.len()));
             let seen = rules.end(p, &[], rest);
-            let crowd = rules.crowd(short, false);
-            let z = grown(p, rest.len(), seen, other.map(|o| (tail.len(), o)), k[p], crowd, &AFTER);
+            let z = grown(p, rest.len(), seen, other.map(|o| (tail.len(), o)), k[p], stems[p].1, &AFTER);
             let sure = weighed(z, p, if whole { tail.len() } else { 0 }, true, rules.compounds, || elsewhere(long, p) || nearer(long, p));
             out.push(Kin { word: c.clone(), sure, way: Way::After, compound: whole });
             continue;
         }
-        let stem = list.has(&w[..p]);
         let seen = rules.end(p, &w[p..], &c[p..]);
-        let sure = turned(n, m, p, seen, k[p], stem, rules.crowd(&w[..p], false));
+        let sure = turned(n, m, p, seen, k[p], stems[p].0, stems[p].1);
         if sure < least {
             continue;
         }
@@ -670,9 +674,10 @@ pub fn family(rules: &Rules, list: &dyn Headwords, word: &[u16], least: f32) -> 
     out.sort_by(|a, b| b.sure.total_cmp(&a.sure));
     // A step further: "unhappiness" comes from "happy" through "happiness".
     let through: Vec<Kin> = out.iter().filter(|k| !k.compound && k.sure >= SURE + 0.3).take(24).cloned().collect();
+    let mut there: HashSet<Vec<u16>> = out.iter().map(|k| k.word.clone()).collect();
     for k in through {
         for mut far in direct(rules, list, &k.word, SURE + 0.5) {
-            if far.word == word || far.compound || out.iter().any(|o| o.word == far.word) {
+            if far.word == word || far.compound || !there.insert(far.word.clone()) {
                 continue;
             }
             // Both steps have to be right.
@@ -692,8 +697,8 @@ mod tests {
 
     struct List(Words);
     impl Headwords for List {
-        fn beginning(&self, with: &[u16], f: &mut dyn FnMut(&[u16])) {
-            (0..self.0.len()).map(|i| self.0.get(i)).filter(|w| w.starts_with(with)).for_each(f);
+        fn beginning(&self, word: &[u16], f: &mut dyn FnMut(&[u16])) {
+            (0..self.0.len()).map(|i| self.0.get(i)).filter(|w| w.starts_with(&word[..SHORT])).for_each(f);
         }
         fn ending(&self, with: &[u16], most: usize, f: &mut dyn FnMut(&[u16])) -> usize {
             let found: Vec<&[u16]> = (0..self.0.len()).map(|i| self.0.get(i)).filter(|w| w.ends_with(with)).collect();
