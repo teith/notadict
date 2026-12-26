@@ -145,13 +145,23 @@ const plainScripts: Plugin = {
       // twice, and the second time when it is called, one by one. Works from Chrome 136 on.
       c.code = `//# allFunctionsCalledOnLoad\n${code}`;
       code = '';
-      scripts.push(`<script defer src="./${c.fileName}"></script>`);
+      scripts.push(c.fileName);
     }
     const page = files['index.html'];
-    // Nobody sees the icon of a page there, but WebView gets it and draws it as soon as it can.
-    if (page?.type === 'asset') page.source = String(page.source).replace(/<script type="module".*?<\/script>/, scripts.join('\n    ')).replace(/(<link rel="icon" href=)"[^"]*"/, '$1"data:,"');
-    const read = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\/\/# sourceMappingURL.*/, '');
-    this.emitFile({ type: 'asset', fileName: 'old.js', source: read('../node_modules/core-js-bundle/minified.js') + '\n' + read('./old.js') });
+    if (page?.type === 'asset') {
+      const html = String(page.source), style = html.match(/<link rel="stylesheet"[^>]*>/)![0];
+      // What the first screen shows stands in the page, and there may be much of it, see `open` in lib.rs. All
+      // files are asked for before it. The style has to stay behind it, or scripts there would wait for the style.
+      const early = [
+        style.replace('"stylesheet"', '"preload" as="style"'),
+        ...scripts.map((name) => `<link rel="preload" as="script" href="./${name}">`),
+        ...scripts.map((name) => `<script defer src="./${name}"></script>`),
+      ];
+      page.source = html.replace(/<script type="module".*?<\/script>\s*/, '')
+        .replace(/<meta charset.*?>/, (charset) => [charset, ...early].join('\n    '))
+        // Nobody sees the icon of a page there, but WebView gets it and draws it as soon as it can.
+        .replace(/(<link rel="icon" href=)"[^"]*"/, '$1"data:,"');
+    }
   } },
 };
 

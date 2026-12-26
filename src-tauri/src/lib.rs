@@ -247,7 +247,8 @@ fn open(app: &AppHandle, window: &str, builder: WebviewWindowBuilder<'_, Wry, Ap
             return;
         }
         let page = String::from_utf8_lossy(response.body());
-        let Some((head, body)) = page.find("<script").map(|at| page.split_at(at)) else { return };
+        // Before the first script that stands in the page itself. Files have been asked for by then, see vite.config.ts.
+        let Some((head, body)) = page.find("<script>").map(|at| page.split_at(at)) else { return };
         let Some(start) = handle.host().start(&label) else { return };
         let first = first(handle.state::<Arc<Engine>>().inner().clone(), start);
         let (fonts, sample) = if NEW.swap(false, Ordering::Relaxed) { (FONTS, SAMPLE) } else { ("", "") };
