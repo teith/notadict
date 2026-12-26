@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { flushSync, tick, untrack } from 'svelte';
+  import { flushSync, setContext, tick, untrack } from 'svelte';
   import { backend, native, type Dict, type Found, type Start, type Suggestions, type TextHit } from './lib/backend';
   import { readable, textOf, type Article } from './lib/article';
   import type { FrameMessage } from './lib/Card.svelte';
@@ -19,7 +19,7 @@
   import { asked, parts, type PartId } from './lib/options/parts.svelte.ts';
   import Page from './lib/Page.svelte';
   import { SEATS, WordPage } from './lib/page.svelte.ts';
-  import { onscroll, openAt } from './lib/lists.svelte';
+  import { onscroll } from './lib/lists.svelte';
   import Rows from './lib/Rows.svelte';
   import { dueCount } from './lib/learn.svelte';
   import SideArrows from './lib/SideArrows.svelte';
@@ -311,6 +311,9 @@
     }
     show(next, 0);
   }
+  /** Where a list is going to be, for lists that are not there as a whole at once. */
+  let depth = $state(0);
+  setContext('depth', () => depth);
   let goal: Screen;
   function show(next: Screen, scroll: number) {
     goal = next;
@@ -320,7 +323,7 @@
   }
   function enter(next: Screen, scroll: number) {
     screen = next;
-    openAt(scroll);
+    depth = scroll;
     still();
     if (next.at !== 'search') input?.blur();
     if (next.at !== 'search' && next.at !== 'word') query = '';
@@ -333,6 +336,8 @@
     }
     void ready.then(tick).then(() => {
       if (screen !== next) return;
+      // Another list on the same screen begins at its top.
+      depth = 0;
       const box = main ?? list;
       if (box) box.scrollTop = scroll;
     });
