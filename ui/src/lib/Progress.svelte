@@ -26,8 +26,10 @@
   const shade = (n: number) => (n ? 0.25 + 0.75 * Math.sqrt(n / most) : 0);
   const long = (d: Date) => date(d, { day: 'numeric', month: 'long' });
   const month = (d: Date) => date(d, { month: 'short' });
-  let ofDay = $derived(Object.keys(s.words).filter((w) => s.words[w][1] === chosen || s.words[w][2] === chosen).reverse());
-  let hard = $derived(Object.entries(s.words).filter((w) => w[1][0] >= 3).sort((a, b) => b[1][0] - a[1][0] || b[1][2] - a[1][2]).slice(0, 12));
+  /** Up to 12000 words. */
+  let words = $derived(Object.entries(s.words));
+  let ofDay = $derived(words.filter(([, [, first, last]]) => first === chosen || last === chosen).map(([w]) => w).reverse());
+  let hard = $derived(words.filter((w) => w[1][0] >= 3).sort((a, b) => b[1][0] - a[1][0] || b[1][2] - a[1][2]).slice(0, 12));
   let used = $derived(dicts.filter((d) => s.dicts[d.id]).sort((a, b) => s.dicts[b.id] - s.dicts[a.id]).slice(0, 8));
 
   async function save() {
@@ -42,14 +44,14 @@
 {#if waiting}
   <button class="review" onclick={onreview}><span>{count('reviewDue', waiting)}</span><b>{t('reviewStart')}</b></button>
 {/if}
-{#if !Object.keys(s.words).length}
+{#if !words.length}
   <p class="empty">{t(prefs.stats ? 'progressEmpty' : 'progressOff')}</p>
 {:else}
   <div class="numbers">
     <p><b>{number(s.days[today]?.[0] ?? 0)}</b>{t('progressToday')}</p>
     <p><b>{number(sum(7, 0))}</b>{t('progressWeek')}</p>
     <p><b>{number(streak(s))}</b>{t('progressStreak')}</p>
-    <p><b>{number(Object.keys(s.words).length)}</b>{t('progressAll')}</p>
+    <p><b>{number(words.length)}</b>{t('progressAll')}</p>
   </div>
 
   <section class="calendar">
