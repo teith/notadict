@@ -9,6 +9,8 @@
         <!-- The page goes behind them. From the theme it costs nothing, while a window asks the system for every colour that it sets. -->
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
         <!-- Dark signs on them. The app tells it too, in the colours that it has. -->
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>

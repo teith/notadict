@@ -214,14 +214,13 @@ private fun place(activity: Activity, content: View, insets: WindowInsetsCompat)
 
 /**
  * Lets the page go behind the bars of the system. enableEdgeToEdge does the same, but it also sets the colours of
- * the bars, and Android tells its own process about every one while the main thread waits. Ours are in the theme.
+ * the bars, and Android tells its own process about every one while the main thread waits. Ours are in the theme, and
+ * so is it that they get no shade.
  */
 @RequiresApi(29)
 fun edges(activity: Activity, dark: Boolean) {
     val window = activity.window
     WindowCompat.setDecorFitsSystemWindows(window, false)
-    window.isStatusBarContrastEnforced = false
-    window.isNavigationBarContrastEnforced = false
     WindowCompat.getInsetsController(window, window.decorView).apply {
         isAppearanceLightStatusBars = !dark
         isAppearanceLightNavigationBars = !dark

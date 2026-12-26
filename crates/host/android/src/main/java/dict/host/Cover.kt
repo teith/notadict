@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Canvas
 import android.graphics.PointF
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -41,6 +42,7 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
     private val sketch by lazy { runCatching { sketch?.get(100, TimeUnit.MILLISECONDS) }.getOrNull() }
     /** The same when it is on the screen. */
     private var seen: Sketch? = null
+    private val before by lazy { previewOf(activity, paper) }
     private val slop = ViewConfiguration.get(activity).scaledTouchSlop
     private val first = cold
     private var frames = 0
@@ -76,8 +78,13 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(paper)
-        seen = sketch?.takeIf { it.fits(width, height, edgesOf(ViewCompat.getRootWindowInsets(this))) }
-        seen?.draw(canvas)
+        val edges = edgesOf(ViewCompat.getRootWindowInsets(this))
+        seen = sketch?.takeIf { it.fits(width, height, edges) }
+        if (seen != null) seen?.draw(canvas)
+        else before?.run {
+            setBounds(0, edges?.top ?: 0, width, height - (edges?.bottom ?: 0))
+            draw(canvas)
+        }
         frames++
         if (first && !told) when {
             frames > 1 -> main.post(tell)
@@ -129,6 +136,18 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
             e.recycle()
         }
     }
+}
+
+/**
+ * What the system has shown before there was a process of the app, if it has: without a sketch it stays, or it would go
+ * and come back with the page. Null when the page has other colours than the system.
+ */
+@Suppress("DEPRECATION")
+private fun previewOf(activity: Activity, paper: Int): Drawable? {
+    if (Build.VERSION.SDK_INT < 26 || activity is Popup) return null
+    val theme = activity.obtainStyledAttributes(intArrayOf(android.R.attr.windowBackground, android.R.attr.windowDisablePreview, android.R.attr.windowSplashscreenContent))
+    val shown = !theme.getBoolean(1, false) && theme.getColor(0, 0) == paper
+    return (if (shown) theme.getDrawable(2) else null).also { theme.recycle() }
 }
 
 /** Stands over whatever the window will have in it. */
