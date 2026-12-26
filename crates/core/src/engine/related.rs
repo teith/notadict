@@ -893,14 +893,15 @@ impl Near<'_> {
         while let Some(first) = entries.first().map(near) {
             let rest = entries.split_off(entries.partition_point(|e| near(e) == first));
             self.entries(entries, &mut own)?;
-            own.of.retain(|w| fold(w) != key);
+            // "Mütter" are "Mutter", and that is another word.
+            own.of.retain(|w| fold(w) != key || marks(w) != its);
             if !own.html.is_empty() || !own.of.is_empty() {
                 break;
             }
             entries = rest;
         }
         let mut seen = HashSet::new();
-        own.of.retain(|w| seen.insert(fold(w)));
+        own.of.retain(|w| seen.insert((fold(w), marks(w))));
         Ok(own)
     }
 
@@ -1109,7 +1110,7 @@ impl Near<'_> {
         }
         // In a list of all forms they are its forms, and no words close to it.
         let few = card.len() <= CARD && !self.open.is_some_and(|o| o.forms());
-        for w in first.into_iter().chain(own.under).chain(card.into_iter().filter(|_| few)).chain(less).filter(|w| !own.of.contains(w)) {
+        for w in first.into_iter().chain(own.under).chain(card.into_iter().filter(|_| few)).chain(less).filter(|w| w != word && !own.of.contains(w)) {
             self.show("card", "", w);
         }
         for inside in [false, true] {

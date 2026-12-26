@@ -229,7 +229,8 @@ impl Facts {
             if out.len() == MEANINGS {
                 break;
             }
-            if (strict && !(defines(p) && !clause(p.part))) || (writing(&p.text) != mine) != foreign || (!p.text.contains(' ') && object(&p.text)) || (!p.alone && native.contains(&p.line)) {
+            // "Grandis, ...; lastly, amplus" is no list of translations.
+            if (strict && !(defines(p) && !clause(p.part))) || (!own && of.prose() && !p.whole) || (writing(&p.text) != mine) != foreign || (!p.text.contains(' ') && object(&p.text)) || (!p.alone && native.contains(&p.line)) {
                 continue;
             }
             let key = crate::fold(&p.text);
@@ -356,6 +357,8 @@ struct Section {
     indent: u16,
     lines: u32,
     numbered: bool,
+    /// Its lines are further from the edge than the caption.
+    inner: bool,
 }
 
 struct Scope {
@@ -1065,12 +1068,12 @@ impl Reader<'_> {
                     // "noun" and "phrase" under a word are its part of speech.
                     Some(Mark::Group(Kind::Phrase)) if !colon && head == 0 && pos(whole).is_some() && !whole.ends_with('s') => {}
                     Some(Mark::Group(kind)) => {
-                        self.section = Some(Section { kind: Some(kind), level: head, style: first.look.style, indent, lines: 0, numbered: false });
+                        self.section = Some(Section { kind: Some(kind), level: head, style: first.look.style, indent, lines: 0, numbered: false, inner: false });
                         self.carry = None;
                         return;
                     }
                     Some(Mark::Other) => {
-                        self.section = Some(Section { kind: None, level: head, style: first.look.style, indent, lines: 0, numbered: false });
+                        self.section = Some(Section { kind: None, level: head, style: first.look.style, indent, lines: 0, numbered: false, inner: false });
                         self.carry = None;
                         return;
                     }
@@ -1109,7 +1112,7 @@ impl Reader<'_> {
                     stays = false;
                 } else if indent == s.indent && s.lines > 0 {
                     // Lines on the level of the caption: only while they look alike.
-                    stays = s.numbered == numbered && (numbered || lead(text, atoms));
+                    stays = !s.inner && s.numbered == numbered && (numbered || lead(text, atoms));
                 }
             }
             if stays {
@@ -1117,6 +1120,7 @@ impl Reader<'_> {
                     s.numbered = numbered;
                 }
                 s.lines += 1;
+                s.inner |= indent > s.indent;
                 base = s.kind;
                 quiet = s.kind.is_none();
             } else {
@@ -1245,6 +1249,10 @@ impl Reader<'_> {
                 if a.look.link == BRACES && a.depth > 0 && part.chars().count() == 1 {
                     continue;
                 }
+                // "Glad (slang of <a>sailors</a>)" in a list on lines of its own.
+                if a.depth > 0 && a.look.kind.is_none() && scope.is_none() && base.is_some() && atoms.iter().any(|b| b.depth == 0 && b.look.role == Role::Text) {
+                    continue;
+                }
                 let target = if a.look.link == BRACES { part.to_string() } else { self.links[a.look.link as usize - 1].clone() };
                 if kind == Some(Kind::Topic) {
                     self.subject(&target, part);
@@ -1266,7 +1274,7 @@ impl Reader<'_> {
                 continue;
             }
             if let Some(s) = &scope {
-                if s.tight && !matches!(crate::fold(part).as_str(), "and" | "or" | "und" | "oder" | "et" | "ou" | "y" | "o" | "e" | "и" | "или" | "a" | "i" | "also" | "auch" | "тж") {
+                if s.tight && !conjunction(part) {
                     scope = None;
                     continue;
                 }
@@ -1284,8 +1292,21 @@ impl Reader<'_> {
                 self.subject("", part);
                 continue;
             }
+            // "Mephitic air <i>(old)</i> or <i>(history)</i>".
+            let joins = !matches!(a.before, Sep::Item | Sep::Colon | Sep::End) || !matches!(a.after, Sep::Item | Sep::Stop | Sep::End);
+            if joins && a.look.kind.is_none() && conjunction(part) {
+                continue;
+            }
             // "and" between two links, "the" before one.
             if a.look.kind.is_none() && (next_link || (a.before == Sep::Look && i >= 2 && atoms[i - 2].look.link > 0)) {
+                continue;
+            }
+            // "Rich, a home — a full cup, wealthy": the sign is a part of the phrase.
+            let comma = |at: usize| text[at..].trim_start().starts_with(',');
+            if a.after == Sep::Dash && i >= 2 && comma(atoms[i - 2].to) && next.is_some_and(|n| comma(n.to)) {
+                let word = self.item(&text[a.from..atoms[i].to]);
+                self.facts.rels.extend(word.map(|word| Rel { kind, word, sense: self.sense }));
+                i += 1;
                 continue;
             }
             // Pieces of one phrase that only look different.
@@ -1334,7 +1355,7 @@ impl Reader<'_> {
             }
         }
         // "Types: an assassination, rescue, suicide attempt": words that go before this one.
-        let goes_with = |a: &Atom| crate::fold(&text[a.from..a.to]) == self.own;
+        let goes_with = |a: &Atom| crate::fold(&text[a.from..a.to]).strip_prefix(self.own.as_str()).is_some_and(|end| end.len() <= 2);
         if matches!(base, Some(Kind::Narrower | Kind::Broader)) && atoms.len() > 2 && atoms.last().is_some_and(goes_with) && atoms[..atoms.len() - 1].iter().all(|a| a.after == Sep::Look) {
             self.facts.rels.truncate(before);
         }
@@ -1370,6 +1391,11 @@ impl Reader<'_> {
             Some(Mark::Other) => return (a.after == Sep::Colon || (apart && a.before != Sep::Look)).then_some(None),
             Some(Mark::Meaning) | None => return None,
         };
+        // "Dér." and "sin." are abbreviations, "der" and "sin" are words.
+        let dotted = a.after == Sep::Colon || part.ends_with('.') || text[a.to..].starts_with('.');
+        if !dotted && matches!(&*crate::fold(part), "der" | "sin" | "se" | "is" | "por" | "ver") {
+            return None;
+        }
         let abbreviated = part.chars().count() <= 4;
         let fits = match () {
             // In a sentence only these can stand right before a link: "part of", "is derived from" say something else.
@@ -1766,7 +1792,7 @@ fn is_bracket(c: char) -> bool {
 
 /// A line that begins as a list: a short piece and a comma after it.
 fn lead(text: &str, atoms: &[Atom]) -> bool {
-    let mut it = atoms.iter().filter(|a| a.look.role == Role::Text);
+    let mut it = atoms.iter().filter(|a| a.look.role == Role::Text && a.depth == 0);
     it.next().is_some_and(|a| text[a.from..a.to].split_whitespace().count() <= ITEM && matches!(a.after, Sep::Item | Sep::End | Sep::Bracket))
 }
 
@@ -1791,6 +1817,11 @@ fn label(text: &str, atoms: &[Atom], n: usize) -> Option<usize> {
         }
     }
     None
+}
+
+/// Words that join the parts of a list.
+fn conjunction(text: &str) -> bool {
+    text.len() <= 8 && matches!(crate::fold(text).as_str(), "and" | "or" | "und" | "oder" | "et" | "ou" | "y" | "o" | "e" | "и" | "или" | "a" | "i" | "also" | "auch" | "тж")
 }
 
 /// The last two words of a text, folded.
@@ -1903,6 +1934,11 @@ mod tests {
             ),
             ("<li><i>син.:</i> малинник; <i>книжн., устар.</i>: рубус; <i>частичн.</i>: хата</li>", "малинник книжн устар рубус частичн хата", "Syn:малинник Syn:рубус Syn:хата"),
             ("<b>Synonyms:</b> glad, merry, informal: jolly", "glad merry informal jolly", "Syn:glad Syn:merry Syn:jolly"),
+            ("<li><i>син.:</i> богат, дом — полная чаша, при деньгах</li>", "богат дом при_деньгах", "Syn:богат Syn:при деньгах"),
+            ("<p><b>Wortbildungen:</b></p><ul><li><a href=\"Wörtchen\">Wörtchen</a></li><li><i>selten (<a href=\"Jargon\">Jargon</a> der <a href=\"Spieler\">Spieler</a>)</i> <a href=\"Wörtlein\">Wörtlein</a></li></ul>", "wortchen jargon spieler wortlein", "Family:Wörtchen Family:Wörtlein"),
+            ("<p><b>Synonymes</b></p><ol><li>air méphitique, air phlogistique <i>(Vieilli)</i> ou <i>(Histoire)</i></li><li>soit, ou, et</li></ol>", "air_méphitique air_phlogistique ou soit et", "Syn:air méphitique Syn:air phlogistique Syn:soit Syn:ou Syn:et"),
+            // What stands after a list on the level of its caption.
+            ("<p><b>Synonymes</b></p><ol><li>logis</li></ol><p><i>(Vers 980)</i> Du moyen français <i>maison</i>, de l’ancien français</p>", "logis moyen_français", "Syn:logis"),
             // Types of references.
             (
                 "<div class=\"sr\"><span class=\"com\">=</span> <a href=\"entry://glad\" data-rel=\"synonym\">glad</a> <span class=\"com\">→</span> <a href=\"entry://wheel\" data-rel=\"holonym\">wheel</a>, <a href=\"entry://x\">x</a></div>",
@@ -1912,6 +1948,7 @@ mod tests {
             ("<table class=grammar><tr><th>Grammar<td>glad<tr><th>Antonym<td>asukha, dukkha<tr><th>Synonym<td>nikāma, phāsu<tr><th>Sanskrit<td>sukha</table>", "glad asukha dukkha nikama phasu sukha", "Ant:asukha Ant:dukkha Syn:nikāma Syn:phāsu"),
             // What goes with the word is no kind of it.
             ("<div><i>Types</i></div><div>a <b>rescue</b> <b>coup</b> word</div>", "a rescue coup word", ""),
+            ("<div><i>Types</i></div><div><b>rescue</b> <b>coup</b> words</div>", "a rescue coup word", ""),
             ("<div><i>Types</i></div><div>rescue, coup</div>", "a rescue coup word", "Narrower:rescue Narrower:coup"),
             // Names of pages.
             ("<p>See also: <a href=\"entry://give-up\">give up</a>, <a href=\"entry://the-mayflower\">Mayflower</a>, <a href=\"entry://well-off\">well-off</a></p>", "give_up the_mayflower the-mayflower give-up well-off", "See:give up See:the mayflower See:well-off"),

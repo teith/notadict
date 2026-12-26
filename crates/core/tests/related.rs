@@ -318,6 +318,9 @@ fn forms_with_articles() {
         ("schon", "<i>Adv.</i> früher als gedacht", vec![]),
         ("wenn schon, denn schon", "ganz oder gar nicht", vec![]),
         ("bitte schön", "als Antwort auf einen Dank", vec![]),
+        ("Mutter", "<i>S.</i> Frau, die Kinder hat<p><b>Synonyme:</b> Mama</p>", vec!["Mütter"]),
+        ("Mama", "<i>S.</i> die eigene Mutter", vec![]),
+        ("bemuttern", "<i>V.</i> umsorgen, als ob man eine Mutter ihrer Kinder wäre", vec!["mütter"]),
     ];
     // Verbs that teach an ending, and participles with an article that says nothing else.
     let verbs: Vec<String> = "lachen machen wachen kochen suchen fluchen tauchen rauchen brauchen reichen streichen weichen bleichen gleichen fischen mischen wischen löschen zischen lauschen".split(' ').map(String::from).collect();
@@ -332,6 +335,8 @@ fn forms_with_articles() {
     assert_eq!(book.of("schön"), "syn: hübsch; phrase: bitte schön; card: schöne, schönen");
     assert_eq!(book.of("ging"), "card: gehen");
     assert_eq!(book.of("gut"), "");
+    assert_eq!(book.of("Mütter"), "card: Mutter; syn: Mama");
+    assert_eq!(book.of("mütter"), "card: bemuttern");
     assert_eq!(book.of("schon"), "phrase: wenn schon, denn schon");
     // "Partizip von lachen" makes it a form, and no relative.
     assert_eq!(book.of("lachen"), "card: lachend");
