@@ -1,9 +1,13 @@
 package io.github.teith.notadict
 
+import android.os.Bundle
 import android.view.KeyEvent
+import android.view.View
 import android.webkit.WebView
 import androidx.annotation.Keep
 import app.tauri.plugin.PluginManager
+import dict.host.Room
+import dict.host.arrived
 import dict.host.prepare
 import dict.host.turnPage
 
@@ -15,12 +19,23 @@ import dict.host.turnPage
  */
 abstract class PageActivity : WryActivity() {
   override val handleBackNavigation = false
+  private val room by lazy { Room(this) }
 
   /** Called by Tauri. */
   @Keep
   fun getPluginManager(): PluginManager = PluginManager
 
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    super.setContentView(room)
+  }
+
   override fun onWebViewCreate(webView: WebView) = prepare(this, webView, (webView as RustWebView).id)
+
+  /** Called by wry when the page is ready for its address. */
+  override fun setContentView(view: View?) = room.take(view!!)
+
+  override fun onWebViewHistoryChanged(webView: WebView) = arrived(this)
 
   override fun dispatchKeyEvent(event: KeyEvent) = turnPage(this, event) || super.dispatchKeyEvent(event)
 }

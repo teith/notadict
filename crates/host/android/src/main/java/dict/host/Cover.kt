@@ -136,5 +136,10 @@ internal fun uncover(activity: Activity, page: WebView) {
 
 /** For pages that never tell that they are ready: a very old browser cannot run the app at all. */
 internal fun uncoverLater(activity: Activity, page: WebView) {
-    page.postDelayed({ if (!activity.isDestroyed) uncover(activity, page) }, PATIENCE)
+    page.postDelayed({
+        if (!activity.isDestroyed) {
+            arrived(activity)
+            uncover(activity, page)
+        }
+    }, PATIENCE)
 }
