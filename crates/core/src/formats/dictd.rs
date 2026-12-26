@@ -2,12 +2,18 @@
 
 use super::{base_name, dsl::{escape, heads_html, url_encode}, told, Article, Dictionary, Meta, Sink};
 use crate::{bad, engine::Vfs, fold::fold, io, Result, Source};
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 pub struct Dictd {
     index: Source,
     dict: Source,
     meta: Meta,
+    /// See [`Dictd::wrapped`]: at how many places nothing was found, or [`WHOLE`].
+    looks: AtomicU8,
 }
+
+/// Lines are as long as they are.
+const WHOLE: u8 = u8::MAX;
 
 /// Entries about the dictionary itself.
 fn is_service(word: &str) -> bool {
@@ -61,7 +67,25 @@ impl Dictd {
         if name.is_empty() {
             name = base_name(path).into();
         }
-        Ok(Dictd { index, dict, meta: Meta { name, format: "dictd".into(), ..Meta::default() } })
+        let meta = Meta { name, format: "dictd".into(), ..Meta::default() };
+        Ok(Dictd { index, dict, meta, looks: AtomicU8::new(0) })
+    }
+
+    /// Whether lines were broken at some 70 characters, as it was usual. In newer files each line
+    /// is as long as it is, and "Synonyms: ..." under a long one does not belong to it. The text
+    /// around the first articles that have such a place tells, most of it is unpacked already.
+    fn wrapped(&self, at: u64) -> bool {
+        let looks = self.looks.load(Relaxed);
+        if looks >= 8 {
+            return looks != WHOLE;
+        }
+        let (all, some) = (self.dict.len(), 16 * 1024);
+        let from = at.min(all.saturating_sub(some));
+        let data = io::read_vec(&*self.dict, from, some.min(all - from)).unwrap_or_default();
+        // One of these may stand in any file.
+        let long = String::from_utf8_lossy(&data).lines().filter(|l| l.chars().nth(90).is_some()).nth(3).is_some();
+        self.looks.store(if long { WHOLE } else { looks + 1 }, Relaxed);
+        !long
     }
 }
 
@@ -101,7 +125,7 @@ impl Dictionary for Dictd {
         let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
         let (first, rest) = if fold(first) == fold(word) && !rest.is_empty() { (first.trim(), rest) } else { (word, text) };
         let mut html = heads_html(&[first]);
-        for (indent, line) in unwrap(rest) {
+        for (indent, line) in unwrap(rest, || self.wrapped(at)) {
             // No deep indents: phones are narrow.
             html.push_str(&format!("<div class=\"m{}\">", indent.div_ceil(4).min(3)));
             links(&mut html, &line);
@@ -115,8 +139,8 @@ impl Dictionary for Dictd {
     }
 }
 
-/// Lines were broken at some 70 characters. Puts them together again.
-fn unwrap(text: &str) -> Vec<(usize, String)> {
+/// Puts lines together again that were broken.
+fn unwrap(text: &str, broken: impl Fn() -> bool) -> Vec<(usize, String)> {
     let mut out: Vec<(usize, String)> = Vec::new();
     let mut last = 0;
     for l in text.lines() {
@@ -125,7 +149,7 @@ fn unwrap(text: &str) -> Vec<(usize, String)> {
         let item = first.len() < 5 && first.starts_with(|c: char| c.is_ascii_digit());
         match out.last_mut() {
             // The next word would not have fitted.
-            Some((_, prev)) if !line.is_empty() && !item && last + 1 + first.chars().count() > 64 => {
+            Some((_, prev)) if !line.is_empty() && !item && last + 1 + first.chars().count() > 64 && broken() => {
                 prev.push(' ');
                 prev.push_str(line);
             }
@@ -180,6 +204,22 @@ mod tests {
         assert_eq!(words.0, [("cat".to_string(), (35, 95)), ("Kitty".into(), (35, 64))]);
         let Article::Html(h) = d.article("cat", (35, 95)).unwrap() else { panic!() };
         assert_eq!(h, "<div class=\"heads\"><h3>cat</h3></div><div class=\"m1\">1: a &lt;pet&gt; that likes to sleep in the sun for hours, see also <a href=\"entry://big%20dog\">big dog</a></div><div class=\"m1\">2: a whip</div>");
+    }
+
+    #[test]
+    fn lines_that_were_never_broken() {
+        let dir = tempfile::tempdir().unwrap();
+        let one = "Abscheu\ndégoût, horreur, répulsion, détestation, exécration, aversion\n   Synonyms: {Ekel}, {Widerwille}\n";
+        let long = "eine starke Abneigung gegen jemanden oder etwas, was man wirklich gar nicht leiden kann, und zwar sehr\n";
+        let lines = |rest: &str| {
+            std::fs::write(dir.path().join("a.dict"), format!("{one}{rest}")).unwrap();
+            std::fs::write(dir.path().join("a.index"), "abscheu\tA\tB\n").unwrap();
+            let d = Dictd::open(&DirVfs(dir.path().into()), "a.index").unwrap();
+            let Article::Html(h) = d.article("Abscheu", (0, one.len() as u64)).unwrap() else { panic!() };
+            h.matches("<div class=\"m").count()
+        };
+        assert_eq!(lines(&long.repeat(4)), 2);
+        assert_eq!(lines(long), 1);
     }
 
     #[test]
