@@ -60,6 +60,10 @@ impl Open {
     fn forms(&self) -> bool {
         self.count * 3 <= self.roots.entries as usize * 2
     }
+    /// Whether the file itself keeps headwords apart from their forms.
+    fn told(&self) -> bool {
+        self.roots.mains.told() && !self.roots.habits.leads
+    }
 }
 
 struct Job {
@@ -67,12 +71,15 @@ struct Job {
     stage: Stage,
 }
 enum Stage {
-    /// `marks`: main headwords, when the dictionary tells which they are.
-    List { at: u32, words: Words, filter: Filter, marks: Option<Vec<u64>>, mains: Mains },
-    Learn { learner: Box<Learner>, filter: Filter, mains: Mains },
+    /// `marks`: main headwords, when the dictionary tells which they are. When only its
+    /// articles do, the list is gone through once more after them: `parts` says how many
+    /// files of ties there are then.
+    List { at: u32, words: Words, filter: Filter, marks: Option<Vec<u64>>, mains: Mains, parts: Option<usize> },
+    Learn { learner: Box<Learner>, filter: Filter, mains: Mains, parts: Option<usize> },
     /// Places of articles with the entries that lead there, in the order of the file. Each
     /// turn takes those from a place on.
-    Read { turns: Vec<u64>, turn: usize, docs: Vec<(Place, u32)>, at: usize, part: ties::Builder, parts: usize },
+    /// `mains`: headwords without those that only lead to others, when there are many such.
+    Read { turns: Vec<u64>, turn: usize, docs: Vec<(Place, u32)>, at: usize, part: ties::Builder, parts: usize, mains: Option<Mains> },
 }
 type Place = (u64, u64);
 
@@ -125,14 +132,14 @@ impl Engine {
                 let open = self.open_related(&info, &live);
                 let stage = match open.as_ref() {
                     Some(o) if o.ties.is_some() => return Ok(json!({ "stage": "ready", "done": 1 })),
-                    Some(_) => Self::reading(&live)?,
+                    Some(o) => Self::reading(&live, &o.roots.habits)?,
                     None => {
                         self.remove_related(&info);
                         let mut marks = Vec::new();
                         let told = live.dict.mains(&mut |word, loc| marks.push(mark(word, loc)))?;
                         marks.sort_unstable();
                         let count = live.words.count as usize;
-                        Stage::List { at: 0, words: Words::default(), filter: Filter::new(count), marks: told.then_some(marks), mains: Mains::new(if told { count } else { 0 }) }
+                        Stage::List { at: 0, words: Words::default(), filter: Filter::new(count), marks: told.then_some(marks), mains: Mains::new(if told { count } else { 0 }), parts: None }
                     }
                 };
                 if jobs.len() > 1 {
@@ -151,14 +158,14 @@ impl Engine {
     /// One step of the work: its stage, and how much of the stage is done.
     fn step(&self, info: &Info, live: &Live, j: &mut Job) -> Result<(&'static str, f64)> {
         Ok(match &mut j.stage {
-            Stage::List { at, words, filter, marks, mains } => {
+            Stage::List { at, words, filter, marks, mains, parts } => {
                 let end = *at + LIST;
                 live.words.walk(*at, |n, e| {
                     if n == end {
                         return false;
                     }
                     filter.add(&e.fold);
-                    let main = marks.as_ref().is_none_or(|m| m.binary_search(&mark(&e.word, e.loc)).is_ok());
+                    let main = marks.as_ref().map_or(mains.has(n), |m| m.binary_search(&mark(&e.word, e.loc)).is_ok());
                     if main && marks.is_some() {
                         mains.add(n);
                     }
@@ -175,11 +182,14 @@ impl Engine {
                     let words = if words.len() < SINGLE { words } else { Words::default() };
                     let mains = if mains.count() < live.words.count as usize { std::mem::take(mains) } else { Mains::default() };
                     let filter = std::mem::replace(filter, Filter::new(0));
-                    j.stage = Stage::Learn { learner: Box::new(Learner::new(words)), filter, mains };
+                    let parts = *parts;
+                    j.stage = Stage::Learn { learner: Box::new(Learner::new(words)), filter, mains, parts };
+                    return Ok(if parts.is_some() { ("read", 1.0) } else { ("list", 0.5) });
                 }
-                ("list", done / 2.0)
+                if parts.is_some() { ("read", 1.0) } else { ("list", done / 2.0) }
             }
-            Stage::Learn { learner, filter, mains } => {
+            Stage::Learn { learner, filter, mains, parts } => {
+                let parts = *parts;
                 let mut done = 0.0;
                 for _ in 0..8 {
                     done = learner.step();
@@ -190,14 +200,18 @@ impl Engine {
                 if done >= 1.0 {
                     let learner = std::mem::replace(&mut **learner, Learner::new(Words::default()));
                     let (words, rules, order) = learner.finish();
-                    let habits = habits(info, live, filter, mains)?;
+                    let mut habits = habits(info, live, filter, mains)?;
+                    habits.leads |= parts.is_some();
                     let file = roots::build(&words, &order, &rules, filter, mains, &habits, live.words.count);
                     self.store.put(&Self::cache_name(info, "kin"), &file)?;
-                    j.stage = Self::reading(live)?;
+                    if let Some(parts) = parts {
+                        return self.finish(info, parts);
+                    }
+                    j.stage = Self::reading(live, &habits)?;
                 }
-                ("list", 0.5 + done / 2.0)
+                if parts.is_some() { ("read", 1.0) } else { ("list", 0.5 + done / 2.0) }
             }
-            Stage::Read { turns, turn, docs, at, part, parts } => {
+            Stage::Read { turns, turn, docs, at, part, parts, mains } => {
                 let Some(open) = self.open_related(info, live) else { return bad("the file of roots is gone") };
                 let roots = &open.roots;
                 let mut read = 0;
@@ -213,7 +227,7 @@ impl Engine {
                     match live.dict.article(&e.word, loc) {
                         Ok(Article::Html(html)) => {
                             read += html.len() + 200;
-                            let told = roots.mains.told();
+                            let told = open.told();
                             let main = if told { main.map(|d| (d.1, e.word.clone())) } else { main_word(live, card, &html)? };
                             if all > 1 {
                                 let sure = main.as_ref().map(|m| m.0);
@@ -230,7 +244,12 @@ impl Engine {
                         }
                         Ok(Article::Redirect(to)) => {
                             read += 200;
-                            card.iter().for_each(|d| part.add(Space::Named, &fold(to.split('#').next().unwrap_or("")), d.1, FORM));
+                            // "Gave" is only a form of "give", but "give up" is not.
+                            let to = fold(to.split('#').next().unwrap_or(""));
+                            match mains.as_mut().filter(|_| !e.fold.contains(' ') || to.contains(' ')) {
+                                Some(mains) => card.iter().for_each(|d| mains.remove(d.1)),
+                                None => card.iter().for_each(|d| part.add(Space::Named, &to, d.1, FORM)),
+                            }
                         }
                         Err(_) => read += 200,
                     }
@@ -242,9 +261,9 @@ impl Engine {
                     *parts += 1;
                 }
                 if end {
-                    self.store.put(&Self::cache_name(info, "ties"), parts.to_string().as_bytes())?;
-                    *self.related.open.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                    return Ok(("ready", 1.0));
+                    let Some(mains) = mains.take() else { return self.finish(info, *parts) };
+                    j.stage = Stage::List { at: 0, words: Words::default(), filter: Filter::new(live.words.count as usize), marks: None, mains, parts: Some(*parts) };
+                    return Ok(("read", 1.0));
                 }
                 let done = (turn.max(&mut 1).to_owned() - 1) as f64 + *at as f64 / docs.len().max(1) as f64;
                 let all = turns.len() as f64;
@@ -265,8 +284,14 @@ impl Engine {
         })
     }
 
+    fn finish(&self, info: &Info, parts: usize) -> Result<(&'static str, f64)> {
+        self.store.put(&Self::cache_name(info, "ties"), parts.to_string().as_bytes())?;
+        *self.related.open.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        Ok(("ready", 1.0))
+    }
+
     /// Places of millions of entries take too much memory to be there all at once.
-    fn reading(live: &Live) -> Result<Stage> {
+    fn reading(live: &Live, habits: &Habits) -> Result<Stage> {
         const SOME: u32 = 64;
         let many = live.words.count.div_ceil(TURN).max(1);
         let mut turns = vec![0];
@@ -279,7 +304,8 @@ impl Engine {
             turns.extend((1..many).filter_map(|i| some.get((i * SOME) as usize)));
             turns.dedup();
         }
-        Ok(Stage::Read { turns, turn: 0, docs: vec![], at: 0, part: Default::default(), parts: 0 })
+        let mains = habits.leads.then(|| Mains::all(live.words.count));
+        Ok(Stage::Read { turns, turn: 0, docs: vec![], at: 0, part: Default::default(), parts: 0, mains })
     }
 
     /// Words that belong together with a word, in groups. `roots` and `ties` tell which
@@ -336,6 +362,7 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
     // Headwords with a large letter, articles that write their word as the list does and those
     // that write it with other letters.
     let (mut large, mut alike, mut other) = (0, 0, 0);
+    let mut leads = 0;
     // Spots of a small dictionary overlap.
     let mut next = 0;
     for spot in 1..=SPOTS {
@@ -349,7 +376,14 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
             docs.len() < 10 && next - from < 5000
         })?;
         for e in docs {
-            let Ok(Article::Html(html)) = live.dict.article(&e.word, e.loc) else { continue };
+            let html = match live.dict.article(&e.word, e.loc) {
+                Ok(Article::Html(html)) => html,
+                Ok(Article::Redirect(_)) => {
+                    leads += 1;
+                    continue;
+                }
+                Err(_) => continue,
+            };
             lines.add(short(&html));
             let facts = rel::read(short(&html), &e.word, false, &mut |w| filter.maybe(&fold(w)));
             let mine = rel::writing(&e.word);
@@ -396,6 +430,7 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
         heads: heads * 10 >= read * 3,
         // Where all articles begin with a large letter it tells nothing.
         small: large == 0 && other >= 3 && other * 20 >= read && alike * 20 >= other,
+        leads: !mains.told() && leads * 4 >= read,
         usual: usual.into_iter().map(|w| w.1).collect(),
     })
 }
@@ -688,8 +723,10 @@ struct Own {
     /// Articles about the word itself and their places.
     html: Vec<String>,
     places: Vec<Place>,
-    /// Words that it is a form or another name of, as a list of all forms tells.
+    /// Words that it is a form or another name of.
     of: Vec<String>,
+    /// Words that have it in their articles.
+    under: Vec<String>,
 }
 /// Articles of one word that are read, and entries with the same letters that are looked at.
 const ARTICLES: usize = 24;
@@ -745,28 +782,38 @@ impl Near<'_> {
 
     /// Articles of the word that somebody asks about, and what it is only a form of.
     fn own(&self, word: &str) -> Result<Own> {
-        let (mut own, mut of) = (Own::default(), Vec::<String>::new());
+        let mut own = Own::default();
         // A list of all forms has the German "der" for each noun.
         let mut entries = self.live.words.some(&fold(word), 5000)?;
         entries.sort_by_key(|(_, e)| e.word != word);
         let (mains, others): (Vec<_>, Vec<_>) = entries.into_iter().partition(|e| self.main(e.0));
-        for (_, e) in mains.into_iter().take(ARTICLES) {
-            match self.live.dict.article(&e.word, e.loc)? {
-                Article::Html(html) if !own.places.contains(&e.loc) => {
-                    own.html.push(html);
-                    own.places.push(e.loc);
+        let few = if others.len() <= COMMON { ARTICLES } else { 0 };
+        let mut left = LONG * 2;
+        for (main, (_, e)) in mains.into_iter().take(ARTICLES).map(|e| (true, e)).chain(others.into_iter().take(few).map(|e| (false, e))) {
+            if !main {
+                if let Some((main, _)) = self.card(e.loc)?.into_iter().find(|w| w.1) {
+                    own.of.push(main);
+                    continue;
                 }
-                Article::Html(_) => {}
-                Article::Redirect(to) => of.extend(self.word(&to).or_else(|| self.word(to.split('#').next()?))),
+            }
+            match self.live.dict.article(&e.word, e.loc)? {
+                Article::Html(html) => {
+                    if main && (own.html.is_empty() || html.len() <= left) && !own.places.contains(&e.loc) {
+                        left = left.saturating_sub(html.len());
+                        own.html.push(html);
+                        own.places.push(e.loc);
+                    }
+                }
+                Article::Redirect(to) => {
+                    let main = self.word(&to).or_else(|| self.word(to.split('#').next()?));
+                    // "Give up" leads to "give", but is not a form of it.
+                    let phrase = e.fold.contains(' ') && !to.contains(' ');
+                    if phrase { &mut own.under } else { &mut own.of }.extend(main);
+                }
             }
         }
-        for (_, e) in others.iter().take(if others.len() <= COMMON { ARTICLES } else { 0 }) {
-            let main = self.card(e.loc)?.into_iter().find(|w| w.1);
-            of.extend(main.map(|w| w.0));
-        }
         let mut seen = HashSet::from([fold(word)]);
-        of.retain(|w| seen.insert(fold(w)));
-        own.of = of;
+        own.of.retain(|w| seen.insert(fold(w)));
         Ok(own)
     }
 
@@ -799,13 +846,13 @@ impl Near<'_> {
         let mut own = self.own(word)?;
         self.shown = shown;
         // What belongs to a word belongs to its forms.
-        let form = own.html.is_empty();
+        let form = own.html.is_empty() && !own.of.is_empty();
         if let ([main], true) = (&own.of[..], form) {
             (self.key, self.shown) = (fold(main), main.clone());
             let main = self.own(main)?;
             (own.html, own.places) = (main.html, main.places);
         }
-        let alone = !own.html.is_empty();
+        let alone = !own.html.is_empty() || own.of.is_empty();
         for w in own.of.iter().take(4).filter(|_| !alone) {
             own.html.extend(self.own(w)?.html);
         }
@@ -815,7 +862,7 @@ impl Near<'_> {
             None => !info.meta.from.is_empty() && info.meta.from == info.meta.to,
         };
         // Headwords of the same articles.
-        let told = self.open.is_some_and(|o| o.roots.mains.told());
+        let told = self.open.is_some_and(|o| o.told());
         let mut card = Vec::new();
         for place in &own.places {
             card.extend(self.card(*place)?.into_iter().map(|w| w.0));
@@ -910,7 +957,7 @@ impl Near<'_> {
 
         // In a list of all forms they are its forms, and no words close to it.
         let few = card.len() <= CARD && !self.open.is_some_and(|o| o.forms());
-        for w in first.into_iter().chain(own.of.iter().cloned()).chain(card.into_iter().filter(|_| few)) {
+        for w in first.into_iter().chain(own.under).chain(own.of.iter().cloned()).chain(card.into_iter().filter(|_| few)) {
             self.show("card", "", w);
         }
         for inside in [false, true] {
@@ -920,7 +967,7 @@ impl Near<'_> {
                 }
             }
         }
-        if form && !own.of.is_empty() {
+        if form {
             // The word it is a form of comes before everything.
             let list = &mut self.groups.list;
             let mut card = list.iter().position(|g| g.kind == "card").map_or(Group { kind: "card", parts: vec![(String::new(), vec![])] }, |i| list.remove(i));
@@ -1152,7 +1199,7 @@ impl Near<'_> {
         }
         found.sort_by_cached_key(|f| (f.0.split(' ').count(), f.0.chars().count(), f.0.clone()));
         found.dedup_by(|a, b| a.0 == b.0);
-        let told = self.open.is_some_and(|o| o.roots.mains.told());
+        let told = self.open.is_some_and(|o| o.told());
         for (key, w) in found.into_iter().take(200) {
             if !told || self.look(&key, None).is_some_and(|w| w.1) {
                 self.show("phrase", "", w);

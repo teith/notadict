@@ -55,6 +55,20 @@ impl Mains {
     pub fn add(&mut self, n: u32) {
         self.0[n as usize / 64] |= 1 << (n % 64);
     }
+    pub fn all(entries: u32) -> Self {
+        let mut all = Self::new(entries as usize);
+        (0..entries).for_each(|n| all.add(n));
+        all
+    }
+    pub fn remove(&mut self, n: u32) {
+        self.0[n as usize / 64] &= !(1 << (n % 64));
+    }
+    pub fn save(&self) -> Vec<u8> {
+        self.0.iter().flat_map(|x| x.to_le_bytes()).collect()
+    }
+    pub fn load(data: &[u8]) -> Self {
+        Mains(data.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect())
+    }
     pub fn has(&self, n: u32) -> bool {
         self.0.is_empty() || self.0.get(n as usize / 64).is_some_and(|x| x >> (n % 64) & 1 != 0)
     }
@@ -92,12 +106,14 @@ pub struct Habits {
     pub heads: bool,
     /// The list has small letters only, but articles write their words as they should be.
     pub small: bool,
+    /// Many entries only lead to others.
+    pub leads: bool,
     /// Folded words that stand in many articles. They say nothing about any of them.
     pub usual: Vec<String>,
 }
 impl Habits {
     fn bits(&self) -> u8 {
-        [self.own, self.wrapped, self.apart, self.prose, self.heads, self.small].iter().rev().fold(0, |bits, b| bits << 1 | *b as u8)
+        [self.own, self.wrapped, self.apart, self.prose, self.heads, self.small, self.leads].iter().rev().fold(0, |bits, b| bits << 1 | *b as u8)
     }
 }
 
@@ -143,7 +159,8 @@ pub fn build(words: &Words, order: &[u32], rules: &Rules, filter: &Filter, mains
     }
     out.extend(usual.as_bytes());
     out.extend(rules);
-    filter.0.iter().chain(&mains.0).for_each(|x| out.extend(x.to_le_bytes()));
+    filter.0.iter().for_each(|x| out.extend(x.to_le_bytes()));
+    out.extend(mains.save());
     table.iter().for_each(|(a, b)| {
         out.extend(a.to_le_bytes());
         out.extend(b.to_le_bytes());
@@ -170,8 +187,7 @@ impl Roots {
         let read = |(at, n): (u64, u64)| read_vec(&*src, at, n);
         let usual = String::from_utf8_lossy(&read(next(usual))?).lines().map(String::from).collect();
         let Some(rules) = Rules::load(&read(next(rules))?) else { return bad("the file of roots is cut") };
-        let bits = |data: Vec<u8>| data.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect();
-        let (filter, mains) = (Filter(bits(read(next(filter))?)), Mains(bits(read(next(mains))?)));
+        let (filter, mains) = (Filter(Mains::load(&read(next(filter))?).0), Mains::load(&read(next(mains))?));
         if filter.0.is_empty() {
             return bad("the file of roots is cut");
         }
@@ -183,7 +199,7 @@ impl Roots {
             return bad("the file of roots is cut");
         }
         let is = |bit: u8| head[16] >> bit & 1 != 0;
-        let habits = Habits { own: is(0), wrapped: is(1), apart: is(2), prose: is(3), heads: is(4), small: is(5), usual };
+        let habits = Habits { own: is(0), wrapped: is(1), apart: is(2), prose: is(3), heads: is(4), small: is(5), leads: is(6), usual };
         Ok(Roots { rules, habits, mains, entries, filter, table, firsts, blocks, src })
     }
 
@@ -292,7 +308,7 @@ mod tests {
         let (words, rules, order) = learner.finish();
         let mut mains = Mains::new(3000);
         [0, 7, 63, 64, 2999].into_iter().for_each(|n| mains.add(n));
-        let habits = Habits { own: true, wrapped: true, apart: false, prose: false, heads: false, small: true, usual: vec!["of".into(), "и".into()] };
+        let habits = Habits { own: true, wrapped: true, apart: false, prose: false, heads: false, small: true, leads: true, usual: vec!["of".into(), "и".into()] };
         let file = build(&words, &order, &rules, &filter, &mains, &habits, 3000);
         let roots = Roots::open(Arc::new(file)).unwrap();
         assert!(roots.habits.bits() == habits.bits() && roots.habits.wrapped && !roots.habits.apart && roots.habits.usual == habits.usual && roots.entries == 3000);
