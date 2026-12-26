@@ -49,7 +49,7 @@
   let more = $state.raw<Partial<typeof import('./lib/more')>>({});
   let { ArticleMenu, ArticlePick, BarsEdit, DictInfo, Dicts, Favorites, GroupPick, Headwords, Help, NoteEdit,
     Progress, Reading, Review, Settings, Sheet, TabCards, Texts, WordPanel } = $derived(more);
-  const read = () => void import('./lib/more').then((all) => (more = all), () => {});
+  const read = () => import('./lib/more').then((all) => void (more = all), () => {});
 
   /** What has come with the page; for one that waits for its word, see Spare.kt, once more with that. */
   let first = $state.raw(backend.first);
@@ -303,7 +303,14 @@
   }
   /** Where the list of words is going to be. */
   let depth = $state(0);
+  let goal: Screen;
   function show(next: Screen, scroll: number) {
+    goal = next;
+    // Until the rest of the app has been read one sees what was there.
+    if (Sheet || ['home', 'search', 'word'].includes(next.at)) enter(next, scroll);
+    else void read().then(() => next === goal && enter(next, scroll));
+  }
+  function enter(next: Screen, scroll: number) {
     screen = next;
     depth = scroll;
     still();
@@ -1170,7 +1177,7 @@
     if (!waits && !lacking && (!first?.start.query || !['home', 'word'].includes(screen.at))) untrack(whole);
   });
   $effect(() => {
-    if (lacking) read();
+    if (lacking) void read();
   });
   later(read);
   later(() => void learnNames().catch(() => {}));
