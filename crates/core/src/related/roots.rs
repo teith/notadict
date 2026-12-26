@@ -17,14 +17,28 @@ const MAGIC: &[u8; 8] = b"DICTKN01";
 const HEAD: usize = 8 + 9 + 20;
 const BLOCK: usize = 32;
 
-/// Bits for a word in the filter: it is wrong about one word in a hundred.
+/// Tells at once that something is not a headword. One time in a hundred it takes another
+/// text for one, so a "yes" has to be looked up.
+pub struct Filter(Vec<u64>);
 const BITS: usize = 10;
 const TRIES: u64 = 5;
-
-fn spread(word: impl Iterator<Item = u16>) -> (u64, u64) {
-    let h = word.fold(0xcbf2_9ce4_8422_2325u64, |h, c| (h ^ c as u64).wrapping_mul(0x0100_0000_01b3));
-    let h = (h ^ (h >> 32)).wrapping_mul(0xd6e8_feb8_6659_fd93);
-    (h >> 32, h | 1)
+impl Filter {
+    pub fn new(count: usize) -> Self {
+        Filter(vec![0; (count * BITS).div_ceil(64).max(1)])
+    }
+    fn places(&self, bytes: impl Iterator<Item = u8>) -> impl Iterator<Item = (usize, u64)> {
+        let h = bytes.fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+        let h = (h ^ (h >> 32)).wrapping_mul(0xd6e8_feb8_6659_fd93);
+        let bits = self.0.len() as u64 * 64;
+        (0..TRIES).map(move |t| (h >> 32).wrapping_add((h | 1).wrapping_mul(t)) % bits).map(|n| (n as usize / 64, 1 << (n % 64)))
+    }
+    pub fn add(&mut self, fold: &str) {
+        self.places(fold.bytes()).for_each(|(at, bit)| self.0[at] |= bit);
+    }
+    /// Whether there may be such a folded headword.
+    pub fn maybe(&self, fold: &str) -> bool {
+        self.places(fold.bytes()).all(|(at, bit)| self.0[at] & bit != 0)
+    }
 }
 
 /// The letters from the last to the first as text.
@@ -38,12 +52,13 @@ fn back(word: &[u16], out: &mut Vec<u8>) {
 
 pub struct Roots {
     pub rules: Rules,
+    /// All headwords, phrases too.
+    pub filter: Filter,
     /// Words and their explanations are in one language.
     pub own: bool,
     /// How many entries the list of headwords had.
     pub entries: u32,
     words: u32,
-    filter: Vec<u64>,
     /// For each block: where its first word is among `firsts`, where the block is in the file.
     table: Vec<(u32, u32)>,
     firsts: Vec<u8>,
@@ -52,18 +67,9 @@ pub struct Roots {
     cards: (u64, u64),
 }
 
-/// `order`: numbers of words from the ends, as the learner gives them. `cards`: places of
-/// articles that several headwords share, with the numbers of these.
-pub fn build(words: &Words, order: &[u32], rules: &Rules, own: bool, entries: u32, mut cards: Vec<(u64, u32)>) -> Vec<u8> {
-    let mut filter = vec![0u64; (words.len() * BITS).div_ceil(64).max(1)];
-    let bits = filter.len() as u64 * 64;
-    for i in 0..words.len() {
-        let (a, b) = spread(words.get(i).iter().copied());
-        for t in 0..TRIES {
-            let n = a.wrapping_add(b.wrapping_mul(t)) % bits;
-            filter[n as usize / 64] |= 1 << (n % 64);
-        }
-    }
+/// `order`: numbers of words from the ends, as the learner gives them. `cards`: headwords
+/// that share their articles with others.
+pub fn build(words: &Words, order: &[u32], rules: &Rules, filter: &Filter, own: bool, entries: u32, mut cards: Vec<u64>) -> Vec<u8> {
     let (mut table, mut firsts, mut blocks) = (Vec::new(), Vec::<u8>::new(), Vec::<u8>::new());
     let (mut last, mut now) = (Vec::<u8>::new(), Vec::<u8>::new());
     for (i, n) in order.iter().enumerate() {
@@ -85,27 +91,26 @@ pub fn build(words: &Words, order: &[u32], rules: &Rules, own: bool, entries: u3
     out.extend(entries.to_le_bytes());
     out.extend((words.len() as u32).to_le_bytes());
     out.push(own as u8);
-    for n in [rules.len(), filter.len() * 8, firsts.len(), blocks.len(), cards.len() * 8] {
+    for n in [rules.len(), filter.0.len() * 8, firsts.len(), blocks.len(), cards.len() * 8] {
         out.extend((n as u32).to_le_bytes());
     }
     out.extend(rules);
-    filter.iter().for_each(|x| out.extend(x.to_le_bytes()));
+    filter.0.iter().for_each(|x| out.extend(x.to_le_bytes()));
     table.iter().for_each(|(a, b)| {
         out.extend(a.to_le_bytes());
         out.extend(b.to_le_bytes());
     });
     out.extend(firsts);
     out.extend(blocks);
-    cards.iter().for_each(|c| out.extend(card(*c).to_le_bytes()));
+    cards.iter().for_each(|c| out.extend(c.to_le_bytes()));
     out
 }
 
-/// The hash of a place above, the number of the headword below.
-fn card((place, n): (u64, u32)) -> u64 {
-    place & !0xff_ffff | n as u64 & 0xff_ffff
+/// The hash of the place of an article above, the number of a headword below.
+pub fn card(loc: (u64, u64), n: u32) -> u64 {
+    place(loc) | n as u64 & 0xff_ffff
 }
-/// Hashes keep their order when they are cut.
-pub fn place(loc: (u64, u64)) -> u64 {
+fn place(loc: (u64, u64)) -> u64 {
     let h = (loc.0 ^ 0x9e37_79b9_7f4a_7c15).wrapping_mul(0xd6e8_feb8_6659_fd93) ^ loc.1.rotate_left(32);
     let h = (h ^ (h >> 32)).wrapping_mul(0xd6e8_feb8_6659_fd93);
     (h ^ (h >> 29)) & !0xff_ffff
@@ -127,22 +132,15 @@ impl Roots {
         };
         let read = |(at, n): (u64, u64)| read_vec(&*src, at, n);
         let Some(rules) = Rules::load(&read(next(rules))?) else { return bad("the file of roots is cut") };
-        let filter = read(next(filter))?.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect();
+        let filter = Filter(read(next(filter))?.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect());
+        if filter.0.is_empty() {
+            return bad("the file of roots is cut");
+        }
         let table = read(next((words as u64).div_ceil(BLOCK as u64) * 8))?;
         let table = table.chunks_exact(8).map(|c| (u32::from_le_bytes(c[..4].try_into().unwrap()), u32::from_le_bytes(c[4..].try_into().unwrap()))).collect();
         let firsts = read(next(firsts))?;
         let (blocks, cards) = (next(blocks), next(cards));
         Ok(Roots { rules, own: head[16] != 0, entries, words, filter, table, firsts, blocks, cards, src })
-    }
-
-    /// Whether there may be such a word. A "no" is always right.
-    pub fn maybe(&self, word: &[u16]) -> bool {
-        let bits = self.filter.len() as u64 * 64;
-        let (a, b) = spread(word.iter().copied());
-        (0..TRIES).all(|t| {
-            let n = a.wrapping_add(b.wrapping_mul(t)) % bits;
-            self.filter[n as usize / 64] & 1 << (n % 64) != 0
-        })
     }
 
     fn first(&self, block: usize) -> &[u8] {
@@ -256,20 +254,21 @@ mod tests {
             all.extend([w(&stem), w(&format!("{stem}ness")), w(&format!("un{stem}ж"))]);
         }
         all.sort();
-        let mut words = Words::default();
-        all.iter().for_each(|x| assert!(words.push(x)));
-        let mut copy = Words::default();
-        all.iter().for_each(|x| assert!(copy.push(x)));
-        let mut learner = Learner::new(copy);
+        let (mut words, mut filter) = (Words::default(), Filter::new(all.len()));
+        for x in &all {
+            assert!(words.push(x));
+            filter.add(&String::from_utf16_lossy(x));
+        }
+        let mut learner = Learner::new(words);
         while learner.step() < 1.0 {}
-        let (rules, order) = learner.finish();
-        let cards = vec![(place((5, 1)), 7), (place((5, 1)), 9), (place((6, 1)), 8)];
-        let file = build(&words, &order, &rules, true, 3000, cards);
+        let (words, rules, order) = learner.finish();
+        let cards = vec![card((5, 1), 7), card((5, 1), 9), card((6, 1), 8)];
+        let file = build(&words, &order, &rules, &filter, true, 3000, cards);
         let roots = Roots::open(Arc::new(file)).unwrap();
         assert!(roots.own && roots.entries == 3000 && roots.len() == 3000);
-        assert!(all.iter().all(|x| roots.maybe(x)));
-        let wrong = (0..1000).filter(|i| roots.maybe(&w(&format!("zz{}", "q".repeat(3 + i % 30))))).count();
-        assert!(wrong < 60, "{wrong}");
+        assert!(all.iter().all(|x| roots.filter.maybe(&String::from_utf16_lossy(x))));
+        let wrong = (0..10_000).filter(|i| roots.filter.maybe(&format!("no {i}"))).count();
+        assert!(wrong < 200, "{wrong}");
         let ends = |with: &str| {
             let mut out = Vec::new();
             let with: Vec<u16> = with.encode_utf16().collect();

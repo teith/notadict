@@ -362,8 +362,8 @@ impl Learner {
             now = next;
         }
     }
-    /// The rules and the order of the words by their ends.
-    pub fn finish(self) -> (Rules, Vec<u32>) {
+    /// The words again, their rules and their order by the ends.
+    pub fn finish(self) -> (Words, Rules, Vec<u32>) {
         let pack = |times: u32, chance: f32| [small(log(times as f32)), small(log(chance))];
         let ends = self.pairs.iter().filter(|(_, p)| p.0 > 1).map(|(k, (y, a, b, l))| {
             let n = |h: &u64| self.ends[&h.wrapping_add(*l as u64)];
@@ -386,7 +386,7 @@ impl Learner {
             compounds: ((self.compounds.1 + 1) as f32 / (self.compounds.0 + 50) as f32).ln(),
             size: self.words.len() as u32,
         };
-        (rules, self.back)
+        (self.words, rules, self.back)
     }
 }
 

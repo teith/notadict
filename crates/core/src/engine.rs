@@ -20,6 +20,7 @@ use std::{
 };
 
 mod pictures;
+mod related;
 mod texts;
 
 /// The files the user gave us. Paths use `/` and are relative.
@@ -120,6 +121,7 @@ pub struct Engine {
     /// Several windows may want the same index.
     indexing: Mutex<()>,
     job: Mutex<Option<texts::Job>>,
+    related: related::State,
     /// Files that `serve` gave last.
     served: Mutex<Vec<(String, Arc<Vec<u8>>)>>,
     /// Pictures that the reader has loaded from sites, the oldest first.
@@ -206,7 +208,7 @@ impl Engine {
             .unwrap_or_default();
         let pictures = Mutex::new(pictures::list(&*store));
         let files = Files { vfs: vfs.clone(), real: HashMap::new() };
-        Engine { vfs, store, files: RwLock::new(Arc::new(files)), slots: RwLock::default(), settings: Mutex::new(settings), morphs: RwLock::default(), indexing: Mutex::default(), job: Mutex::default(), served: Mutex::default(), pictures }
+        Engine { vfs, store, files: RwLock::new(Arc::new(files)), slots: RwLock::default(), settings: Mutex::new(settings), morphs: RwLock::default(), indexing: Mutex::default(), job: Mutex::default(), related: Default::default(), served: Mutex::default(), pictures }
     }
 
     /// One entry point for every host. Errors come back as text for the user.
@@ -229,6 +231,7 @@ impl Engine {
                 if let Some(slot) = slots.iter().find(|x| x.info.id == s("id")) {
                     ["words", "inner", "files"].iter().for_each(|k| self.store.remove(&Self::cache_name(&slot.info, k)));
                     self.drop_texts(&slot.info);
+                    self.drop_related(&slot.info);
                 }
                 self.drop_pictures(s("id"))
             }
@@ -248,6 +251,8 @@ impl Engine {
             "gist" => self.gist(s("word"), &self.chosen(args), args["whole"].as_bool().unwrap_or(false)),
             "headwords" => self.headwords(s("id"), s("filter"), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
             "neighbours" => self.neighbours(s("id"), args["word"].as_str(), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
+            "related" => self.related(s("id"), s("word")),
+            "relate" => self.relate(s("id")),
             "article" => self.article(s("id"), s("word"), serde_json::from_value(args["look"].clone()).unwrap_or_default()),
             "media" => self.media(s("id"), s("name")),
             "icon" => self.icon(s("id")),
@@ -375,8 +380,9 @@ impl Engine {
             let dict = formats::open(&*files, &info.path)?;
             let mut b = Builders { words: Default::default(), inner: Default::default(), resources: Default::default(), has_resources: false };
             dict.scan(&mut b)?;
-            // It refers to entries by their numbers.
+            // They refer to entries by their numbers.
             self.drop_texts(&info);
+            self.drop_related(&info);
             if b.has_resources {
                 self.store.put(&Self::cache_name(&info, "files"), &b.resources.build())?;
             }

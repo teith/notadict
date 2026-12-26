@@ -41,6 +41,11 @@ pub struct Link {
 pub struct Piece {
     pub text: String,
     pub line: u32,
+    /// The part of speech that was named last.
+    pub pos: Option<Pos>,
+    /// Nothing but such pieces stands between two semicolons or full stops: "merry, glad;",
+    /// not "a box of wood, metal".
+    pub alone: bool,
 }
 
 #[derive(Debug, Default)]
@@ -162,12 +167,13 @@ struct Reader<'k> {
     line: u32,
     /// Brackets that the line has left open.
     deep: u8,
+    pos: Option<Pos>,
 }
 
 /// Everything the article of a word says about other words. `known` tells whether a text
 /// is a headword of the dictionary.
 pub fn read(html: &str, word: &str, known: &mut dyn FnMut(&str) -> bool) -> Facts {
-    let mut r = Reader { known, own: crate::fold(word), facts: Facts::default(), text: String::new(), runs: vec![], links: vec![], atoms: vec![], section: None, carry: None, sense: 0, line: 0, deep: 0 };
+    let mut r = Reader { known, own: crate::fold(word), facts: Facts::default(), text: String::new(), runs: vec![], links: vec![], atoms: vec![], section: None, carry: None, sense: 0, line: 0, deep: 0, pos: None };
     let mut stack: Vec<Open> = Vec::new();
     let mut look = Look::default();
     let mut indent = 0u16;
@@ -958,6 +964,7 @@ impl Reader<'_> {
     fn tag(&mut self, part: &str) {
         let part = part.trim();
         if let Some(p) = pos(part) {
+            self.pos = Some(p);
             if !self.facts.pos.contains(&p) {
                 self.facts.pos.push(p);
             }
@@ -969,26 +976,32 @@ impl Reader<'_> {
 
     /// Short pieces of a line that is not a list of a group: translations and one-word definitions.
     fn pieces(&mut self, text: &str, atoms: &[Atom]) {
-        let mut i = 0;
+        // Marks: they say something about the piece after them.
+        let marks: Vec<bool> = atoms.iter().map(|a| a.look.role != Role::Text || (a.look.style != 0 && pos(&text[a.from..a.to]).is_some())).collect();
+        let (mut i, mut first, mut alone) = (0, self.facts.pieces.len(), true);
         while i < atoms.len() {
             let mut j = i + 1;
-            while atoms[j - 1].after == Sep::Look && j < atoms.len() {
+            while atoms[j - 1].after == Sep::Look && j < atoms.len() && !marks[j - 1] && !marks[j] {
                 j += 1;
             }
             let group = &atoms[i..j];
+            let last = &group[group.len() - 1];
+            if group[0].depth == 0 && !marks[i] {
+                let part = text[group[0].from..last.to].trim_matches(|c: char| !c.is_alphanumeric());
+                let count = part.split_whitespace().count();
+                let short = (1..=3).contains(&count) && part.chars().count() > 1 && part.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '\'' | '’') || unicode_normalization::char::is_combining_mark(c)) && pos(part).is_none();
+                // A colon after it makes it a mark, not a meaning.
+                if short && last.after != Sep::Colon {
+                    self.facts.pieces.push(Piece { text: part.to_string(), line: self.line, pos: self.pos, alone: true });
+                } else if part.chars().any(char::is_alphabetic) {
+                    alone = false;
+                }
+            }
             i = j;
-            let a = &group[0];
-            if a.depth > 0 || group.iter().any(|a| a.look.role != Role::Text) {
-                continue;
-            }
-            // A colon after it makes it a mark, not a meaning.
-            if group[group.len() - 1].after == Sep::Colon {
-                continue;
-            }
-            let part = text[a.from..group[group.len() - 1].to].trim_matches(|c: char| !c.is_alphanumeric());
-            let count = part.split_whitespace().count();
-            if (1..=3).contains(&count) && part.chars().count() > 1 && part.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '\'' | '’') || unicode_normalization::char::is_combining_mark(c)) && pos(part).is_none() {
-                self.facts.pieces.push(Piece { text: part.to_string(), line: self.line });
+            let between = &text[last.to..atoms.get(i).map_or(text.len(), |a| a.from)];
+            if i >= atoms.len() || matches!(last.after, Sep::Stop | Sep::Colon | Sep::Dash) || between.contains([';', '；', '؛', '|', '•', '■', '♦', '◆', '▪', '●']) {
+                self.facts.pieces[first..].iter_mut().for_each(|p| p.alone = alone);
+                (first, alone) = (self.facts.pieces.len(), true);
             }
         }
     }
@@ -1040,6 +1053,14 @@ mod tests {
         let mut known = |w: &str| words.iter().any(|x| crate::fold(x) == crate::fold(w));
         let facts = read(html, "word", &mut known);
         facts.rels.iter().map(|r| format!("{:?}:{}", r.kind, r.word)).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn pieces_between_commas() {
+        let facts = read("<i>adj</i> счастливый; довольный, весёлый; очень рад видеть вас, рад<br>2) <i>n</i> радость", "word", &mut |_| false);
+        let said: Vec<_> = facts.pieces.iter().map(|p| (p.text.as_str(), p.pos, p.alone)).collect();
+        let (a, n) = (Some(Pos::Adjective), Some(Pos::Noun));
+        assert_eq!(said, [("счастливый", a, true), ("довольный", a, true), ("весёлый", a, true), ("рад", a, false), ("радость", n, true)]);
     }
 
     #[test]

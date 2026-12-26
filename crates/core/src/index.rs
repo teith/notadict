@@ -187,6 +187,24 @@ impl Index {
         Ok(())
     }
 
+    /// The keys alone, as [`Self::prefix`] visits them, for going through many of them quickly.
+    pub fn keys(&self, prefix: &str, mut f: impl FnMut(&str)) -> Result<()> {
+        let first = self.blocks.partition_point(|b| &*b.1 < prefix).saturating_sub(1);
+        for i in first..self.blocks.len() {
+            let data = self.block(i)?;
+            let mut p = Parser(&data);
+            while !p.0.is_empty() {
+                let e = p.entry()?;
+                if e.key.starts_with(prefix) {
+                    f(e.key);
+                } else if e.key > prefix {
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// All entries whose key equals `key`.
     pub fn exact(&self, key: &str) -> Result<Vec<Entry>> {
         let mut out = Vec::new();
