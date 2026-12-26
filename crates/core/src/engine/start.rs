@@ -43,6 +43,8 @@ pub(super) struct Start {
     outdated: AtomicBool,
     habits: Mutex<Option<Habits>>,
     expected: Mutex<Option<Expected>>,
+    /// The last expected word, when no dictionary has it.
+    missing: Mutex<Option<String>>,
 }
 struct Expected {
     since: Instant,
@@ -108,11 +110,13 @@ impl Engine {
         }
         let habits = self.habits();
         let found = Answer::default();
+        *self.start.missing.lock().unwrap() = None;
         *self.start.expected() = Some(Expected { since: Instant::now(), word: word.into(), dicts: habits.dicts.clone(), found: Some(found.clone()), guess: None, pages: None });
         self.wake();
         let dicts = self.chosen(&json!({ "dicts": habits.dicts }));
         let Ok(found) = found.get_or_init(|| self.lookup(word, &dicts).map_err(|e| e.to_string())) else { return };
         if found["dicts"].as_array().is_some_and(Vec::is_empty) {
+            *self.start.missing.lock().unwrap() = Some(word.into());
             let Some(how) = habits.guesses else { return };
             let guess = Answer::default();
             match &mut *self.start.expected() {
@@ -126,6 +130,12 @@ impl Engine {
         for ([id, word, look], page) in self.opening(word, found) {
             page.get_or_init(|| self.served_page(&id, &word, &look, origin));
         }
+    }
+
+    /// Whether it is known by now that no dictionary has the word that was expected. For hosts that
+    /// show something before there is an interface.
+    pub fn missing(&self, word: &str) -> bool {
+        self.start.missing.lock().unwrap().as_deref() == Some(word)
     }
 
     /// The articles that the interface asks for first, as it is going to do that.

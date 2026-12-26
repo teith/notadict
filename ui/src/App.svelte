@@ -993,9 +993,8 @@
     label?: string;
     caption?: string;
   }
-  function act(id: ButtonId): Act {
+  function act(id: ButtonId, off = !reading && !coming): Act {
     const word = found?.word ?? now?.word ?? '';
-    const off = !reading && !coming;
     const then = (run: () => unknown) => () => void (reading && run());
     switch (id) {
       case 'search': return { run: type };
@@ -1157,7 +1156,7 @@
     const draw = () => {
       done = true;
       drawCover(recent, popup ? load('tabs', []) : tabs, bare, home && !opened.length ? painted.theme : undefined);
-      coverWord(bare, word && !opened.length ? painted.theme : undefined);
+      coverWord(bare, (id) => !!act(id, true).off, word && !opened.length ? painted.theme : undefined);
     };
     const wait = setTimeout(draw, 700);
     // There may be no later.
@@ -1212,7 +1211,7 @@
 {/snippet}
 {#snippet button(id: ButtonId, captions = prefs.captions)}
   {const a = $derived(act(id))}
-  <button class={{ on: a.on, main: id === 'speak', star: id === 'star', any: id === 'prev' || id === 'next' }} aria-label={a.label ?? t(buttons[id][1])} aria-current={sections.includes(id) && a.on ? 'page' : undefined}
+  <button data-id={id} class={{ on: a.on, main: id === 'speak', star: id === 'star', any: id === 'prev' || id === 'next' }} aria-label={a.label ?? t(buttons[id][1])} aria-current={sections.includes(id) && a.on ? 'page' : undefined}
     aria-pressed={id === 'star' ? !!a.on : undefined} disabled={a.off} onclick={a.run}><i>{@render picture(id)}</i>{#if captions}<span data-cap={id === 'prev' || id === 'next' ? 'any' : ''}>{a.caption ?? t(buttons[id][2])}</span>{/if}</button>
 {/snippet}
 {#snippet groupName()}
@@ -1258,7 +1257,7 @@
             {#if id === 'groups'}{@render groupName()}
             {:else if reading || coming || id !== 'star'}
               {const a = $derived(act(id))}
-              <button type="button" class={['icon', id, { on: a.on }]} aria-label={a.label ?? t(buttons[id][1])} aria-pressed={id === 'star' ? !!a.on : undefined} disabled={a.off} onclick={a.run}>{@render picture(id)}</button>
+              <button type="button" data-id={id} class={['icon', id, { on: a.on }]} aria-label={a.label ?? t(buttons[id][1])} aria-pressed={id === 'star' ? !!a.on : undefined} disabled={a.off} onclick={a.run}>{@render picture(id)}</button>
             {/if}
           {/each}
         {:else if choosable}{@render groupName()}{/if}

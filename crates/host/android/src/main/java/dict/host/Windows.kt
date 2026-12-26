@@ -185,6 +185,10 @@ internal fun join(activity: Activity, webView: WebView, name: String) {
     // Whatever a script of a dictionary finds to get around the policy of its page, it stays here.
     val debug = activity.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     webView.settings.blockNetworkLoads = !debug
+    // The page scrolls inside of itself. These would never be seen, but fade out a second after every
+    // start, and the whole page is drawn again for each step of that.
+    webView.isVerticalScrollBarEnabled = false
+    webView.isHorizontalScrollBarEnabled = false
     // Android darkens the whole page after a key on a real keyboard.
     if (Build.VERSION.SDK_INT >= 26) webView.defaultFocusHighlightEnabled = false
 

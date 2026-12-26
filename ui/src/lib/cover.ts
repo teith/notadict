@@ -4,7 +4,7 @@
 // in the window over other apps, so they are laid out here without a screen. That window has a
 // cover of its own: all that is around an article, with room for any word.
 import { backend, type CoverName } from './backend';
-import { bar } from './bars.svelte';
+import { bar, type ButtonId } from './bars.svelte';
 import { edges } from './edges.svelte.ts';
 import { favorites } from './favorites.svelte.ts';
 import { ways } from './Grip.svelte';
@@ -19,14 +19,15 @@ import type { Tab } from './tabs';
  * its baseline, and `width` is what the browser has made of it: a system with other letters shows no
  * cover. In `room` the text ends with an ellipsis; 0 when it fits, below it when it is just cut off.
  * A 'word' is where the word goes that the window is opened for: x is where it begins, and the room is
- * below 0 when it runs to the left. Its text is only there to know the letters by. Sketch.kt knows
- * this order too.
+ * below 0 when it runs to the left. Its text is only there to know the letters by. What is 'pale' is
+ * seen through as a whole. Sketch.kt knows this order too.
  */
 type Box = [kind: 'box', x: number, y: number, w: number, h: number, round: number, fill: string, line: string, thick: number, shade: string, shadow: number[]];
 type Fade = [kind: 'fade', x: number, y: number, w: number, h: number, from: number, first: string, to: number, last: string];
 type Label = [kind: 'text' | 'word', x: number, y: number, text: string, size: number, weight: number, color: string, width: number, room: number];
 type Picture = [kind: 'icon', x: number, y: number, size: number, path: string, line: string, thick: number, fill: string, mirrored: number];
-type Shape = Box | Fade | Label | Picture;
+type Pale = [kind: 'pale', x: number, y: number, w: number, h: number, opacity: number, shapes: Shape[]];
+type Shape = Box | Fade | Label | Picture | Pale;
 
 /** Shapes that go up and down together. */
 interface Piece {
@@ -64,15 +65,14 @@ interface Plan {
   empty?: Shape[];
 }
 /** Grows with every change of what is kept. */
-const FORMAT = 2;
+const FORMAT = 3;
 
 const px = (css: string) => parseFloat(css) || 0;
 const short = (n: number) => Math.round(n * 1e4) / 1e4;
 
-/** `pale` is the opacity of everything around. */
-function ink(css: string, pale: number) {
+function ink(css: string) {
   const [r, g, b, a = 1] = (css.match(/[\d.]+/g) ?? [0, 0, 0, 0]).map(Number);
-  const alpha = Math.round(a * pale * 255);
+  const alpha = Math.round(a * 255);
   return alpha ? '#' + [alpha, r, g, b].map((n) => Math.round(n).toString(16).padStart(2, '0')).join('') : '';
 }
 /** Backgrounds that go from one colour to another, one of the two being clear. */
@@ -83,7 +83,7 @@ function fades(css: string, x: number, y: number, w: number, h: number): Fade[] 
   return all.map((one) => {
     const [, a, from, b, to] = one.match(new RegExp(`${part}, ${part}`))!;
     const at = (stop: string, or: number) => (stop ? (h * px(stop.match(/[\d.]+(?=%)/)?.[0] ?? '')) / 100 + px((stop.match(/(- ?)?[\d.]+(?=px)/)?.[0] ?? '').replace(' ', '')) : or);
-    const [first, last] = [ink(a, 1), ink(b, 1)];
+    const [first, last] = [ink(a), ink(b)];
     return ['fade', x, y, w, h, short(at(from, 0)), first || '#00' + last.slice(3), short(at(to, h)), last || '#00' + first.slice(3)];
   });
 }
@@ -126,10 +126,10 @@ function rectOf(node: Node, from = 0, to?: number) {
 }
 
 /** A text of the page, line by line. */
-function write(node: Text, s: CSSStyleDeclaration, pale = 1): Label[] {
+function write(node: Text, s: CSSStyleDeclaration): Label[] {
   const { low, tall } = letters(fontOf(s));
   const label = (text: string, r: DOMRect): Label =>
-    ['text', short(r.left), short(r.top + low), text.replace(/\s+/g, ' ').trim(), px(s.fontSize), px(s.fontWeight), ink(s.color, pale), short(r.width), 0];
+    ['text', short(r.left), short(r.top + low), text.replace(/\s+/g, ' ').trim(), px(s.fontSize), px(s.fontWeight), ink(s.color), short(r.width), 0];
   const all = rectOf(node), el = node.parentElement!;
   if (all.height < tall * 1.5) {
     const room = el.getBoundingClientRect().width - px(s.paddingLeft) - px(s.paddingRight) - 2 * px(s.borderLeftWidth), cut = s.textOverflow === 'ellipsis' && all.width > room + 0.5;
@@ -146,27 +146,29 @@ function write(node: Text, s: CSSStyleDeclaration, pale = 1): Label[] {
 }
 
 /** What is seen of an element, `but` for some of its parts. It fails on what it does not know: no cover is better than a wrong one. */
-function trace(el: Element, but: Element[] = [], pale = 1): Shape[] {
+function trace(el: Element, but: Element[] = []): Shape[] {
   const s = getComputedStyle(el);
   if (s.display === 'none' || s.visibility === 'hidden' || but.includes(el)) return [];
   const { left, top, width, height } = el.getBoundingClientRect();
-  let [x, y, w, h] = [left, top, width, height].map(short);
-  pale *= +s.opacity;
+  const [x, y, w, h] = [left, top, width, height].map(short), shapes = inside(el, s, but, x, y, w, h);
+  return +s.opacity < 1 && shapes.length ? [['pale', x, y, w, h, +s.opacity, shapes]] : shapes;
+}
+function inside(el: Element, s: CSSStyleDeclaration, but: Element[], x: number, y: number, w: number, h: number): Shape[] {
   if (el instanceof SVGElement) {
     const path = el.firstElementChild!, p = getComputedStyle(path);
     // Nearly all of them are drawn on 24 by 24, and the rest are counted as if they were.
     const size = short((w * 24) / (el as SVGSVGElement).viewBox.baseVal.width);
-    return [['icon', x, y, size, path.getAttribute('d')!, ink(p.stroke, pale), px(p.strokeWidth), ink(p.fill, pale), s.transform.startsWith('matrix(-1') ? 1 : 0]];
+    return [['icon', x, y, size, path.getAttribute('d')!, ink(p.stroke), px(p.strokeWidth), ink(p.fill), s.transform.startsWith('matrix(-1') ? 1 : 0]];
   }
   const shapes: Shape[] = [];
-  const fill = ink(s.backgroundColor, pale), thick = thickness(s.borderTopWidth), line = thick ? ink(s.borderTopColor, pale) : '';
+  const fill = ink(s.backgroundColor), thick = thickness(s.borderTopWidth), line = thick ? ink(s.borderTopColor) : '';
   const [, shade = '', ...shadow] = s.boxShadow.match(/^(rgba?\([^)]*\)) (-?[\d.]+)px (-?[\d.]+)px (-?[\d.]+)px (-?[\d.]+)px$/) ?? [];
   if (s.boxShadow !== 'none' && !shade) throw new Error(s.boxShadow);
   if (fill || line || shade) {
     const [a, b] = [px(s.borderTopLeftRadius), px(s.borderTopRightRadius)], round = Math.max(a, b);
     // A tab at the edge of the screen goes on behind it.
     if (a !== b) [x, w] = [a ? x : x - round, w + round];
-    shapes.push(['box', x, y, w, h, Math.min(round, w / 2, h / 2), fill, line, thick, shade && ink(shade, pale), shadow.map(Number)]);
+    shapes.push(['box', x, y, w, h, Math.min(round, w / 2, h / 2), fill, line, thick, shade && ink(shade), shadow.map(Number)]);
   }
   if (s.backgroundImage !== 'none') shapes.push(...fades(s.backgroundImage, x, y, w, h));
   if (el instanceof HTMLInputElement) {
@@ -174,7 +176,7 @@ function trace(el: Element, but: Element[] = [], pale = 1): Shape[] {
     // As in App.svelte. Older browsers give the colour of the input itself when asked for `::placeholder`.
     const pen = hidden();
     pen.style.color = el.value ? s.color : 'var(--dim)';
-    const [{ lines: [text] }] = lay([el.placeholder], { label: ['text', 0, 0, '', 0, 0, ink(getComputedStyle(pen).color, pale), 0, 0], font: fontOf(s) });
+    const [{ lines: [text] }] = lay([el.placeholder], { label: ['text', 0, 0, '', 0, 0, ink(getComputedStyle(pen).color), 0, 0], font: fontOf(s) });
     pen.remove();
     text[1] = short(language.rtl ? x + w - end - Math.min(room, text[7]) : x + start);
     text[2] = short(y + (h - tall) / 2 + low);
@@ -184,13 +186,17 @@ function trace(el: Element, but: Element[] = [], pale = 1): Shape[] {
     shapes.push(text);
   }
   for (const child of Array.from(el.childNodes)) {
-    if (child instanceof Element) shapes.push(...trace(child, but, pale));
-    else if (child instanceof Text && child.data.trim()) shapes.push(...write(child, s, pale));
+    if (child instanceof Element) shapes.push(...trace(child, but));
+    else if (child instanceof Text && child.data.trim()) shapes.push(...write(child, s));
   }
   return shapes;
 }
 
-const moved = (shapes: Shape[], x: number, y: number) => shapes.map((s) => [s[0], short(s[1] + x), short(s[2] + y), ...s.slice(3)] as unknown as Shape);
+const moved = (shapes: Shape[], x: number, y: number): Shape[] => shapes.map((s) => {
+  const [kind, left, top, ...rest] = s as unknown as [string, number, number, ...unknown[]];
+  if (s[0] === 'pale') rest[3] = moved(s[6], x, y);
+  return [kind, short(left + x), short(top + y), ...rest] as unknown as Shape;
+});
 
 /** Texts that look as the sample does, from their own corner: only the browser knows where it breaks them, and how high that is. */
 function lay(texts: string[], { label, font }: Sample, room = 0): { lines: Label[]; height: number }[] {
@@ -220,10 +226,10 @@ function gauge() {
   probe.remove();
 }
 /** Parts of the app, `up` from where they are. */
-const shapesOf = (what: string, up: number, but?: Element[]) =>
-  Array.from(document.querySelectorAll(`.app > ${what}`)).reduce<Shape[]>((shapes, el) => shapes.concat(moved(trace(el, but), 0, -up)), []);
+const shapesOf = (what: string, up: number, draw = (el: Element) => trace(el)) =>
+  Array.from(document.querySelectorAll(`.app > ${what}`)).reduce<Shape[]>((shapes, el) => shapes.concat(moved(draw(el), 0, -up)), []);
 /** What stands at the lower edge, wherever that is. */
-const feet = (edge: number, but?: Element[]) => ['.up', '.down', '.fade', 'footer'].reduce<Shape[]>((shapes, what) => shapes.concat(shapesOf(what, edge, but)), []);
+const feet = (edge: number, draw?: (el: Element) => Shape[]) => ['.up', '.down', '.fade', 'footer'].reduce<Shape[]>((shapes, what) => shapes.concat(shapesOf(what, edge, draw)), []);
 
 /** Takes the look from the screen. For lists that are empty now there may be something from before. */
 function look(of: string, place: string, before?: Plan): Plan {
@@ -381,35 +387,47 @@ const GRIP = 'button:first-child';
 /** Such a window stands where there is room, and may be of any height. Arrows at its sides depend on that. */
 const free = () => !prefs.arrows && !!document.querySelector(`.app > ${GRIP}`);
 
-/** The button of a word that is kept, or of one that is not. */
-function starred(el: Element, on: boolean) {
+/** What would be seen of an element that is a bit different. */
+function changed(el: Element, change: (twin: HTMLElement) => void) {
   const twin = el.cloneNode(true) as HTMLElement, { left, top, width, height } = el.getBoundingClientRect();
-  twin.classList.toggle('on', on);
-  twin.style.cssText = `position:absolute;width:${width}px;height:${height}px`;
+  change(twin);
+  Object.assign(twin.style, { position: 'absolute', width: `${width}px`, height: `${height}px` });
   el.parentElement!.appendChild(twin);
   const own = twin.getBoundingClientRect(), shapes = moved(trace(twin), left - own.left, top - own.top);
   twin.remove();
   return shapes;
 }
-function rim(): Rim['sketch'] {
+/** `idle` tells which buttons have nothing to do when no dictionary has the word. */
+function rim(idle: (id: ButtonId) => boolean): Rim['sketch'] {
   gauge();
   const app = document.querySelector('.app')!, { height } = app.getBoundingClientRect(), [grip] = shapesOf(GRIP, 0);
-  const stars = Array.from(app.querySelectorAll('.star'));
-  const all = (where: string, up: number, on: boolean) => stars.filter((el) => el.closest(where)).reduce<Shape[]>((shapes, el) => shapes.concat(moved(starred(el, on), 0, -up)), []);
+  const stars = Array.from(app.querySelectorAll('.star')), but = (el: Element) => trace(el, stars);
+  const all = (where: string, up: number, on: boolean) =>
+    stars.filter((el) => el.closest(where)).reduce<Shape[]>((shapes, el) => shapes.concat(moved(changed(el, (twin) => twin.classList.toggle('on', on)), 0, -up)), []);
+  const without = (el: Element) => changed(el, (twin) => {
+    Array.from(twin.querySelectorAll<HTMLButtonElement>('[data-id]')).forEach((b) => (b.disabled = idle(b.dataset.id as ButtonId)));
+    if (twin.matches('header')) twin.querySelector('.star')?.remove();
+  });
+  const head = (draw: (el: Element) => Shape[]) => shapesOf('.top > .fade', 0).concat(shapesOf('.top header', 0, draw));
+  const cross = app.querySelector('.top .icon')!.getBoundingClientRect();
   return {
     width: innerWidth, height: short(height), free: free(), scale: devicePixelRatio, step, top: edges.top, bottom: edges.bottom, still: prefs.reader,
-    head: shapesOf('.top > .fade', 0).concat(shapesOf('.top header', 0, stars)), foot: feet(height, stars),
+    head: head(but), foot: feet(height, but),
     // Those of a word that is not kept, and of one that is.
     stars: [false, true].map((on) => ({ head: all('.top', 0, on), foot: all('footer', height, on) })),
+    // All of it for a word that no dictionary has.
+    missing: { head: head(without), foot: feet(height, (el) => (el.matches('footer') ? without(el) : trace(el))) },
     // When the window stands at the bottom, and at the top. On the whole screen it has none.
     grip: grip ? [ways.bottom, ways.top].map((way) => [...grip.slice(0, 4), way, ...grip.slice(5)]) : [],
+    // Where a tap closes it.
+    close: [cross.left, cross.top, cross.width, cross.height].map(short),
   };
 }
 /** More of them are not worth reading at every start. */
 const KEPT = 1000;
 
 /** The same for the popup. `seen` is the theme when nothing is there but the word that the window was opened for. */
-export function coverWord(bare: boolean, seen?: 'light' | 'dark') {
+export function coverWord(bare: boolean, idle: (id: ButtonId) => boolean, seen?: 'light' | 'dark') {
   const plans = load<Partial<Record<string, Rim>>>('coverWord', {}), { mark } = backend.first!.start;
   const of = (dark: boolean) => JSON.stringify([FORMAT, tint(dark), language.code, systemFont, bar('top'), bar('bottom'), prefs.reader, prefs.captions, prefs.arrows, prefs.groups.length > 0, prefs.group, group()?.name,
     prefs.scale <= 50, prefs.scale >= 300]);
@@ -417,7 +435,7 @@ export function coverWord(bare: boolean, seen?: 'light' | 'dark') {
     const now = of(seen === 'dark'), place = JSON.stringify([innerWidth, free() || innerHeight, devicePixelRatio, edges, mark]);
     if (plans[seen]?.of !== now || plans[seen].place !== place) {
       try {
-        plans[seen] = { of: now, place, sketch: rim() };
+        plans[seen] = { of: now, place, sketch: rim(idle) };
       } catch (e) {
         delete plans[seen];
         console.warn(e);

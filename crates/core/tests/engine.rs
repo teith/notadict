@@ -359,6 +359,7 @@ fn a_word_from_another_app_is_ready_when_asked_for() {
     assert_eq!(lookup(&e, "dog")["dicts"], json!([]));
     // It may go into the page itself, with the pictures of the dictionaries.
     e.expect("cats", "http://x");
+    assert!(!e.missing("cats"));
     let first = e.first(Some("cats"), "http://x");
     assert_eq!(first["dicts"], dicts);
     let (blank, key) = (first["blank"].as_str().unwrap(), format!("{id}\ncat\n{{\"dark\":true}}"));
@@ -370,6 +371,7 @@ fn a_word_from_another_app_is_ready_when_asked_for() {
     let guess = e.call("suggest", &like).unwrap();
     assert_eq!((&guess["similar"], &guess["words"][0]["word"]), (&json!(true), &json!("cat")));
     e.expect("cst", "http://x");
+    assert!(e.missing("cst") && !e.missing("cats"));
     let read = store.1.load(SeqCst);
     assert_eq!(e.call("suggest", &like).unwrap(), guess);
     assert_eq!(store.1.load(SeqCst), read);

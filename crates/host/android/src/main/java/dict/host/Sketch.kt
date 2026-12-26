@@ -47,34 +47,49 @@ internal class Sketch private constructor(private val file: JSONObject, private 
         val some = all.sortedByDescending { it.getDouble(7) }.take(3)
         candidates(weight).first { face -> some.all { abs(widthOf(it.getString(3), paint(it, face)) / scale - it.getDouble(7)) < max(0.2, it.getDouble(7) * 0.003) } }
     }
-    private val parts: List<Part>
-    /** Those that are measured from the lower edge, and where that is, in pixels of the screen. */
-    private val feet: List<Part>
+    private val usual: Look
+    /** For a word that no dictionary has. That is rare, and mostly known by the time this is made. */
+    private val missing by lazy { look(file.getJSONObject("missing")) }
+    /** Where the lower edge is, in pixels of the screen. */
     private var low = 0f
+
+    /** What is there, and what of it is measured from the lower edge. */
+    private class Look(val parts: List<Part>, val feet: List<Part>)
 
     init {
         if (ask == null) {
             val now = Calendar.getInstance().run { get(Calendar.YEAR) * 10000 + get(Calendar.MONTH) * 100 + 100 + get(Calendar.DAY_OF_MONTH) }
             val today = file.getJSONArray("days").arrays().last { it.getInt(0) <= now }
             // The list stands lower on days when there is something above it.
-            parts = parts(file.getJSONArray("list"), today.getDouble(1).toFloat()) + parts(today.getJSONArray(2)) + parts(file.getJSONArray("bars"))
-            feet = emptyList()
+            usual = Look(parts(file.getJSONArray("list"), today.getDouble(1).toFloat()) + parts(today.getJSONArray(2)) + parts(file.getJSONArray("bars")), emptyList())
         } else {
             val words = file.getJSONArray("kept")
             val kept = (0 until words.length()).any { words.getString(it) == ask.word }
-            val star = file.getJSONArray("stars").getJSONObject(if (kept) 1 else 0)
-            val grip = ask.top?.let { listOf(part(file.getJSONArray("grip").getJSONArray(if (it) 1 else 0))) }.orEmpty()
-            parts = parts(file.getJSONArray("head")) + parts(star.getJSONArray("head")) + grip
-            feet = parts(file.getJSONArray("foot")) + parts(star.getJSONArray("foot"))
+            usual = look(file, file.getJSONArray("stars").getJSONObject(if (kept) 1 else 0))
+            if (isMissing(ask.word)) missing
         }
     }
 
+    /** The bars of a popup, and the strip that it is held by. */
+    private fun look(vararg bars: JSONObject): Look {
+        val grip = ask!!.top?.let { part(file.getJSONArray("grip").getJSONArray(if (it) 1 else 0)) }
+        return Look(bars.flatMap { parts(it.getJSONArray("head")) } + listOfNotNull(grip), bars.flatMap { parts(it.getJSONArray("foot")) })
+    }
+
     fun draw(canvas: Canvas) {
-        parts.forEach { it(canvas) }
+        val look = if (ask != null && isMissing(ask.word)) missing else usual
+        look.parts.forEach { it(canvas) }
         canvas.save()
         canvas.translate(0f, low)
-        feet.forEach { it(canvas) }
+        look.feet.forEach { it(canvas) }
         canvas.restore()
+    }
+
+    /** Whether this is a place on the cross that closes a popup. */
+    fun closes(x: Float, y: Float): Boolean {
+        val cross = file.optJSONArray("close") ?: return false
+        fun at(i: Int) = cross.getDouble(i).toFloat() * scale
+        return x >= at(0) && x < at(0) + at(2) && y >= at(1) && y < at(1) + at(3)
     }
 
     /** Whether it was made for such a window. The page knows its own size in whole pixels, which are larger. */
@@ -105,6 +120,15 @@ internal class Sketch private constructor(private val file: JSONObject, private 
         if (kind == "icon") return icon(s, x, y, right - x)
         val area = RectF(x, y, right, snap(at(2) + down + at(4)))
         if (kind == "box") return box(s, area)
+        if (kind == "pale") {
+            val inside = parts(s.getJSONArray(6), down)
+            val alpha = round(at(5) * 255).toInt()
+            return { c ->
+                c.saveLayerAlpha(area, alpha)
+                inside.forEach { it(c) }
+                c.restore()
+            }
+        }
         val paint = Paint().apply { shader = LinearGradient(0f, y + at(5) * scale, 0f, y + at(7) * scale, Color.parseColor(s.getString(6)), Color.parseColor(s.getString(8)), Shader.TileMode.CLAMP) }
         return { it.drawRect(area, paint) }
     }
@@ -204,7 +228,14 @@ internal class Sketch private constructor(private val file: JSONObject, private 
         return letters.sum()
     }
 
-    private fun texts() = listOf("list", "bars", "head", "foot").mapNotNull(file::optJSONArray).flatMap { it.arrays() }.filter { it.getString(0) == "text" || it.getString(0) == "word" }
+    private fun texts() = listOf("list", "bars", "head", "foot").mapNotNull(file::optJSONArray).flatMap(::texts)
+    private fun texts(shapes: JSONArray): List<JSONArray> = shapes.arrays().flatMap {
+        when (it.getString(0)) {
+            "text", "word" -> listOf(it)
+            "pale" -> texts(it.getJSONArray(6))
+            else -> emptyList()
+        }
+    }
 
     /** What the browser may have taken for this weight, the most likely first. */
     private fun candidates(weight: Int) = sequence {

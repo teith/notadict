@@ -39,6 +39,8 @@ private const val FADE = 120L
 internal class Cover(private val activity: Activity, private val paper: Int, sketch: Future<Sketch?>?, private val id: (() -> Int)?) : View(activity) {
     /** It is ready long before the first frame, or else the frame does without. */
     private val sketch by lazy { runCatching { sketch?.get(100, TimeUnit.MILLISECONDS) }.getOrNull() }
+    /** The same when it is on the screen. */
+    private var seen: Sketch? = null
     private val slop = ViewConfiguration.get(activity).scaledTouchSlop
     private val first = cold
     private var frames = 0
@@ -58,7 +60,8 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(paper)
-        sketch?.takeIf { it.fits(width, height, edgesOf(ViewCompat.getRootWindowInsets(this))) }?.draw(canvas)
+        seen = sketch?.takeIf { it.fits(width, height, edgesOf(ViewCompat.getRootWindowInsets(this))) }
+        seen?.draw(canvas)
         // The system shows a window when the main thread has told it that the first frame is there, and
         // the main thread learns that from the one that draws. By the second frame this has been done, and
         // the browser may take the main thread for itself.
@@ -77,7 +80,10 @@ internal class Cover(private val activity: Activity, private val paper: Int, ske
             MotionEvent.ACTION_DOWN -> finger = PointF(e.x, e.y)
             MotionEvent.ACTION_MOVE -> if (from != null && hypot(e.x - from.x, e.y - from.y) > slop) finger = null
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (from != null && e.actionMasked == MotionEvent.ACTION_UP) tap = from
+                if (from != null && e.actionMasked == MotionEvent.ACTION_UP) {
+                    // For this nobody has to wait for the page.
+                    if (seen?.closes(from.x, from.y) == true) activity.finish() else tap = from
+                }
                 finger = null
                 page?.let(::leave)
             }

@@ -26,6 +26,8 @@ internal object Native {
     @JvmStatic external fun begin(direct: Class<*>, data: String, cache: String)
     /** Another app has sent this text, and a window for it is on its way. */
     @JvmStatic external fun expect(text: String)
+    /** Whether it is known that no dictionary has this word, which was expected. */
+    @JvmStatic external fun missing(text: String): Boolean
     /** What a page is given together with its start, for one that is there already. Null when that has failed. */
     @JvmStatic external fun first(start: String): String?
     /** Reads what the first search would otherwise wait for. */
@@ -107,6 +109,9 @@ fun expect(activity: Activity) {
     warm.set(true)
     workWithRust { Native.expect(text) }
 }
+
+/** Whether it is known by now that no dictionary has the word of a window. */
+internal fun isMissing(word: String) = synchronized(jobs) { early == null } && Native.missing(word)
 
 /** The first frame of a window has reached the screen. To be called on the main thread. */
 internal fun drawn(activity: Activity, window: Int, first: Boolean) {

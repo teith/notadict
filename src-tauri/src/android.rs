@@ -69,6 +69,16 @@ extern "system" fn Java_dict_host_Native_expect(mut env: JNIEnv, _: JClass, word
 }
 
 #[unsafe(no_mangle)]
+extern "system" fn Java_dict_host_Native_missing(mut env: JNIEnv, _: JClass, word: JString) -> jboolean {
+    let mut missing = false;
+    guard(|| {
+        let word = text(&mut env, &word);
+        missing = ENGINE.get().is_some_and(|e| e.missing(&word));
+    });
+    missing.into()
+}
+
+#[unsafe(no_mangle)]
 extern "system" fn Java_dict_host_Native_first(mut env: JNIEnv, _: JClass, start: JString) -> jstring {
     let mut answer = std::ptr::null_mut();
     guard(|| {
