@@ -5,7 +5,7 @@ import type { Component } from 'svelte';
 import { native } from '../backend';
 import { t, type Key } from '../i18n';
 import { languages } from '../languages';
-import { prefs, type Prefs } from '../settings.svelte.ts';
+import { panelOn, prefs, setList, setPanel, type Prefs } from '../settings.svelte.ts';
 import SiteList from '../SiteList.svelte';
 import BarsLink from './BarsLink.svelte';
 import About from './About.svelte';
@@ -46,10 +46,12 @@ interface Common {
   find?: Key;
   /** Not everywhere there is something to set. */
   when?: () => boolean;
+  /** The name above its card. Options in a row with the same one share the card. */
+  head?: Key;
 }
 export type Option = Common &
   (
-    | { kind: 'toggle'; key: Of<boolean> }
+    | { kind: 'toggle'; key: Of<boolean>; /** What is in force, when more than this one key decides. */ now?: () => boolean; set?: (on: boolean) => void }
     | { kind: 'choose'; key: Of<Choice>; choices: () => (readonly [Choice, string])[]; /** What is in force, when it is not what was chosen. */ now?: () => Choice }
     /** Draws itself: one row of a card, or with `block` a card of its own under its name. */
     | { kind: 'view'; /* Takes `host: Host` if it needs the app. */ view: Component<any>; block?: boolean }
@@ -80,11 +82,14 @@ export const options: Option[] = [
   { part: 'article', name: 'customCss', about: 'customCssAbout', find: 'findCss', kind: 'view', view: Css, block: true },
   { part: 'article', name: 'customJs', about: 'customJsAbout', find: 'findJs', kind: 'view', view: Js, block: true },
 
-  { part: 'panel', name: 'setSwipe', about: () => ({ page: 'setSwipeAbout', edge: 'setSwipeEdge', bar: 'setSwipeBar', '': 'setSwipeOff' } as const)[prefs.swipe], find: 'findSwipe', when: () => !prefs.reader, kind: 'choose', key: 'swipe', choices: () => [['page', t('swipePage')], ['edge', t('swipeEdge')], ['bar', t('swipeBar')], ['', t('off')]] },
-  { part: 'panel', name: 'setSwipeFar', about: 'setSwipeFarAbout', find: 'findSwipe', when: () => !!prefs.swipe && !prefs.reader, kind: 'choose', key: 'swipeFar', choices: () => [[0, t('swipeShort')], [1, t('swipeUsual')], [2, t('swipeLong')]] },
-  { part: 'panel', name: 'panelButton', about: 'panelButtonAbout', find: 'findBars', kind: 'view', view: PanelButton },
-  { part: 'panel', name: 'setRelatedAhead', about: 'setRelatedAheadAbout', find: 'findRelated', kind: 'toggle', key: 'relatedAhead' },
-  { part: 'panel', name: 'setRelated', find: 'findRelated', kind: 'view', view: RelatedGroups, block: true },
+  { part: 'panel', name: 'setPanel', about: 'partPanel', find: 'findSwipe', kind: 'toggle', key: 'panel', now: panelOn, set: setPanel },
+  { part: 'panel', head: 'panelOpen', name: 'setSwipe', about: () => ({ page: 'setSwipeAbout', edge: 'setSwipeEdge', bar: 'setSwipeBar', '': 'setSwipeOff' } as const)[prefs.swipe], find: 'findSwipe', when: () => panelOn() && !prefs.reader, kind: 'choose', key: 'swipe', choices: () => [['page', t('swipePage')], ['edge', t('swipeEdge')], ['bar', t('swipeBar')], ['', t('off')]] },
+  { part: 'panel', head: 'panelOpen', name: 'setSwipeFar', about: 'setSwipeFarAbout', find: 'findSwipe', when: () => panelOn() && !!prefs.swipe && !prefs.reader, kind: 'choose', key: 'swipeFar', choices: () => [[0, t('swipeShort')], [1, t('swipeUsual')], [2, t('swipeLong')]] },
+  { part: 'panel', head: 'panelOpen', name: 'panelButton', about: 'panelButtonAbout', find: 'findBars', when: panelOn, kind: 'view', view: PanelButton },
+  { part: 'panel', head: 'panelLists', name: 'kindWords', about: 'panelWordsAbout', when: panelOn, kind: 'toggle', key: 'panelWords', set: (on) => setList('panelWords', on) },
+  { part: 'panel', head: 'panelLists', name: 'related', about: 'panelTiedAbout', find: 'findRelated', when: panelOn, kind: 'toggle', key: 'panelTied', set: (on) => setList('panelTied', on) },
+  { part: 'panel', head: 'panelLists', name: 'panelFirst', when: () => panelOn() && prefs.panelWords && prefs.panelTied, kind: 'choose', key: 'panelFirst', choices: () => [['words', t('kindWords')], ['related', t('related')], ['', t('panelLast')]] },
+  { part: 'panel', name: 'setRelated', find: 'findRelated', when: () => panelOn() && prefs.panelTied, kind: 'view', view: RelatedGroups, block: true },
 
   { part: 'touch', name: 'setTap', about: 'setTapAbout', find: 'findTap', kind: 'toggle', key: 'tapWord' },
   { part: 'touch', name: 'setHoldTab', about: () => (prefs.holdTab ? 'setHoldTabOn' : 'setHoldTabOff'), find: 'findHold', kind: 'toggle', key: 'holdTab' },

@@ -5,7 +5,8 @@
   import { backend, type Related } from './backend';
   import { number, t } from './i18n';
   import Icon from './Icon.svelte';
-  import { cut, cutParts, failed, FEW, groupNames, grow, grown, leave, part, PARTS, prepare, works, type Shown } from './related.svelte.ts';
+  import { failed, grown, leave, met, part, prepare, works } from './prepare.svelte.ts';
+  import { cut, cutParts, FEW, groupNames, grow, PARTS, type Shown } from './related.svelte.ts';
   import { prefs } from './settings.svelte.ts';
 
   let { dict, word, onopen, onapart, onfail }: {
@@ -23,6 +24,8 @@
   const HOLD = 600, HOLD_REST = 3000;
   /** The rest. It stands at the end of the list. */
   const REST = ['phrase', 'card', 'see', 'link'];
+
+  met();
 
   let box = $state<HTMLElement>()!;
   /** The word that the list belongs to. It stays while words of the list are read one by one. */

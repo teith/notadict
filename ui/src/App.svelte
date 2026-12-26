@@ -25,7 +25,7 @@
   import { dueCount } from './lib/learn.svelte';
   import SideArrows from './lib/SideArrows.svelte';
   import { opened } from './lib/opened';
-  import { cache, load, look, paint, painted, prefs, setSystemDynamic, setSystemFont, store } from './lib/settings.svelte.ts';
+  import { cache, load, look, paint, painted, panelOn, prefs, setSystemDynamic, setSystemFont, store, tiedOn } from './lib/settings.svelte.ts';
   import { play } from './lib/sound';
   import { countDict, countWord } from './lib/stats.svelte';
   import { reopen, step, turn, type Tab } from './lib/tabs';
@@ -49,8 +49,8 @@
    * quicker; until then nothing is where these belong.
    */
   let more = $state.raw<Partial<typeof import('./lib/more')>>({});
-  let { ArticleMenu, ArticlePick, BarsEdit, DictInfo, Dicts, Favorites, GroupPick, Headwords, Help, NoteEdit,
-    Progress, readAhead, Reading, Review, Settings, Sheet, TabCards, Texts, WordPanel } = $derived(more);
+  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, DictInfo, Dicts, Favorites, goOn, GroupPick, Headwords, Help, NoteEdit,
+    Progress, Reading, Review, Settings, Sheet, TabCards, Texts, wish, WordPanel } = $derived(more);
   const read = () => import('./lib/more').then((all) => void (more = all), () => {});
 
   /** What has come with the page; for one that waits for its word, see Spare.kt, once more with that. */
@@ -86,7 +86,8 @@
   let popup = $state(false);
   let side = $state<Start['side']>();
   /** The list of words beside the article is open. Other screens cover it, and it is there again after them. */
-  let panel = $state(false);
+  let unfolded = $state(false);
+  let panel = $derived(unfolded && panelOn());
   let leafing = $derived(panel && screen.at === 'word' && !popup);
 
   const system = matchMedia('(prefers-color-scheme: dark)');
@@ -561,22 +562,8 @@
     open(h.word, e);
     if (screen.at !== 'word') sought = undefined;
   }
-  let building = $state<{ id: string; part: number }>();
-  async function build(ids: string[], again = false) {
-    for (const id of ids) {
-      building = { id, part: 0 };
-      let anew = again;
-      while (building.part < 1) {
-        const r = await backend.call('index_text', { id, again: anew }).catch(fail);
-        anew = false;
-        if (!r) break;
-        building.part = r.done;
-      }
-      const d = dicts.find((d) => d.id === id);
-      if (d && building.part === 1) d.texts = true;
-    }
-    building = undefined;
-  }
+  /** For all dictionaries, also those to come, or for some. */
+  const makeTexts = (ids: string[]) => (here.dicts ? ask?.(ids) : wish?.('texts', true));
 
   // ---- articles
 
@@ -646,6 +633,13 @@
     panelDict = (id && shown.some((d) => d.id === id) ? id : page?.current) || leaves[0]?.id || '';
     return !!panelDict;
   }
+  /** The same for a panel that was closed: it opens with the list that is to be the first. */
+  function unfoldAnew(id?: string) {
+    if (!unfold(id)) return false;
+    // While it is on its way out its list is still seen.
+    if (prefs.panelFirst && pulled === undefined) prefs.panelRelated = prefs.panelFirst === 'related';
+    return true;
+  }
   /** A word that the dictionary of the list does not have: one that has it takes its place. */
   $effect(() => {
     const has = leafing ? found?.dicts ?? [] : [];
@@ -670,7 +664,7 @@
   function settle(open: boolean, speed?: number) {
     const to = open ? panelWidth : 0;
     if (wide || prefs.reader || (pulled ?? (leafing ? panelWidth : 0)) === to) {
-      panel = open;
+      unfolded = open;
       return still();
     }
     if (pulled === undefined) {
@@ -684,7 +678,7 @@
     const time = Math.round(speed === undefined ? 280 : Math.max(160, Math.min(280, (2 * way) / Math.max(speed, 0.01))));
     const first = speed === undefined ? 2 : (speed * time) / way;
     pace = `${time}ms cubic-bezier(0.3, ${Math.min(1, 0.3 * first).toFixed(2)}, 0.2, 1)`;
-    panel = open;
+    unfolded = open;
     led = false;
     gliding = true;
     pulled = to;
@@ -703,7 +697,7 @@
   let sure = $derived(SURE[prefs.swipeFar] ?? SURE[1]);
   /** Screens of electronic ink cannot keep up with a finger. */
   let swipes = $derived.by((): Rules | undefined => {
-    if (!prefs.swipe || prefs.reader || popup || overlay || !(leafing || reading)) return;
+    if (!panelOn() || !prefs.swipe || prefs.reader || popup || overlay || !(leafing || reading)) return;
     const zone = prefs.swipe === 'edge' && !leafing ? Math.round(width / 3) : 0;
     return { dir: leafing === language.rtl ? 1 : -1, start: sure.start, lean: sure.lean, zone };
   });
@@ -715,7 +709,7 @@
     const turned = language.rtl ? -1 : 1;
     const x = s.x * turned, speed = s.speed * turned;
     if (!led) {
-      if (s.end || !swipes || (!leafing && !unfold(id))) return;
+      if (s.end || !swipes || (!leafing && !unfoldAnew(id))) return;
       // It may be caught on its way.
       base = pulled === undefined ? (leafing ? panelWidth : 0) : Math.abs(stage.getBoundingClientRect().left - stage.parentElement!.getBoundingClientRect().left);
       still();
@@ -947,11 +941,18 @@
   }
   /** The start is long over, or its place was taken by the index of words. */
   let settled = $state(false);
-  /** Dictionaries that are to be read for their related words. When there are others, it goes through all of them again. */
+  $effect(() => attend?.({
+    dicts: () => dicts,
+    free: () => !working && !busy,
+    watched: () => screen.at === 'dicts' || screen.at === 'texts',
+    fail,
+  }));
+  /** Dictionaries that are to be prepared for more than looking words up. When there are others, it goes through all of them again. */
   let ripe = $derived(
-    settled && !working && !popup && prefs.relatedAhead ? dicts.filter((d) => d.enabled && d.state === 'ready').map((d) => d.id).sort().join() : '');
+    settled && !working && !popup && (tiedOn() || prefs.textsAhead)
+      ? [tiedOn(), prefs.textsAhead, ...dicts.filter((d) => d.enabled && d.state === 'ready').map((d) => d.id).sort()].join() : '');
   $effect(() => {
-    if (ripe) readAhead?.(() => !working && !building && !busy);
+    if (ripe) goOn && untrack(goOn);
   });
   async function refresh(how?: { again: boolean }) {
     const next = await scan(how);
@@ -1083,11 +1084,11 @@
 
   /** The popup has one word and no sections. */
   const apart: ButtonId[] = ['words', 'newTab', 'tabs', 'note', 'favorites', 'progress', 'dicts', 'settings'];
-  const fitting = (at: Place) => bar(at).filter((id) => (!popup || !apart.includes(id)) && (id !== 'groups' || at !== 'top' || choosable));
+  const fitting = (at: Place) => bar(at).filter((id) => (!popup || !apart.includes(id)) && (id !== 'groups' || at !== 'top' || choosable) && (id !== 'words' || panelOn()));
   let placed = $derived([...fitting('top'), ...fitting('bottom')]);
   /** Buttons that the reader has taken off the bars, and those that never were there. */
   let spareHere = $derived((['search', 'words', 'toc', 'speak', 'prev', 'next', 'star', 'find', 'note', 'copy', 'copyArticle', 'share', 'groups', 'newTab', 'tabs'] as ButtonId[])
-    .filter((id) => !(id === 'groups' && !choosable) && !placed.includes(id) && !(popup && apart.includes(id)) && !(id === 'tabs' && tabs.length < 2) && !act(id).off));
+    .filter((id) => !(id === 'groups' && !choosable) && !placed.includes(id) && !(popup && apart.includes(id)) && !(id === 'tabs' && tabs.length < 2) && !(id === 'words' && !panelOn()) && !act(id).off));
 
   /** The same for all other screens: nothing there is about a word. Arrows are only of use on a bar. */
   let spareMain = $derived(places.main.offer.filter((id) =>
@@ -1110,7 +1111,7 @@
     switch (id) {
       case 'search': return { run: type };
       case 'toc': return { run: () => (coming ? undefined : raise('toc')), off: off && !muted.ids.length };
-      case 'words': return { run: () => (leafing ? settle(false) : reading && unfold() && settle(true)), off: off && !leafing, on: leafing };
+      case 'words': return { run: () => (leafing ? settle(false) : reading && unfoldAnew() && settle(true)), off: off && !leafing, on: leafing };
       case 'speak': return { run: then(speak), off };
       case 'prev': case 'next': {
         const to = (id === 'prev' ? now?.back : now?.next)?.slice(-1)[0]?.word;
@@ -1475,9 +1476,9 @@
             {const { id, list } = $derived(screen)}
             {#each dicts.filter((d) => d.id === id) as d (d.id)}<Headwords dict={d} {list} {depth} onopen={(word, e) => open(word, e, d.id, true)} onsay={say} />{/each}
           {:else if screen.at === 'texts'}
-            <Texts query={screen.query} {dicts} within={here} {building} onopen={openHit} onbuild={build} ontry={(q) => { query = q; seekTexts(); }} />
+            <Texts query={screen.query} {dicts} within={here} onopen={openHit} onbuild={makeTexts} ontry={(q) => { query = q; seekTexts(); }} />
           {:else}
-            <Dicts bind:dicts bind:chosen={managed} {dark} {working} {busy} building={!!building} onadd={add} onrefresh={update} onbuild={build} onfolders={() => refresh()} onindex={() => index(true)} onsay={say} oninfo={(d) => { about = d.id; raise('dict'); }} />
+            <Dicts bind:dicts bind:chosen={managed} {dark} {working} {busy} onadd={add} onrefresh={update} onfolders={() => refresh()} onindex={() => index(true)} onsay={say} oninfo={(d) => { about = d.id; raise('dict'); }} />
           {/if}
         </main>
       {/if}
@@ -1496,9 +1497,6 @@
   {/if}
   {#if notice}
     <p class="notice" role="status">{notice.text}{#if notice.action}<button onclick={() => { const run = notice!.action!.run; notice = undefined; run(); }}>{notice.action.label}</button>{/if}</p>
-  {/if}
-  {#if building && screen.at !== 'texts' && !working && !notice}
-    <p class="notice" role="status">{t('textsBuilding', dicts.find((d) => d.id === building?.id)?.name)} {Math.round(building.part * 100)}%</p>
   {/if}
   {#if working && screen.at !== 'dicts'}
     <button class="notice" onclick={() => section('dicts')}>{t('indexing')} {dicts.find((d) => d.id === working.split(',', 1)[0])?.name}</button>
@@ -1561,7 +1559,7 @@
     <Sheet title={chosen.name} onclose={lower}>
       <DictInfo dict={chosen} onchange={(all) => (dicts = all)} onreindex={() => reindex(chosen!)} onremove={() => remove(chosen!)}
         onwords={() => go({ at: 'headwords', id: chosen!.id, list: new WordList() })}
-        onbuild={() => { void build([chosen!.id]); lower(); }} onsay={say} building={!!building} />
+        onsay={say} />
     </Sheet>
   {:else if overlay === 'toc'}
     <Sheet title={t('dictsHere')} onclose={lower}>

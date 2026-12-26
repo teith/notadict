@@ -7,17 +7,15 @@
   import Icon from './Icon.svelte';
   import { languageName } from './lang';
   import { language } from './language.svelte';
+  import { ask, isAsked, now, refuse } from './prepare.svelte.ts';
 
-  let { dict, onchange, onreindex, onremove, onwords, onbuild, onsay, building }: {
+  let { dict, onchange, onreindex, onremove, onwords, onsay }: {
     dict: Dict;
     onchange: (all: Dict[]) => void;
     onreindex: () => void;
     onremove: () => void;
     onwords: () => void;
-    /** Index the text of articles. */
-    onbuild: () => void;
     onsay: (text: string) => void;
-    building: boolean;
   } = $props();
 
   let codes = $state<string[]>([]);
@@ -81,8 +79,8 @@
 {#if dict.state === 'ready'}
   <DictLook id={dict.id} />
   <button class="item" onclick={onwords}>{t('allWords')}</button>
-  {#if dict.texts}<button class="item" onclick={async () => onchange(await backend.call('forget_text', { id: dict.id }))}>{t('textsForget')}</button>
-  {:else}<button class="item" disabled={building} onclick={onbuild}>{t('textsBuildOne')}</button>{/if}
+  {#if dict.texts}<button class="item" onclick={async () => { refuse(dict.id); onchange(await backend.call('forget_text', { id: dict.id })); }}>{t('textsForget')}</button>
+  {:else}<button class="item" disabled={isAsked(dict.id)} onclick={() => ask([dict.id])}>{t('textsBuildOne')}{#if isAsked(dict.id)}<small>{now.kind === 'texts' && now.id === dict.id ? `${Math.round(now.part * 100)}%` : t('prepWaits')}</small>{/if}</button>{/if}
 {/if}
 <button class="item" onclick={onreindex}>{t('reindex')}</button>
 <button class="item bad" onclick={onremove}>{t(backend.copies ? 'remove' : 'deleteFiles')}</button>
@@ -158,6 +156,9 @@
     min-height: 50px;
     padding: 8px 24px;
     text-align: left;
+  }
+  small {
+    margin-inline-start: 8px;
   }
   .item:active {
     background: var(--soft);
