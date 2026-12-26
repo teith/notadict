@@ -186,7 +186,6 @@ const CSS_VARS = [
   '--on-accent',
   '--off',
   '--bad',
-  '--shadow',
 ] as const;
 
 export function applySchemeToRoot(
@@ -256,7 +255,6 @@ export function applySchemeToRoot(
     '--on-accent': scheme.onPrimary,
     '--off': scheme.outline,
     '--bad': scheme.error,
-    '--shadow': dark ? 'none' : '0 1px 2px rgba(0,0,0,0.06), 0 2px 6px rgba(0,0,0,0.04)',
   };
 
   for (const [k, v] of Object.entries(map)) {

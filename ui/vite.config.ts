@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import rtl from 'postcss-rtlcss';
 import { Mode } from 'postcss-rtlcss/options';
 import { defineConfig, type Plugin } from 'vite';
+import * as drawn from './src/lib/icons.ts';
 
 // The name lives in one place, the Tauri config.
 const conf = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
@@ -20,6 +21,12 @@ const plainScopes: Plugin = {
       }
     },
   },
+};
+
+/** Icons are drawn here, and the app gets what comes out: see outline.ts. */
+const icons: Plugin = {
+  name: 'icons',
+  load: (id) => id.endsWith('/lib/icons.ts') ? Object.entries(drawn).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)};\n`).join('') : undefined,
 };
 
 /** Runs a part of the app. One that is not there yet is read first, and its importer waits for a promise of it. */
@@ -86,7 +93,7 @@ const together: Plugin = {
 export default defineConfig(({ mode }) => ({
   root: import.meta.dirname,
   base: './',
-  plugins: [svelte(), plainScopes, mode === 'web' ? together : plainScript, { name: 'title', transformIndexHtml: (html: string) => html.replace('%NAME%', conf.productName) }],
+  plugins: [svelte(), icons, plainScopes, mode === 'web' ? together : plainScript, { name: 'title', transformIndexHtml: (html: string) => html.replace('%NAME%', conf.productName) }],
   // Left and right change places under [dir=rtl], so styles are written for one direction only.
   css: { postcss: { plugins: [rtl({ mode: Mode.override })] } },
   define: { __APP_NAME__: JSON.stringify(conf.productName), __APP_VERSION__: JSON.stringify(conf.version) },

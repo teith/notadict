@@ -1203,13 +1203,13 @@
     {/if}
   {/if}
 {/snippet}
-{#snippet picture(id: ButtonId)}
-  {#if id === 'tabs' && tabs.length}<b class="count">{tabs.length}</b>{:else}<Icon name={buttons[id][0]} />{/if}
+{#snippet picture(id: ButtonId, on?: boolean)}
+  {#if id === 'tabs' && tabs.length}<b class="count">{tabs.length}</b>{:else}<Icon name={id === 'star' && on ? 'starred' : buttons[id][0]} />{/if}
 {/snippet}
 {#snippet button(id: ButtonId, captions = prefs.captions)}
   {const a = $derived(act(id))}
   <button data-id={id} class={{ on: a.on, main: id === 'speak', star: id === 'star', any: id === 'prev' || id === 'next' }} aria-label={a.label ?? t(buttons[id][1])} aria-current={sections.includes(id) && a.on ? 'page' : undefined}
-    aria-pressed={id === 'star' ? !!a.on : undefined} disabled={a.off} onclick={a.run}><i>{@render picture(id)}</i>{#if captions}<span data-cap={id === 'prev' || id === 'next' ? 'any' : ''}>{a.caption ?? t(buttons[id][2])}</span>{/if}</button>
+    aria-pressed={id === 'star' ? !!a.on : undefined} disabled={a.off} onclick={a.run}><i>{@render picture(id, a.on)}</i>{#if captions}<span data-cap={id === 'prev' || id === 'next' ? 'any' : ''}>{a.caption ?? t(buttons[id][2])}</span>{/if}</button>
 {/snippet}
 {#snippet groupName()}
   <button type="button" class={['group', { on: act('groups').on }]} aria-label={t('groups')} onclick={() => raise('groups')}><Icon name="books" /><span>{group()?.name ?? t('groupEvery')}</span></button>
@@ -1254,7 +1254,7 @@
             {#if id === 'groups'}{@render groupName()}
             {:else if reading || coming || id !== 'star'}
               {const a = $derived(act(id))}
-              <button type="button" data-id={id} class={['icon', id, { on: a.on }]} aria-label={a.label ?? t(buttons[id][1])} aria-pressed={id === 'star' ? !!a.on : undefined} disabled={a.off} onclick={a.run}>{@render picture(id)}</button>
+              <button type="button" data-id={id} class={['icon', id, { on: a.on }]} aria-label={a.label ?? t(buttons[id][1])} aria-pressed={id === 'star' ? !!a.on : undefined} disabled={a.off} onclick={a.run}>{@render picture(id, a.on)}</button>
             {/if}
           {/each}
         {:else if choosable}{@render groupName()}{/if}
@@ -1278,11 +1278,11 @@
   {#if ['search', 'texts'].includes(screen.at) && !bare && !popup}
     <div class="kinds" role="tablist" aria-label={t('search')}>
       <button role="tab" aria-selected={screen.at !== 'texts'} onclick={inWords}>
-        {#if screen.at !== 'texts'}<svg class="seg-chk" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7.5" /></svg>{/if}
+        {#if screen.at !== 'texts'}<Icon name="check" />{/if}
         <span>{t('kindWords')}</span>
       </button>
       <button role="tab" aria-selected={screen.at === 'texts'} onclick={() => screen.at !== 'texts' && inTexts()}>
-        {#if screen.at === 'texts'}<svg class="seg-chk" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 10 17.5 19 7.5" /></svg>{/if}
+        {#if screen.at === 'texts'}<Icon name="check" />{/if}
         <span>{t('texts')}</span>
       </button>
     </div>
@@ -1488,15 +1488,9 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .seg-chk {
+  .kinds :global(svg) {
     width: 16px;
     height: 16px;
-    flex: none;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2.4;
-    stroke-linecap: round;
-    stroke-linejoin: round;
   }
   .kinds [aria-selected='true'] {
     background: var(--m3-secondary-container);
@@ -1589,9 +1583,6 @@
     padding: 0 12px;
     color: var(--accent);
     font-weight: 600;
-  }
-  .star.on :global(path) {
-    fill: currentColor;
   }
   .panes {
     position: relative;

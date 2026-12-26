@@ -3,18 +3,16 @@ package dict.host
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
-import android.graphics.Bitmap
-import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Build
 import android.text.TextPaint
-import android.text.TextUtils
 import androidx.core.graphics.PathParser
 import org.json.JSONArray
 import org.json.JSONObject
@@ -22,7 +20,6 @@ import java.io.File
 import java.util.Calendar
 import java.util.concurrent.FutureTask
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.round
@@ -138,7 +135,7 @@ internal class Sketch private constructor(private val file: JSONObject, private 
         val paint = paint(s, faces[s.getInt(5)])
         val room = s.getDouble(8).toFloat() * scale
         if (room < 0) return cut(s.getString(3), x, y, paint, x, x - room)
-        val text = if (room > 0) TextUtils.ellipsize(s.getString(3), paint, room, TextUtils.TruncateAt.END).toString() else s.getString(3)
+        val text = if (room > 0) ended(s.getString(3), paint, room) else s.getString(3)
         return { it.drawText(text, x, y, paint) }
     }
 
@@ -158,25 +155,15 @@ internal class Sketch private constructor(private val file: JSONObject, private 
     }
 
     private fun icon(s: JSONArray, x: Float, y: Float, size: Float): Part {
-        // All of them are drawn on 24 by 24.
-        val part = size / 24
         val path = PathParser.createPathFromPathData(s.getString(4))
-        val fill = paint(s.getString(7))
-        val line = paint(s.getString(5))?.apply {
-            style = Paint.Style.STROKE
-            strokeWidth = s.getDouble(6).toFloat()
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-        val mirrored = s.getInt(8) == 1
-        return {
-            it.save()
-            it.translate(if (mirrored) x + size else x, y)
-            it.scale(if (mirrored) -part else part, part)
-            fill?.let { p -> it.drawPath(path, p) }
-            line?.let { p -> it.drawPath(path, p) }
-            it.restore()
-        }
+        val mirrored = s.getInt(6) == 1
+        // All of them are drawn on 24 by 24.
+        path.transform(Matrix().apply {
+            setScale((if (mirrored) -size else size) / 24, size / 24)
+            postTranslate(if (mirrored) x + size else x, y)
+        })
+        val paint = paint(s.getString(5)) ?: return {}
+        return { it.drawPath(path, paint) }
     }
 
     private fun box(s: JSONArray, area: RectF): Part {
@@ -187,29 +174,11 @@ internal class Sketch private constructor(private val file: JSONObject, private 
             style = Paint.Style.STROKE
             strokeWidth = thick
         }
-        val shade = paint(s.getString(9))?.let { shade(it, area, round, s.getJSONArray(10)) }
         val inner = RectF(area).apply { inset(thick / 2, thick / 2) }
         return {
-            shade?.invoke(it)
             fill?.let { p -> it.drawRoundRect(area, round, round, p) }
             line?.let { p -> it.drawRoundRect(inner, round - thick / 2, round - thick / 2, p) }
         }
-    }
-
-    /** The shadow of a box. The hardware cannot blur, so it is drawn in advance. */
-    private fun shade(paint: Paint, box: RectF, round: Float, shadow: JSONArray): Part {
-        val (dx, dy, blur, spread) = List(4) { shadow.getDouble(it).toFloat() * scale }
-        // Half of the blur of a page is what others call sigma, and Android makes that from a radius in its own way.
-        val radius = (blur / 2 - 0.5f) / 0.57735f
-        val edge = ceil(blur * 1.5f) + 1
-        val area = RectF(box).apply { inset(-spread, -spread); offset(dx, dy) }
-        val image = Bitmap.createBitmap(ceil(area.width() + 2 * edge).toInt(), ceil(area.height() + 2 * edge).toInt(), Bitmap.Config.ALPHA_8)
-        val black = Paint(Paint.ANTI_ALIAS_FLAG)
-        if (radius > 0) black.maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
-        val left = floor(area.left - edge)
-        val top = floor(area.top - edge)
-        Canvas(image).drawRoundRect(RectF(area).apply { offset(-left, -top) }, round + spread, round + spread, black)
-        return { it.drawBitmap(image, left, top, paint) }
     }
 
     /** Null for no colour. */
@@ -222,10 +191,13 @@ internal class Sketch private constructor(private val file: JSONObject, private 
     }
 
     /** measureText would round it up. */
-    private fun widthOf(text: String, paint: Paint): Float {
-        val letters = FloatArray(text.length)
-        paint.getTextWidths(text, letters)
-        return letters.sum()
+    private fun widthOf(text: String, paint: Paint) = widths(text, paint).sum()
+    private fun widths(text: String, paint: Paint) = FloatArray(text.length).also { paint.getTextWidths(text, it) }
+
+    /** With an ellipsis at its end. TextUtils rounds too, and may leave out a letter more than the browser does. */
+    private fun ended(text: String, paint: Paint, room: Float): String {
+        var left = room - widthOf("\u2026", paint)
+        return text.take(widths(text, paint).takeWhile { left -= it; left >= 0 }.size) + "\u2026"
     }
 
     private fun texts() = listOf("list", "bars", "head", "foot").mapNotNull(file::optJSONArray).flatMap(::texts)

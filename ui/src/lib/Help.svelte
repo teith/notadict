@@ -1,7 +1,8 @@
 <script lang="ts">
   // The whole app in five lines.
   import { t, type Key } from './i18n';
-  import Icon, { type IconName } from './Icon.svelte';
+  import Icon from './Icon.svelte';
+  import type { IconName } from './icons';
   import { prefs } from './settings.svelte.ts';
 
   let { onclose }: { onclose: () => void } = $props();
