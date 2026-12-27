@@ -288,6 +288,8 @@
  "setWikiPicturesAbout": "Imaginile externe de pe internet se vor încărca fără atingere",
  "findWikiPictures": "imagini poze internet rețea wikipedia wikționar",
  "picturesOffer": "Astfel de imagini se pot încărca imediat",
+ "setSelectWord": "Selectează cuvântul din câmpul de căutare",
+ "setSelectWordAbout": "Când treceți dintr-un articol la căutare, prima literă înlocuiește tot cuvântul. Altfel, cursorul stă la sfârșitul lui",
  "setSearchLow": "Câmpul de căutare jos",
  "setSearchLowAbout": "Deasupra barei de jos, mai aproape de degete. Pe ecrane late rămâne sus",
  "setHideBars": "Ascunde barele la derulare",

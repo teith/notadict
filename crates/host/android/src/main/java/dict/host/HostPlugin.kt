@@ -110,6 +110,14 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
     }
 
     @Command
+    fun follow(invoke: Invoke) {
+        val activity = window(invoke)
+        val on = invoke.getArgs().getBoolean("on")
+        activity.runOnUiThread { follow(activity, on) }
+        invoke.resolve()
+    }
+
+    @Command
     fun volumeKeys(invoke: Invoke) {
         volumeKeys = invoke.getArgs().getBoolean("full")
         invoke.resolve()

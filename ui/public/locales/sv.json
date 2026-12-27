@@ -288,6 +288,8 @@
  "setWikiPicturesAbout": "Externa bilder från internet hämtas utan tryck",
  "findWikiPictures": "bilder foton internet nätverk wikipedia wiktionary",
  "picturesOffer": "Sådana bilder kan hämtas direkt",
+ "setSelectWord": "Markera ordet i sökfältet",
+ "setSelectWordAbout": "När du går från en artikel till sökningen ersätter den första bokstaven hela ordet. Annars står markören i slutet",
  "setSearchLow": "Sökfältet längst ned",
  "setSearchLowAbout": "Ovanför det nedre fältet, närmare fingrarna. På breda skärmar är det kvar högst upp",
  "setHideBars": "Dölj fälten vid rullning",

@@ -288,6 +288,8 @@
  "setWikiPicturesAbout": "İnternetteki harici resimler dokunmadan yüklenir",
  "findWikiPictures": "resimler görseller internet ağ vikipedi vikisözlük",
  "picturesOffer": "Böyle resimler hemen yüklenebilir",
+ "setSelectWord": "Arama alanındaki sözcüğü seç",
+ "setSelectWordAbout": "Bir maddeden aramaya geçtiğinizde ilk harf sözcüğün tamamının yerini alır. Aksi hâlde imleç sözcüğün sonunda durur",
  "setSearchLow": "Arama alanı altta",
  "setSearchLowAbout": "Alt çubuğun üstünde, parmaklara daha yakın. Geniş ekranlarda üstte kalır",
  "setHideBars": "Kaydırırken çubukları gizle",

@@ -288,6 +288,8 @@
  "setWikiPicturesAbout": "来自互联网的第三方图片将自动加载，无需点按",
  "findWikiPictures": "图片 照片 互联网 网络 维基百科",
  "picturesOffer": "此类图片可以立即加载",
+ "setSelectWord": "选中搜索框中的单词",
+ "setSelectWordAbout": "从词条转到搜索时，输入的第一个字母会替换整个单词。否则光标停在单词末尾",
  "setSearchLow": "搜索框置于底部",
  "setSearchLowAbout": "位于底栏上方，更靠近手指。在宽屏上仍位于顶部",
  "setHideBars": "滚动时隐藏工具栏",

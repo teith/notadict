@@ -326,6 +326,11 @@ impl<R: Runtime> Host<R> {
         self.run_in::<Value>(w, "reading", json!({ "word": word, "tab": tab })).map(drop)
     }
 
+    /// Whether a field at the bottom goes up together with the keyboard.
+    pub fn follow(&self, on: bool) -> Result<(), String> {
+        self.run::<Value>("follow", json!({ "on": on })).map(drop)
+    }
+
     /// Whether the volume keys turn pages.
     pub fn volume_keys(&self, on: bool) -> Result<(), String> {
         self.run::<Value>("volumeKeys", json!({ "full": on })).map(drop)

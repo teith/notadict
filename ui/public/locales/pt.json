@@ -288,6 +288,8 @@
  "setWikiPicturesAbout": "Imagens externas da internet serão carregadas sem tocar em nada",
  "findWikiPictures": "imagens fotos internet rede wikipédia wikcionário",
  "picturesOffer": "Essas imagens podem ser carregadas logo",
+ "setSelectWord": "Selecionar a palavra no campo de pesquisa",
+ "setSelectWordAbout": "Ao passar de um artigo para a pesquisa, a primeira letra substitui a palavra inteira. Caso contrário, o cursor fica no fim",
  "setSearchLow": "Campo de pesquisa em baixo",
  "setSearchLowAbout": "Acima da barra inferior, mais perto dos dedos. Em ecrãs largos fica em cima",
  "setHideBars": "Ocultar as barras ao rolar",

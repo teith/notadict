@@ -553,7 +553,9 @@
     focused = true;
     if (screen.at === 'search' || screen.at === 'texts') return;
     go({ at: 'search' });
-    input?.select();
+    if (prefs.selectWord) input?.select();
+    // A touch puts it elsewhere a moment later.
+    else input?.setSelectionRange(query.length, query.length);
     void suggest();
   }
   /** The keyboard, from the bottom of the screen. */
@@ -1136,9 +1138,55 @@
     broad = innerWidth >= 900;
     tallest = innerWidth === widest ? Math.max(tallest, innerHeight) : innerHeight;
     widest = innerWidth;
+    height = innerHeight;
     if (!keyboard.told) keyboard.up = innerHeight < tallest * 0.8;
   }
   let wide = $derived(broad && !popup);
+
+  /**
+   * The field at the bottom goes up with the keyboard, not after it: how far, in pixels, until the window has got its
+   * new height. Android 11 and newer tell when the keyboard moves, and how. For older ones it goes up at a touch, as
+   * high as the keyboard was the last time.
+   */
+  let lift = $state(0);
+  let height = $state(innerHeight);
+  let shift = $derived(Math.max(0, lift - (tallest - height)));
+  let dock = $state<HTMLElement>();
+  let rising: Animation | undefined, late = 0;
+  const keys = load<Record<string, number>>('keys', {});
+  function rise(by: number, ms: number, way: number[]) {
+    const el = document.activeElement;
+    if (!low || typing || !el || !dock?.contains(el) || !el.matches('input')) return false;
+    if (lift) return true;
+    const from = el.getBoundingClientRect().bottom;
+    // The buttons make room at once, and the field goes on from where it was.
+    flushSync(() => (lift = by));
+    const start = from - el.getBoundingClientRect().bottom - shift;
+    if (!prefs.reader) rising = dock.animate?.(way.map((part) => ({ transform: `translateY(${start - (start + shift) * part}px)` })), ms);
+    clearTimeout(late);
+    late = window.setTimeout(() => {
+      if (!lift) return;
+      // There may be a real keyboard now.
+      delete keys[innerWidth];
+      store('keys', keys);
+      fallBack();
+    }, 1500);
+    return true;
+  }
+  function fallBack() {
+    lift = 0;
+    rising?.cancel();
+  }
+  Object.assign(window, { lift: (by: number, ms: number, way: number[]) => rise(by / devicePixelRatio, ms, way) });
+  $effect(() => {
+    const now = tallest - height;
+    if (!low || !typing || now < 80) return;
+    if (keys[innerWidth] !== now) {
+      keys[innerWidth] = now;
+      store('keys', keys);
+    }
+    if (untrack(() => lift)) fallBack();
+  });
   /** As wide as the panel is until its edge is moved. */
   let usualWidth = $derived(wide ? 300 : Math.round(Math.min(280, Math.max(148, width * 0.44))));
   /** On a phone that lies on its side the name and the switch of the panel share a row. */
@@ -1198,7 +1246,7 @@
   // svelte-ignore state_referenced_locally
   ({ above, below } = load('covered', around));
   /** The bar at the bottom is there. */
-  let footed = $derived(!typing && overlay !== 'find' && (screen.at === 'word' || !popup));
+  let footed = $derived(!typing && !lift && overlay !== 'find' && (screen.at === 'word' || !popup));
   function cover(at: 'above' | 'below', height: number) {
     if (at === 'above') above = height; else below = height;
     if (screen.at === 'word') around[at] = height;
@@ -1419,6 +1467,9 @@
   later(() => void learnNames().catch(() => {}));
   later(() => void $effect.root(() => {
     $effect(() => backend.popupFull(prefs.popupFull));
+    $effect(() => {
+      if (!waits && !popup) backend.follow(prefs.searchLow);
+    });
     $effect(() => {
       // Android may take the page away from the app, and the next one goes on here.
       if (!waits && !popup) backend.reading(screen.at === 'word' ? now?.word ?? '' : '', tab);
@@ -1667,7 +1718,8 @@
   {#if edges.buttons}<div class="fade buttons"></div>{/if}
   {#if prefs.reader && footed}<div class="fade paper"></div>{/if}
   <div class={['foot', { alone: !footed }]} {@attach tall((h) => footed && cover('below', h), at, edges.bottom)}>
-    <div class={{ dock: low }}>
+    <div class={{ dock: low }} bind:this={dock} style:transform={shift ? `translateY(${-shift}px)` : null}
+      onfocusin={() => native && !first?.start.follows && keys[width] && rise(keys[width], 220, [0, 0.42, 0.72, 0.88, 0.96, 1])} onfocusout={fallBack}>
       {#if low}{@render kindsOf()}{@render field()}{/if}
       {#if footed}
         {#if screen.at === 'word'}

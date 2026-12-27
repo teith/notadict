@@ -288,6 +288,8 @@
  "setWikiPicturesAbout": "Zewnętrzne obrazki z internetu będą wczytywane bez dotknięcia",
  "findWikiPictures": "obrazki zdjęcia internet sieć wikipedia wikisłownik",
  "picturesOffer": "Takie obrazki można wczytywać od razu",
+ "setSelectWord": "Zaznaczaj słowo w polu wyszukiwania",
+ "setSelectWordAbout": "Gdy przechodzisz z artykułu do wyszukiwania, pierwsza litera zastępuje całe słowo. W przeciwnym razie kursor stoi na jego końcu",
  "setSearchLow": "Pole wyszukiwania na dole",
  "setSearchLowAbout": "Nad dolnym paskiem, bliżej palców. Na szerokich ekranach zostaje u góry",
  "setHideBars": "Ukrywaj paski przy przewijaniu",

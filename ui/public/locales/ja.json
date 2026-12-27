@@ -288,6 +288,8 @@
  "setWikiPicturesAbout": "インターネット上の外部の画像がタップなしで読み込まれます",
  "findWikiPictures": "画像 写真 インターネット ネットワーク ウィキペディア",
  "picturesOffer": "このような画像はすぐに読み込むこともできます",
+ "setSelectWord": "検索欄の単語を選択する",
+ "setSelectWordAbout": "記事から検索に移ると、最初の文字で単語全体が置き換わります。オフのときはカーソルが単語の末尾に置かれます",
  "setSearchLow": "検索欄を下に表示",
  "setSearchLowAbout": "下のバーの上、指の届きやすい位置。幅の広い画面では上のままです",
  "setHideBars": "スクロール時にバーを隠す",

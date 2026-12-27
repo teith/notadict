@@ -288,6 +288,8 @@
  "setWikiPicturesAbout": "Afbeeldingen van derden worden zonder tikken van internet geladen",
  "findWikiPictures": "afbeeldingen foto internet netwerk wikipedia wikiwoordenboek",
  "picturesOffer": "Zulke afbeeldingen kunnen meteen worden geladen",
+ "setSelectWord": "Woord in het zoekveld selecteren",
+ "setSelectWordAbout": "Als je vanuit een artikel naar de zoekfunctie gaat, vervangt de eerste letter het hele woord. Anders staat de cursor aan het eind",
  "setSearchLow": "Zoekveld onderaan",
  "setSearchLowAbout": "Boven de onderste balk, dichter bij je vingers. Op brede schermen blijft het bovenaan",
  "setHideBars": "Balken verbergen bij het scrollen",

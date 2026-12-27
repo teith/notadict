@@ -288,6 +288,8 @@
  "setWikiPicturesAbout": "Gambar pihak ketiga dari internet akan dimuat tanpa ketukan",
  "findWikiPictures": "gambar foto internet jaringan wikipedia",
  "picturesOffer": "Gambar seperti ini dapat langsung dimuat",
+ "setSelectWord": "Pilih kata di kolom pencarian",
+ "setSelectWordAbout": "Saat Anda beralih ke pencarian dari artikel, huruf pertama menggantikan seluruh kata. Jika tidak, kursor berada di akhir kata",
  "setSearchLow": "Kolom pencarian di bawah",
  "setSearchLowAbout": "Di atas bilah bawah, lebih dekat ke jari. Di layar lebar tetap di atas",
  "setHideBars": "Sembunyikan bilah saat menggulir",

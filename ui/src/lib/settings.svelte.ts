@@ -114,6 +114,8 @@ const defaults = {
   reader: eink,
   /** The field for a word stands above the buttons at the bottom, in one block with them. */
   searchLow: false,
+  /** The word in the field is selected when somebody goes there from an article: the first letter takes its place. */
+  selectWord: false,
   /** The app opens ready for typing. */
   keyboard: false,
   /** Volume keys turn pages. */

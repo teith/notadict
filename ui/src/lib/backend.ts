@@ -142,6 +142,8 @@ export interface Start {
   systemFont?: SystemFontInfo;
   /** What the system does to all texts, and which version of the app this is. */
   mark?: string;
+  /** The system tells how the keyboard moves, see `lift` in App.svelte. */
+  follows?: boolean;
   /** The page is there before its word, see Spare.kt. The word will come with `onFirst`. */
   waits?: boolean;
 }
@@ -242,6 +244,8 @@ export interface Backend {
   keyboard?(): void;
   /** The word that is being read in this tab, or an empty one on other screens: see `lost` in Spare.kt. */
   reading(word: string, tab: number): void;
+  /** The field at the bottom is to go up together with the keyboard, see `window.lift`. */
+  follow(on: boolean): void;
   /** Volume keys turn pages while it is on. */
   volumeKeys(on: boolean): void;
   /** Long work goes on, or with null there is none any more. Answers whether it may go on while nobody looks at the app. */
@@ -347,6 +351,7 @@ const app: Backend = {
   dock: (top, smooth) => void invoke('dock', { top, smooth }),
   keyboard: () => void invoke('keyboard'),
   reading: (word, tab) => void invoke('reading', { word, tab }),
+  follow: (on) => void invoke('follow', { on }),
   volumeKeys: (on) => void invoke('volume_keys', { on }),
   busy: (work) => invoke('busy', { work }),
   askToTell: () => void invoke('ask_to_tell'),

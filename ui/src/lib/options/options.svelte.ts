@@ -109,6 +109,7 @@ export const options: Option[] = [
   { part: 'search', name: 'groupsManage', find: 'findDicts', kind: 'view', view: DictsLink },
   { part: 'search', name: 'texts', about: 'textsHow', find: 'findTexts', kind: 'view', view: TextsLink },
   { part: 'search', name: 'setKeyboard', find: 'findKeyboard', when: android, kind: 'toggle', key: 'keyboard' },
+  { part: 'search', name: 'setSelectWord', about: 'setSelectWordAbout', kind: 'toggle', key: 'selectWord' },
   { part: 'search', name: 'setDeep', about: 'setDeepAbout', kind: 'choose', key: 'deep', choices: () => [[0, t('no')], ...numbers(1, 2, 3, 4, 5, 6, 7, 8, 9)] },
   { part: 'search', name: 'setMatches', find: 'findMatches', kind: 'choose', key: 'matches', choices: () => numbers(20, 50, 100, 200, 500) },
   { part: 'search', name: 'setPopupFull', about: 'setPopupFullAbout', find: 'findPopup', when: android, kind: 'toggle', key: 'popupFull' },
