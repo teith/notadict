@@ -1181,7 +1181,7 @@
   function guess() {
     if (native && !first?.start.follows && keys[innerWidth]) rise(keys[innerWidth], 220, [0, 0.42, 0.72, 0.88, 0.96, 1]);
   }
-  Object.assign(window, { lift: (by: number, ms: number, way: number[]) => rise(by / devicePixelRatio, ms, way) });
+  Object.assign(window, { lift: (by: number, ms = 0, way: number[] = []) => (by ? rise(by / devicePixelRatio, ms, way) : fallBack()) });
   $effect(() => {
     const now = tallest - height;
     if (!low || !typing || now < 80) return;

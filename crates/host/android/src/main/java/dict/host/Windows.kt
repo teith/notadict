@@ -1,5 +1,6 @@
 package dict.host
 
+import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -254,7 +255,7 @@ private fun place(activity: Activity, content: View, insets: WindowInsetsCompat)
     if (side(activity) == null) {
         // What the page leaves for the bar at the bottom stays behind the keyboard.
         val covered = maxOf(0, bottomOf(insets, keyboard) - b.bottom)
-        if (followers[activity]?.hold(covered) == true) return
+        if (followers[activity]?.hold(covered, insets) == true) return
         content.setPadding(b.left, 0, b.right, covered)
         typing[activity] = covered > 0
         tellKeyboard(activity, covered > 0)
@@ -268,13 +269,13 @@ private fun place(activity: Activity, content: View, insets: WindowInsetsCompat)
 /** Windows with a field at the bottom of the page that goes up together with the keyboard. */
 private val followers = WeakHashMap<Activity, Follower>()
 
-/** Only Android 11 and newer tell how the keyboard moves. For older ones the page guesses it. */
 internal fun follow(activity: Activity, on: Boolean) {
-    if (Build.VERSION.SDK_INT < 30 || on == (activity in followers)) return
+    if (on == (activity in followers)) return
     val content = activity.findViewById<View>(android.R.id.content)
     val follower = if (on) Follower(activity, content) else null
     if (follower != null) followers[activity] = follower else followers.remove(activity)
-    ViewCompat.setWindowInsetsAnimationCallback(content, follower)
+    // Older ones do not tell how the keyboard moves.
+    if (Build.VERSION.SDK_INT >= 30) ViewCompat.setWindowInsetsAnimationCallback(content, follower)
 }
 
 /**
@@ -283,20 +284,46 @@ internal fun follow(activity: Activity, on: Boolean) {
  */
 private class Follower(private val activity: Activity, private val content: View) : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_STOP) {
     private var moving = false
-    /** What the keyboard will cover, while the page has not got its height yet. */
-    private var held = 0
+    /** What the page has not been given yet, and how much of it the keyboard will cover. */
+    private var held: WindowInsetsCompat? = null
+    private var covered = 0
+    private var releasing = false
+    private val end = Runnable(::release)
 
-    fun hold(covered: Int): Boolean {
-        if (!moving || covered == 0 || typing[activity] == true) held = 0
-        else held = covered
-        return held > 0
+    /** Whether the page has to wait for its new height. */
+    fun hold(covered: Int, insets: WindowInsetsCompat): Boolean {
+        val first = held == null
+        held = null
+        if (releasing) return false
+        if (covered == 0 || typing[activity] == true || (Build.VERSION.SDK_INT >= 30 && !moving)) {
+            main.removeCallbacks(end)
+            // It has gone again on its way.
+            if (!first && covered == 0) pages[activity]?.tell("window.lift && lift(0)")
+            return false
+        }
+        held = insets
+        this.covered = covered
+        if (first && Build.VERSION.SDK_INT < 30) {
+            main.postDelayed(end, USUAL + 40)
+            lift(USUAL, DecelerateInterpolator())
+        }
+        return true
     }
 
     private fun release() {
+        main.removeCallbacks(end)
         moving = false
-        if (held == 0) return
-        held = 0
-        ViewCompat.getRootWindowInsets(content)?.let { place(activity, content, it) }
+        val insets = held ?: return
+        releasing = true
+        place(activity, content, insets)
+        releasing = false
+    }
+
+    private fun lift(time: Long, pace: TimeInterpolator?) {
+        val way = (0..STEPS).map { it.toFloat() / STEPS }.map { pace?.getInterpolation(it) ?: it }
+        val page = pages[activity]?.takeUnless { it.empty }?.view ?: return release()
+        // The keyboard may have come for another field.
+        page.evaluateJavascript("window.lift ? lift($covered, $time, $way) : false") { if (it != "true") release() }
     }
 
     private fun ofKeyboard(animation: WindowInsetsAnimationCompat) = animation.typeMask and WindowInsetsCompat.Type.ime() != 0
@@ -305,13 +332,7 @@ private class Follower(private val activity: Activity, private val content: View
         if (ofKeyboard(animation)) moving = true
     }
     override fun onStart(animation: WindowInsetsAnimationCompat, bounds: WindowInsetsAnimationCompat.BoundsCompat): WindowInsetsAnimationCompat.BoundsCompat {
-        if (held > 0 && ofKeyboard(animation)) {
-            val way = (0..STEPS).map { animation.interpolator?.getInterpolation(it.toFloat() / STEPS) ?: (it.toFloat() / STEPS) }
-            val page = pages[activity]?.takeUnless { it.empty }?.view
-            // The keyboard may have come for another field.
-            if (page == null) release()
-            else page.evaluateJavascript("window.lift ? lift($held, ${animation.durationMillis}, $way) : false") { if (it != "true") release() }
-        }
+        if (held != null && ofKeyboard(animation)) lift(animation.durationMillis, animation.interpolator)
         return bounds
     }
     override fun onProgress(insets: WindowInsetsCompat, running: List<WindowInsetsAnimationCompat>) = insets
@@ -319,6 +340,8 @@ private class Follower(private val activity: Activity, private val content: View
         if (ofKeyboard(animation)) release()
     }
 }
+/** As long as the page takes when it goes ahead of the keyboard, see `guess` in App.svelte. */
+private const val USUAL = 220L
 private const val STEPS = 12
 
 /**
