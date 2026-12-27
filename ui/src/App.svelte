@@ -30,7 +30,7 @@
   import { cache, load, look, paint, painted, panelOn, prefs, setSystemDynamic, setSystemFont, store, tiedOn } from './lib/settings.svelte.ts';
   import { film } from './lib/film.svelte.ts';
   import { play } from './lib/sound';
-  import { countDict, countWord } from './lib/stats.svelte';
+  import { countDict, countWord, stats } from './lib/stats.svelte';
   import { reopen, step, turn, type Tab } from './lib/tabs';
   import TabStrip from './lib/TabStrip.svelte';
   import { edges, keyboard, setEdges } from './lib/edges.svelte.ts';
@@ -82,6 +82,12 @@
   let selection = $state('');
   let unselect = () => {};
   let recent = $state.raw<string[]>(load('recent', []));
+  /** How many words were found, up to as many as make the hint on the empty screen needless. */
+  const ENOUGH = 3;
+  let tried = $state(load('tried', 0));
+  // Those who used the app before this was counted. Statistics are read only until there are enough.
+  // svelte-ignore state_referenced_locally
+  if (tried < ENOUGH && Math.max(recent.length, Object.keys(stats.now.words).length) >= ENOUGH) store('tried', (tried = ENOUGH));
   /** The group open on the screen of dictionaries. */
   let managed = $state('');
   /** The word whose note is being written. */
@@ -278,6 +284,7 @@
           recent = [p.word, ...recent.filter((w) => w !== p.word)].slice(0, prefs.historySize);
           store('recent', recent);
           countWord(p.word);
+          if (tried < ENOUGH) store('tried', ++tried);
         }
         if (prefs.autoplay) void pronounce(p);
       }
@@ -1365,7 +1372,7 @@
     const plain = loaded && !overlay && !notice && (prefs.keyboard || !typing) && !wide && !muted.ids.length;
     const home = plain && (prefs.keyboard ? screen.at === 'search' && focused : screen.at === 'home') && !query && !popup;
     const word = plain && !typing && popup && reading && bars && !under.length && !now?.back?.length && !now?.next?.length && !focused && !selection;
-    void [recent, waiting, bare, width, JSON.stringify([prefs, painted, edges, language.code, tabs.map((x) => x.word), favorites.folders.map((f) => f.words)])];
+    void [recent, tried, waiting, bare, width, JSON.stringify([prefs, painted, edges, language.code, tabs.map((x) => x.word), favorites.folders.map((f) => f.words)])];
     let done = false;
     const draw = () => {
       done = true;
@@ -1384,7 +1391,10 @@
 </script>
 
 <svelte:window {onpopstate} {ondrop} ondragover={(e) => e.preventDefault()} {onresize} {onkeydown}
-  onstorage={(e) => e.key === 'recent' && (recent = load('recent', []))} />
+  onstorage={(e) => {
+    if (e.key === 'recent') recent = load('recent', []);
+    else if (e.key === 'tried') tried = load('tried', 0);
+  }} />
 
 {#snippet item(word: string, small = '')}
   <button class={['word', { active: screen.at === 'word' && page?.word === word }]} onclick={(e) => open(word, e)}
@@ -1409,6 +1419,9 @@
     {#if recent.length}
       <p class="hint"><span>{t('recent')}</span>{#if !popup}<button class="dice" aria-label={t('random')} title={t('random')} onclick={random}><Icon name="shuffle" /></button>{/if}<button onclick={clearHistory}>{t('clear')}</button></p>
       <Rows items={recent} id={(w) => w} row={item} />
+    {:else if loaded && tried >= ENOUGH}
+      <!-- cover.ts measures from here where the list begins. -->
+      <div></div>
     {:else if loaded}
       <p class="start">{t(native ? 'startApp' : 'startWeb')}</p>
       {#if !popup}
