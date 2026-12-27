@@ -6,6 +6,10 @@ of its decoder, and the
 files in `crates/core/tests/fixtures/lsd` come from its test suite. Licence text:
 `crates/core/tests/fixtures/lsd/LICENSE`.
 
+**pl_mpeg** by Dominic Szablewski, https://github.com/phoboslab/pl_mpeg, MIT licence.
+`ui/src/lib/film.ts`, `film-sound.ts` and `film-tables.ts` are a TypeScript port of its decoders; that of the
+sound goes back to kjmp2 by Martin J. Fiedler. Licence text: `third_party/pl_mpeg/LICENSE`.
+
 Rust and npm dependencies keep their own licences. All of them are compatible with the GNU GPL 3;
 the list and the texts are in `ui/public/licenses.txt`, which is also in the app under
 "Settings → History and data → About the app". `node scripts/licenses.mjs` writes it anew.

@@ -26,6 +26,7 @@
   import SideArrows from './lib/SideArrows.svelte';
   import { opened } from './lib/opened';
   import { cache, load, look, paint, painted, panelOn, prefs, setSystemDynamic, setSystemFont, store, tiedOn } from './lib/settings.svelte.ts';
+  import { film } from './lib/film.svelte.ts';
   import { play } from './lib/sound';
   import { countDict, countWord } from './lib/stats.svelte';
   import { reopen, step, turn, type Tab } from './lib/tabs';
@@ -49,7 +50,7 @@
    * quicker; until then nothing is where these belong.
    */
   let more = $state.raw<Partial<typeof import('./lib/more')>>({});
-  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, DictInfo, Dicts, Favorites, goOn, GroupPick, Headwords, Help, NoteEdit,
+  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, DictInfo, Dicts, Favorites, Film, goOn, GroupPick, Headwords, Help, NoteEdit,
     Progress, Reading, Review, Settings, Sheet, TabCards, Texts, wish, WordPanel } = $derived(more);
   const read = () => import('./lib/more').then((all) => void (more = all), () => {});
 
@@ -1576,6 +1577,9 @@
         <button class="item" onclick={() => { muted.ids = []; lower(); again(); }}><Icon name="show" />{t('unmute')}</button>
       {/if}
     </Sheet>
+  {/if}
+  {#if film.data && Film}
+    {#key film.data}<Film data={film.data} onclose={() => (film.data = undefined)} onfail={() => say(t('noSound'))} />{/key}
   {/if}
 </div>
 

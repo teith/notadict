@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- New formats: ZIM (Wikipedia and others from Kiwix, also in parts), Lingoes (LD2, LDX), EPWING and Electronic Book with pictures, sound and letters of their own, Aard (AAR) and SDict (DCT).
+- New formats: ZIM (Wikipedia and others from Kiwix, also in parts), Lingoes (LD2, LDX) with pictures and sound inside, EPWING and Electronic Book with pictures, sound, films and letters of their own, Aard (AAR) and SDict (DCT).
 
 ## 0.8.0
 

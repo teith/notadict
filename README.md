@@ -153,8 +153,8 @@ Android 7 and newer work out of the box. Android 5 and 6 need an updated Android
 | ZIM (Kiwix) | `.zim`, `.zimaa`, `.zimab`… | versions 5 and 6, xz and zstd; styles, pictures and sound inside the file; files in parts |
 | Aard | `.aar` | both kinds of articles, links, redirects |
 | SDict | `.dct` | zlib and bz2 |
-| Lingoes | `.ld2`, `.ldx` | word forms, links, colours; no pictures, sound or name from inside the file |
-| EPWING, Electronic Book | `CATALOGS` or `CATALOG` with the folders beside it | all books of a disc; pictures, sound, letters of the book itself and `.map` files for them; ebzip, EPWING and S-EBXA compression; no films |
+| Lingoes | `.ld2`, `.ldx` | word forms, links, colours, pictures and sound inside the file; not the name in it |
+| EPWING, Electronic Book | `CATALOGS` or `CATALOG` with the folders beside it | all books of a disc; pictures, sound, letters of the book itself and `.map` files for them; ebzip, EPWING and S-EBXA compression; films in MPEG-1, which the app plays itself |
 | GLS | `.gls`, `.gls.dz` | sources of Babylon dictionaries |
 | Folders of recordings | ten or more `.mp3`, `.ogg`, `.wav`… | the word is taken from the file name, as Forvo, Wiktionary and Lingua Libre write it; other dictionaries use them too |
 | Archives of recordings | `.zip`, `.zips` | the same |

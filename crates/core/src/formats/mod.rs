@@ -200,7 +200,9 @@ pub fn may_have_icon(path: &str) -> bool {
 /// stem, in lower case.
 pub fn is_companion(main: &str, tail: &str) -> bool {
     if is_book_list(main) {
-        return is_of_book(tail);
+        // Films have no extensions either.
+        let film = matches!(tail.split('/').collect::<Vec<_>>()[..], [_, "movie", file] if !file.contains('.'));
+        return is_of_book(tail) || film;
     }
     let main = main.to_lowercase();
     let tail = tail.strip_prefix("_abrv").unwrap_or(tail);

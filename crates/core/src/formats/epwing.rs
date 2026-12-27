@@ -31,6 +31,8 @@ pub struct Epwing {
 /// One of the dictionaries of the disc.
 struct Book {
     title: String,
+    /// Its folder, beside the list of books.
+    folder: String,
     /// The page with the table of contents.
     contents: u64,
     /// Electronic Book, the older of the two formats.
@@ -69,6 +71,12 @@ struct Font {
 fn name(b: &[u8]) -> Option<String> {
     let b = b.split(|&b| b == 0 || b == b' ').next()?;
     (!b.is_empty() && b.is_ascii() && !b.contains(&b'/')).then(|| String::from_utf8_lossy(b).into_owned())
+}
+
+/// The name of a film, in wide letters.
+fn film(b: &[u8]) -> Option<String> {
+    let name: String = b.chunks_exact(2).take_while(|c| !matches!(c, [0, 0] | [0x21, 0x21])).map(|c| narrow(jis(c[0], c[1]))).collect();
+    (!name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(name)
 }
 
 /// Decimal digits, two in a byte.
@@ -159,7 +167,7 @@ impl Epwing {
             let contents = if old { 1 } else { be(&row[94..96]) };
             let unicode = any(&format!("{folder}.map"));
             let (known, sets) = Default::default();
-            books.push(Book { title, contents, old, text, pictures, sounds, unicode, known, fonts, sets });
+            books.push(Book { title, folder, contents, old, text, pictures, sounds, unicode, known, fonts, sets });
         }
         if books.is_empty() {
             return bad("the books of this list are not there");
@@ -221,7 +229,7 @@ impl Book {
         let (mut data, mut at) = (Vec::new(), 0);
         let mut size = 512;
         let mut thin = false;
-        // Until this sign everything is about something else: films, data for programs.
+        // Until this sign everything is about something else, such as data for programs.
         let mut skip = None;
         while pos < end {
             // No sign is longer than 46 bytes.
@@ -263,7 +271,7 @@ impl Book {
                 } else if skip.is_none() {
                     skip = match sign {
                         0x14 => Some(0x15),
-                        0x35..=0x3b | 0x3d..=0x3f | 0x49 | 0x4e | 0x70..=0x8f => Some(sign + 0x20),
+                        0x35..=0x38 | 0x3a | 0x3b | 0x3d..=0x3f | 0x49 | 0x4e | 0x70..=0x8f => Some(sign + 0x20),
                         0xe4 | 0xe6 | 0xe8 | 0xea | 0xec | 0xee | 0xf0 | 0xf2 | 0xf4 | 0xf6 | 0xf8 | 0xfa | 0xfc | 0xfe => Some(sign + 1),
                         _ => None,
                     };
@@ -692,6 +700,12 @@ impl Epwing {
                         line.push_str(&format!("<a class=\"snd\" href=\"sound://{}\"></a>", file("sound", from, &format!("-{to}.wav"))));
                     }
                 }
+                // Films are files of their own. The engine finds them, as all that lies beside a dictionary.
+                0x39 => {
+                    if let Some(name) = film(&b[20..36]) {
+                        line.push_str(&format!("<a class=\"film\" href=\"sound://{}\"></a>", url_encode(&format!("{}/MOVIE/{name}", book.folder))));
+                    }
+                }
                 _ => {}
             }
             true
@@ -857,6 +871,7 @@ mod tests {
                 vec![0x1f, 0x6a, 0x1f, 0x42],
                 wide("→猫"),
                 [[0x1f, 0x62].to_vec(), at(PAGE * 7)].concat(),
+                [vec![0x1f, 0x39], vec![0; 20], wide("ｆＩＬＭ１"), vec![0; 14], vec![0x1f, 0x59]].concat(),
                 vec![0x1f, 0x35],
                 wide("隠"),
                 vec![0x1f, 0x55, 0x1f, 0x04],
@@ -924,7 +939,7 @@ mod tests {
             assert_eq!(
                 html(&d, &found.0[0]),
                 "<div class=\"heads\"><h3>いぬ【犬】</h3></div><div>絵<img src=\"epwing/0/points-3548-10-3.png\">\
-                 <a class=\"snd\" href=\"sound://epwing/0/sound-3648-3685.wav\"></a><a href=\"entry://猫\">→猫</a>AB c</div>"
+                 <a class=\"snd\" href=\"sound://epwing/0/sound-3648-3685.wav\"></a><a href=\"entry://猫\">→猫</a><a class=\"film\" href=\"sound://BOOK/MOVIE/fILM1\"></a>AB c</div>"
                     .replace("entry://猫", &format!("entry://{}", url_encode("猫")))
             );
             assert_eq!(html(&d, &found.0[2]), "<div class=\"heads\"><h3>ねこ【猫】</h3></div><div>本文</div><br><div>〓</div>");
