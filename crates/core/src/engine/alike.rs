@@ -112,6 +112,12 @@ pub(super) fn without_outvoted(all: &mut [Asked]) {
     /// One of so many. In German dictionaries every second word that one of eight puts there is right yet, as
     /// "Fund" beside "befinden".
     const PART: usize = 12;
+    // "Username" and "usable" show what they come from, though many a dictionary misses it for so short a word as "use".
+    let keys: HashSet<&String> = all.iter().flat_map(|a| a.keys()).filter(|k| !k.is_empty()).collect();
+    let shows = |w: &str| keys.iter().any(|k| {
+        let same = w.chars().zip(k.chars()).take_while(|(a, b)| a == b).count();
+        same > 0 && same + 1 >= k.chars().count().min(w.chars().count()) || w.ends_with(k.as_str()) || k.ends_with(w)
+    });
     // Who has nothing at all to say of the word has no voice.
     let voices: Vec<&Asked> = all.iter().filter(|a| a.family().next().is_some()).collect();
     let mut named: HashMap<String, usize> = HashMap::new();
@@ -120,7 +126,7 @@ pub(super) fn without_outvoted(all: &mut [Asked]) {
             *named.entry(key).or_default() += 1;
         }
     }
-    let doubtful: Vec<(&String, usize)> = named.iter().filter(|n| n.1 * PART <= voices.len()).map(|n| (n.0, *n.1)).collect();
+    let doubtful: Vec<(&String, usize)> = named.iter().filter(|n| n.1 * PART <= voices.len() && !shows(n.0)).map(|n| (n.0, *n.1)).collect();
     if doubtful.is_empty() {
         return;
     }
