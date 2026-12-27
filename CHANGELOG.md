@@ -6,7 +6,7 @@
 - The tab strip can be at the bottom, in one block with the buttons and, if you moved it there, the search bar. It hides while the keyboard is open. Turn it on in Settings → Tabs and bars → “Tab style on phones”. On wide screens the strip stays at the top.
 
 **Articles**
-- A thin strip can show the icons of all dictionaries that have the word, above the article or at the bottom. Tap an icon to go to that dictionary, long-press it for its menu, and swipe sideways if there are more. Turn it on in Settings → Tabs and bars → “Dictionary icons”. The pop-up window doesn't have it.
+- A thin strip can show the icons of all dictionaries that have the word, above the article or at the bottom. Tap an icon to go to that dictionary, long-press it for its menu, and swipe sideways if there are more. Turn it on in Settings → Tabs and toolbars → “Dictionary icons”. The pop-up window doesn't have it.
 
 ## 0.8.1
 
