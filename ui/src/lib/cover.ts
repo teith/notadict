@@ -411,8 +411,8 @@ export function cover(recent: string[], tabs: Tab[], bare: boolean, seen?: 'ligh
   const plans = load<Partial<Record<string, Plan>>>('cover', {}), { mark } = backend.first!.start, main = bar('main');
   const { keyboard } = prefs, strip = prefs.tabs === 'strip' && !keyboard ? tabs : [];
   const of = (dark: boolean) => JSON.stringify([FORMAT, tint(dark), language.code, systemFont, main, prefs.reader, prefs.captions, prefs.arrows, prefs.groups.length > 0, group()?.name, prefs.tabs, keyboard,
-    // Their number may be seen, and the help is offered until somebody has read it.
-    (prefs.tabs !== 'strip' || main.includes('tabs')) && tabs.length, !recent.length && load('helped', false)]);
+    // Their number may be seen, the help is offered until somebody has read it, and the hint goes after the first words.
+    (prefs.tabs !== 'strip' || main.includes('tabs')) && tabs.length, !recent.length && [load('helped', false), load('tried', 0)]]);
   // Another way round the app is rarely opened, and there is one cover only.
   if (seen && !bare && (keyboard ? screen.height : innerHeight) > innerWidth && document.fonts?.status !== 'loading') {
     const plan = plans[seen], now = of(seen === 'dark'), place = JSON.stringify([innerWidth, keyboard || innerHeight, devicePixelRatio, edges, mark]);
