@@ -23,10 +23,10 @@ A fast, open-source dictionary app for Android that opens MDict, Lingvo, StarDic
 
 ## Why notadict
 
-- **One search, every dictionary.** Type a word and read the answers of all your dictionaries on one page.
-- **Works offline.** Your dictionaries stay in the folder you choose, and nothing is copied or converted.
-- **Follows you into other apps.** Select a word in a browser or a book reader, and its article opens in a small window over the page.
-- **Yours to arrange.** Colours, buttons, gestures, even the CSS and JavaScript of every single dictionary.
+- **One search, every dictionary.** Type a word and see results from all your dictionaries on one page.
+- **Works offline.** Your dictionaries stay in the folder you choose. Nothing is copied or converted.
+- **Works in other apps.** Select a word in a browser or book reader, and its article opens in a pop-up window over the page.
+- **Yours to customise.** Change the colours, buttons and gestures, and even the CSS and JavaScript of each dictionary.
 
 ## Install
 
@@ -34,12 +34,12 @@ A fast, open-source dictionary app for Android that opens MDict, Lingvo, StarDic
 
    | File | For |
    |---|---|
-   | `notadict-…-arm64.apk` | nearly all phones and tablets since 2016 |
-   | `notadict-…-arm.apk` | older devices and many e-readers; take it if the first one does not install |
+   | `notadict-…-arm64.apk` | almost all phones and tablets made since 2016 |
+   | `notadict-…-arm.apk` | older devices and many e-readers; use it if the other one doesn't install |
 
-2. Open the app and choose the folder with your dictionaries. No dictionaries come with the app.
+2. Open the app and choose the folder where you keep your dictionaries. The app doesn't come with any.
 
-Runs on Android 5 and newer. Android 5 and 6 need an updated Android System WebView, because the one they came with is too old; the app has not been tested on them yet. From Android 7 on nothing else is needed.
+Requires Android 5 or later. On Android 5 and 6 you'll need to update Android System WebView, because the original version is too old; the app hasn't been tested on these versions yet. Android 7 and later need nothing else.
 
 ## Features
 
@@ -47,22 +47,22 @@ Runs on Android 5 and newer. Android 5 and 6 need an updated Android System WebV
 
 <table>
   <tr>
-    <td align="center" width="33%"><img src="docs/images/search.webp" alt="Suggestions while a word is typed"></td>
-    <td align="center" width="33%"><img src="docs/images/article.webp" alt="The article lighthouse, found by the word lighthouses"></td>
+    <td align="center" width="33%"><img src="docs/images/search.webp" alt="Suggestions while typing a word"></td>
+    <td align="center" width="33%"><img src="docs/images/article.webp" alt="The article for lighthouse, found by searching for lighthouses"></td>
     <td align="center" width="33%"><img src="docs/images/texts.webp" alt="Search results inside articles"></td>
   </tr>
   <tr>
     <td align="center" valign="top"><b>Search as you type</b><br><sub>Suggestions from all dictionaries at once</sub></td>
     <td align="center" valign="top"><b>Any form of a word</b><br><sub><code>lighthouses → lighthouse</code></sub></td>
-    <td align="center" valign="top"><b>Inside articles</b><br><sub>Words and exact phrases in definitions and examples</sub></td>
+    <td align="center" valign="top"><b>Inside articles</b><br><sub>Find words and exact phrases in definitions and examples</sub></td>
   </tr>
 </table>
 
-- Search by the beginning of a word, inside phrases, by mask (`*ing`, `w?rd`) and with typos.
-- Forms of words and phrases (`took out → take out`) come from [Hunspell](https://hunspell.github.io) dictionaries placed next to yours, for any language that has one.
-- Open words in tabs and switch between them without loading anything again.
-- Tap a word in an article to look it up, or hold it to open it in a new tab.
-- Listen to the recordings of your dictionaries, or to the speech engine of the phone.
+- Search by the beginning of a word, within phrases or with wildcards (`*ing`, `w?rd`). Typos are fine too.
+- Look up any form of a word or phrase (`took out → take out`) by placing a [Hunspell](https://hunspell.github.io) dictionary for the language next to your own.
+- Open words in tabs and switch between them without reloading.
+- Tap a word in an article to look it up, or long-press it to open it in a new tab.
+- Listen to your dictionaries' recordings or your phone's text-to-speech voice.
 
 ### Explore
 
@@ -70,104 +70,104 @@ Runs on Android 5 and newer. Android 5 and 6 need an updated Android System WebV
   <tr>
     <td align="center" width="33%"><img src="docs/images/words.webp" alt="The list of words beside an article"></td>
     <td align="center" width="33%"><img src="docs/images/related.webp" alt="Related words beside an article"></td>
-    <td align="center" width="33%"><img src="docs/images/popup.webp" alt="A small window with an article above a book"></td>
+    <td align="center" width="33%"><img src="docs/images/popup.webp" alt="A pop-up window with an article over a book"></td>
   </tr>
   <tr>
-    <td align="center" valign="top"><b>Word list</b><br><sub>Swipe right and leaf through the dictionary</sub></td>
+    <td align="center" valign="top"><b>Word list</b><br><sub>Swipe right to browse the dictionary</sub></td>
     <td align="center" valign="top"><b>Related words</b><br><sub>Synonyms, antonyms, word families, phrases</sub></td>
-    <td align="center" valign="top"><b>Over any app</b><br><sub>Translate a word without leaving the book</sub></td>
+    <td align="center" valign="top"><b>Over any app</b><br><sub>Look up a word without leaving your book</sub></td>
   </tr>
 </table>
 
-- The side panel opens at the word you are reading. Tap another word, and its article opens next to the list.
-- Related words are taken from the dictionary itself, so each of them has an article to open.
-- Words arrive from the menu of selected text, from "Share", and from book readers that support GoldenDict or ColorDict.
-- The small window stands at the top or at the bottom of the screen, clear of the word you selected.
+- The side panel opens at the word you're reading. Tap another word to open its article next to the list.
+- Related words come from the dictionary itself, so every one of them has an article you can open.
+- Send words to notadict from the text selection menu, from "Share", or from book readers that support GoldenDict or ColorDict.
+- The pop-up window opens at the top or bottom of the screen, so it doesn't cover the word you selected.
 
 ### Learn
 
 <table>
   <tr>
-    <td align="center" width="33%"><img src="docs/images/progress.webp" alt="Statistics of looked up words"></td>
+    <td align="center" width="33%"><img src="docs/images/progress.webp" alt="Statistics on words looked up"></td>
     <td align="center" width="33%"><img src="docs/images/review.webp" alt="A card for spaced repetition"></td>
     <td align="center" width="33%"><img src="docs/images/dictionaries.webp" alt="The list of dictionaries in groups"></td>
   </tr>
   <tr>
-    <td align="center" valign="top"><b>Progress</b><br><sub>What you look up, and which words keep coming back</sub></td>
-    <td align="center" valign="top"><b>Spaced repetition</b><br><sub>Starred words return the next day, then less and less often</sub></td>
+    <td align="center" valign="top"><b>Progress</b><br><sub>See what you look up and which words you keep coming back to</sub></td>
+    <td align="center" valign="top"><b>Spaced repetition</b><br><sub>Starred words come up the next day, then less and less often</sub></td>
     <td align="center" valign="top"><b>Groups</b><br><sub>A set of dictionaries for each language or purpose</sub></td>
   </tr>
 </table>
 
 - Keep favourites in folders, and add your own translations and notes to words.
-- Paste a text and read it word by word.
-- Export your words as a table for Anki.
+- Paste a text and tap any word in it to look it up.
+- Export your words for Anki.
 
 ### Make it yours
 
 <table>
   <tr>
-    <td align="center" width="33%"><img src="docs/images/look.webp" alt="Settings of the appearance"></td>
-    <td align="center" width="33%"><img src="docs/images/amoled.webp" alt="The first screen on a black background"></td>
-    <td align="center" width="33%"><img src="docs/images/own.webp" alt="Settings for the look of one dictionary"></td>
+    <td align="center" width="33%"><img src="docs/images/look.webp" alt="Appearance settings"></td>
+    <td align="center" width="33%"><img src="docs/images/amoled.webp" alt="The home screen with a black background"></td>
+    <td align="center" width="33%"><img src="docs/images/own.webp" alt="Appearance settings for one dictionary"></td>
   </tr>
   <tr>
     <td align="center" valign="top"><b>Colours</b><br><sub>Eight accents or your own, light and dark</sub></td>
     <td align="center" valign="top"><b>AMOLED black</b><br><sub>With any accent you like</sub></td>
-    <td align="center" valign="top"><b>Every dictionary by itself</b><br><sub>Its own colours, text size, CSS and JavaScript</sub></td>
+    <td align="center" valign="top"><b>Per-dictionary settings</b><br><sub>Separate colours, text size, CSS and JavaScript</sub></td>
   </tr>
 </table>
 
 <table>
   <tr>
-    <td align="center" width="33%"><img src="docs/images/bars.webp" alt="Arranging buttons on a model of the screen"></td>
-    <td align="center" width="33%"><img src="docs/images/reader.webp" alt="The mode for e-readers"></td>
-    <td align="center" width="33%"><img src="docs/images/home.webp" alt="The first screen with tabs and recent words"></td>
+    <td align="center" width="33%"><img src="docs/images/bars.webp" alt="Arranging toolbar buttons on a preview of the screen"></td>
+    <td align="center" width="33%"><img src="docs/images/reader.webp" alt="E-reader mode"></td>
+    <td align="center" width="33%"><img src="docs/images/home.webp" alt="The home screen with tabs and recent words"></td>
   </tr>
   <tr>
-    <td align="center" valign="top"><b>Buttons</b><br><sub>Choose what stands on the bars, and in which order</sub></td>
-    <td align="center" valign="top"><b>E-readers</b><br><sub>High contrast, no animation, arrows to turn pages</sub></td>
-    <td align="center" valign="top"><b>A calm start</b><br><sub>Search, open tabs and recent words, nothing else</sub></td>
+    <td align="center" valign="top"><b>Buttons</b><br><sub>Choose which buttons to show and in what order</sub></td>
+    <td align="center" valign="top"><b>E-readers</b><br><sub>High contrast, no animations, page-turning arrows</sub></td>
+    <td align="center" valign="top"><b>A simple home screen</b><br><sub>Search, open tabs and recent words, nothing else</sub></td>
   </tr>
 </table>
 
-- Write [CSS and JavaScript](docs/STYLES.md) for all articles or for one dictionary.
-- Dictionaries made for white paper are recoloured for the dark theme, so they stay readable.
-- On Android 12 and newer, take the colours from your wallpaper.
+- Add your own [CSS and JavaScript](docs/STYLES.md) for all articles or a single dictionary.
+- Dictionaries designed for a white background are recoloured in the dark theme, so they stay readable.
+- Use colours from your wallpaper on Android 12 and later.
 - Turn pages with the volume keys.
-- Use the app in 30 languages, right-to-left ones included.
-- Save settings, groups, favourites, notes and statistics into one file, and load them on another device.
+- Use the app in 30 languages, including right-to-left ones.
+- Back up settings, groups, favourites, notes and statistics to one file and restore them on another device.
 
 ## Supported formats
 
-| Format | Files | What is read |
+| Format | Files | What's supported |
 |---|---|---|
-| DSL | `.dsl`, `.dsl.dz`, `.files.zip` | UTF-8, UTF-16, Windows-125x; headword variants, subentries, pictures, sound |
-| LSD | `.lsd` | Lingvo 11, 12, x3, x5, x6, pictures inside the file |
-| MDict | `.mdx`, `.mdd` | versions 1.x and 2.x, zlib and LZO, hidden index; styles, scripts, pictures, sound |
+| DSL | `.dsl`, `.dsl.dz`, `.files.zip` | UTF-8, UTF-16, Windows-125x; headword variants, subentries, images, audio |
+| LSD | `.lsd` | Lingvo 11, 12, x3, x5, x6; embedded images |
+| MDict | `.mdx`, `.mdd` | versions 1.x and 2.x, zlib and LZO, encrypted index; styles, scripts, images, audio |
 | StarDict | `.ifo`, `.idx`, `.dict(.dz)`, `.syn` | text, HTML, XDXF |
-| Babylon | `.bgl` | encodings, word forms, pictures inside the file |
-| dictd | `.index`, `.dict(.dz)` | links; lines broken for a terminal are joined |
-| XDXF | `.xdxf`, `.xdxf.dz` | both the visual and the logical markup; abbreviations, optional parts of words, sound |
-| Slob (Aard 2) | `.slob` | lzma2, bz2 and zlib; styles, scripts and pictures inside the file; pictures and recordings on the sites of wikis, on request |
-| ZIM (Kiwix) | `.zim`, `.zimaa`, `.zimab`… | versions 5 and 6, xz and zstd; styles, pictures and sound inside the file; files in parts |
-| Aard | `.aar` | both kinds of articles, links, redirects |
+| Babylon | `.bgl` | encodings, word forms, embedded images |
+| dictd | `.index`, `.dict(.dz)` | links; hard-wrapped lines are rejoined |
+| XDXF | `.xdxf`, `.xdxf.dz` | visual and logical markup; abbreviations, optional parts of words, audio |
+| Slob (Aard 2) | `.slob` | lzma2, bz2 and zlib; embedded styles, scripts and images; images and recordings from wiki sites on request |
+| ZIM (Kiwix) | `.zim`, `.zimaa`, `.zimab`… | versions 5 and 6, xz and zstd; embedded styles, images and audio; split files |
+| Aard | `.aar` | both article types, links, redirects |
 | SDict | `.dct` | zlib and bz2 |
-| Lingoes | `.ld2`, `.ldx` | word forms, links, colours, pictures and sound inside the file; not the name in it |
-| EPWING, Electronic Book | `CATALOGS` or `CATALOG` with the folders beside it | all books of a disc; pictures, sound, letters of the book itself and `.map` files for them; ebzip, EPWING and S-EBXA compression; films in MPEG-1, which the app plays itself |
-| GLS | `.gls`, `.gls.dz` | sources of Babylon dictionaries |
-| Folders of recordings | ten or more `.mp3`, `.ogg`, `.wav`… | the word is taken from the file name, as Forvo, Wiktionary and Lingua Libre write it; other dictionaries use them too |
-| Archives of recordings | `.zip`, `.zips` | the same |
-| Lingvo LSA | `.lsa` | recordings of words, also for dictionaries that have none |
+| Lingoes | `.ld2`, `.ldx` | word forms, links, colours, embedded images and audio; the dictionary name stored in the file isn't read |
+| EPWING, Electronic Book | `CATALOGS` or `CATALOG` with the folders next to it | all books on a disc; images, audio, custom characters and their `.map` files; ebzip, EPWING and S-EBXA compression; MPEG-1 video with a built-in player |
+| GLS | `.gls`, `.gls.dz` | Babylon source files |
+| Audio folders | ten or more `.mp3`, `.ogg`, `.wav`… | words are taken from file names in the Forvo, Wiktionary and Lingua Libre styles; other dictionaries can use the recordings too |
+| Audio archives | `.zip`, `.zips` | same as audio folders |
+| Lingvo LSA | `.lsa` | word recordings, also available to dictionaries without audio |
 
 <details>
-<summary><b>Files next to a dictionary that are used too</b></summary>
+<summary><b>Other files used when placed next to a dictionary</b></summary>
 
 - Abbreviations: `_abrv.dsl`, `_abrv.lsd`, `_abrv.ifo`
 - Word forms: Hunspell `.aff` and `.dic`
 - Descriptions: `.ann`
-- Icons: a `.png`, `.bmp`, `.ico` or `.jpg` with the name of the dictionary
-- Speex sound: `.spx`
+- Icons: a `.png`, `.bmp`, `.ico` or `.jpg` with the same name as the dictionary
+- Speex audio: `.spx`
 
 </details>
 
@@ -175,14 +175,14 @@ Not supported yet: MDict 3.0 and MDX files locked with a registration key.
 
 ## Privacy
 
-- **No accounts, ads or analytics.** Favourites, notes, history and statistics stay on your device. Statistics can be turned off and erased.
-- **The internet is used for one thing only:** pictures and recordings in articles of wiki dictionaries (Slob), and only when you ask for them or allow it.
-- **Articles are isolated.** Each dictionary runs in a frame of its own, without access to the network, to the app or to other dictionaries.
-- **Your files are safe.** Dictionaries are only read. They are deleted only when you do it in the app.
+- **No accounts, ads or analytics.** Favourites, notes, history and statistics stay on your device. You can turn statistics off and delete them.
+- **The internet is used for one thing only:** images and recordings in wiki dictionaries (Slob), and only when you request or allow it.
+- **Articles are isolated.** Each dictionary runs in its own frame, with no access to the network, the app or other dictionaries.
+- **Your files are safe.** The app only reads your dictionaries. It never deletes them unless you tell it to.
 
 ## For developers
 
-The core is written in Rust, the interface in Svelte, and Tauri 2 puts them together. The same code also runs in the browser through WebAssembly; iOS, Windows, macOS and Linux are planned.
+The core is written in Rust and the interface in Svelte, with Tauri 2 connecting them. The same code also runs in the browser through WebAssembly; iOS, Windows, macOS and Linux are planned.
 
 ```sh
 npm ci
@@ -190,17 +190,17 @@ npm run dev:web                                          # in the browser, http:
 npm run tauri android build -- --apk --target aarch64    # an unsigned APK
 ```
 
-| Document | What it tells |
+| Document | Contents |
 |---|---|
-| [Developing](docs/DEVELOPING.md) | How the code is arranged, how to build and test it |
-| [Styles](docs/STYLES.md) | CSS of dictionaries, your own CSS and JavaScript |
-| [Translating](docs/TRANSLATING.md) | Texts of the interface and new languages |
-| [Plan](docs/PLAN.md) | Decisions, what is next, known limits |
+| [Developing](docs/DEVELOPING.md) | Code structure, building and testing |
+| [Styles](docs/STYLES.md) | Dictionary CSS, custom CSS and JavaScript |
+| [Translating](docs/TRANSLATING.md) | Interface text and adding languages |
+| [Plan](docs/PLAN.md) | Decisions, next steps and known limitations |
 
-Found a mistake, or a dictionary that does not open? [Open an issue](https://github.com/teith/notadict/issues).
+Found a bug or a dictionary that won't open? [Open an issue](https://github.com/teith/notadict/issues).
 
 ## Licence
 
-notadict is free software under the GNU General Public License, [version 3](LICENSE) or any later version, and comes without any warranty. Other people's work inside it is listed in [THIRD_PARTY.md](THIRD_PARTY.md). Dictionaries have licences of their own.
+notadict is free software under the GNU General Public License, [version 3](LICENSE) or any later version, and comes with no warranty. Third-party components are listed in [THIRD_PARTY.md](THIRD_PARTY.md). Dictionaries have their own licences.
 
-<sub>The screenshots show free dictionaries: WordNet, Webster's Unabridged of 1913, Wiktionary, FreeDict and others. Photos in the dark one: kingfisher by Marek Szczepanek, butterfly by Algirdas, both from Wikimedia Commons, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).</sub>
+<sub>The screenshots show free dictionaries, including WordNet, Webster's Unabridged (1913), Wiktionary and FreeDict. Photos in the dark theme screenshot: kingfisher by Marek Szczepanek, butterfly by Algirdas, both from Wikimedia Commons, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).</sub>
