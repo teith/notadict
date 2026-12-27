@@ -156,7 +156,15 @@ fn archive(name: &str) -> Vec<u8> {
 fn dictionaries_with_recordings() {
     let mdx = |name: &str| std::fs::read(root().join("mdx").join(name)).unwrap();
     let dsl = || b"#NAME \"x\"\n\nword\n text\n".to_vec();
+    // A picture inside of it, and the same under the name of a recording.
+    let lsd = std::fs::read(root().join("lsd/overlay_x5.lsd")).unwrap();
+    let wide = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>();
+    let mut loud = lsd.clone();
+    let at = lsd.windows(20).position(|w| w == wide("image1.bmp")).unwrap();
+    loud[at..at + 20].copy_from_slice(&wide("image1.wav"));
     let mut files: Vec<(&str, Vec<u8>)> = vec![
+        ("l/loud.lsd", loud),
+        ("l/quiet.lsd", lsd),
         // Inside of its own file, once it is indexed, and one without such a file.
         ("m/plain.mdx", mdx("plain.mdx")),
         ("m/plain.mdd", mdx("plain.mdd")),
@@ -206,7 +214,7 @@ fn dictionaries_with_recordings() {
     for d in all.as_array().unwrap() {
         assert_eq!(e.call("index", &json!({ "id": d["id"] })).unwrap()["state"], "ready");
     }
-    let every = [&beside[..3], &["m/plain.mdx"], &beside[3..]].concat();
+    let every = [&beside[..3], &["l/loud.lsd", "m/plain.mdx"], &beside[3..]].concat();
     assert_eq!(with_sounds(&e), every);
 
     // Another start does not look into files again.

@@ -82,7 +82,7 @@ impl Engine {
             };
             let beside = archives.get(&format!("{}.files.zip", formats::unpacked(path)));
             let has = beside.is_some_and(|(path, size)| ask(format!("{path} {size}"), &|| in_archive(&*files.open(path)?)))
-                || slot.live.as_ref().filter(|_| info.state == State::Ready).is_some_and(|live| ask(Self::cache_name(info, ""), &|| in_index(live)));
+                || slot.live.as_ref().filter(|_| info.state == State::Ready).is_some_and(|live| ask(Self::cache_name(info, ""), &|| inside(live)));
             (has, new)
         });
         let ids: Vec<_> = slots.iter().zip(&found).filter(|(_, f)| f.0).map(|(s, _)| s.info.id.clone()).collect();
@@ -119,9 +119,9 @@ fn in_archive(file: &dyn io::ReadAt) -> Result<bool> {
     formats::zip::list(file, |name, _| has |= is_sound(name))?;
     Ok(has)
 }
-fn in_index(live: &Live) -> Result<bool> {
-    let mut has = false;
-    if let Some(files) = live.resources() {
+fn inside(live: &Live) -> Result<bool> {
+    let mut has = formats::may_have_sound(&live.path) && live.dict()?.has_sound();
+    if let Some(files) = live.resources().filter(|_| !has) {
         files.walk(0, |_, e| {
             has = is_sound(e.fold);
             !has
