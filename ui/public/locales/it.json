@@ -132,6 +132,7 @@
  "prepReady": "Dizionari pronti: {0}",
  "prepAll": "Pronto per tutti i dizionari",
  "prepWaits": "In attesa del proprio turno",
+ "stop": "Interrompi",
  "prepFailed": "Non è stato possibile leggere gli altri",
  "textsHow": "Trova una parola o una frase dentro gli articoli: in esempi, definizioni e traduzioni.",
  "textsAny": "le parole in qualsiasi punto dell’articolo",

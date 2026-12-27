@@ -132,6 +132,7 @@
  "prepReady": "Hazır sözlükler: {0}",
  "prepAll": "Tüm sözlükler için hazır",
  "prepWaits": "Sırasını bekliyor",
+ "stop": "Durdur",
  "prepFailed": "Diğerleri okunamadı",
  "textsHow": "Bir sözcüğü ya da ifadeyi maddelerin içinde bulur: örneklerde, tanımlarda ve çevirilerde.",
  "textsAny": "sözcükler maddenin herhangi bir yerinde",

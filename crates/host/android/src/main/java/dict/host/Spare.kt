@@ -199,6 +199,8 @@ fun leave(activity: Activity): Boolean {
         spare = Spare(page.view, page.name, activity)
         return own
     }
+    // Whatever it was busy with ends with it.
+    if (activity !is Popup) over()
     waiting.remove(page.name)
     if (own) destroy(page.view) else drop(page.view, page.name)
     return false
@@ -247,6 +249,7 @@ fun lost(page: WebView): Boolean {
         // Two windows may be seen and lose their pages together. But when the next page goes the same way, it is not the system.
         if (since >= 60_000) lostAt += since else if (since > 500) return false
     }
+    if (activity !is Popup) over()
     val name = pages.remove(activity)!!.name
     starts.remove(name)
     // A popup has nothing but its word, and in the app that may not have been shown yet.

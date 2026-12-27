@@ -132,6 +132,7 @@
  "prepReady": "Kész szótárak: {0}",
  "prepAll": "Minden szótárhoz kész",
  "prepWaits": "Sorára vár",
+ "stop": "Leállítás",
  "prepFailed": "A többit nem sikerült beolvasni",
  "textsHow": "Szót vagy kifejezést keres a szócikkeken belül: példákban, magyarázatokban és fordításokban.",
  "textsAny": "a szavak bárhol a szócikkben",

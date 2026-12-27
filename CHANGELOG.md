@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Preparing related words, the search in the text of articles and the indexing of new dictionaries go on when you go to another app or turn the screen off. Before, related words stopped at once, and Android could stop the rest at any moment. A notification shows which dictionary it is at and has a button to stop it; stopped work goes on when you open the app. Android 13 and newer ask whether the app may show it when you turn one of the two switches on, and without that the work goes on all the same. Android 15 and newer allow six hours of it a day. Closing the app from the recent apps stops the work, and what was read is kept.
+
 ## 0.8.0
 
 - The app opens faster, most of all on slow phones. Android draws the first screen itself, before the browser inside the app has started, and a word can be typed or tapped there at once. Dictionaries are made ready meanwhile, each opened only when it is needed, and the first search does not wait for them. After an update they are looked through anew, and that happens as soon as the update is there, not when the app is opened.

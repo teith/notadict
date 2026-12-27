@@ -132,6 +132,7 @@
  "prepReady": "Dicionários prontos: {0}",
  "prepAll": "Pronto para todos os dicionários",
  "prepWaits": "Aguarda a sua vez",
+ "stop": "Parar",
  "prepFailed": "Não foi possível ler os demais",
  "textsHow": "Encontra uma palavra ou frase dentro dos artigos: em exemplos, definições e traduções.",
  "textsAny": "as palavras em qualquer parte do artigo",

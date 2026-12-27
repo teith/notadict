@@ -132,6 +132,7 @@
  "prepReady": "Fertige Wörterbücher: {0}",
  "prepAll": "Für alle Wörterbücher fertig",
  "prepWaits": "Wartet, bis es an der Reihe ist",
+ "stop": "Stoppen",
  "prepFailed": "Die übrigen konnten nicht gelesen werden",
  "textsHow": "Findet ein Wort oder eine Wendung in den Artikeln: in Beispielen, Erklärungen und Übersetzungen.",
  "textsAny": "die Wörter irgendwo im Artikel",

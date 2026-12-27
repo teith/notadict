@@ -114,6 +114,21 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
         invoke.resolve()
     }
 
+    /** See Away.kt. */
+    @Command
+    fun busy(invoke: Invoke) {
+        val work = invoke.getArgs().optJSONObject("work")
+        val activity = window(invoke)
+        activity.runOnUiThread { invoke.resolve(JSObject().put("picked", busy(activity, work))) }
+    }
+
+    @Command
+    fun askToTell(invoke: Invoke) {
+        val activity = window(invoke)
+        activity.runOnUiThread { askToTell(activity) }
+        invoke.resolve()
+    }
+
     @Command
     fun openMain(invoke: Invoke) {
         val activity = window(invoke)

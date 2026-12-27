@@ -132,6 +132,7 @@
  "prepReady": "Woordenboeken klaar: {0}",
  "prepAll": "Klaar voor alle woordenboeken",
  "prepWaits": "Wacht op zijn beurt",
+ "stop": "Stoppen",
  "prepFailed": "De andere konden niet worden gelezen",
  "textsHow": "Vindt een woord of zin in de artikelen: in voorbeelden, definities en vertalingen.",
  "textsAny": "de woorden ergens in het artikel",

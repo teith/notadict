@@ -132,6 +132,7 @@
  "prepReady": "Dicționare gata: {0}",
  "prepAll": "Gata pentru toate dicționarele",
  "prepWaits": "Își așteaptă rândul",
+ "stop": "Oprește",
  "prepFailed": "Celelalte nu au putut fi citite",
  "textsHow": "Găsește un cuvânt sau o expresie în interiorul articolelor: în exemple, definiții și traduceri.",
  "textsAny": "cuvintele oriunde în articol",

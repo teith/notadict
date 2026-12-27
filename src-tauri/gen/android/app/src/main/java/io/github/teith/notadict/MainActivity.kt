@@ -7,6 +7,8 @@ import android.os.Bundle
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import dict.host.Lasting
+import dict.host.away
+import dict.host.back
 import dict.host.begin
 import dict.host.cover
 import dict.host.edges
@@ -35,6 +37,16 @@ class MainActivity : PageActivity(), Lasting {
     setIntent(intent)
     super.onNewIntent(intent)
     renew(this)
+  }
+
+  override fun onStart() {
+    super.onStart()
+    back()
+  }
+
+  override fun onStop() {
+    away(this)
+    super.onStop()
   }
 
   override fun onDestroy() {
