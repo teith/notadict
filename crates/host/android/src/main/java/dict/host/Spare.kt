@@ -266,14 +266,28 @@ fun lost(page: WebView): Boolean {
     return true
 }
 
+/** The next page of the app goes on with the article, unless another word has come. */
+private fun goOn(activity: Activity) {
+    if (textOf(activity.intent) == null) reading[activity]?.let { (word, tab) -> activity.intent = opened(word, tab) }
+}
+
 private fun again(activity: Activity) {
     if (activity.isFinishing) return
+    if (activity is Lasting) {
+        goOn(activity)
+        expect(activity)
+    }
     // A popup may have had the page of another one.
     if (activity !is Lasting) activity.recreate()
     else if (coverOf(activity) != null) activity.again()
     else {
         cover(activity, null)
         // The page comes after the first frame of it.
-        activity.window.decorView.postOnAnimation { main.post { if (!activity.isDestroyed) activity.again() } }
+        activity.window.decorView.postOnAnimation { main.post {
+            if (activity.isDestroyed) return@post
+            // Whoever has come back with the icon of the app has brought an intent without a word meanwhile.
+            goOn(activity)
+            activity.again()
+        } }
     }
 }

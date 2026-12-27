@@ -10,6 +10,8 @@
 - A double tap on an empty place of an article leaves only its dictionary, in the search and in the side panel too, and another one, there or below the article, brings back all of them. Off by default: Settings → Touch and buttons. "Only this dictionary" in the menu of an article does the same as before, and now also tells how to bring back the others; the button of groups shows the name of the dictionary meanwhile.
 - Several dictionaries can be moved at once. A long press on a dictionary, or a tap on its handle, selects it, and taps select more. Selected ones are carried together, by a long press or by the handle, or go up, down and to either end with the arrows at the bottom; those from different places gather one below the other. "Back" or the cross ends the selection. This works in "My order", in groups too.
 - A dictionary can be carried by a long press anywhere in its row, not only by the handle.
+- When Android takes the page away from the app to get memory, the app goes on with the article that was open, at the same place. Before, it came back with its first screen.
+- A word that is in a hundred dictionaries scrolls with less work for the processor, and the list of dictionaries asks only for pictures that there are.
 
 ## 0.8.0
 

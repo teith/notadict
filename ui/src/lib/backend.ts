@@ -23,6 +23,8 @@ export interface Dict {
   error: string;
   /** The text of articles is indexed. */
   texts: boolean;
+  /** It may have a picture of its own, see `icon`. */
+  picture: boolean;
 }
 export interface Suggestions {
   /** `inner` words have the query in the middle. */
@@ -238,6 +240,8 @@ export interface Backend {
   dock(top: boolean, smooth: boolean): void;
   /** Brings the keyboard for the field that has the focus. A page may not do that before it was touched. */
   keyboard?(): void;
+  /** The word that is being read in this tab, or an empty one on other screens: see `lost` in Spare.kt. */
+  reading(word: string, tab: number): void;
   /** Volume keys turn pages while it is on. */
   volumeKeys(on: boolean): void;
   /** Long work goes on, or with null there is none any more. Answers whether it may go on while nobody looks at the app. */
@@ -342,6 +346,7 @@ const app: Backend = {
   popupFull: (full) => void invoke('popup_full', { full }),
   dock: (top, smooth) => void invoke('dock', { top, smooth }),
   keyboard: () => void invoke('keyboard'),
+  reading: (word, tab) => void invoke('reading', { word, tab }),
   volumeKeys: (on) => void invoke('volume_keys', { on }),
   busy: (work) => invoke('busy', { work }),
   askToTell: () => void invoke('ask_to_tell'),

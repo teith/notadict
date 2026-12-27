@@ -64,6 +64,7 @@ export function browser(): Backend {
     onSystemFont: () => {},
     popupFull: () => {},
     dock: () => {},
+    reading: () => {},
     volumeKeys: () => {},
     busy: async () => true,
     openMain: () => {},
