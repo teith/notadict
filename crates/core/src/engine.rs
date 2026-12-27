@@ -1409,11 +1409,6 @@ impl Speller {
     fn new(path: String, sizes: (u64, u64)) -> Arc<Self> {
         Arc::new(Speller { path, sizes, morph: OnceLock::new() })
     }
-    /// "de" of "de_DE.aff".
-    fn language(&self) -> &'static str {
-        let name = formats::stem(&self.path).rsplit('/').next().unwrap_or("");
-        lang::code(name.split(['_', '-', '.', ' ']).next().unwrap_or(""))
-    }
     /// The name of our own copy.
     fn saved(&self) -> String {
         format!("{}-{:x}-{:x}.morph", hash(&self.path), self.sizes.0, self.sizes.1)

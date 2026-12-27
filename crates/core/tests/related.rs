@@ -754,18 +754,28 @@ fn forms_are_no_words_of_one_root() {
 /// "Fand" has an article of its own, and only the file with forms knows that it is "finden".
 #[test]
 fn an_irregular_form_has_the_family_of_its_word() {
-    let articles = ["fand", "finden", "Finder", "erfinden", "Montag", "Montage"].map(|w| format!("{w}\n\t[m1]{}[/m]\n", if w == "fand" { "discovered" } else { "finden" })).concat();
-    let text = dsl("German", "English", &articles);
-    let dic = "4\nfand st:finden\nMontage st:Montag\nfinden\nMontag\n";
-    let family = |aff: &str, dic_name: &str| {
-        let book = Book::of_files(&[("a.dsl", text.as_bytes()), (aff, b"SET UTF-8\n"), (dic_name, dic.as_bytes())]).ready();
-        ["fand", "Montage"].map(|w| book.of(w).split("; ").find(|g| g.starts_with("family: ")).unwrap_or("").to_string())
+    let words = ["fand", "finden", "Finder", "erfinden", "Montag", "Montage", "getäuscht", "tauschen", "Gefahren", "fahren", "gar", "gären", "ging", "gehen"];
+    let articles: String = words.iter().map(|w| format!("{w}\n\t[m1]{}[/m]\n", if w.contains("find") || w.contains("Find") { "finden" } else { "-" })).collect();
+    // The dictionary does not name its language, and neither do the files.
+    let text = dsl("", "", &articles);
+    let dic = "9\nfand st:finden\nMontage st:Montag\ngetauscht st:tauschen\ngefahren st:fahren\ngar st:garen\nging st:gehen\nfinden\nFinder\nfahren\n";
+    let book = |files: &[(&str, &str)]| {
+        let all: Vec<(&str, &[u8])> = [("a.dsl", text.as_bytes())].into_iter().chain(files.iter().map(|f| (f.0, f.1.as_bytes()))).collect();
+        Book::of_files(&all).ready()
     };
-    let [fand, montage] = family("de_DE.aff", "de_DE.dic");
-    assert!(fand.starts_with("family: [finden] finden"), "{fand}");
-    assert!(!montage.contains("[Montag]"), "{montage}");
-    // English forms are none of German words.
-    assert_eq!(family("en_US.aff", "en_US.dic")[0], "");
+    let family = |b: &Book, w: &str| b.of(w).split("; ").find(|g| g.starts_with("family: ")).unwrap_or("").to_string();
+    let other = [("a1.aff", "SET UTF-8\n"), ("a1.dic", "3\nfound st:find\nfand st:gehen\nhouse\n")];
+    let own = [("b1.aff", "SET UTF-8\n"), ("b1.dic", dic)];
+    let german = book(&[other, own].concat());
+    assert!(family(&german, "fand").starts_with("family: [finden] finden"), "{}", family(&german, "fand"));
+    assert_eq!(family(&german, "ging"), "family: [gehen] gehen");
+    // What letters can tell is left to them.
+    assert!(!family(&german, "Montage").contains("[Montag]"));
+    // Marks and capitals make other words: the file has "getauscht", "gefahren" and "garen".
+    for w in ["getäuscht", "Gefahren", "gar"] {
+        assert_eq!(family(&german, w), "", "{w}");
+    }
+    assert_eq!(family(&book(&[]), "fand"), "");
 }
 
 /// "Find" and "found": many words differ in a vowel only, so the articles decide.

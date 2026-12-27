@@ -58,6 +58,13 @@ pub(super) struct State {
     failed: Mutex<HashSet<String>>,
 }
 
+/// The Hunspell file for a list, and whether the list is full of forms by it.
+#[derive(Clone)]
+struct Spelled {
+    speller: Arc<Speller>,
+    full: bool,
+}
+
 struct Open {
     roots: Roots,
     ties: Option<Vec<ties::Part>>,
@@ -66,8 +73,8 @@ struct Open {
     large: Vec<u8>,
     /// Main headwords, as far as the dictionary tells them from others.
     count: usize,
-    /// The Hunspell files there were, and which of them knows the forms that the list is full of.
-    speller: Mutex<Option<(Vec<String>, Option<Arc<Speller>>)>>,
+    /// The Hunspell files there were, and which of them knows the words of the list.
+    speller: Mutex<Option<(Vec<String>, Option<Spelled>)>>,
 }
 impl Open {
     /// Whether the list is full of forms of words.
@@ -432,19 +439,21 @@ impl Engine {
     /// Words that this one is an irregular form of, as the reader's Hunspell files for its language
     /// name them ("fand st:finden"), where the family does not have them. Letters can tell nothing of
     /// those. Of regular ones they do, and rules alone would make "Montage" a form of "Montag".
-    fn bases(&self, info: &Info, near: &Near) -> Result<Vec<String>> {
+    fn bases(&self, live: &Live, near: &Near) -> Result<Vec<String>> {
         const MOST: usize = 2;
-        let Some(own) = letters(&near.key).filter(|_| !info.meta.from.is_empty()) else { return Ok(vec![]) };
-        let spellers = self.spellers.read().unwrap().clone();
+        let Some(spelled) = near.open.filter(|_| letters(&near.key).is_some()).map(|o| self.speller_of(o, live)).transpose()?.flatten() else { return Ok(vec![]) };
+        let Some(morph) = self.morph(&spelled.speller) else { return Ok(vec![]) };
+        let large = |w: &str| w.starts_with(char::is_uppercase);
+        let own: Vec<u16> = near.key.encode_utf16().collect();
         let mut out: Vec<String> = Vec::new();
-        for speller in spellers.iter().filter(|s| s.language() == info.meta.from) {
-            let Some(morph) = self.morph(speller) else { continue };
-            for text in morph.named(&near.shown) {
-                let of = fold(text);
-                let irregular = letters(&of).is_some_and(|of| family::common(&of, &own) * 3 < of.len() * 2);
-                if irregular && !near.groups.seen[1].contains(&of) && !out.iter().any(|w| fold(w) == of) {
-                    out.extend(near.word(text));
-                }
+        for (text, same) in morph.named_as(&near.shown) {
+            let key = fold(text);
+            let of: Vec<u16> = key.encode_utf16().collect();
+            let irregular = family::common(&of, &own) * 3 < of.len() * 2;
+            if irregular && !near.groups.seen[1].contains(&key) && !out.iter().any(|w| fold(w) == key) {
+                // "Garen" is not "gären", and "Gefahren" are not "gefahren", but "Took" is where all
+                // words have capitals.
+                out.extend(near.word(text).filter(|w| w.to_lowercase() == text.to_lowercase() && (same || large(w))));
             }
         }
         out.truncate(MOST);
@@ -455,8 +464,8 @@ impl Engine {
     /// one root would be lost among them. A form goes when the word that it is of is there.
     fn without_forms(&self, open: &Open, live: &Live, key: &str, list: &mut Vec<Group>) -> Result<()> {
         let Some(group) = list.iter_mut().find(|g| g.kind == "family") else { return Ok(()) };
-        let Some(speller) = self.speller_of(open, live)? else { return Ok(()) };
-        let Some(morph) = self.morph(&speller) else { return Ok(()) };
+        let Some(spelled) = self.speller_of(open, live)?.filter(|s| s.full) else { return Ok(()) };
+        let Some(morph) = self.morph(&spelled.speller) else { return Ok(()) };
         let mut there: HashSet<String> = group.parts.iter().flat_map(|p| &p.1).map(|w| fold(w)).collect();
         there.insert(key.to_string());
         // Without the word itself one of its forms stands for it, and that may be the one being read.
@@ -477,8 +486,9 @@ impl Engine {
         Ok(())
     }
 
-    /// The Hunspell dictionary for the words of a list that is full of their forms.
-    fn speller_of(&self, open: &Open, live: &Live) -> Result<Option<Arc<Speller>>> {
+    /// The Hunspell dictionary that has the words of the list. Few dictionaries name their language,
+    /// and files with words can have any name.
+    fn speller_of(&self, open: &Open, live: &Live) -> Result<Option<Spelled>> {
         /// Forms stand beside their words, so a few pieces of the list are enough.
         const PLACES: u32 = 12;
         const PIECE: usize = 40;
@@ -486,6 +496,9 @@ impl Engine {
         /// every second. German and English ones reach a third, but there the rules make
         /// "Verwirrung" and "kindness" too, which must not go.
         const PART: usize = 45;
+        /// So many of a hundred have to be known. Rare words are not, nor names and most forms, but
+        /// of another language there are far less.
+        const KNOWN: usize = 10;
         let spellers = self.spellers.read().unwrap().clone();
         let names: Vec<String> = spellers.iter().map(|s| s.saved()).collect();
         let mut known = open.speller.lock().unwrap_or_else(|e| e.into_inner());
@@ -509,24 +522,23 @@ impl Engine {
             pieces.push(piece);
         }
         let all: usize = pieces.iter().map(Vec::len).sum();
-        let mut best = (0, None);
-        for s in &spellers {
-            let Some(morph) = self.morph(s) else { continue };
+        let words = |morph: &Morph| pieces.iter().flatten().filter(|w| morph.knows(w)).count();
+        let best = spellers.iter().filter_map(|s| Some((words(self.morph(s)?), s))).rev().max_by_key(|s| s.0);
+        let speller = best.filter(|(n, _)| all > 0 && n * 100 >= all * KNOWN).map(|(_, s)| s.clone());
+        let full = |morph: &Morph| {
             let (mut forms, mut seen) = (0, 0);
             for piece in &pieces {
                 // Some languages have thousands of rules, and most lists are told apart soon.
                 if seen >= 3 * PIECE && forms * 200 < seen * PART {
-                    break;
+                    return false;
                 }
                 seen += piece.len();
                 let there: HashSet<String> = piece.iter().map(|w| fold(w)).collect();
                 forms += piece.iter().filter(|w| forms_of(morph, w).iter().any(|of| there.contains(of))).count();
             }
-            if forms > best.0 {
-                best = (forms, Some(s.clone()));
-            }
-        }
-        let speller = best.1.filter(|_| best.0 * 100 >= all * PART);
+            forms * 100 >= all * PART
+        };
+        let speller = speller.map(|speller| Spelled { full: self.morph(&speller).is_some_and(full), speller });
         *known = Some((names, speller.clone()));
         Ok(speller)
     }
@@ -797,7 +809,7 @@ impl Engine {
         let mut near = near_to(key);
         let shown = near.find(&info, word)?;
         // "Fand" has an article, and says nothing of "finden".
-        for base in if shown.is_some() && near.open.is_some() { self.bases(&info, &near)? } else { vec![] } {
+        for base in if shown.is_some() { self.bases(&live, &near)? } else { vec![] } {
             let mut of = near_to(fold(&base));
             of.find(&info, &base)?;
             let family = of.groups.list.into_iter().filter(|g| g.kind == "family").flat_map(|g| g.parts).flat_map(|p| p.1);

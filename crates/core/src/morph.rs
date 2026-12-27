@@ -16,7 +16,7 @@ use crate::{
 use encoding_rs::Encoding;
 
 /// At the start of our own copies; another number when they change.
-const MAGIC: &str = "MORPH001";
+const MAGIC: &str = "MORPH002";
 
 struct Rule {
     flag: u32,
@@ -34,7 +34,8 @@ pub struct Morph {
     text: String,
     words: Vec<(u32, u32, u32)>,
     flags: Vec<Vec<u32>>,
-    /// Forms with a base of their own ("went st:go"): the folded form, then the base, sorted.
+    /// Forms with a base of their own ("went st:go"): the folded form, then the base, sorted. After
+    /// that a tab and the form itself, where folding has changed it: "getäuscht" is not "getauscht".
     told: String,
     pairs: Vec<(u32, u32, u32)>,
 }
@@ -152,7 +153,7 @@ impl Morph {
         let mut rows: Vec<(&str, u32)> = Vec::new();
         let mut flags: Vec<Vec<u32>> = vec![vec![]];
         let mut known = std::collections::HashMap::from([("", 0u32)]);
-        let mut told: Vec<(String, &str)> = Vec::new();
+        let mut told: Vec<(String, &str, &str)> = Vec::new();
         for line in list.lines().skip(1) {
             let entry = line.split(['\t', ' ']).next().unwrap_or("");
             let (word, f) = entry.split_once('/').unwrap_or((entry, ""));
@@ -161,7 +162,7 @@ impl Morph {
             }
             for base in line.split_whitespace().skip(1).filter_map(|f| f.strip_prefix("st:")) {
                 if !base.is_empty() && base != word {
-                    told.push((fold(word), base));
+                    told.push((fold(word), base, word));
                 }
             }
             let id = *known.entry(f).or_insert_with(|| {
@@ -188,10 +189,14 @@ impl Morph {
         let mut both = String::new();
         let pairs = told
             .iter()
-            .map(|(form, base)| {
+            .map(|(form, base, word)| {
                 let at = both.len() as u32;
                 both.push_str(form);
                 both.push_str(base);
+                if word != form {
+                    both.push('\t');
+                    both.push_str(word);
+                }
                 (at, at + form.len() as u32, both.len() as u32)
             })
             .collect();
@@ -303,11 +308,31 @@ impl Morph {
     }
 
     /// Bases the word list itself names for a form.
-    pub fn named(&self, word: &str) -> Vec<&str> {
+    fn named(&self, word: &str) -> Vec<&str> {
+        self.pairs_of(&fold(word)).iter().map(|p| p.0).collect()
+    }
+    /// The same for a form written like this, or without its capital letters: then `false`.
+    pub fn named_as(&self, word: &str) -> Vec<(&str, bool)> {
         let key = fold(word);
+        let small = word.to_lowercase();
+        let forms = self.pairs_of(&key);
+        let forms = forms.iter().map(|(base, form)| (*base, form.unwrap_or(&key)));
+        forms.filter(|(_, form)| *form == word || *form == small).map(|(base, form)| (base, form == word)).collect()
+    }
+    /// Bases for a folded form, and how each form is written if not like that.
+    fn pairs_of(&self, key: &str) -> Vec<(&str, Option<&str>)> {
         let form = |p: &(u32, u32, u32)| &self.told[p.0 as usize..p.1 as usize];
-        let from = self.pairs.partition_point(|p| form(p) < key.as_str());
-        self.pairs[from..].iter().take_while(|p| form(p) == key).map(|p| &self.told[p.1 as usize..p.2 as usize]).collect()
+        let from = self.pairs.partition_point(|p| form(p) < key);
+        let rest = |p: &(u32, u32, u32)| {
+            let rest = &self.told[p.1 as usize..p.2 as usize];
+            rest.split_once('\t').map_or((rest, None), |(base, form)| (base, Some(form)))
+        };
+        self.pairs[from..].iter().take_while(|p| form(p) == key).map(rest).collect()
+    }
+
+    /// Whether the word is in the list, as it is written here or as a form with a base named for it.
+    pub fn knows(&self, word: &str) -> bool {
+        self.has(word, &[]) || self.has(&word.to_lowercase(), &[]) || !self.pairs_of(&fold(word)).is_empty()
     }
 
     /// Words this one may be a form of, without the word itself. The most certain come first.
