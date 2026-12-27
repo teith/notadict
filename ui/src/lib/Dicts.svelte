@@ -61,6 +61,11 @@
     void dicts.map((d) => d.state);
     void learnSounds();
   });
+  /** Those with recordings stay in the order that was chosen before, and are not remembered: next time all are there. */
+  function show(how: string) {
+    heard = how === 'sound';
+    if (!heard) prefs.dictsBy = how as typeof by;
+  }
   let someHeard = $derived(dicts.some((d) => hasSound(d.id)));
   const fits = (d: Dict) => (!heard || hasSound(d.id)) && named(d);
   const named = (d: Dict) => !filter.trim() || `${d.name} ${d.format}`.toLowerCase().includes(filter.trim().toLowerCase());
@@ -222,11 +227,11 @@
   {#if dicts.length > 1}
     <div class="find">
       {#if dicts.length > 9}<input class="filter" bind:value={filter} type="text" placeholder={t('dictsFilter')} aria-label={t('dictsFilter')} autocomplete="off" autocapitalize="off" spellcheck="false" />{/if}
-      {#if someHeard || heard}<button class="only" aria-label={t('onlySound')} title={t('onlySound')} aria-pressed={heard} onclick={() => (heard = !heard)}><Icon name="speak" /></button>{/if}
-      <select aria-label={t('sort')} title={t('sort')} value={by} onchange={(e) => (prefs.dictsBy = e.currentTarget.value as typeof by)}>
+      <select aria-label={t('sort')} title={t('sort')} value={heard ? 'sound' : by} onchange={(e) => show(e.currentTarget.value)}>
         <option value="">{t('sortOwn')}</option>
         <option value="name">{t('sortName')}</option>
         {#if !backend.copies}<option value="date">{t('sortDate')}</option>{/if}
+        {#if someHeard || heard}<option value="sound">{t('onlySound')}</option>{/if}
       </select>
     </div>
   {/if}
@@ -399,26 +404,6 @@
     flex: none;
     max-width: 50%;
     height: 44px;
-  }
-  .only {
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 22px;
-    background: var(--m3-surface-high);
-    color: var(--m3-on-surface-variant);
-    transition: background-color 0.18s ease, color 0.18s ease;
-  }
-  .only[aria-pressed='true'] {
-    background: var(--m3-secondary-container);
-    color: var(--m3-on-secondary-container);
-  }
-  .only :global(svg) {
-    width: 22px;
-    height: 22px;
   }
   .sound {
     flex: none;
