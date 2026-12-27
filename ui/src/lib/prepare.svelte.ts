@@ -165,6 +165,12 @@ const keep = () => {
 // Whoever comes back is about to do something.
 const look = () => (hidden() ? keep() : touch());
 
+/** A dictionary whose related words are not ready, if there is one. */
+async function unread() {
+  await learnRead();
+  return host?.dicts().find((d) => d.enabled && d.state === 'ready' && !read.has(d.id))?.id;
+}
+
 async function run() {
   running = true;
   document.addEventListener('visibilitychange', look);
@@ -174,20 +180,24 @@ async function run() {
     const may = { related: ahead && tiedOn(), texts: !!text() };
     if (!mine && !may.related && !may.texts) break;
     const kind: Kind = mine || (may.related && (first === 'related' || !may.texts)) ? 'related' : 'texts';
-    if (kind === 'texts' || !mine) {
-      const free = host?.free() ?? true;
-      if (!free) now.kind = undefined;
-      const pause = !free ? QUIET : hidden() || host?.watched() ? 0 : touched + QUIET - performance.now();
-      if (pause > 0) {
-        await rest(pause);
-        continue;
-      }
+    const others = kind === 'texts' || !mine;
+    if (others && host && !host.free()) {
+      now.kind = undefined;
+      await rest(QUIET);
+      continue;
     }
-    // Only once there has been something to do. Out of sight it goes on when the system lets it.
-    if (now.kind) {
-      const name = host?.dicts().find((d) => d.id === now.id)?.name ?? '';
-      await turn('prepare', t(now.kind === 'related' ? 'prepRelated' : 'prepTexts'), name, now.part, keep);
+    // Before the first step and before any pause: the reader may turn the screen off right after the switch. Out of
+    // sight it goes on when the system lets it.
+    const id = now.kind ? now.id : kind === 'texts' ? text() : (mine ?? (await unread()));
+    if (id) {
+      const name = host?.dicts().find((d) => d.id === id)?.name ?? '';
+      await turn('prepare', t((now.kind ?? kind) === 'related' ? 'prepRelated' : 'prepTexts'), name, now.kind ? now.part : 0, keep);
       if (hidden() && performance.now() - kept > KEEP) keep();
+    }
+    const pause = !others || hidden() || host?.watched() ? 0 : touched + QUIET - performance.now();
+    if (pause > 0) {
+      await rest(pause);
+      continue;
     }
     const from = performance.now();
     // It may have changed while nobody looked.

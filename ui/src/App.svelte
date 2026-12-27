@@ -925,7 +925,7 @@
         working = [...now].join();
         const left = dicts.filter(isNew).length;
         most = Math.max(most, left);
-        await inTurn('index', t('indexing'), dicts.find((d) => d.id === ids[0])?.name ?? '', 1 - left / most);
+        await inTurn('index', t('indexing'), dicts.find((d) => d.id === ids[0])?.name ?? '', most > 1 ? 1 - left / most : null);
         const done = await backend.call('index_all', { ids }).catch(fail);
         ids.forEach((id) => now.delete(id));
         for (const d of done ?? []) {
@@ -1006,7 +1006,7 @@
   async function reindex(d: Dict) {
     lower();
     working = d.id;
-    await inTurn('index', t('indexing'), d.name, 0);
+    await inTurn('index', t('indexing'), d.name, null);
     const done = await backend.call('index', { id: d.id, again: true }).catch(fail);
     working = '';
     over('index');

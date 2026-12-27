@@ -26,6 +26,8 @@ import org.json.JSONObject
 
 /** What the page is busy with, as it tells it. */
 private var job: JSONObject? = null
+/** The page has said by now whether it is busy. */
+private var told = false
 /** The window is out of sight. */
 private var isAway = false
 /** What was begun may go on out of sight. Not so when the reader has stopped it, or the system does not let us. */
@@ -39,10 +41,21 @@ private const val NUMBER = 1
 private const val LONGEST = 6 * 60 * 60 * 1000L
 /** One kind of work may follow another, and out of sight the service could not begin again. */
 private const val BETWEEN = 10_000L
+/** Under this name is kept what the app was busy with, until all of it is done. */
+private const val UNFINISHED = "unfinished"
+/** After a start the page leaves the phone to the reader for some ten seconds, longer on slow ones, before it goes on with that. */
+private const val COMING = 60_000L
 /** The system drops what is told more often. */
 private const val OFTEN = 1000L
 
 private val end = Runnable { if (job == null) service?.stopSelf() }
+/** The page has not gone on with what was kept. */
+private val giveUp = Runnable {
+    if (!told) {
+        job = null
+        end.run()
+    }
+}
 
 /** The page has told what it is busy with, or that it is done. Answers whether it may go on while nobody looks. */
 internal fun busy(activity: Activity, work: JSONObject?): Boolean {
@@ -50,9 +63,13 @@ internal fun busy(activity: Activity, work: JSONObject?): Boolean {
     if (activity is Popup) return false
     if (work == null) {
         over()
+        told = true
+        settings(activity).edit().remove(UNFINISHED).apply()
         return false
     }
+    told = true
     main.removeCallbacks(end)
+    if (job == null) settings(activity).edit().putString(UNFINISHED, work.toString()).apply()
     job = work
     service?.show()
     return !isAway || goesOn
@@ -61,6 +78,7 @@ internal fun busy(activity: Activity, work: JSONObject?): Boolean {
 /** The page has done all, or is gone. */
 internal fun over() {
     job = null
+    told = false
     main.removeCallbacks(end)
     main.postDelayed(end, BETWEEN)
 }
@@ -68,6 +86,13 @@ internal fun over() {
 /** To be called when the window of the app goes out of sight. */
 fun away(activity: Activity) {
     isAway = true
+    val kept = settings(activity)
+    if (told) job?.let { kept.edit().putString(UNFINISHED, it.toString()).apply() }
+    else {
+        // Whoever leaves soon after a start leaves before the page has come to it.
+        job = kept.getString(UNFINISHED, null)?.let(::JSONObject)
+        main.postDelayed(giveUp, COMING)
+    }
     // An app that has just been seen may still begin a service. Asked for with startForegroundService, one that is not
     // needed any more a moment later would end the app.
     goesOn = job != null && runCatching { activity.startService(Intent(activity, Away::class.java)) }.isSuccess
@@ -76,6 +101,8 @@ fun away(activity: Activity) {
 /** To be called when it is seen again. */
 fun back() {
     isAway = false
+    main.removeCallbacks(giveUp)
+    if (!told) job = null
     service?.stopSelf()
     // It may end only after the next one was asked for.
     service = null
@@ -156,12 +183,13 @@ class Away : Service() {
         val fixed = if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0
         val open = PendingIntent.getActivity(this, 0, packageManager.getLaunchIntentForPackage(packageName), fixed)
         val stop = PendingIntent.getService(this, 0, Intent(this, Away::class.java).setAction(STOP), fixed)
-        val part = (work.optDouble("part", 0.0) * 100).toInt()
+        // Of a single dictionary that is indexed nobody knows how far it is.
+        val part = if (work.isNull("part")) null else (work.optDouble("part") * 100).toInt()
         @Suppress("DEPRECATION")
         return builder.setSmallIcon(R.drawable.dict_work)
             .setContentTitle(work.optString("title"))
-            .setContentText("$part%  ${work.optString("text")}")
-            .setProgress(100, part, false)
+            .setContentText(if (part == null) work.optString("text") else "$part%  ${work.optString("text")}")
+            .setProgress(100, part ?: 0, part == null)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(open)

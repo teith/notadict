@@ -21,7 +21,7 @@ const back = () =>
  * To be called before each step of the work `what`, with what the reader may be told about it. Comes back when the step
  * may be done: at once, or, if nothing may go on out of sight, when somebody looks at the app again. `pause` is called then.
  */
-export async function turn(what: string, title: string, text: string, part: number, pause?: () => void) {
+export async function turn(what: string, title: string, text: string, part: number | null, pause?: () => void) {
   // While the app is seen it is enough to have said once that there is something to do.
   if (works.has(what) && !hidden()) return;
   works.add(what);

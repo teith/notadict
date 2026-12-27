@@ -162,11 +162,11 @@ export interface First {
   found?: { word: string; dicts: string[] | null; answer: Found; icons: Record<string, Picture>; pages: Record<string, string> };
 }
 
-/** What the app is busy with, as a notification tells it. `part` is from 0 to 1; `group` is how the system calls such notifications. */
+/** What the app is busy with, as a notification tells it. `part` is from 0 to 1, or null when nobody knows; `group` is how the system calls such notifications. */
 export interface Busy {
   title: string;
   text: string;
-  part: number;
+  part: number | null;
   group: string;
   stop: string;
 }

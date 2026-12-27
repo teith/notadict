@@ -90,7 +90,7 @@ Looking words up needs the index of words. Two more things need work of their ow
 
 `ui/src/lib/prepare.svelte.ts` is the one queue for both. One dictionary is worked on at a time. A dictionary whose related words somebody looks at goes before everything (`prepare`), then the kind that was asked for last, then the other. Neither goes on while words are indexed or within two seconds after a touch, unless the Dictionaries screen or the search in texts is open. Nothing of it may happen in the first seconds after a start.
 
-Out of sight Android would stop the app after a while, so long work (this and the index of words) asks before each step, `turn` in `away.ts`. In `Away.kt` a service with a notification begins when the window goes away in the middle of such work, and ends when it is seen again. When the reader has stopped it, when the system does not allow it, or in the popup, the answer is no, and the work waits until the app is seen. The page does the work in both cases; when it goes, the service goes too.
+Out of sight Android would stop the app after a while, so long work (this and the index of words) asks before each step, `turn` in `away.ts`. In `Away.kt` a service with a notification begins when the window goes away in the middle of such work, and ends when it is seen again. When the reader has stopped it, when the system does not allow it, or in the popup, the answer is no, and the work waits until the app is seen. What is not finished is kept in the settings, so the service also begins when somebody leaves in the first seconds after a start, before the page has come to that work. The page does the work in both cases; when it goes, the service goes too.
 
 ## Related words
 
