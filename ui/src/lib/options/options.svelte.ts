@@ -91,6 +91,9 @@ export const options: Option[] = [
   { part: 'panel', head: 'panelLists', name: 'kindWords', about: 'panelWordsAbout', when: panelOn, kind: 'toggle', key: 'panelWords', set: (on) => setList('panelWords', on) },
   { part: 'panel', head: 'panelLists', name: 'related', about: 'panelTiedAbout', find: 'findRelated', when: panelOn, kind: 'toggle', key: 'panelTied', set: (on) => setList('panelTied', on) },
   { part: 'panel', head: 'panelLists', name: 'panelFirst', when: () => panelOn() && prefs.panelWords && prefs.panelTied, kind: 'choose', key: 'panelFirst', choices: () => [['words', t('kindWords')], ['related', t('related')], ['', t('panelLast')]] },
+  { part: 'panel', head: 'panelAll', name: 'panelAllWords', about: 'panelAllWordsAbout', find: 'findPanelAll', when: () => panelOn() && prefs.panelWords, kind: 'toggle', key: 'panelAllWords' },
+  { part: 'panel', head: 'panelAll', name: 'panelAllTied', about: 'panelAllTiedAbout', find: 'findPanelAll', when: () => panelOn() && prefs.panelTied, kind: 'toggle', key: 'panelAllTied' },
+  { part: 'panel', head: 'panelAll', name: 'panelAsk', about: 'panelAskAbout', find: 'findPanelAll', when: () => panelOn() && ((prefs.panelWords && prefs.panelAllWords) || (prefs.panelTied && prefs.panelAllTied)), kind: 'toggle', key: 'panelAsk' },
   { part: 'panel', name: 'setRelated', find: 'findRelated', when: () => panelOn() && prefs.panelTied, kind: 'view', view: RelatedGroups, block: true },
 
   { part: 'touch', name: 'setTap', about: 'setTapAbout', find: 'findTap', kind: 'toggle', key: 'tapWord' },

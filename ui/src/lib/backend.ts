@@ -71,6 +71,12 @@ export interface Related {
   ties: boolean;
 }
 
+/** A dictionary that has a word, and how it writes it. */
+export interface Book {
+  id: string;
+  word: string;
+}
+
 interface Methods {
   /** Looks for dictionaries; `quick` trusts the last look at the folders. */
   /** `quick`: as they were the last time. `again`: also those that could not be read. */
@@ -94,6 +100,11 @@ interface Methods {
   headwords: [{ id: string; filter?: string; from?: number; limit?: number }, { words: string[]; next: number | null }];
   /** Words around `word`, or from a number on. Each has its number; `at` is that of the word, or of what stands in its place when it is not `found`. */
   neighbours: [{ id: string; word?: string; from?: number; limit: number }, { words: [number, string][]; next: number | null; at: number | null; found: boolean; count: number }];
+  /** The same for several dictionaries as one list, where a word stands once. Also rows around the number `middle`,
+      or those before the number `to`. */
+  leaf: [{ ids: string[]; word?: string; middle?: number; from?: number; to?: number; limit: number }, Methods['neighbours'][1]];
+  /** Words that belong together with a word, as several dictionaries have them. `left` of them are not read yet. */
+  related_all: [{ of: Book[] }, Pick<Related, 'word' | 'groups'> & { left: number }];
   /** Words that belong together with a word, as one dictionary has them. */
   related: [{ id: string; word: string }, Related];
   /** One step of the work that `related` needs to know what other articles say. `done` is of the stage, 1 when all.

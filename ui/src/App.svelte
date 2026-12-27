@@ -784,16 +784,17 @@
     if (end && to !== panelWidth) prefs.panelWidth = to;
   }
   /** A word from the list, in place of the one being read. */
-  function leafTo(word: string) {
+  function leafTo(word: string, id?: string) {
     if (!now) return;
     overlay = '';
     release();
     bars = true;
-    const id = panelDict;
+    // From one dictionary to another with the same word.
+    if (id && word === now.word && shown.some((d) => d.id === id)) return page?.view?.jump(id, true);
     turn(now, word, id, true, stays(id));
     void arrive(true, true).then(tick).then(() => {
       // With the usual order of dictionaries this one may be far below.
-      if (!prefs.linkDict && page?.word === word) page.view?.jump(id);
+      if (id && !prefs.linkDict && page?.word === word) page.view?.jump(id);
     });
   }
 
@@ -1654,7 +1655,7 @@
     {#if leafing || moving}
       <div class={['leaves', { still: !moving }]} style:width={`${edging ? sizing : panelWidth}px`} style:transition={gliding ? `transform ${pace}, opacity ${pace}` : null}
         style:transform={moving ? across((out - 1) * 32) : null} style:opacity={moving ? 0.3 + 0.7 * out : null}>
-        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} reached={page?.reached ?? ''} width={panelWidth} {sizing} {most} {lined} {dark} {below} onsize={resize} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict, stays(panelDict)); }} onfail={fail} />
+        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} {found} reached={page?.reached ?? ''} width={panelWidth} {sizing} {most} {lined} {dark} {below} onsize={resize} onopen={leafTo} onapart={(word, e, id) => { e.preventDefault(); aside(word, undefined, id, stays(id)); }} onfail={fail} />
       </div>
     {/if}
     {#if showList && !leafing}<nav class="list" bind:this={list} {onscroll}>{@render words()}</nav>{/if}

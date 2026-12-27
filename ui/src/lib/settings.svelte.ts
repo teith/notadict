@@ -98,6 +98,13 @@ const defaults = {
   panelFirst: '' as '' | 'words' | 'related',
   /** The side panel shows related words, not all words of the dictionary. */
   panelRelated: false,
+  /** Each of the two lists is that of all dictionaries that have the word, not of one. */
+  panelAllWords: false,
+  panelAllTied: false,
+  /** A word of such a list first shows the dictionaries that have it. */
+  panelAsk: false,
+  /** Groups of related words that are open in it. */
+  panelOpened: [] as string[],
   /** Kinds of related words that are not shown. */
   relatedOff: [] as string[],
   /** There is a side panel, and it has a list of related words. */
@@ -210,6 +217,8 @@ export function setList(name: 'panelWords' | 'panelTied', on: boolean) {
 }
 /** Which of the lists is on the screen. */
 export const tiedSeen = () => prefs.panelTied && (prefs.panelRelated || !prefs.panelWords);
+/** Whether that is the list of all dictionaries together. */
+export const allSeen = () => (tiedSeen() ? prefs.panelAllTied : prefs.panelAllWords);
 /** Everything as it comes with the app, but for what belongs to the dictionaries and to the history. */
 export function resetPrefs() {
   const { groups, group, picturesOffered, swipeTold, historySize } = prefs;

@@ -1,0 +1,311 @@
+<script lang="ts">
+  // Words that belong together with a word, as all dictionaries that have it see them: one list,
+  // where the groups are folded and a word stands once. See `related_all` in the core, and
+  // RelatedWords.svelte for the list of one dictionary.
+  import { tick, untrack } from 'svelte';
+  import { backend, type Book, type Related } from './backend';
+  import { number, t } from './i18n';
+  import Icon from './Icon.svelte';
+  import { grown, met } from './prepare.svelte.ts';
+  import { groupNames } from './related.svelte.ts';
+  import { prefs } from './settings.svelte.ts';
+
+  let { of, read, goes, sizing = false, onopen, onapart, onfail }: {
+    /** The dictionaries, and how each writes the word that the list belongs to. */
+    of: Book[];
+    /** The word being read. */
+    read: string;
+    /** It leads on to a list of its own. */
+    goes: boolean;
+    /** A finger moves the edge of the panel. The list gets its new width after that. */
+    sizing?: boolean;
+    onopen: (word: string) => void;
+    /** In a tab of its own. */
+    onapart: (word: string, e: Event) => void;
+    onfail: (e: unknown) => void;
+  } = $props();
+
+  /** So many words of a group are seen at first, and then so many more with each tap. */
+  const SOME = 40;
+  /** Dictionaries get ready one after another, and the list is not asked for with each of them, in ms. */
+  const PAUSE = 1500;
+
+  met();
+
+  type All = Pick<Related, 'word' | 'groups'> & { left: number };
+  let box = $state<HTMLElement>()!;
+  let got = $state.raw<All>();
+  /** What was found since, for the list that stands there. It waits for a tap: nothing moves by itself. */
+  let fresh = $state.raw<All>();
+  /** How many words of a group are seen, where it is more than at first. */
+  let more = $state<Record<string, number>>({});
+  /** Counts lists: each comes up softly. */
+  let turn = $state(0);
+  let busy = $state(false);
+  let asked = 0;
+
+  const isOpen = (kind: string) => prefs.panelOpened.includes(kind);
+  const size = (parts: { words: string[] }[]) => parts.reduce((n, p) => n + p.words.length, 0);
+  const total = (all?: All) => (all ? all.groups.reduce((n, g) => n + size(g.parts), 0) : 0);
+  let groups = $derived((got?.groups ?? []).filter((g) => !prefs.relatedOff.includes(g.kind)).map(({ kind, parts }) => {
+    const count = size(parts), open = isOpen(kind);
+    let room = open ? (more[kind] ?? SOME) : 0;
+    // One or two more rather than a button for them.
+    if (open && count - room <= 2) room = count;
+    const seen = [];
+    for (const p of parts) {
+      if (room <= 0) break;
+      seen.push({ by: p.by, words: p.words.slice(0, room) });
+      room -= p.words.length;
+    }
+    return { kind, count, open, parts: seen, rest: open ? count - size(seen) : 0 };
+  }));
+
+  const ask = () => backend.call('related_all', { of }).catch(onfail);
+  async function show() {
+    const mine = ++asked;
+    fresh = undefined;
+    busy = true;
+    const r = of.length ? await ask() : { word: null, groups: [], left: 0 };
+    if (mine !== asked) return;
+    busy = false;
+    if (r) put(r);
+  }
+  function put(r: All) {
+    [got, fresh, more] = [r, undefined, {}];
+    turn++;
+    void tick().then(() => box && (box.scrollTop = 0));
+  }
+  $effect(() => {
+    void of;
+    untrack(() => void show());
+  });
+  // A dictionary has been read meanwhile, and knows more than before.
+  let times = $derived(of.reduce((n, d) => n + (grown.get(d.id) ?? 0), 0));
+  let before = untrack(() => times);
+  $effect(() => {
+    const [now, list] = [times, got];
+    if (!list || now === before) return;
+    const later = setTimeout(async () => {
+      before = now;
+      const mine = asked;
+      const r = await ask();
+      if (mine === asked && r && total(r) > total(list)) fresh = r;
+    }, PAUSE);
+    return () => clearTimeout(later);
+  });
+  // What is still on its way has nowhere to go once the list is closed.
+  $effect(() => () => void asked++);
+
+  /** Those that are open stay so for the next words. */
+  const flip = (kind: string) => (prefs.panelOpened = isOpen(kind) ? prefs.panelOpened.filter((k) => k !== kind) : [...prefs.panelOpened, kind]);
+  const same = (w: string) => w.toLowerCase() === read.toLowerCase();
+
+  /** The word at the top and how high it is: another width puts words into other lines. */
+  let top: { el: HTMLElement; y: number } | undefined;
+  const high = (el: HTMLElement) => el.getBoundingClientRect().top - box.getBoundingClientRect().top;
+  $effect(() => {
+    const on = sizing;
+    untrack(() => {
+      if (on) {
+        const el = box.scrollTop > 8 ? [...box.querySelectorAll<HTMLElement>('h2, [data-word]')].find((el) => high(el) >= 0) : undefined;
+        top = el && { el, y: high(el) };
+        return;
+      }
+      if (top?.el.isConnected) box.scrollTop += high(top.el) - top.y;
+      top = undefined;
+    });
+  });
+</script>
+
+<div class={['box', { waits: fresh }]} bind:this={box}>
+  {#key turn}
+    <div class={['all', { still: prefs.reader }]}>
+      {#each groups as g (g.kind)}
+        <section data-kind={g.kind}>
+          <h2><button aria-expanded={g.open} onclick={() => flip(g.kind)}><span>{t(groupNames[g.kind])}</span><small>{number(g.count)}</small><i class={{ open: g.open }}><Icon name="down" /></i></button></h2>
+          {#each g.parts as p (p.by)}
+            {#if p.by}<h3 dir="auto">{p.by}</h3>{/if}
+            <div class="words">
+              {#each p.words as w (w)}<button data-word={w} class={{ on: same(w) }} aria-current={same(w) || undefined} dir="auto" onclick={() => onopen(w)}
+                  oncontextmenu={(e) => onapart(w, e)}>{w}{#if goes && same(w)}<Icon name="forward" />{/if}</button>{/each}
+            </div>
+          {/each}
+          {#if g.rest}<button class="more" onclick={() => (more[g.kind] = (more[g.kind] ?? SOME) + 3 * SOME)}>{t('relMore', number(g.rest))}</button>{/if}
+        </section>
+      {:else}
+        {#if got}<p>{!got.word ? t('notIn') : got.groups.length ? t('relHidden') : t('relNothingAll')}</p>{/if}
+      {/each}
+      {#if got?.left}<p class="left">{t('relLeft', number(got.left))}</p>{/if}
+    </div>
+  {/key}
+</div>
+{#if fresh}<button class="fresh" onclick={() => put(fresh!)}>{t('relFresh')}</button>{/if}
+{#if busy}<i class={['line', { still: prefs.reader }]}></i>{/if}
+
+<style>
+  .box {
+    position: absolute;
+    top: calc(var(--head) + 2px);
+    bottom: 0;
+    left: 0;
+    width: var(--laid, 100%);
+    padding: 2px 10px calc(var(--below) + 24px) 6px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    overflow-anchor: none;
+    scrollbar-width: none;
+  }
+  .box::-webkit-scrollbar {
+    display: none;
+  }
+  .waits {
+    padding-bottom: calc(var(--below) + 84px);
+  }
+  .all {
+    animation: come 0.16s ease-out;
+  }
+  .still {
+    animation: none;
+  }
+  @keyframes come {
+    from {
+      opacity: 0;
+    }
+  }
+  h2 {
+    margin: 0;
+    font-size: inherit;
+  }
+  h2 button {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 44px;
+    padding: 6px 4px 6px 12px;
+    border-radius: 14px;
+    color: var(--accent);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.25;
+    text-align: left;
+  }
+  h2 button:active {
+    background: var(--soft);
+  }
+  h2 span {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  h2 small {
+    margin: 0 2px 0 4px;
+    color: var(--dim);
+    font-size: 12px;
+    font-weight: 400;
+  }
+  h2 i {
+    display: flex;
+    color: var(--dim);
+    transition: transform 0.18s;
+  }
+  h2 i :global(svg) {
+    width: 16px;
+    height: 16px;
+  }
+  h2 .open {
+    transform: rotate(180deg);
+  }
+  h3 {
+    margin: 8px 6px 4px 12px;
+    color: var(--dim);
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+  .words {
+    display: flex;
+    flex-wrap: wrap;
+    margin: 0 -9px 4px 3px;
+  }
+  .words button,
+  .more {
+    position: relative;
+    display: flex;
+    align-items: center;
+    max-width: 100%;
+    min-height: 34px;
+    padding: 4px 9px;
+    border-radius: 12px;
+    font-size: var(--letters);
+    line-height: 1.25;
+    text-align: left;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .words button:active,
+  .more:active {
+    background: var(--soft);
+  }
+  /* Neither bolder nor wider than before: the other words must not move under the finger. */
+  .words .on {
+    background: var(--m3-secondary-container);
+    box-shadow: 4px 0 var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
+  }
+  .words .on :global(svg) {
+    position: absolute;
+    top: 50%;
+    right: -5px;
+    width: 15px;
+    height: 15px;
+    margin-top: -7px;
+  }
+  .more {
+    margin: 0 0 6px 3px;
+    color: var(--accent);
+    font-size: 14px;
+    font-weight: 500;
+  }
+  p {
+    margin: 10px 6px 8px 12px;
+    color: var(--dim);
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  .left {
+    font-size: 13px;
+  }
+  /* Over the list, so that nothing moves when it comes. */
+  .fresh {
+    position: absolute;
+    right: 8px;
+    bottom: calc(var(--below) + 10px);
+    left: 10px;
+    min-height: 44px;
+    padding: 9px 12px;
+    border-radius: 18px;
+    background: var(--m3-secondary-container);
+    box-shadow: var(--bar-shadow);
+    color: var(--m3-on-secondary-container);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.25;
+    text-align: center;
+    animation: come 0.2s ease-out;
+  }
+  /* Seen only when the answer takes its time. */
+  .line {
+    position: absolute;
+    top: calc(var(--head) - 1px);
+    right: 14px;
+    left: 14px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--accent);
+    opacity: 0.6;
+    animation: come 0.3s 0.4s ease-out backwards;
+  }
+</style>

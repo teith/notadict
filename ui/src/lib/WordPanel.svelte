@@ -2,21 +2,25 @@
   // The words of one dictionary beside its article: all of them, like the edge of a paper
   // one, or those that belong together with the word being read.
   import { tick, untrack } from 'svelte';
-  import { backend, type Dict } from './backend';
+  import { backend, type Book, type Dict, type Found } from './backend';
   import DictIcon from './DictIcon.svelte';
   import { t } from './i18n';
   import Icon from './Icon.svelte';
+  import { opened } from './opened';
+  import RelatedAll from './RelatedAll.svelte';
   import RelatedWords from './RelatedWords.svelte';
   import { language } from './language.svelte';
-  import { prefs, tiedSeen } from './settings.svelte.ts';
+  import { allSeen, prefs, tiedSeen } from './settings.svelte.ts';
 
-  let { dicts, dict = $bindable(), word, reached, width, sizing, most, lined, dark, below, onsize, onopen, onapart, onfail }: {
+  let { dicts, dict = $bindable(), word, found, reached, width, sizing, most, lined, dark, below, onsize, onopen, onapart, onfail }: {
     /** Those that can be leafed through. */
     dicts: Dict[];
     /** Id of the one whose words are here. */
     dict: string;
     /** The one being read, as this dictionary writes it. */
     word: string;
+    /** What all dictionaries have for it; missing while that is looked for. */
+    found?: Found;
     /** Id of the one whose article the reader has scrolled to. */
     reached: string;
     /** Of the panel, in pixels, and what it would be while a finger moves its edge. */
@@ -31,9 +35,10 @@
     below: number;
     /** The edge was moved by so much since it was touched; without a number nothing comes of it. */
     onsize: (by?: number, end?: boolean) => void;
-    onopen: (word: string) => void;
+    /** In the dictionary with that id, or in all of them. */
+    onopen: (word: string, id?: string) => void;
     /** In a tab of its own. */
-    onapart: (word: string, e: Event) => void;
+    onapart: (word: string, e: Event, id?: string) => void;
     onfail: (e: unknown) => void;
   } = $props();
 
@@ -56,21 +61,48 @@
   /** One list needs no switch. */
   let both = $derived(prefs.panelWords && prefs.panelTied);
   let chosen = $derived(dicts.find((d) => d.id === dict));
+  /** The list is that of several dictionaries together: of those that have the word it was opened for. */
+  let whole = $derived(allSeen());
+  let sources = $state.raw<Book[]>([]);
+  /** The word that they have, and the last one that was opened from here: with that the list stays as it is. */
+  let main = $state('');
+  let own = '';
+  /** Whose words are here. */
+  let whose = $derived(whole ? `*${sources.map((d) => d.id).join()}` : dict);
+  const having = (f: Found): Book[] => f.dicts.map((d) => ({ id: d.id, word: d.words[0] }));
+  $effect(() => {
+    if (!whole || !found) return;
+    untrack(() => {
+      const word = found.word;
+      if (word === own && sources.length) return;
+      own = '';
+      // A word that no dictionary has: the list that is there shows what stands in its place.
+      const all = found.dicts.length ? having(found) : tied ? [] : sources.length ? sources : dicts.map((d) => ({ id: d.id, word }));
+      const same = JSON.stringify(all) === JSON.stringify(sources);
+      main = word;
+      if (!same) sources = all;
+    });
+  });
   /** The dictionary and the word that the list was brought to, or that was touched in it. */
   let stands = '';
-  const target = (word: string) => `${dict}\n${word}`;
+  const target = (word: string) => `${whose}\n${word}`;
   let asked = 0;
   let busy = false;
   // What is still on its way has nowhere to go once the list is closed.
   $effect(() => () => void asked++);
 
+  type Place = { word: string } | { middle: number } | { from: number } | { before: number };
+  function ask(place: Place) {
+    if (whole) return backend.call('leaf', { ids: sources.map((d) => d.id), ...('before' in place ? { to: place.before } : place), limit: PIECE }).catch(onfail);
+    const args = 'before' in place ? { from: Math.max(0, place.before - PIECE) } : 'middle' in place ? { from: Math.max(0, place.middle - PIECE / 2) } : place;
+    return backend.call('neighbours', { id: dict, ...args, limit: PIECE }).catch(onfail);
+  }
   /** Another place of the dictionary, with `middle` or the word itself in the middle of the screen. */
   async function show(where: { word: string } | { middle: number }) {
     const mine = ++asked;
     // Nothing is added to the old place meanwhile.
     busy = true;
-    const args = 'word' in where ? where : { from: Math.max(0, where.middle - PIECE / 2) };
-    const r = await backend.call('neighbours', { id: dict, ...args, limit: PIECE }).catch(onfail);
+    const r = await ask(where);
     if (mine !== asked) return;
     busy = false;
     if (!r) return;
@@ -102,8 +134,7 @@
     busy = true;
     const mine = asked;
     const first = words[0];
-    const from = down ? next! : Math.max(0, first[0] - PIECE);
-    const r = await backend.call('neighbours', { id: dict, from, limit: PIECE }).catch(onfail);
+    const r = await ask(down ? { from: next! } : { before: first[0] });
     if (mine !== asked) return;
     busy = false;
     if (!r) return;
@@ -147,15 +178,16 @@
   }
 
   $effect(() => {
-    const to = target(word);
+    const now = whole ? main : word;
+    const to = target(now);
     // Out of sight the list waits, and comes to the word when it is seen again.
-    if (tied) return;
+    if (tied || (whole && !sources.length)) return;
     untrack(() => {
       if (to === stands) return;
       const here = stands.startsWith(target(''));
       stands = to;
-      const i = here ? words.findIndex((w) => w[1] === word) : -1;
-      if (i < 0) return void show({ word });
+      const i = here ? words.findIndex((w) => w[1] === now) : -1;
+      if (i < 0) return void show({ word: now });
       // What was asked for before leads elsewhere.
       asked++;
       busy = false;
@@ -181,7 +213,7 @@
     if (!along && dicts.some((d) => d.id === reached)) dict = reached;
   }
   $effect(() => {
-    if (!tied || choosing) return;
+    if (!tied || whole || choosing) return;
     // Another word, and nothing of it has been read yet.
     if (!reached) return void ([followed, passed] = ['', false]);
     const timer = setTimeout(keepUp, STAY);
@@ -190,18 +222,92 @@
   function turn(name: 'kindWords' | 'related') {
     if (passed) followed = '';
     along = passed = false;
-    if (name === 'related') keepUp();
+    if (name === 'related' && !prefs.panelAllTied) keepUp();
+    unpick();
     prefs.panelRelated = name === 'related';
+    anew();
   }
 
   function open(w: [number, string]) {
+    if (whole && prefs.panelAsk) return void pick(w[1]);
     if (w[0] === at) return;
     at = w[0];
     // The list stays where it is.
+    if (whole) [own, main] = [w[1], w[1]];
     stands = target(w[1]);
-    onopen(w[1]);
+    onopen(w[1], whole ? undefined : dict);
   }
-  async function choose(id: string) {
+  /** A related word of all dictionaries. A second tap goes on from it. */
+  function openTied(w: string) {
+    if (prefs.panelAsk) return void pick(w);
+    if (w.toLowerCase() === reading.toLowerCase()) return void (found && goOn(w, having(found)));
+    own = w;
+    onopen(w);
+  }
+  function goOn(w: string, all: Book[]) {
+    [own, main, sources] = [w, w, all];
+  }
+  /** The common list is that of the word on the page now, not of the one that has led there. */
+  function anew() {
+    own = '';
+    if (!whole || !found?.dicts.length) return;
+    const all = having(found);
+    main = found.word;
+    if (JSON.stringify(all) !== JSON.stringify(sources)) sources = all;
+  }
+  /** The word on the page. */
+  let reading = $derived(found?.word ?? own);
+
+  // ---- which dictionaries have a word of the common list
+
+  /** The word, the dictionaries, and the one that was gone to. */
+  let picked = $state<{ word: string; books: Found['dicts']; at: string }>();
+  let picks = 0;
+  async function pick(w: string) {
+    const mine = ++picks;
+    const r = await backend.call('lookup', { word: w, dicts: dicts.map((d) => d.id) }).catch(onfail);
+    if (mine !== picks || !r) return;
+    picked = { word: w, books: r.dicts, at: '' };
+  }
+  function goTo(id: string) {
+    if (!picked) return;
+    picked.at = id;
+    own = picked.word;
+    if (!tied) {
+      // The list stays where it is, with this word in it.
+      main = own;
+      stands = target(own);
+      at = words.find((w) => w[1] === own)?.[0] ?? at;
+    }
+    onopen(picked.word, id);
+  }
+  const unpick = () => {
+    picks++;
+    picked = undefined;
+  };
+  // The system's "back" returns to the list.
+  $effect(() => {
+    if (!picked) return;
+    opened.push(unpick);
+    return () => void opened.splice(opened.indexOf(unpick), 1);
+  });
+  // Another list, or a word from elsewhere.
+  $effect(() => {
+    void [tied, whole, sources, main];
+    untrack(() => picked && picked.word !== own && unpick());
+  });
+  /** One dictionary, or without an id all that have the word. */
+  async function choose(id?: string) {
+    unpick();
+    prefs[tied ? 'panelAllTied' : 'panelAllWords'] = !id;
+    if (!id) {
+      anew();
+      if (!tied && sources.length) {
+        stands = target(main);
+        await show({ word: main });
+      }
+      return void (choosing = false);
+    }
     dict = id;
     followed = reached;
     passed = false;
@@ -291,32 +397,49 @@
   /** A narrow list has smaller letters, but not much: they are to be read. */
   const letters = (w: number) => (w >= 148 ? 16 : w >= 134 ? 15 : 14);
   let now = $derived(live ? sizing! : width);
-  let handled = $derived(count > 60 && !choosing && !tied);
+  let handled = $derived(count > 60 && !choosing && !tied && !picked);
 </script>
 
-<nav class={{ both, narrow: now < 148 }} style:--letters={`${letters(width)}px`} style:--small={`${letters(now) - 2}px`} style:--laid={live ? `${width}px` : null} aria-label={chosen?.name}>
+<nav class={{ both, narrow: now < 148 }} style:--letters={`${letters(width)}px`} style:--small={`${letters(now) - 2}px`} style:--laid={live ? `${width}px` : null} aria-label={whole ? t('groupAll') : chosen?.name}>
   <div class="head">
     <button class="name" aria-expanded={choosing} onclick={() => (choosing = !choosing)}>
-      {#if chosen}{#key dict}<DictIcon id={dict} name={chosen.name} {dark} size={22} />{/key}{/if}
-      <b dir="auto">{chosen?.name ?? ''}</b><i class={{ choosing }}><Icon name="down" /></i>
+      {#if whole}<Icon name="books" />{:else if chosen}{#key dict}<DictIcon id={dict} name={chosen.name} {dark} size={22} />{/key}{/if}
+      <b dir="auto">{whole ? t('groupAll') : (chosen?.name ?? '')}</b><i class={{ choosing }}><Icon name="down" /></i>
     </button>
     {#if both}
-      <div class="kinds" role="tablist" aria-label={chosen?.name}>
+      <div class="kinds" role="tablist" aria-label={whole ? t('groupAll') : chosen?.name}>
         {#each ['kindWords', 'related'] as const as name (name)}
           <button role="tab" aria-selected={tied === (name === 'related')} data-name={t(name)} onclick={() => turn(name)}>{t(name)}</button>
         {/each}
       </div>
     {/if}
   </div>
-  <div class={['list', { covered: choosing || tied }]} style:width={live ? `${most}px` : null} style:--letters={`${letters(now)}px`} bind:this={list} {onscroll}>
+  <div class={['list', { covered: choosing || tied || picked }]} style:width={live ? `${most}px` : null} style:--letters={`${letters(now)}px`} bind:this={list} {onscroll}>
     {#each words as w (w[0])}<button class={{ on: w[0] === at }} aria-current={w[0] === at || undefined} dir="auto" onclick={() => open(w)}
-        oncontextmenu={(e) => onapart(w[1], e)}>{w[1]}</button>{/each}
+        oncontextmenu={(e) => onapart(w[1], e, whole ? undefined : dict)}>{w[1]}</button>{/each}
   </div>
-  {#if tied && !choosing}<RelatedWords {dict} {word} bind:along sizing={sizing !== undefined} {onopen} {onapart} {onfail} />{/if}
+  {#if tied && whole}
+    <!-- It stays as it is under the list of dictionaries. -->
+    <div class={{ covered: choosing || picked }}><RelatedAll of={sources} read={reading} goes={!prefs.panelAsk && reading !== main} sizing={sizing !== undefined} onopen={openTied} onapart={(w, e) => onapart(w, e)} {onfail} /></div>
+  {:else if tied && !choosing}<RelatedWords {dict} {word} bind:along sizing={sizing !== undefined} onopen={(w) => onopen(w, dict)} onapart={(w, e) => onapart(w, e, dict)} {onfail} />{/if}
+  {#if picked && !choosing}
+    <div class="list picked">
+      <button class="dict back" aria-label={t('back')} onclick={unpick}><Icon name="back" /><span dir="auto">{picked.word}</span></button>
+      {#each picked.books as d (d.id)}
+        <button class={['dict', { on: d.id === picked.at }]} onclick={() => goTo(d.id)}><DictIcon id={d.id} name={d.name} {dark} size={22} /><span dir="auto">{d.name}</span></button>
+      {:else}
+        <p>{t('notIn')}</p>
+      {/each}
+      {#if tied && picked.books.length && picked.word !== main}
+        <button class="dict near" onclick={() => { const all = picked!.books.map((d) => ({ id: d.id, word: d.words[0] })); goOn(picked!.word, all); unpick(); }}><Icon name="family" /><span>{t('panelNear', picked.word)}</span></button>
+      {/if}
+    </div>
+  {/if}
   {#if choosing}
     <div class="list dicts">
+      <button class={['dict', { on: whole }]} onclick={() => choose()}><Icon name="books" /><span>{t('groupAll')}<small>{t('panelHere')}</small></span></button>
       {#each dicts as d (d.id)}
-        <button class={['dict', { on: d.id === dict }]} onclick={() => choose(d.id)}><DictIcon id={d.id} name={d.name} {dark} size={22} /><span dir="auto">{d.name}</span></button>
+        <button class={['dict', { on: !whole && d.id === dict }]} onclick={() => choose(d.id)}><DictIcon id={d.id} name={d.name} {dark} size={22} /><span dir="auto">{d.name}</span></button>
       {/each}
     </div>
   {/if}
@@ -450,7 +573,44 @@
   .covered {
     visibility: hidden;
   }
+  .covered :global(*) {
+    visibility: hidden;
+  }
+  .picked {
+    position: absolute;
+    top: var(--head);
+    right: 0;
+    bottom: 0;
+    left: 0;
+  }
+  .list .back {
+    color: var(--accent);
+    font-size: var(--letters);
+    font-weight: 600;
+  }
+  .list .near {
+    margin-top: 8px;
+    color: var(--accent);
+  }
+  .picked p {
+    margin: 10px;
+    color: var(--dim);
+    font-size: 14px;
+  }
+  .name :global(svg),
+  .dict :global(svg) {
+    flex: none;
+    width: 22px;
+    height: 22px;
+  }
+  .dict small {
+    display: block;
+    color: var(--dim);
+    font-size: 12px;
+    font-weight: 400;
+  }
   .dicts {
+    background: var(--bg);
     position: absolute;
     top: 50px;
     right: 0;
