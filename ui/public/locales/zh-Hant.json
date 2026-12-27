@@ -91,6 +91,8 @@
  "setHoldTab": "長按單字在新分頁中開啟",
  "setHoldTabOn": "若要選取和複製詞條文字，請關閉",
  "setHoldTabOff": "目前長按為選取文字",
+ "setSwipeTab": "從單字處滑動可在新分頁中開啟",
+ "setSwipeTabAbout": "將手指放在單字上並向左滑動",
  "setEachTab": "每個單字在獨立分頁中開啟",
  "setEachTabAbout": "否則新單字會在同一分頁中取代上一個單字",
  "setBehind": "在背景開啟分頁",

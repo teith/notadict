@@ -91,6 +91,8 @@
  "setHoldTab": "Tenendo premuta una parola si apre in una nuova scheda",
  "setHoldTabOn": "Disattiva per selezionare e copiare il testo delle voci",
  "setHoldTabOff": "Ora la pressione prolungata seleziona il testo",
+ "setSwipeTab": "Scorrendo da una parola si apre in una nuova scheda",
+ "setSwipeTabAbout": "Metti il dito sulla parola e scorri a sinistra",
  "setEachTab": "Ogni parola nella propria scheda",
  "setEachTabAbout": "Altrimenti la nuova parola sostituisce la precedente nella stessa scheda",
  "setBehind": "Apri le schede in background",

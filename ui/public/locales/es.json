@@ -91,6 +91,8 @@
  "setHoldTab": "Mantener pulsada una palabra la abre en otra pestaña",
  "setHoldTabOn": "Desactive para seleccionar y copiar texto de los artículos",
  "setHoldTabOff": "Ahora la pulsación larga selecciona texto",
+ "setSwipeTab": "Deslizar desde una palabra la abre en otra pestaña",
+ "setSwipeTabAbout": "Ponga el dedo en la palabra y deslice a la izquierda",
  "setEachTab": "Cada palabra en su propia pestaña",
  "setEachTabAbout": "Si no, la palabra nueva sustituye a la anterior en la misma pestaña",
  "setBehind": "Abrir pestañas en segundo plano",

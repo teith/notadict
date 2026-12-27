@@ -91,6 +91,8 @@
  "setHoldTab": "Nhấn giữ một từ để mở trong thẻ mới",
  "setHoldTabOn": "Tắt đi để chọn và sao chép văn bản",
  "setHoldTabOff": "Hiện nhấn giữ sẽ chọn văn bản",
+ "setSwipeTab": "Vuốt từ một từ để mở trong thẻ mới",
+ "setSwipeTabAbout": "Đặt ngón tay lên từ rồi vuốt sang trái",
  "setEachTab": "Mỗi từ trong một thẻ riêng",
  "setEachTabAbout": "Nếu không, từ mới sẽ thay từ trước trong cùng thẻ",
  "setBehind": "Mở thẻ trong nền",

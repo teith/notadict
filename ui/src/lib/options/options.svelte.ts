@@ -95,6 +95,7 @@ export const options: Option[] = [
 
   { part: 'touch', name: 'setTap', about: 'setTapAbout', find: 'findTap', kind: 'toggle', key: 'tapWord' },
   { part: 'touch', name: 'setHoldTab', about: () => (prefs.holdTab ? 'setHoldTabOn' : 'setHoldTabOff'), find: 'findHold', kind: 'toggle', key: 'holdTab' },
+  { part: 'touch', name: 'setSwipeTab', about: 'setSwipeTabAbout', find: 'findSwipe', kind: 'toggle', key: 'swipeTab' },
   { part: 'touch', name: 'setDouble', about: 'setDoubleAbout', find: 'findDouble', kind: 'toggle', key: 'doubleTap' },
   { part: 'touch', name: 'help', find: 'findHelp', kind: 'view', view: HelpLink },
   { part: 'touch', name: 'setVolume', when: android, kind: 'toggle', key: 'volumeKeys' },

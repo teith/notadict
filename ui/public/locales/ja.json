@@ -91,6 +91,8 @@
  "setHoldTab": "長押しで単語を新しいタブで開く",
  "setHoldTabOn": "記事の文字を選択してコピーするにはオフにします",
  "setHoldTabOff": "現在、長押しは文字の選択です",
+ "setSwipeTab": "単語からスワイプして新しいタブで開く",
+ "setSwipeTabAbout": "単語に指を置いて左にスワイプします",
  "setEachTab": "単語ごとに別のタブで開く",
  "setEachTabAbout": "オフのときは、同じタブで前の単語と入れ替わります",
  "setBehind": "タブをバックグラウンドで開く",

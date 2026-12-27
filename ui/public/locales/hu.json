@@ -91,6 +91,8 @@
  "setHoldTab": "A szó nyomva tartása új lapon nyitja meg",
  "setHoldTabOn": "Kapcsolja ki, ha szöveget szeretne kijelölni és másolni",
  "setHoldTabOff": "A nyomva tartás most szöveget jelöl ki",
+ "setSwipeTab": "A szóról induló húzás új lapon nyitja meg",
+ "setSwipeTabAbout": "Tegye az ujját a szóra, és húzza balra",
  "setEachTab": "Minden szó saját lapon",
  "setEachTabAbout": "Egyébként az új szó ugyanazon a lapon felváltja az előzőt",
  "setBehind": "Lapok megnyitása a háttérben",

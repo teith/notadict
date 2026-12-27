@@ -91,6 +91,8 @@
  "setHoldTab": "Long-press a word to open it in a new tab",
  "setHoldTabOn": "Turn this off to select and copy text in articles",
  "setHoldTabOff": "A long press now selects text",
+ "setSwipeTab": "Swipe from a word to open it in a new tab",
+ "setSwipeTabAbout": "Put your finger on the word and swipe left",
  "setEachTab": "Open every word in its own tab",
  "setEachTabAbout": "When off, a new word replaces the previous one in the same tab",
  "setBehind": "Open tabs in the background",

@@ -145,6 +145,8 @@ const defaults = {
   eachTab: false,
   /** Holding a word in an article opens it in a new tab instead of selecting it. */
   holdTab: false,
+  /** A swipe from a word, the way that closes the side panel, opens it in a new tab. Holding can select meanwhile. */
+  swipeTab: false,
   /** New tabs wait until they are chosen. */
   tabsBehind: true,
   /** Web pages about a word; its place in the address is %GDWORD%, as in GoldenDict. */

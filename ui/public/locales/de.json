@@ -91,6 +91,8 @@
  "setHoldTab": "Langes Drücken öffnet ein Wort in neuem Tab",
  "setHoldTabOn": "Ausschalten, um Text in Artikeln zu markieren und zu kopieren",
  "setHoldTabOff": "Langes Drücken markiert jetzt Text",
+ "setSwipeTab": "Wischen ab einem Wort öffnet es in neuem Tab",
+ "setSwipeTabAbout": "Finger auf das Wort legen und nach links wischen",
  "setEachTab": "Jedes Wort in eigenem Tab",
  "setEachTabAbout": "Sonst ersetzt ein neues Wort das vorige im selben Tab",
  "setBehind": "Tabs im Hintergrund öffnen",
