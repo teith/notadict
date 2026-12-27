@@ -82,6 +82,8 @@ const defaults = {
   /** The reader was told once that there is such a setting. */
   picturesOffered: false,
   tapWord: true,
+  /** Two taps on an empty place of an article leave only its dictionary, two more bring back the others. */
+  doubleTap: false,
   /** Where a swipe that opens the words of a dictionary may begin: anywhere in an article, near the edge, on the bar at the bottom, or nowhere. */
   swipe: 'page' as 'page' | 'edge' | 'bar' | '',
   /** How far a finger has to go for it: 0, 1 or 2. */
@@ -90,6 +92,8 @@ const defaults = {
   swipeTold: false,
   /** All words of the dictionary are one of the lists in the side panel. */
   panelWords: true,
+  /** How wide the reader has made it, in pixels; 0 for as wide as the app thinks best. */
+  panelWidth: 0,
   /** Which list it opens with when it has both; empty for the one that was seen last. */
   panelFirst: '' as '' | 'words' | 'related',
   /** The side panel shows related words, not all words of the dictionary. */
