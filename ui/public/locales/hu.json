@@ -262,6 +262,8 @@
  "swipeTold": "Húzza balra a panel bezárásához",
  "swipeSet": "Beállítás",
  "setRelated": "Rokon szavak csoportjai",
+ "panelWidth": "A panel szélessége",
+ "panelWidthAbout": "A módosításhoz húzza a panel szélét a szócikk mellett",
  "panelOpen": "Hogyan nyíljon",
  "panelLists": "Mi legyen benne",
  "panelWordsAbout": "A szótár összes szava ábécérendben",

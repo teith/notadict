@@ -262,6 +262,8 @@
  "swipeTold": "Přejetím doleva panel zavřete",
  "swipeSet": "Nastavit",
  "setRelated": "Skupiny příbuzných slov",
+ "panelWidth": "Šířka panelu",
+ "panelWidthAbout": "Změníte ji tažením za okraj panelu vedle článku",
  "panelOpen": "Jak se otevírá",
  "panelLists": "Co v něm je",
  "panelWordsAbout": "Všechna slova slovníku podle abecedy",

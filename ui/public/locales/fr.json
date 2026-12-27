@@ -262,6 +262,8 @@
  "swipeTold": "Balayez à gauche pour fermer",
  "swipeSet": "Régler",
  "setRelated": "Groupes de mots associés",
+ "panelWidth": "Largeur du panneau",
+ "panelWidthAbout": "Pour la modifier, faites glisser le bord du panneau à côté de l’article",
  "panelOpen": "Comment il s’ouvre",
  "panelLists": "Ce qu’il contient",
  "panelWordsAbout": "Tous les mots du dictionnaire par ordre alphabétique",

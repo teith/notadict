@@ -727,6 +727,13 @@
       say(t('swipeTold'), { label: t('swipeSet'), run: () => go({ at: 'setting', part: 'panel' }) }, 8000);
     }
   }
+  /** The edge of the list was moved by so much; without a number it goes back. */
+  function resize(by?: number, end = false) {
+    if (by === undefined) return void (sizing = undefined);
+    const to = fitWidth(panelWidth + by);
+    sizing = end ? undefined : to;
+    if (end && to !== panelWidth) prefs.panelWidth = to;
+  }
   /** A word from the list, in place of the one being read. */
   function leafTo(word: string) {
     if (!now) return;
@@ -1035,11 +1042,24 @@
     if (!keyboard.told) keyboard.up = innerHeight < tallest * 0.8;
   }
   let wide = $derived(broad && !popup);
-  let panelWidth = $derived(Math.round(Math.min(280, Math.max(148, width * 0.44))));
+  /** As wide as the panel is until its edge is moved. */
+  let usualWidth = $derived(wide ? 300 : Math.round(Math.min(280, Math.max(148, width * 0.44))));
+  /** On a phone that lies on its side the name and the switch of the panel share a row. */
+  let least = $derived(tallest <= 480 && width >= 560 ? 200 : 120);
+  /** Room is left for the article. */
+  let most = $derived(Math.round(wide ? Math.min(480, width * 0.4) : Math.min(400, width * 0.6)));
+  const fitWidth = (w: number) => Math.round(Math.max(least, Math.min(most, w)));
+  let panelWidth = $derived(prefs.panelWidth ? fitWidth(prefs.panelWidth) : usualWidth);
+  /** How wide it is under a finger that moves its edge. */
+  let sizing = $state<number>();
+  /** Where the article would be laid out anew under the finger, or the screen is too slow, only a line goes along. */
+  let lined = $derived(wide || prefs.reader);
+  /** The article goes along with the edge. Like the list it gets its new width after that. */
+  let edging = $derived(sizing !== undefined && !lined && leafing);
   /** On a wide screen nothing moves: the list has a place of its own. */
-  let moving = $derived(pulled !== undefined && !wide);
+  let moving = $derived((pulled !== undefined || edging) && !wide);
   /** How much of the list is out, from 0 to 1. */
-  let out = $derived(moving ? pulled! / panelWidth : leafing ? 1 : 0);
+  let out = $derived(moving && !edging ? pulled! / panelWidth : leafing ? 1 : 0);
   const across = (by: number) => `translateX(${language.rtl ? -by : by}px)`;
   /** Without groups there is nothing to choose from. */
   let choosable = $derived(!!prefs.groups.length || !!muted.ids.length);
@@ -1442,13 +1462,13 @@
 
   <div class="panes" {@attach sideways(swipe, () => onPage)}>
     {#if leafing || moving}
-      <div class={['leaves', { still: !moving }]} style:width={wide ? null : `${panelWidth}px`} style:transition={gliding ? `transform ${pace}, opacity ${pace}` : null}
+      <div class={['leaves', { still: !moving }]} style:width={`${edging ? sizing : panelWidth}px`} style:transition={gliding ? `transform ${pace}, opacity ${pace}` : null}
         style:transform={moving ? across((out - 1) * 32) : null} style:opacity={moving ? 0.3 + 0.7 * out : null}>
-        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} {dark} {below} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict, stays(panelDict)); }} onfail={fail} />
+        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} width={panelWidth} {sizing} {most} {lined} {dark} {below} onsize={resize} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict, stays(panelDict)); }} onfail={fail} />
       </div>
     {/if}
     {#if showList && !leafing}<nav class="list" bind:this={list} {onscroll}>{@render words()}</nav>{/if}
-    <div class={['stage', { gone: showList && !wide, moving }]} bind:this={stage} style:transform={moving ? across(pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
+    <div class={['stage', { gone: showList && !wide, moving }]} bind:this={stage} style:transform={moving ? across(edging ? sizing! : pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
       {#each pages as p (p.key)}
         <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} tall={tallest} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
           onmessage={(m) => onmessage(p, m)} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onwhole={seen || (found && !found.dicts.length && !suggestions) ? undefined : whole} onopen={open}
@@ -1799,7 +1819,7 @@
   }
   .wide .leaves {
     position: relative;
-    flex: 0 0 300px;
+    flex: none;
     border-right: 1px solid var(--line);
   }
   /* The list covers it: pages keep their size for the time they come back. */

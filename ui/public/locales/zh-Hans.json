@@ -262,6 +262,8 @@
  "swipeTold": "向左滑动关闭侧边栏",
  "swipeSet": "设置",
  "setRelated": "相关词分组",
+ "panelWidth": "面板宽度",
+ "panelWidthAbout": "拖动词条旁的面板边缘即可调整",
  "panelOpen": "打开方式",
  "panelLists": "显示内容",
  "panelWordsAbout": "按顺序列出词典的所有词目",

@@ -262,6 +262,8 @@
  "swipeTold": "왼쪽으로 밀면 패널이 닫힙니다",
  "swipeSet": "설정",
  "setRelated": "관련어 그룹",
+ "panelWidth": "패널 너비",
+ "panelWidthAbout": "바꾸려면 본문 옆 패널의 가장자리를 끄세요",
  "panelOpen": "여는 방법",
  "panelLists": "표시할 목록",
  "panelWordsAbout": "사전의 모든 단어를 순서대로 표시",

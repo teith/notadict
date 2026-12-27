@@ -262,6 +262,8 @@
  "swipeTold": "Swipe left to close the panel",
  "swipeSet": "Set up",
  "setRelated": "Groups of related words",
+ "panelWidth": "Width of the panel",
+ "panelWidthAbout": "To change it, drag the edge of the panel beside an article",
  "panelOpen": "How it opens",
  "panelLists": "What is in it",
  "panelWordsAbout": "All words of the dictionary in alphabetical order",
