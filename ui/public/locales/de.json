@@ -33,6 +33,8 @@
  "removeAsk": "„{0}“ aus diesem Browser entfernen?",
  "noSpeech": "Dieses Gerät hat keine Sprachausgabe für diese Sprache",
  "noSound": "Der Ton konnte nicht abgespielt werden",
+ "soundLost": "Die Aufnahme „{0}“ ist weder im Wörterbuch noch daneben. Seine Töne liegen vielleicht in einer eigenen Datei.",
+ "soundBad": "Dieses Gerät kann die Aufnahme nicht abspielen: {0}",
  "busy": "Das Wörterbuch ist in einem anderen Tab geöffnet. Schließen Sie ihn und laden Sie die Seite neu.",
  "empty": "In diesem Ordner gibt es keine unterstützten Wörterbücher",
  "error": "Fehler: {0}",

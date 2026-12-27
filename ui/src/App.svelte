@@ -29,7 +29,7 @@
   import { opened } from './lib/opened';
   import { cache, load, look, paint, painted, panelOn, prefs, setSystemDynamic, setSystemFont, store, tiedMay, tiedOn } from './lib/settings.svelte.ts';
   import { film } from './lib/film.svelte.ts';
-  import { play } from './lib/sound';
+  import { play, whySilent } from './lib/sound';
   import { countDict, countWord, stats } from './lib/stats.svelte';
   import { reopen, step, turn, type Tab } from './lib/tabs';
   import TabStrip from './lib/TabStrip.svelte';
@@ -1686,7 +1686,7 @@
     <Sheet title={article.name} onclose={lower}>
       <ArticleMenu {article} voice={!!page?.voices[article.id]} several={shown.length > 1}
         oncopy={() => send([article!], false)} onshare={() => send([article!], true)}
-        onplay={() => { const id = article!.id; lower(); void play(id, page!.voices[id]).catch(() => say(t('noSound'))); }}
+        onplay={() => { const id = article!.id; lower(); void play(id, page!.voices[id]).catch((e) => say(whySilent(e), undefined, 6000)); }}
         onpictures={(urls) => illustrate(article!.id, article!.words.join('\n'), urls)}
         ononly={() => only(article!.id)} onmute={() => mute(article!.id)}
         onabout={() => { about = article!.id; raise('dict'); }} />

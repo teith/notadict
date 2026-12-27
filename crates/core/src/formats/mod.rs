@@ -180,6 +180,13 @@ pub fn unpacked(path: &str) -> &str {
     path.strip_suffix(".dz").or(path.strip_suffix(".DZ")).unwrap_or(path)
 }
 
+/// What names of files next to a dictionary begin with: `name.dsl.files.zip` and `name.dsl.dz.files.zip` both
+/// go with `name.dsl.dz` as well as with `name.dsl`.
+pub fn beside(path: &str) -> [String; 2] {
+    let plain = unpacked(path);
+    [plain.to_string(), format!("{plain}.dz")]
+}
+
 /// The path without the extensions of the format. For a list of electronic books it is the
 /// folder.
 pub fn stem(path: &str) -> &str {

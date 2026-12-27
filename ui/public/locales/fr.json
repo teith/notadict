@@ -33,6 +33,8 @@
  "removeAsk": "Supprimer « {0} » de ce navigateur ?",
  "noSpeech": "Cet appareil n’a pas de synthèse vocale pour cette langue",
  "noSound": "Impossible de lire le son",
+ "soundLost": "L’enregistrement « {0} » n’est ni dans le dictionnaire ni à côté. Ses sons sont peut-être dans un fichier séparé.",
+ "soundBad": "Cet appareil ne peut pas lire l’enregistrement : {0}",
  "busy": "Le dictionnaire est ouvert dans un autre onglet. Fermez-le et rechargez cette page.",
  "empty": "Ce dossier ne contient aucun dictionnaire pris en charge",
  "error": "Erreur : {0}",

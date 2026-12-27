@@ -33,6 +33,8 @@
  "removeAsk": "‘{0}’ uit deze browser verwijderen?",
  "noSpeech": "Dit apparaat heeft geen spraak voor deze taal",
  "noSound": "Het geluid kon niet worden afgespeeld",
+ "soundLost": "De opname ‘{0}’ staat niet in het woordenboek en ook niet ernaast. De geluiden staan misschien in een apart bestand.",
+ "soundBad": "Dit apparaat kan de opname niet afspelen: {0}",
  "busy": "Het woordenboek is open in een ander tabblad. Sluit dat en laad deze pagina opnieuw.",
  "empty": "Er staan geen ondersteunde woordenboeken in deze map",
  "error": "Fout: {0}",
