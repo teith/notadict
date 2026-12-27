@@ -1675,11 +1675,27 @@ impl Near<'_> {
         Ok(out)
     }
 
+    /// "S132" where "S001" is there too: pages of a source or an appendix. "Z8000" is a name.
+    fn numbered(&self, word: &str) -> bool {
+        let letters = word.len() - word.trim_start_matches(|c: char| c.is_ascii_uppercase()).len();
+        let (code, number) = word.split_at(letters);
+        (1..=3).contains(&letters) && (3..=5).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit())
+            && (1..=3).any(|n| self.look(&fold(&format!("{code}{n:0len$}", len = number.len())), None).is_some())
+    }
+
     /// Puts a word on the screen, unless it is the word itself, a sentence or not in the
     /// same writing: those are translations, abbreviations, marks of grammar.
     fn show(&mut self, kind: &'static str, by: &str, mut word: String) {
         // Pages that serve others are not words.
         if word.starts_with(['@', '↑']) || word.contains('=') || word.contains("&amp;") {
+            return;
+        }
+        // "Infinitiv, substantivierter" is a page of a grammar that has a list of such words. "Kleene, Stephen" is a name.
+        let turned = |w: &str| w.split_once(", ").is_some_and(|w| w.1.starts_with(char::is_lowercase)) && rel::without_end(w).is_none();
+        if kind == "near" && turned(&word) && !turned(&self.shown) {
+            return;
+        }
+        if kind != "topic" && self.numbered(&word) && !self.numbered(&self.shown) {
             return;
         }
         // "bank_2" is the second page of "bank".
@@ -2126,11 +2142,18 @@ impl Near<'_> {
         // "Состояние" and "данные осмотра" do not tell that they are of one root, but "finden" and "Fund" do.
         let shorter: Vec<(usize, [Vec<u16>; 2])> = unsaid.iter().enumerate()
             .flat_map(|(i, k)| family::without_beginning(rules, self, &w, &k.word).into_iter().map(move |p| (i, p))).take(SHORTER).collect();
-        let words: Vec<String> = shorter.iter().flat_map(|p| &p.1).map(|w| String::from_utf16_lossy(w)).collect();
-        for ((i, [a, b]), said) in shorter.iter().zip(self.speeches(&words, habits)?.chunks(2)) {
-            // That both take the same beginning speaks for them too.
-            if one_root(a, &said[0], b, &said[1], HELP) && !found.iter().any(|f| f.word == unsaid[*i].word) {
-                found.push(unsaid[*i].clone());
+        if !shorter.is_empty() {
+            // Or "Befund" stands further down in the article, in a table or a remark at its end.
+            let there: HashSet<Vec<u16>> = own.html.iter()
+                .flat_map(|html| fulltext::words(&text::plain(short(html))).filter_map(|w| letters(&w.0)).collect::<Vec<_>>()).collect();
+            let words: Vec<String> = shorter.iter().flat_map(|p| &p.1).map(|w| String::from_utf16_lossy(w)).collect();
+            for ((i, [a, b]), said) in shorter.iter().zip(self.speeches(&words, habits)?.chunks(2)) {
+                let k = &unsaid[*i];
+                let inside = there.contains(&k.word) && !mine.means.contains(&k.word);
+                // That both take the same beginning speaks for them too.
+                if (inside || one_root(a, &said[0], b, &said[1], HELP)) && !found.iter().any(|f| f.word == k.word) {
+                    found.push(k.clone());
+                }
             }
         }
         // Compounds come after the words made of this one alone: there can be hundreds.

@@ -840,6 +840,39 @@ fn other_beginnings_of_one_word() {
     assert!(!family("finden").contains('['), "{}", family("finden"));
 }
 
+/// A dictionary of phrases has "Befund" far down in a table, and one of etymology has pages of its grammar
+/// and its sources among the words.
+#[test]
+fn words_far_down_and_pages_that_are_no_words() {
+    let article = |w: &str, lines: &[String]| format!("{w}\n{}", lines.iter().map(|l| format!("\t[m1]{l}[/m]\n")).collect::<String>());
+    let one = |w: &str, text: &str| article(w, &[text.to_string()]);
+    let mut all: Vec<String> = Vec::new();
+    for root in "stellen halten fahren nehmen zahlen suchen lassen treten schreiben legen handeln kleiden steigen dienen reisen werben".split(' ') {
+        all.extend(["", "be", "er", "auf", "vor", "ab"].iter().map(|start| one(&format!("{start}{root}"), "-")));
+    }
+    let rows: Vec<String> = (1..40).map(|n| format!("{n}.{} 4.3 {n}", if n == 30 { "Befund".into() } else { format!("Wort{}", (b'a' + (n % 26) as u8) as char) })).collect();
+    all.push(article("befinden", &rows));
+    all.extend(["finden", "Fund", "Befund"].map(|w| one(w, "-")));
+    // Without a word in the table there is nothing that speaks for the pair.
+    all.extend(["binden", "Bund", "abbinden", "Abbund"].map(|w| one(w, "-")));
+    let b = Book::new("de.dsl", &dsl("German", "German", &all.concat())).ready();
+    let group = |b: &Book, w: &str, kind: &str| b.of(w).split("; ").find(|g| g.starts_with(&format!("{kind}: "))).unwrap_or("").to_string();
+    assert!(group(&b, "befinden", "family").contains("Befund"), "{}", b.of("befinden"));
+    assert!(!group(&b, "abbinden", "family").contains("Abbund"), "{}", b.of("abbinden"));
+
+    let b = Book::new("paul.dsl", &dsl("German", "German", &[
+        one("leben", "existieren [ref]S132[/ref] [ref]Z8000[/ref] [ref]weben[/ref]"),
+        one("weben", "ein Tuch machen"),
+        one("Infinitiv, substantivierter", "[ref]leben[/ref]"),
+        one("S001", "Anfang"), one("S132", "Medizin"), one("Z8000", "ein Prozessor"),
+    ].concat())).ready();
+    let leben = b.of("leben");
+    assert!(!leben.contains("Infinitiv") && !leben.contains("S132"), "{leben}");
+    assert!(leben.contains("Z8000") && leben.contains("weben"), "{leben}");
+    // Who reads such a page has what it leads to.
+    assert!(b.of("Infinitiv, substantivierter").contains("leben"), "{}", b.of("Infinitiv, substantivierter"));
+}
+
 /// The lists of dictd leave out hyphens, and several of their words may have one article.
 #[test]
 fn headwords_of_dictd() {
