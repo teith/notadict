@@ -377,3 +377,9 @@ select {
 [dir='auto'] {
   text-align: left;
 }
+/* Android takes a blue of its own, on which dark letters or pale ones are hard to read. */
+input::selection,
+textarea::selection {
+  background: var(--m3-primary);
+  color: var(--m3-on-primary);
+}

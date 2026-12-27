@@ -183,6 +183,10 @@ impl<R: Runtime> Host<R> {
         Ok(())
     }
 
+    pub fn follow(&self, _on: bool) -> Result<(), String> {
+        Ok(())
+    }
+
     pub fn volume_keys(&self, _on: bool) -> Result<(), String> {
         Ok(())
     }

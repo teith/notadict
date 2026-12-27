@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Going to the search from an article no longer selects the word in the field: the cursor stands at its end. Settings → Search → “Select the word in the search field” brings the selection back, so that the first letter replaces the word. Selected words in fields have colours of the theme now and can be read in the dark one.
+- The search field can stand at the bottom, in one block with the buttons there: on the start screen, in the search and in articles alike, and above the keyboard while you type, going up together with it. An article gets a little more room by that. Settings → Tabs and bars → “Search field at the bottom”. Off by default. On wide screens and in the window over other apps it stays at the top.
 - Recordings and pictures of a DSL or XDXF dictionary are also found in an archive or a folder whose name has the ".dz" of the dictionary: `name.dsl.dz.files.zip`, `name.dsl.dz.files`. Before, such an archive was taken for a part of the dictionary, but never opened, and its loudspeakers were silent.
 - Old recordings in ADPCM, a kind of `.wav` that Android and browsers cannot play, are heard now.
 - When a recording cannot be heard, the message tells why: it is missing, its archive is damaged, or the device cannot play it.

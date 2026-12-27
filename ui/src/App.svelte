@@ -553,7 +553,9 @@
     focused = true;
     if (screen.at === 'search' || screen.at === 'texts') return;
     go({ at: 'search' });
-    input?.select();
+    if (prefs.selectWord) input?.select();
+    // A touch puts it elsewhere a moment later.
+    else input?.setSelectionRange(query.length, query.length);
     void suggest();
   }
   /** The keyboard, from the bottom of the screen. */
@@ -1136,9 +1138,59 @@
     broad = innerWidth >= 900;
     tallest = innerWidth === widest ? Math.max(tallest, innerHeight) : innerHeight;
     widest = innerWidth;
+    height = innerHeight;
     if (!keyboard.told) keyboard.up = innerHeight < tallest * 0.8;
   }
   let wide = $derived(broad && !popup);
+
+  /**
+   * The field at the bottom goes up with the keyboard, not after it: how far, in pixels, until the window has got its
+   * new height. Android 11 and newer tell when the keyboard moves, and how. For older ones it goes up at a touch, as
+   * high as the keyboard was the last time.
+   */
+  let lift = $state(0);
+  let height = $state(innerHeight);
+  let shift = $derived(Math.max(0, lift - (tallest - height)));
+  let dock = $state<HTMLElement>();
+  let rising: Animation | undefined, late = 0;
+  const keys = load<Record<string, number>>('keys', {});
+  function rise(by: number, ms: number, way: number[]) {
+    const el = document.activeElement;
+    if (!low || typing || !el || !dock?.contains(el) || !el.matches('input')) return false;
+    if (lift) return true;
+    const from = el.getBoundingClientRect().bottom;
+    // The buttons make room at once, and the field goes on from where it was.
+    flushSync(() => (lift = by));
+    const start = from - el.getBoundingClientRect().bottom - shift;
+    if (!prefs.reader) rising = dock.animate?.(way.map((part) => ({ transform: `translateY(${start - (start + shift) * part}px)` })), ms);
+    clearTimeout(late);
+    late = window.setTimeout(() => {
+      if (!lift) return;
+      // There may be a real keyboard now.
+      delete keys[innerWidth];
+      store('keys', keys);
+      fallBack();
+    }, 1500);
+    return true;
+  }
+  function fallBack() {
+    lift = 0;
+    rising?.cancel();
+  }
+  /** At a touch. A field that has kept the focus while the keyboard was away only hears of a click. */
+  function guess() {
+    if (native && !first?.start.follows && keys[innerWidth]) rise(keys[innerWidth], 220, [0, 0.42, 0.72, 0.88, 0.96, 1]);
+  }
+  Object.assign(window, { lift: (by: number, ms = 0, way: number[] = []) => (by ? rise(by / devicePixelRatio, ms, way) : fallBack()) });
+  $effect(() => {
+    const now = tallest - height;
+    if (!low || !typing || now < 80) return;
+    if (keys[innerWidth] !== now) {
+      keys[innerWidth] = now;
+      store('keys', keys);
+    }
+    if (untrack(() => lift)) fallBack();
+  });
   /** As wide as the panel is until its edge is moved. */
   let usualWidth = $derived(wide ? 300 : Math.round(Math.min(280, Math.max(148, width * 0.44))));
   /** On a phone that lies on its side the name and the switch of the panel share a row. */
@@ -1177,6 +1229,11 @@
     : ['favorites', 'progress', 'dicts', 'settings'].includes(screen.at) || bare && screen.at === 'home' ? ''
     : screen.at === 'setting' ? (wide ? '' : 'title')
     : ['tabs', 'review', 'reading', 'headwords', 'bars'].includes(screen.at) ? 'title' : 'search');
+  /**
+   * The field for a word is at the bottom, on every screen that has it: a field that changes sides would have to be
+   * looked for. It shares one block with the buttons there, for two bars one over the other are too many on a phone.
+   */
+  let low = $derived(prefs.searchLow && !popup && !wide && (head === 'search' || overlay === 'find'));
   let title = $derived(screen.at === 'headwords' ? dicts.find((d) => screen.at === 'headwords' && d.id === screen.id)?.name ?? ''
     : screen.at === 'setting' ? t(parts.find((p) => screen.at === 'setting' && p.id === screen.part)!.name)
     : screen.at === 'tabs' || screen.at === 'review' || screen.at === 'reading' || screen.at === 'bars' ? t(screen.at) : '');
@@ -1192,6 +1249,8 @@
   let around = $state({ above: 66, below: 78 });
   // svelte-ignore state_referenced_locally
   ({ above, below } = load('covered', around));
+  /** The bar at the bottom is there. */
+  let footed = $derived(!typing && !lift && overlay !== 'find' && (screen.at === 'word' || !popup));
   function cover(at: 'above' | 'below', height: number) {
     if (at === 'above') above = height; else below = height;
     if (screen.at === 'word') around[at] = height;
@@ -1413,6 +1472,9 @@
   later(() => void $effect.root(() => {
     $effect(() => backend.popupFull(prefs.popupFull));
     $effect(() => {
+      if (!waits && !popup) backend.follow(prefs.searchLow);
+    });
+    $effect(() => {
       // Android may take the page away from the app, and the next one goes on here.
       if (!waits && !popup) backend.reading(screen.at === 'word' ? now?.word ?? '' : '', tab);
     });
@@ -1512,17 +1574,12 @@
   {/if}
 {/snippet}
 
-<div class={['app', { wide, away: screen.at === 'word' && !bare && prefs.hideBars && !bars && !overlay, split: leafing && !wide }]} style:--words={leafing && !wide ? `${panelWidth}px` : null}
-  style:--above={`${above}px`} style:--below={`${below}px`}>
-  {#if side}<Grip bind:side />{/if}
-  <div class="top">
-  <div class="fade"></div>
-  <div class="bars" {@attach tall((h) => cover('above', h), at, strip, edges.top)}>
+{#snippet field()}
   {#if head || overlay === 'find'}<header>
     {#if overlay === 'find'}
       <form onsubmit={(e) => { e.preventDefault(); seek(1); }} role="search">
         <button type="button" class="icon" aria-label={t('back')} onclick={lower}><Icon name="back" /></button>
-        <input bind:this={finder} bind:value={wanted} oninput={() => (hit = 0)} type="text" enterkeyhint="next" placeholder={t('findOnPage')}
+        <input bind:this={finder} bind:value={wanted} onclick={guess} oninput={() => (hit = 0)} type="text" enterkeyhint="next" placeholder={t('findOnPage')}
           aria-label={t('findOnPage')} autocomplete="off" autocapitalize="off" spellcheck="false" />
         {#if finding}<output>{total ? `${hit + 1}/${total}` : '0'}</output>{/if}
         <button type="button" class="icon" aria-label={t('previous')} disabled={!total} onclick={() => seek(-1)}><Icon name="up" /></button>
@@ -1537,7 +1594,7 @@
       <form class={{ busy: focused }} {onsubmit} role="search">
         {#if popup || screen.at !== 'home'}{@render leave()}
         {:else}<i class="lens"><Icon name="search" /></i>{/if}
-        <input bind:this={input} bind:value={query} {oninput} {onfocus} onblur={() => (focused = false)} type="text" inputmode="search" enterkeyhint="search"
+        <input bind:this={input} bind:value={query} onclick={guess} {oninput} {onfocus} onblur={() => (focused = false)} type="text" inputmode="search" enterkeyhint="search"
           placeholder={t(screen.at === 'texts' ? 'texts' : 'search')} aria-label={t(screen.at === 'texts' ? 'texts' : 'search')} autocomplete="off" autocapitalize="off" spellcheck="false" />
         {#if screen.at === 'word'}
           {#each fitting('top') as id (id)}
@@ -1563,7 +1620,8 @@
       </form>
     {/if}
   </header>{/if}
-
+{/snippet}
+{#snippet kindsOf()}
   <!-- A choice for those who are searching; at home there is nothing to choose yet. -->
   {#if ['search', 'texts'].includes(screen.at) && !bare && !popup}
     <div class="kinds" role="tablist" aria-label={t('search')}>
@@ -1577,6 +1635,15 @@
       </button>
     </div>
   {/if}
+{/snippet}
+
+<div class={['app', { wide, away: screen.at === 'word' && !bare && prefs.hideBars && !bars && !overlay, split: leafing && !wide, low }]} style:--words={leafing && !wide ? `${panelWidth}px` : null}
+  style:--above={`${above}px`} style:--below={`${below}px`}>
+  {#if side}<Grip bind:side />{/if}
+  <div class="top">
+  <div class="fade"></div>
+  <div class="bars" {@attach tall((h) => cover('above', h), at, strip, edges.top)}>
+  {#if !low}{@render field()}{@render kindsOf()}{/if}
   {#if strip && !full && (screen.at !== 'search' || wide)}
     <TabStrip {tabs} tab={screen.at === 'word' ? tab : 0} {wide} onopen={(x) => openTab(x.id)} onclose={closeTab} onnew={newTab} />
   {/if}
@@ -1653,14 +1720,20 @@
   {/if}
 
   {#if edges.buttons}<div class="fade buttons"></div>{/if}
-  {#if !typing && overlay !== 'find'}
-    {#if prefs.reader && (screen.at === 'word' || !popup)}<div class="fade paper"></div>{/if}
-    {#if screen.at === 'word'}
-      <footer {@attach fitted} {@attach tall((h) => cover('below', h), edges.bottom)} {@attach sideways(swipe, () => (prefs.swipe === 'bar' ? swipes : undefined))} class={['tools', { bold: !prefs.captions }]}>{#each fitting('bottom') as id (id)}{@render button(id)}{/each}</footer>
-    {:else if !popup}
-      <footer {@attach fitted} {@attach tall((h) => cover('below', h), edges.bottom)} class={['sections', { bold: !prefs.captions }]}>{#each bar('main') as id (id)}{@render button(id)}{/each}</footer>
-    {/if}
-  {/if}
+  {#if prefs.reader && footed}<div class="fade paper"></div>{/if}
+  <div class={['foot', { alone: !footed }]} {@attach tall((h) => footed && cover('below', h), at, edges.bottom)}>
+    <div class={{ dock: low }} bind:this={dock} style:transform={shift ? `translateY(${-shift}px)` : null}
+      onfocusin={guess} onfocusout={fallBack}>
+      {#if low}{@render kindsOf()}{@render field()}{/if}
+      {#if footed}
+        {#if screen.at === 'word'}
+          <footer {@attach fitted} {@attach sideways(swipe, () => (prefs.swipe === 'bar' ? swipes : undefined))} class={['tools', { bold: !prefs.captions }]}>{#each fitting('bottom') as id (id)}{@render button(id)}{/each}</footer>
+        {:else}
+          <footer {@attach fitted} class={['sections', { bold: !prefs.captions }]}>{#each bar('main') as id (id)}{@render button(id)}{/each}</footer>
+        {/if}
+      {/if}
+    </div>
+  </div>
 
   {#if overlay === 'menu'}
     <Sheet onclose={lower}>
@@ -2116,15 +2189,50 @@
     width: 44px;
     color: var(--dim);
   }
-  /* Floating pill bottom navigation bar in APKUpdater Material 3 Expressive style */
-  footer {
-    display: flex;
-    align-items: center;
+  .foot {
     position: absolute;
     right: 0;
     bottom: 0;
     left: 0;
     z-index: 3;
+    /* What is between the bars can be touched. */
+    pointer-events: none;
+  }
+  footer,
+  .dock {
+    pointer-events: auto;
+  }
+  /* One block: what is searched in, the field, and the buttons in the place that they always have. */
+  .dock {
+    margin: 4px 12px calc(10px + var(--edge-bottom));
+    padding-top: 6px;
+    border-radius: 28px;
+    background: var(--m3-surface-high);
+    box-shadow: var(--bar-shadow);
+  }
+  /* The keyboard covers what is left for the bar of the system. */
+  .alone .dock {
+    margin-bottom: calc(6px + var(--edge-bottom));
+    padding-bottom: 6px;
+  }
+  .dock header {
+    padding: 0 6px;
+  }
+  .dock form {
+    height: 48px;
+    background: var(--bg);
+    box-shadow: none;
+  }
+  .dock form.busy {
+    box-shadow: 0 0 0 2px var(--m3-primary);
+  }
+  .dock .kinds {
+    margin: 0 6px 6px;
+  }
+  /* Floating pill bottom navigation bar in APKUpdater Material 3 Expressive style */
+  footer {
+    display: flex;
+    align-items: center;
     margin: 4px 12px calc(10px + var(--edge-bottom));
     padding: 4px 6px;
     min-height: 64px;
@@ -2191,6 +2299,11 @@
     font-weight: 500;
   }
   /* Every button is as wide as its caption needs, and what is left is shared. */
+  .dock footer {
+    margin: 0;
+    background: none;
+    box-shadow: none;
+  }
   .snug button {
     flex: 1 1 auto;
     padding: 0 3px;
@@ -2339,6 +2452,10 @@
     padding: 0 16px 0 12px;
     box-shadow: inset 1px 0 0 rgba(128, 128, 128, 0.35);
   }
+  .app.low .pick,
+  .app.low .notice {
+    bottom: calc(var(--below) + 10px);
+  }
   .notice {
     padding: 12px 20px;
     border-radius: 16px;
@@ -2401,7 +2518,7 @@
     pointer-events: auto;
   }
   .bars,
-  footer,
+  .foot,
   .fade {
     transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
@@ -2439,8 +2556,8 @@
   .away .bars {
     transform: translateY(-100%);
   }
-  .away footer {
-    transform: translateY(calc(100% + 28px + var(--edge-bottom)));
+  .away .foot {
+    transform: translateY(calc(100% + 28px));
   }
   /* What stays is for the clock. */
   .away .top .fade {

@@ -1,5 +1,6 @@
 package dict.host
 
+import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -31,6 +32,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnLayout
 import app.tauri.plugin.JSObject
@@ -222,6 +224,7 @@ internal fun startOf(activity: Activity): JSObject {
     val mode = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
     start.put("night", mode == Configuration.UI_MODE_NIGHT_YES)
     start.put("mark", mark(activity))
+    start.put("follows", Build.VERSION.SDK_INT >= 30)
     takeText(activity.intent)?.let {
         start.put("query", it)
         if (activity.intent.hasExtra(TAB)) start.put("tab", activity.intent.getIntExtra(TAB, 0))
@@ -252,6 +255,7 @@ private fun place(activity: Activity, content: View, insets: WindowInsetsCompat)
     if (side(activity) == null) {
         // What the page leaves for the bar at the bottom stays behind the keyboard.
         val covered = maxOf(0, bottomOf(insets, keyboard) - b.bottom)
+        if (followers[activity]?.hold(covered, insets) == true) return
         content.setPadding(b.left, 0, b.right, covered)
         typing[activity] = covered > 0
         tellKeyboard(activity, covered > 0)
@@ -261,6 +265,84 @@ private fun place(activity: Activity, content: View, insets: WindowInsetsCompat)
         edges[activity] = Edges(0, 0, false)
     }
 }
+
+/** Windows with a field at the bottom of the page that goes up together with the keyboard. */
+private val followers = WeakHashMap<Activity, Follower>()
+
+internal fun follow(activity: Activity, on: Boolean) {
+    if (on == (activity in followers)) return
+    val content = activity.findViewById<View>(android.R.id.content)
+    val follower = if (on) Follower(activity, content) else null
+    if (follower != null) followers[activity] = follower else followers.remove(activity)
+    // Older ones do not tell how the keyboard moves.
+    if (Build.VERSION.SDK_INT >= 30) ViewCompat.setWindowInsetsAnimationCallback(content, follower)
+}
+
+/**
+ * The page would get its new height at once, and the field would stand in the middle of the screen before the
+ * keyboard is there. So the page keeps its height until then, and moves the field itself, as the keyboard moves.
+ */
+private class Follower(private val activity: Activity, private val content: View) : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_STOP) {
+    private var moving = false
+    /** What the page has not been given yet, and how much of it the keyboard will cover. */
+    private var held: WindowInsetsCompat? = null
+    private var covered = 0
+    private var releasing = false
+    private val end = Runnable(::release)
+
+    /** Whether the page has to wait for its new height. */
+    fun hold(covered: Int, insets: WindowInsetsCompat): Boolean {
+        val first = held == null
+        held = null
+        if (releasing) return false
+        if (covered == 0 || typing[activity] == true || (Build.VERSION.SDK_INT >= 30 && !moving)) {
+            main.removeCallbacks(end)
+            // It has gone again on its way, or so soon after it that the page has not seen its new height.
+            if (covered == 0 && (!first || typing[activity] == true)) pages[activity]?.tell("window.lift && lift(0)")
+            return false
+        }
+        held = insets
+        this.covered = covered
+        if (first && Build.VERSION.SDK_INT < 30) {
+            main.postDelayed(end, USUAL + 40)
+            lift(USUAL, DecelerateInterpolator())
+        }
+        return true
+    }
+
+    private fun release() {
+        main.removeCallbacks(end)
+        moving = false
+        val insets = held ?: return
+        releasing = true
+        place(activity, content, insets)
+        releasing = false
+    }
+
+    private fun lift(time: Long, pace: TimeInterpolator?) {
+        val way = (0..STEPS).map { it.toFloat() / STEPS }.map { pace?.getInterpolation(it) ?: it }
+        val page = pages[activity]?.takeUnless { it.empty }?.view ?: return release()
+        // The keyboard may have come for another field.
+        page.evaluateJavascript("window.lift ? lift($covered, $time, $way) : false") { if (it != "true") release() }
+    }
+
+    private fun ofKeyboard(animation: WindowInsetsAnimationCompat) = animation.typeMask and WindowInsetsCompat.Type.ime() != 0
+
+    override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+        if (ofKeyboard(animation)) moving = true
+    }
+    override fun onStart(animation: WindowInsetsAnimationCompat, bounds: WindowInsetsAnimationCompat.BoundsCompat): WindowInsetsAnimationCompat.BoundsCompat {
+        if (held != null && ofKeyboard(animation)) lift(animation.durationMillis, animation.interpolator)
+        return bounds
+    }
+    override fun onProgress(insets: WindowInsetsCompat, running: List<WindowInsetsAnimationCompat>) = insets
+    override fun onEnd(animation: WindowInsetsAnimationCompat) {
+        if (ofKeyboard(animation)) release()
+    }
+}
+/** As long as the page takes when it goes ahead of the keyboard, see `guess` in App.svelte. */
+private const val USUAL = 220L
+private const val STEPS = 12
 
 /**
  * Lets the page go behind the bars of the system. enableEdgeToEdge does the same, but it also sets the colours of
