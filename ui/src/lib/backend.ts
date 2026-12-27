@@ -109,6 +109,8 @@ interface Methods {
   about: [{ id: string; lang: string }, string | null];
   /** When the files of these dictionaries were changed, in milliseconds. Those that nobody knows are missing. */
   dates: [{ ids: string[] }, Record<string, number>];
+  /** Ids of the dictionaries that have recordings in their files or next to them. */
+  with_sounds: [{}, string[]];
   warm: [{}, null];
   forget: [{ id: string }, null];
   article: [{ id: string; word: string; look: Look }, { html: string }];
@@ -160,6 +162,15 @@ export interface First {
    * of as many articles as will be seen at first, by dictionary, words and look.
    */
   found?: { word: string; dicts: string[] | null; answer: Found; icons: Record<string, Picture>; pages: Record<string, string> };
+}
+
+/** What the app is busy with, as a notification tells it. `part` is from 0 to 1, or null when nobody knows; `group` is how the system calls such notifications. */
+export interface Busy {
+  title: string;
+  text: string;
+  part: number | null;
+  group: string;
+  stop: string;
 }
 
 export interface Backend {
@@ -229,6 +240,10 @@ export interface Backend {
   keyboard?(): void;
   /** Volume keys turn pages while it is on. */
   volumeKeys(on: boolean): void;
+  /** Long work goes on, or with null there is none any more. Answers whether it may go on while nobody looks at the app. */
+  busy(work: Busy | null): Promise<boolean>;
+  /** Asks the reader, once, whether the app may show how that goes. */
+  askToTell?(): void;
   /** From the popup to the app itself. */
   openMain(word: string): void;
   close(): void;
@@ -328,6 +343,8 @@ const app: Backend = {
   dock: (top, smooth) => void invoke('dock', { top, smooth }),
   keyboard: () => void invoke('keyboard'),
   volumeKeys: (on) => void invoke('volume_keys', { on }),
+  busy: (work) => invoke('busy', { work }),
+  askToTell: () => void invoke('ask_to_tell'),
   openMain: (word) => void invoke('open_main', { word }),
   close: () => void invoke('close'),
 };

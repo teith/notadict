@@ -1,6 +1,7 @@
 <script lang="ts">
   import { flushSync, setContext, tick, untrack } from 'svelte';
   import { backend, native, type Dict, type Found, type Start, type Suggestions, type TextHit } from './lib/backend';
+  import { over, turn as inTurn } from './lib/away';
   import { readable, textOf, type Article } from './lib/article';
   import type { FrameMessage } from './lib/Card.svelte';
   import { bar, buttons, places, type ButtonId, type Place } from './lib/bars.svelte';
@@ -26,6 +27,7 @@
   import SideArrows from './lib/SideArrows.svelte';
   import { opened } from './lib/opened';
   import { cache, load, look, paint, painted, panelOn, prefs, setSystemDynamic, setSystemFont, store, tiedOn } from './lib/settings.svelte.ts';
+  import { film } from './lib/film.svelte.ts';
   import { play } from './lib/sound';
   import { countDict, countWord } from './lib/stats.svelte';
   import { reopen, step, turn, type Tab } from './lib/tabs';
@@ -49,7 +51,7 @@
    * quicker; until then nothing is where these belong.
    */
   let more = $state.raw<Partial<typeof import('./lib/more')>>({});
-  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, DictInfo, Dicts, Favorites, goOn, GroupPick, Headwords, Help, NoteEdit,
+  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, DictInfo, Dicts, Favorites, Film, goOn, GroupPick, Headwords, Help, NoteEdit,
     Progress, Reading, Review, Settings, Sheet, TabCards, Texts, wish, WordPanel } = $derived(more);
   const read = () => import('./lib/more').then((all) => void (more = all), () => {});
 
@@ -949,10 +951,14 @@
       return ids;
     };
     const now = new Set<string>();
+    let most = 1;
     const work = async () => {
       for (let ids; (ids = next()).length; ) {
         ids.forEach((id) => now.add(id));
         working = [...now].join();
+        const left = dicts.filter(isNew).length;
+        most = Math.max(most, left);
+        await inTurn('index', t('indexing'), dicts.find((d) => d.id === ids[0])?.name ?? '', most > 1 ? 1 - left / most : null);
         const done = await backend.call('index_all', { ids }).catch(fail);
         ids.forEach((id) => now.delete(id));
         for (const d of done ?? []) {
@@ -967,6 +973,7 @@
     // A look at the folders meanwhile may have answered later than some of them, though it knows less.
     await scan({ quick: true });
     working = '';
+    over('index');
     settled = true;
     again();
     void backend.call('warm', {}).catch(fail);
@@ -1032,8 +1039,10 @@
   async function reindex(d: Dict) {
     lower();
     working = d.id;
+    await inTurn('index', t('indexing'), d.name, null);
     const done = await backend.call('index', { id: d.id, again: true }).catch(fail);
     working = '';
+    over('index');
     if (!done) return;
     dicts[dicts.findIndex((x) => x.id === d.id)] = done;
     if (done.state === 'ready') say(count('words', done.words));
@@ -1621,6 +1630,9 @@
         <button class="item" onclick={() => all(page?.current)}><Icon name="show" />{t('unmute')}</button>
       {/if}
     </Sheet>
+  {/if}
+  {#if film.data && Film}
+    {#key film.data}<Film data={film.data} onclose={() => (film.data = undefined)} onfail={() => say(t('noSound'))} />{/key}
   {/if}
 </div>
 

@@ -23,6 +23,7 @@ for (const name of ['svelte', '@tauri-apps/api', '@material/material-color-utili
   parts.push({ name: `${name} ${p.version}`, dir, licence: p.license });
 }
 parts.push({ name: 'lsd2dsl', dir: 'crates/core/tests/fixtures/lsd', licence: 'MIT' });
+parts.push({ name: 'pl_mpeg', dir: 'third_party/pl_mpeg', licence: 'MIT' });
 parts.sort((a, b) => a.name.localeCompare(b.name, 'en'));
 
 /** Many share the same text word for word. */
