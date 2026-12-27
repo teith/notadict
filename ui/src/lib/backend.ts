@@ -109,8 +109,6 @@ interface Methods {
   about: [{ id: string; lang: string }, string | null];
   /** When the files of these dictionaries were changed, in milliseconds. Those that nobody knows are missing. */
   dates: [{ ids: string[] }, Record<string, number>];
-  /** Ids of dictionaries that have recordings. */
-  sounding: [{}, string[]];
   warm: [{}, null];
   forget: [{ id: string }, null];
   article: [{ id: string; word: string; look: Look }, { html: string }];

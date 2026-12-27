@@ -143,24 +143,6 @@ fn what_dictionaries_tell_about_themselves() {
 }
 
 #[test]
-fn which_dictionaries_have_recordings() {
-    let dsl = |name: &str| format!("#NAME \"{name}\"\n\nword\n text\n").into_bytes();
-    let mut files = vec![("d/a.dsl", dsl("A"), None), ("d/A.dsl.files/word.MP3", vec![1], None), ("d/b.dsl", dsl("B"), None), ("d/b.dsl.files/word.png", vec![1], None)];
-    let names: Vec<String> = (0..12).map(|i| format!("Forvo/w{i}.ogg")).collect();
-    files.extend(names.iter().map(|n| (&*n.clone().leak(), vec![1], None)));
-    let e = Engine::new(Arc::new(Dated(files)), Arc::new(Mem::default()));
-    let all = e.call("refresh", &Value::Null).unwrap();
-    let sounding = e.call("sounding", &Value::Null).unwrap();
-    let has = |path: &str| sounding.as_array().unwrap().contains(&all.as_array().unwrap().iter().find(|d| d["path"] == path).unwrap()["id"]);
-    assert_eq!((has("d/a.dsl"), has("d/b.dsl"), has("Forvo/")), (true, false, true));
-
-    // Inside of dictionaries: twice, for the answer about some of them is kept.
-    let (e, _) = engine(Default::default());
-    let first = e.call("sounding", &Value::Null).unwrap();
-    assert_eq!(e.call("sounding", &Value::Null).unwrap(), first);
-}
-
-#[test]
 fn search_order_and_settings() {
     let store = Arc::new(Mem::default());
     let (e, ids) = engine(store.clone());

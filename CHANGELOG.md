@@ -3,7 +3,6 @@
 ## Unreleased
 
 - About a dictionary: a button beside the path opens its folder in the file manager.
-- A speaker in the list of dictionaries marks those that have recordings, inside them or next to them.
 
 ## 0.8.0
 

@@ -344,10 +344,6 @@ impl Dictionary for Lsd {
         Ok(Article::Html(dsl::heads_html(&[word]) + &dsl::to_html(&self.text(loc.0)?, word, &self.abbr)))
     }
 
-    fn has_sound(&self) -> bool {
-        self.files.keys().any(|name| dsl::is_sound(name))
-    }
-
     fn resource(&self, name: &str) -> Result<Option<Vec<u8>>> {
         let Some(&(at, packed)) = self.files.get(&resource_key(name)) else { return Ok(None) };
         let mut out = Vec::new();

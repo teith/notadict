@@ -73,10 +73,6 @@ pub trait Dictionary: Send + Sync {
     fn icon(&self) -> Option<Vec<u8>> {
         None
     }
-    /// Whether there are recordings among what [`Dictionary::resource`] finds.
-    fn has_sound(&self) -> bool {
-        false
-    }
     /// What the dictionary tells about itself: where it comes from, who made it. Lines of text.
     fn about(&self) -> Option<String> {
         None
