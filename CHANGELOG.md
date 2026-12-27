@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+**Audio**
+- Pronunciations in dictionaries made from DWDS play again. The site moved its recordings, and the old links in the dictionaries stopped working.
+
 ## 0.8.1
 
 **New formats**
