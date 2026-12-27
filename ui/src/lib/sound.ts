@@ -1,6 +1,6 @@
 import { backend } from './backend';
 import { film } from './film.svelte.ts';
-import { t } from './i18n';
+import { problem, t } from './i18n';
 import { load } from './pictures';
 
 /** An error with a text for the reader. */
@@ -35,7 +35,7 @@ async function start(mine: number, s: { mime: string; data: string }, onstop?: (
 export async function play(id: string, name: string) {
   const mine = ++turn;
   const s = await backend.call('media', { id, name }).catch((e) => {
-    throw new Silent(`${t('noSound')} (${e instanceof Error ? e.message : e})`);
+    throw new Silent(`${t('noSound')} (${problem(e instanceof Error ? e.message : e)})`);
   });
   if ('lost' in s) throw new Silent(t('soundLost', s.lost));
   if (s.mime !== 'video/mpeg') {
