@@ -33,6 +33,8 @@
  "removeAsk": "Usunąć „{0}” z tej przeglądarki?",
  "noSpeech": "To urządzenie nie ma syntezy mowy dla tego języka",
  "noSound": "Nie udało się odtworzyć dźwięku",
+ "soundLost": "Nagrania „{0}” nie ma ani w słowniku, ani obok niego. Jego dźwięki mogą być w osobnym pliku.",
+ "soundBad": "To urządzenie nie może odtworzyć nagrania: {0}",
  "busy": "Słownik jest otwarty w innej karcie. Zamknij ją i odśwież stronę.",
  "empty": "W tym folderze nie ma obsługiwanych słowników",
  "error": "Błąd: {0}",

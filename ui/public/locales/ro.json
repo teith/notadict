@@ -33,6 +33,8 @@
  "removeAsk": "Eliminați „{0}” din acest browser?",
  "noSpeech": "Dispozitivul nu are voce pentru această limbă",
  "noSound": "Sunetul nu a putut fi redat",
+ "soundLost": "Înregistrarea „{0}” nu este nici în dicționar, nici lângă el. Sunetele lui pot fi într-un fișier separat.",
+ "soundBad": "Acest dispozitiv nu poate reda înregistrarea: {0}",
  "busy": "Dicționarul este deschis în altă filă. Închideți-o și reîncărcați pagina.",
  "empty": "În acest dosar nu există dicționare acceptate",
  "error": "Eroare: {0}",

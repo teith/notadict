@@ -33,6 +33,8 @@
  "removeAsk": "Xóa “{0}” khỏi trình duyệt này?",
  "noSpeech": "Thiết bị không có giọng đọc cho ngôn ngữ này",
  "noSound": "Không phát được âm thanh",
+ "soundLost": "“{0}” không có trong từ điển và cũng không có bên cạnh. Âm thanh có thể nằm trong một tệp riêng.",
+ "soundBad": "Thiết bị này không phát được bản ghi: {0}",
  "busy": "Từ điển đang mở trong thẻ khác. Hãy đóng thẻ đó và tải lại trang này.",
  "empty": "Không có từ điển được hỗ trợ trong thư mục này",
  "error": "Lỗi: {0}",

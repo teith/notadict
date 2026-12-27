@@ -116,7 +116,7 @@ interface Methods {
   warm: [{}, null];
   forget: [{ id: string }, null];
   article: [{ id: string; word: string; look: Look }, { html: string }];
-  media: [{ id: string; name: string }, { mime: string; data: string }];
+  media: [{ id: string; name: string }, { mime: string; data: string } | { lost: string }];
   /** Addresses of pictures that an article only links to and that were not loaded yet. */
   pictures: [{ id: string; word: string }, string[]];
   /** Keeps such a picture; `data` is in base64. */

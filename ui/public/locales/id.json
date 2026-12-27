@@ -33,6 +33,8 @@
  "removeAsk": "Hapus “{0}” dari browser ini?",
  "noSpeech": "Perangkat ini tidak memiliki suara untuk bahasa tersebut",
  "noSound": "Suara tidak dapat diputar",
+ "soundLost": "“{0}” tidak ada di dalam kamus maupun di sampingnya. Suaranya mungkin ada di berkas terpisah.",
+ "soundBad": "Perangkat ini tidak dapat memutar rekaman: {0}",
  "busy": "Kamus terbuka di tab lain. Tutup tab itu dan muat ulang halaman ini.",
  "empty": "Tidak ada kamus yang didukung di folder ini",
  "error": "Kesalahan: {0}",

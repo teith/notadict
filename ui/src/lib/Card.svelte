@@ -25,7 +25,7 @@
   import type { Look } from './settings.svelte.ts';
   import { autoPictures, onPictures, trusted, type Progress } from './pictures';
   import { prefs } from './settings.svelte.ts';
-  import { play, playFar } from './sound';
+  import { play, playFar, whySilent } from './sound';
   import type { Rules, Swipe } from './swipe';
 
   export type FrameMessage =
@@ -330,9 +330,9 @@
   async function sound(playing: Promise<void>) {
     try {
       await playing;
-    } catch {
-      error = t('noSound');
-      setTimeout(() => (error = ''), 3000);
+    } catch (e) {
+      const why = (error = whySilent(e));
+      setTimeout(() => error === why && (error = ''), 6000);
     }
   }
 </script>
