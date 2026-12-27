@@ -1889,12 +1889,7 @@
   .wide .kinds {
     width: 420px;
   }
-  /* It lies over the article or over the tabs, so that nothing moves when it comes. */
   .exactness {
-    position: absolute;
-    right: 0;
-    left: 0;
-    z-index: 1;
     display: flex;
     height: 44px;
     padding: 4px 8px;
@@ -1924,11 +1919,11 @@
     color: var(--on-accent);
   }
   .dock .exactness {
-    position: static;
     padding: 0 2px 8px;
   }
-  /* The tabs keep their place under it. */
-  .exactness ~ :global(.strip) {
+  /* It takes the place of the tabs, where they are, so that nothing moves when it comes. */
+  .exactness + :global(.strip) {
+    margin-top: -44px;
     visibility: hidden;
   }
   .lens {
