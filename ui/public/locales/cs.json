@@ -173,6 +173,8 @@
  "infoAbout": "Popis",
  "infoNoAbout": "Bez popisu",
  "copyPath": "Kopírovat cestu",
+ "openFolder": "Otevřít složku ve správci souborů",
+ "openFolderNobody": "Žádný správce souborů v tomto zařízení neumí otevřít složku z jiné aplikace",
  "infoError": "Chyba",
  "reindex": "Indexovat znovu",
  "refresh": "Aktualizovat slovníky",

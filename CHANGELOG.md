@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The list of dictionaries shows a loudspeaker at those that have recordings: inside their own files, in an archive or a folder next to them, and banks of recordings. The button with the same loudspeaker leaves only them in the list. The first look goes through the names of files once; the start of the app does nothing for it.
+- About a dictionary: a button beside the path opens its folder in the file manager.
 
 ## 0.8.0
 

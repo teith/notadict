@@ -126,6 +126,16 @@ impl<R: Runtime> Host<R> {
         std::process::Command::new(program).args(args).arg(url).spawn().map(drop).map_err(|e| e.to_string())
     }
 
+    /// Shows the folder of a dictionary in the file manager.
+    pub fn open_folder(&self, w: &WebviewWindow<R>, path: &str) -> Result<bool, String> {
+        let folder = Path::new(path).parent().filter(|_| !path.ends_with('/')).unwrap_or(Path::new(path));
+        if cfg!(windows) {
+            let folder = folder.to_string_lossy().replace('/', "\\");
+            return std::process::Command::new("explorer").arg(folder).spawn().map(|_| true).map_err(|e| e.to_string());
+        }
+        self.open_url(w, &folder.to_string_lossy()).map(|()| true)
+    }
+
     /// Only on Android: elsewhere the interface can load pictures by itself.
     pub fn picture(&self, _: &str) -> Result<String, String> {
         Err("not on this system".into())

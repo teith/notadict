@@ -173,6 +173,8 @@
  "infoAbout": "Beschreibung",
  "infoNoAbout": "Keine Beschreibung",
  "copyPath": "Pfad kopieren",
+ "openFolder": "Ordner im Dateimanager öffnen",
+ "openFolderNobody": "Kein Dateimanager auf diesem Gerät kann einen Ordner aus einer anderen App öffnen",
  "infoError": "Fehler",
  "reindex": "Neu indexieren",
  "refresh": "Wörterbücher aktualisieren",

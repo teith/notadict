@@ -173,6 +173,8 @@
  "infoAbout": "Beschrijving",
  "infoNoAbout": "Geen beschrijving",
  "copyPath": "Pad kopiëren",
+ "openFolder": "Map openen in bestandsbeheer",
+ "openFolderNobody": "Geen bestandsbeheerder op dit apparaat kan een map openen vanuit een andere app",
  "infoError": "Fout",
  "reindex": "Opnieuw indexeren",
  "refresh": "Woordenboeken bijwerken",

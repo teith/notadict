@@ -173,6 +173,8 @@
  "infoAbout": "Descrizione",
  "infoNoAbout": "Nessuna descrizione",
  "copyPath": "Copia il percorso",
+ "openFolder": "Apri la cartella nel gestore file",
+ "openFolderNobody": "Nessun gestore file su questo dispositivo può aprire una cartella da un’altra app",
  "infoError": "Errore",
  "reindex": "Indicizza di nuovo",
  "refresh": "Aggiorna i dizionari",
