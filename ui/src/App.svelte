@@ -27,7 +27,7 @@
   import { dueCount } from './lib/learn.svelte';
   import SideArrows from './lib/SideArrows.svelte';
   import { opened } from './lib/opened';
-  import { cache, load, look, paint, painted, panelOn, prefs, setSystemDynamic, setSystemFont, store, tiedMay, tiedOn } from './lib/settings.svelte.ts';
+  import { cache, load, look, paint, painted, panelOn, prefs, setSystemDynamic, setSystemFont, setView, sizeNear, sizeOf, store, tiedMay, tiedOn } from './lib/settings.svelte.ts';
   import { film } from './lib/film.svelte.ts';
   import { play, whySilent } from './lib/sound';
   import { countDict, countWord, stats } from './lib/stats.svelte';
@@ -465,12 +465,52 @@
       });
     },
     /** Two fingers: 0 when they come down, then how much farther apart they are. */
-    pinch(ratio: number) {
-      if (!ratio) pinchFrom = prefs.scale;
-      else if (reading) prefs.scale = Math.round(Math.min(300, Math.max(50, pinchFrom * ratio)) / 5) * 5;
+    pinch(ratio: number, y = 0) {
+      if (!ratio) return void squeeze(y);
+      if (!pinched) return;
+      pinched.ratio = ratio;
+      pinched.go?.();
     },
   });
-  let pinchFrom = 100;
+  /** What two fingers are changing; `go` is there once the line between them is known. */
+  let pinched: { ratio: number; go?: () => void } | undefined;
+  async function squeeze(y: number) {
+    pinched = undefined;
+    const view = reading && prefs.pinch && !overlay && page?.view;
+    const id = view && view.at(y);
+    if (!id) return;
+    const mine: { ratio: number; go?: () => void } = { ratio: 1 };
+    pinched = mine;
+    const from = prefs.pinch === 'all' ? prefs.scale : sizeOf(id);
+    const stay = await view.steady(y);
+    let last = from;
+    mine.go = () => {
+      const to = sizeNear(from * mine.ratio);
+      if (to === last) return;
+      last = to;
+      stay();
+      sized(id, to);
+    };
+    mine.go();
+  }
+  /** Two fingers on this article have chosen a size: its own in percent of the common one, or the common one. */
+  function sized(id: string, to: number) {
+    if (prefs.pinch === 'all') {
+      prefs.scale = to;
+      return say(`${t('fontSize')}: ${to}%`);
+    }
+    setView(id, { scale: to });
+    // Whoever wanted larger letters everywhere finds the way here.
+    say(`${dicts.find((d) => d.id === id)?.name ?? ''}: ${to}%`, to === 100 ? undefined : { label: t('sizeForAll'), run: () => void sizeAll(() => (prefs.scale * to) / 100, id) });
+  }
+  /** The common size. Sizes of dictionaries are counted from it, so they go along; the one that it comes from has none any more. */
+  async function sizeAll(to: () => number, like?: string) {
+    const stay = await page?.view?.steady();
+    stay?.();
+    const size = to();
+    if (like) setView(like, { scale: undefined });
+    prefs.scale = sizeNear(size);
+  }
   /** One screen on, whatever is on it. */
   function leaf(by: number) {
     if (listing) return tiedList?.flip(by);
@@ -646,7 +686,7 @@
     else if (m.type === 'twice') void (muted.only ? all(m.id) : only(m.id));
     else if (m.type === 'open') backend.open(m.url);
     else if (m.type === 'select') [selection, unselect] = [m.text, m.clear];
-    else if (m.type === 'scale') prefs.scale = m.value;
+    else if (m.type === 'scale') sized(m.id, sizeNear(prefs.pinch === 'all' ? (m.value * 100) / sizeOf(m.id) : (m.value * 100) / prefs.scale));
     else if (m.type === 'voice' && prefs.autoplay) void pronounce(p);
   }
   function pronounce(p: WordPage) {
@@ -1318,8 +1358,8 @@
       case 'pageUp': return { run: () => leaf(-1), hold: () => leafFar(-1) };
       case 'nextDict': return { run: () => page?.view?.turn(1), hold: () => page?.view?.far(1), off: off || listing };
       case 'prevDict': return { run: () => page?.view?.turn(-1), hold: () => page?.view?.far(-1), off: off || listing };
-      case 'smaller': return { run: () => (prefs.scale -= 10), off: prefs.scale <= 50 };
-      case 'bigger': return { run: () => (prefs.scale += 10), off: prefs.scale >= 300 };
+      case 'smaller': return { run: () => sizeAll(() => prefs.scale - 10), off: prefs.scale <= 50 };
+      case 'bigger': return { run: () => sizeAll(() => prefs.scale + 10), off: prefs.scale >= 300 };
       case 'theme': return { run: flip };
       case 'paste': return { run: () => void paste() };
       case 'random': return { run: () => void random(), off: !dicts.length };
@@ -1739,9 +1779,9 @@
     <Sheet onclose={lower}>
       {#if screen.at === 'word'}<div class="quick">
         <button class="icon" aria-label={t('theme')} onclick={flip}><Icon name="theme" /></button>
-        <button class="icon" aria-label={t('smaller')} disabled={prefs.scale <= 50} onclick={() => (prefs.scale -= 10)}><Icon name="smaller" /></button>
+        <button class="icon" aria-label={t('smaller')} disabled={prefs.scale <= 50} onclick={() => sizeAll(() => prefs.scale - 10)}><Icon name="smaller" /></button>
         <output>{prefs.scale}%</output>
-        <button class="icon" aria-label={t('bigger')} disabled={prefs.scale >= 300} onclick={() => (prefs.scale += 10)}><Icon name="bigger" /></button>
+        <button class="icon" aria-label={t('bigger')} disabled={prefs.scale >= 300} onclick={() => sizeAll(() => prefs.scale + 10)}><Icon name="bigger" /></button>
       </div>{/if}
       {#each spare as id (id)}
         {const a = $derived(act(id))}

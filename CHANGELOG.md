@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+**Text size**
+- Pinching an article now changes the text size of its dictionary only. "Apply to all" in the message that appears makes the new size the general one. If you prefer pinching to change all dictionaries, as before, or to do nothing, choose that in Settings → Touch and buttons.
+- The general size, in the "More" menu and in Settings, scales every dictionary and keeps the sizes you've set for individual ones.
+- A dictionary's own size is now at the top level of its page, with a button to reset it, and goes up to 300%.
+- The line you're reading stays in place while the text size changes.
+
 ## 0.8.1
 
 **New formats**

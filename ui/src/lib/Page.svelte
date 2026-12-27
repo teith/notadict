@@ -110,7 +110,7 @@
   }
 
   $effect(() => {
-    page.view = { jump, turn, flip, edge, far, sweep, free, hold: stand };
+    page.view = { jump, turn, flip, edge, far, sweep, free, hold: stand, at, steady };
     return () => (page.view = undefined);
   });
   $effect(() => {
@@ -197,6 +197,30 @@
     const line = top < 0 ? await cards[seat(id)]?.hold(8 - top) : undefined;
     // The page may be gone by now.
     if (main) held = { id, top: line === undefined ? from(c) : top + line, line, at: 0, until: 0 };
+  }
+  function at(y: number) {
+    let [best, gap] = ['', Infinity];
+    for (const { id } of open) {
+      const c = card(id)?.getBoundingClientRect();
+      const far = c ? Math.max(c.top - y, y - c.bottom, 0) : Infinity;
+      if (far < gap) [best, gap] = [id, far];
+    }
+    return best;
+  }
+  async function steady(y?: number) {
+    if (y === undefined) await hold();
+    else {
+      free();
+      held = undefined;
+      const id = at(y), c = card(id);
+      const frame = c?.querySelector('iframe');
+      const line = frame ? await cards[seat(id)]?.hold(y - frame.getBoundingClientRect().top) : undefined;
+      if (main && c && frame) held = { id, top: line === undefined ? from(c) : from(frame) + line, line, at: main.scrollTop, until: 0 };
+    }
+    const mine = held;
+    return () => {
+      if (mine && held === mine) mine.until = Date.now() + 1200;
+    };
   }
   /** Goes back to where the reader was, as far as that is known before the article at that place has come. */
   function seek() {
