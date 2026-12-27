@@ -219,8 +219,20 @@
       if (main) settle();
     }, 150);
   }
+  /** The end of the page may have been taken for the last article while others were still short. */
+  let again = 0;
+  function lookAgain() {
+    clearTimeout(again);
+    again = window.setTimeout(() => {
+      if (!main || !active) return;
+      const was = page.current;
+      look();
+      if (page.reached === was) page.reached = page.current;
+    }, 150);
+  }
   // Frames report their heights one by one; keep trying until the place exists.
   function onsize(id: string, line?: number) {
+    if (page.reached) lookAgain();
     if (held?.id === id && held.line !== undefined && line !== undefined) held.line = line;
     if (shaping) return;
     // Whoever interferes with a smooth way does not get to its end.
@@ -276,7 +288,9 @@
       onmove(alone ? 0 : at < 80 ? -1 : at - lastTop);
       lastTop = at;
     }
+    const was = page.current;
     look();
+    if (!alone && page.current !== was) page.reached = page.current;
   }
   function look() {
     let id = '';
@@ -309,12 +323,13 @@
     pinned = '';
     if (held) held.until = 0;
   }
-  function jump(id: string) {
+  function jump(id: string, mine = false) {
     const i = shown.findIndex((d) => d.id === id);
     if (i < 0) return;
     if (!isOpen(id, i)) toggle(id, i, true);
     page.want = 0;
     pinned = page.current = id;
+    if (mine) page.reached = id;
     if (i < placed.length) return bring(id, how);
     deepen(i + 1, tall);
     void tick().then(() => main && bring(id, how));
@@ -324,7 +339,7 @@
     const c = card(page.current);
     // Up goes to the start of the dictionary being read first.
     const inside = by < 0 && !pinned && c && from(c) < 0;
-    jump(shown[(i + (inside ? 0 : by) + shown.length) % shown.length]?.id);
+    jump(shown[(i + (inside ? 0 : by) + shown.length) % shown.length]?.id, true);
   }
   function flip(by: number) {
     free();

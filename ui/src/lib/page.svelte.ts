@@ -3,7 +3,8 @@ import type { Found } from './backend';
 import { prefs } from './settings.svelte.ts';
 
 export interface View {
-  jump(id: string): void;
+  /** `mine`: the reader asked for this dictionary. */
+  jump(id: string, mine?: boolean): void;
   /** To the next or the previous dictionary. */
   turn(by: number): void;
   /** One screen down or up. */
@@ -45,6 +46,8 @@ export class WordPage {
   made = 0;
   /** The dictionary being read. */
   current = $state('');
+  /** The one that the reader has gone to by hand since the word was opened. */
+  reached = $state('');
   /** Cards opened or closed on this page only. */
   opened = $state<Record<string, boolean>>({});
   /** All dictionaries, however many the settings allow at once. */

@@ -9,13 +9,15 @@
   import RelatedWords from './RelatedWords.svelte';
   import { prefs, tiedSeen } from './settings.svelte.ts';
 
-  let { dicts, dict = $bindable(), word, dark, below, onopen, onapart, onfail }: {
+  let { dicts, dict = $bindable(), word, reached, dark, below, onopen, onapart, onfail }: {
     /** Those that can be leafed through. */
     dicts: Dict[];
     /** Id of the one whose words are here. */
     dict: string;
     /** The one being read, as this dictionary writes it. */
     word: string;
+    /** Id of the one whose article the reader has scrolled to. */
+    reached: string;
     dark: boolean;
     /** How much of the list the bar at the bottom covers. */
     below: number;
@@ -152,6 +154,36 @@
     });
   });
 
+  // Related words are those of the article being read. All words stay with their dictionary:
+  // nobody leafs through a list that changes by itself.
+  /** The place that was followed last, or that a dictionary was chosen at. */
+  let followed = untrack(() => reached);
+  /** The list goes on while its words are read one by one. */
+  let along = $state(false);
+  /** Another article was read meanwhile. */
+  let passed = false;
+  /** So long an article has to stay, in ms: others are only passed on the way. */
+  const STAY = 400;
+  function keepUp() {
+    if (reached === followed) return;
+    followed = reached;
+    passed = along;
+    if (!along && dicts.some((d) => d.id === reached)) dict = reached;
+  }
+  $effect(() => {
+    if (!tied || choosing) return;
+    // Another word, and nothing of it has been read yet.
+    if (!reached) return void ([followed, passed] = ['', false]);
+    const timer = setTimeout(keepUp, STAY);
+    return () => clearTimeout(timer);
+  });
+  function turn(name: 'kindWords' | 'related') {
+    if (passed) followed = '';
+    along = passed = false;
+    if (name === 'related') keepUp();
+    prefs.panelRelated = name === 'related';
+  }
+
   function open(w: [number, string]) {
     if (w[0] === at) return;
     at = w[0];
@@ -161,6 +193,8 @@
   }
   async function choose(id: string) {
     dict = id;
+    followed = reached;
+    passed = false;
     if (tied) return void (choosing = false);
     stands = target(word);
     // The words of the old dictionary do not come up in between.
@@ -215,7 +249,7 @@
     {#if both}
       <div class="kinds" role="tablist" aria-label={chosen?.name}>
         {#each ['kindWords', 'related'] as const as name (name)}
-          <button role="tab" aria-selected={tied === (name === 'related')} data-name={t(name)} onclick={() => (prefs.panelRelated = name === 'related')}>{t(name)}</button>
+          <button role="tab" aria-selected={tied === (name === 'related')} data-name={t(name)} onclick={() => turn(name)}>{t(name)}</button>
         {/each}
       </div>
     {/if}
@@ -232,7 +266,7 @@
       </div>
     {/if}
   </div>
-  {#if tied && !choosing}<RelatedWords {dict} {word} {onopen} {onapart} {onfail} />{/if}
+  {#if tied && !choosing}<RelatedWords {dict} {word} bind:along {onopen} {onapart} {onfail} />{/if}
   {#if choosing}
     <div class="list dicts">
       {#each dicts as d (d.id)}

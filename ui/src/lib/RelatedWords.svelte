@@ -9,10 +9,12 @@
   import { cut, cutParts, FEW, groupNames, grow, PARTS, type Shown } from './related.svelte.ts';
   import { prefs } from './settings.svelte.ts';
 
-  let { dict, word, onopen, onapart, onfail }: {
+  let { dict, word, along = $bindable(), onopen, onapart, onfail }: {
     dict: string;
     /** The one being read, as this dictionary writes it. */
     word: string;
+    /** Another word of the list is read, not the one that it belongs to. */
+    along: boolean;
     onopen: (word: string) => void;
     /** In a tab of its own. */
     onapart: (word: string, e: Event) => void;
@@ -58,6 +60,7 @@
     const all = list.flatMap((g) => g.parts.flatMap((p) => p.words));
     return all.includes(word) ? word : (all.find((w) => w.toLowerCase() === word.toLowerCase()) ?? word);
   });
+  $effect(() => void (along = list.length > 0 && read !== centre));
   let stands = '';
   const target = (w: string) => `${dict}\n${w.toLowerCase()}`;
   let asked = 0;
