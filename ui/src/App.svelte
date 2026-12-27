@@ -8,7 +8,7 @@
   import { drop, favorites, keep, kept } from './lib/favorites.svelte.ts';
   import { fit } from './lib/fit';
   import Grip from './lib/Grip.svelte';
-  import { group, muted, within } from './lib/groups.svelte';
+  import { group, muted, unmute, within } from './lib/groups.svelte';
   import { count, t } from './lib/i18n';
   import { language } from './lib/language.svelte';
   import { WordList } from './lib/headwords.svelte.ts';
@@ -241,6 +241,7 @@
   const usual = (id: string) => !!dicts.find((d) => d.id === id)?.enabled && (within(dicts).dicts?.includes(id) ?? true);
   /** Where the word of a page is looked up: also in the dictionary whose list it comes from. */
   function scope({ from, listed }: WordPage) {
+    if (muted.only) return within(dicts);
     return { ...within(dicts), first: from && listed && !usual(from) && !muted.ids.includes(from) ? from : undefined };
   }
   /** The list of a dictionary that is not looked up otherwise has led here: what follows from its article stays in it. */
@@ -447,14 +448,15 @@
 
   function choose(id: string) {
     prefs.group = id;
+    if (muted.only) unmute();
     lower();
     again();
   }
   /** The set of dictionaries has changed. */
   function again() {
     forgetHidden();
-    if (page) void renew(page);
     if (query && screen.at !== 'word') void suggest();
+    return page && renew(page);
   }
   async function renew(p: WordPage) {
     const r = await backend.call('lookup', { word: p.word, ...scope(p) }).catch(fail);
@@ -596,6 +598,7 @@
       if (to) to.place = { name: m.place!, times: to.place.times + 1 };
     }
     else if (m.type === 'pictures') void illustrate(m.id, m.word, m.urls);
+    else if (m.type === 'twice') void (muted.only ? all(m.id) : only(m.id));
     else if (m.type === 'open') backend.open(m.url);
     else if (m.type === 'select') [selection, unselect] = [m.text, m.clear];
     else if (m.type === 'scale') prefs.scale = m.value;
@@ -619,7 +622,7 @@
   let leaves = $derived.by(() => {
     const first = found?.dicts.map((d) => d.id) ?? [];
     const { dicts: ids } = here;
-    const all = dicts.filter((d) => d.state === 'ready' && d.words && (d.id === panelDict || first.includes(d.id) || (ids ? ids.includes(d.id) : d.enabled)));
+    const all = dicts.filter((d) => d.state === 'ready' && d.words && (muted.only ? d.id === muted.only : d.id === panelDict || first.includes(d.id) || (ids ? ids.includes(d.id) : d.enabled)));
     const place = (d: Dict) => (first.indexOf(d.id) + 1 || first.length + 1);
     return all.sort((a, b) => place(a) - place(b));
   });
@@ -870,11 +873,33 @@
   }
 
   /** Silences a dictionary, or all the others, until the app is closed. */
-  function mute(id: string, others = false) {
-    muted.ids = others ? dicts.map((d) => d.id).filter((x) => x !== id) : [...muted.ids, id];
+  function mute(id: string) {
+    muted.ids = [...muted.ids, id];
     lower();
-    again();
+    void again();
   }
+  async function only(id: string) {
+    lower();
+    // There may be no others.
+    if (!dicts.some((d) => d.id !== id && usual(d.id))) return;
+    const back = page?.view?.hold(id);
+    Object.assign(muted, { ids: dicts.map((d) => d.id).filter((x) => x !== id), only: id });
+    say(t('onlyOne', nameOf(id)), { label: t('onlyAll'), run: () => all(id) }, 8000);
+    await again();
+    await tick();
+    back?.();
+  }
+  /** Brings back what was silenced. The article of this dictionary stays where it is. */
+  async function all(id = '') {
+    lower();
+    const back = id ? page?.view?.hold(id) : undefined;
+    unmute();
+    say(group()?.name ?? t('groupAll'));
+    await again();
+    await tick();
+    back?.();
+  }
+  const nameOf = (id: string) => dicts.find((d) => d.id === id)?.name ?? '';
 
   // ---- dictionaries
 
@@ -1379,7 +1404,7 @@
     aria-pressed={id === 'star' ? !!a.on : undefined} disabled={a.off} onclick={a.run}><i>{@render picture(id, a.on)}</i>{#if captions}<span data-cap={id === 'prev' || id === 'next' ? 'any' : ''}>{a.caption ?? t(buttons[id][2])}</span>{/if}</button>
 {/snippet}
 {#snippet groupName()}
-  <button type="button" class={['group', { on: act('groups').on }]} aria-label={t('groups')} onclick={() => raise('groups')}><Icon name="books" /><span>{group()?.name ?? t('groupEvery')}</span></button>
+  <button type="button" class={['group', { on: act('groups').on }]} aria-label={t('groups')} onclick={() => raise('groups')}><Icon name="books" /><span>{muted.only ? nameOf(muted.only) : group()?.name ?? t('groupEvery')}</span></button>
 {/snippet}
 {#snippet leave()}
   {#if popup && !under.length}
@@ -1472,7 +1497,7 @@
       {#each pages as p (p.key)}
         <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} tall={tallest} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
           onmessage={(m) => onmessage(p, m)} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onwhole={seen || (found && !found.dicts.length && !suggestions) ? undefined : whole} onopen={open}
-          onall={() => { muted.ids = []; choose(''); }} onnote={() => note(found?.word ?? p.word)}
+          onall={() => { unmute(); choose(''); }} onnote={() => note(found?.word ?? p.word)}
           onmenu={(id) => { menuOf = id; raise('article'); }} similar={wide ? undefined : words} />
       {/each}
       {#if full || bare}
@@ -1558,7 +1583,7 @@
         oncopy={() => send([article!], false)} onshare={() => send([article!], true)}
         onplay={() => { const id = article!.id; lower(); void play(id, page!.voices[id]).catch(() => say(t('noSound'))); }}
         onpictures={(urls) => illustrate(article!.id, article!.words.join('\n'), urls)}
-        ononly={() => mute(article!.id, true)} onmute={() => mute(article!.id)}
+        ononly={() => only(article!.id)} onmute={() => mute(article!.id)}
         onabout={() => { about = article!.id; raise('dict'); }} />
     </Sheet>
   {:else if overlay === 'copy' || overlay === 'share'}
@@ -1587,13 +1612,13 @@
         <div class="jump">
           <button class={['item', { active: d.id === page?.current }]} onclick={() => { lower(); page?.view?.jump(d.id); }}><DictIcon id={d.id} name={d.name} {dark} size={24} /><span>{d.name}</span></button>
           {#if shown.length > 1}
-            <button class="icon" aria-label={t('muteOthers', d.name)} onclick={() => mute(d.id, true)}><Icon name="only" /></button>
+            <button class="icon" aria-label={t('muteOthers', d.name)} onclick={() => only(d.id)}><Icon name="only" /></button>
             <button class="icon" aria-label={t('mute', d.name)} onclick={() => mute(d.id)}><Icon name="hide" /></button>
           {/if}
         </div>
       {/each}
       {#if muted.ids.length}
-        <button class="item" onclick={() => { muted.ids = []; lower(); again(); }}><Icon name="show" />{t('unmute')}</button>
+        <button class="item" onclick={() => all(page?.current)}><Icon name="show" />{t('unmute')}</button>
       {/if}
     </Sheet>
   {/if}

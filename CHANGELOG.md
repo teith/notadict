@@ -3,6 +3,8 @@
 ## Unreleased
 
 - The side panel can be made narrower or wider: drag its edge beside the article, or the handle on it, sideways. The width is kept. In a narrow panel the letters of the list are a little smaller. Every word of the list takes one line now, and what has no room ends with "…". Settings → Side panel brings the usual width back.
+- About a dictionary: a button beside the path opens its folder in the file manager.
+- A double tap on an empty place of an article leaves only its dictionary, in the search and in the side panel too, and another one brings back all of them. Off by default: Settings → Touch and buttons. "Only this dictionary" in the menu of an article does the same as before, and now also tells how to bring back the others; the button of groups shows the name of the dictionary meanwhile.
 
 ## 0.8.0
 

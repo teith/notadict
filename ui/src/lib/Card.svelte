@@ -36,6 +36,8 @@
     | { type: 'scroll'; top: number; center?: boolean }
     | { type: 'scale'; value: number }
     | { type: 'touch' }
+    /** Two taps on an empty place. */
+    | { type: 'twice'; id: string }
     /** A finger goes sideways, so far from where it came down. */
     | ({ type: 'swipe'; id: string } & Swipe)
     | { type: 'found'; id: string; count: number }
@@ -166,6 +168,9 @@
   let ruled = $derived(JSON.stringify({ type: 'swipes', rules: swipes ? { ...swipes, zone: swipes.zone && swipes.zone - 12 } : null }));
   $effect(() => {
     if (ready) send(JSON.parse(ruled));
+  });
+  $effect(() => {
+    if (ready) send({ type: 'twice', on: prefs.doubleTap });
   });
   let searched = '';
   $effect(() => {
@@ -298,6 +303,9 @@
     }
     else if (m.type === 'select') {
       if (typeof m.text === 'string') onmessage({ type: 'select', text: m.text, clear: () => send({ type: 'unselect' }) });
+    }
+    else if (m.type === 'twice') {
+      if (prefs.doubleTap && touched()) onmessage({ type: 'twice', id });
     }
     else if (m.type === 'touch') onmessage(m);
   }
