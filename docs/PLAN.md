@@ -24,7 +24,7 @@ The aim is a beautiful and convenient offline dictionary with open source that r
 ## Next
 
 1. The other platforms: Windows, macOS, Linux, iOS; the browser version as an installable app.
-2. More formats: LD2, ZIM, MDict 3.0, EPWING.
+2. MDict 3.0.
 3. F-Droid and app stores.
 
 Left out on purpose: watching the clipboard (Android does not allow it in the background), starting other programs, DICT servers and web sites inside articles (the app goes online only for pictures).
@@ -33,6 +33,9 @@ Left out on purpose: watching the clipboard (Android does not allow it in the ba
 
 - Real dictionaries that were checked: Oxford Advanced Learner's Dictionary 10 (MDX and MDD, 1.9 GB), Cambridge Advanced Learner's Dictionary (LSD, 300 MB), Practical English Usage (BGL). LSD was also checked on the small test files of lsd2dsl for the versions 12, x3 and x5.
 - XDXF, Slob and GLS were checked on files made from FreeDict and WordNet, LSA on an archive made by a test.
+- ZIM was checked on two parts of Wikipedia, LD2 on the basic English and Chinese dictionary of Lingoes, EPWING on books made by EBStudio and FreePWING. Aard, Electronic Book and the packing of EPWING publishers and of Sony were checked only on files made by tests, SDict also on the test file of its author.
+- Pictures inside LD2 were checked on a real dictionary. Sound there, and films in EPWING, only on files of our own: no free dictionary with them was found.
+- Films in EPWING are MPEG-1, which no WebView plays: `ui/src/lib/film.ts` and `film-sound.ts` read them, `Film.svelte` shows them. Pictures and sound were compared with those of ffmpeg.
 - MDX with a registration key and MDict 3.0 are recognised but not opened.
 - Styles from the internet, such as `googleapis.css` in Oxford, are not loaded.
 - Checked in emulators of Android 11 (WebView 83) and Android 7.0 (WebView 52). Android 5 and 6 were not checked.

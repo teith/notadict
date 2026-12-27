@@ -629,7 +629,7 @@
     else setInterval(size, 400);
     size();
     // The first recording, so that the app can play it without a tap in here.
-    const sound = document.querySelector('a[href^="sound:"]');
+    const sound = document.querySelector('a[href^="sound:"]:not(.film)');
     post({ type: 'ready', sound: sound && sound.getAttribute('href') });
   });
 })();
