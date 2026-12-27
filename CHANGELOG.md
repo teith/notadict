@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The small window over a book has the same height each time, a little less than half of the screen. Before, book readers that tell where the word is (Moon+ Reader) got a window as high as the room beside the word, now large, now tiny. When that room is too small, the window opens on the other side of the word.
 - The empty search screen stays empty: the hint how to search and the buttons under it are there only until the first three words are found. Those who have used the app before no longer see them. “Random word” is in the “More” menu.
 - A long press on “Contents” folds all dictionaries on the page, so that it becomes a list of them, and one more unfolds them. The dictionary being read stays on the screen, and the next word opens as usual.
 - A long press on the buttons that turn pages goes to the very end of the page or to its start, and on those of dictionaries to the last or the first one. It works on the arrows at the sides of the screen and on the bars.
