@@ -297,8 +297,8 @@ private class Follower(private val activity: Activity, private val content: View
         if (releasing) return false
         if (covered == 0 || typing[activity] == true || (Build.VERSION.SDK_INT >= 30 && !moving)) {
             main.removeCallbacks(end)
-            // It has gone again on its way.
-            if (!first && covered == 0) pages[activity]?.tell("window.lift && lift(0)")
+            // It has gone again on its way, or so soon after it that the page has not seen its new height.
+            if (covered == 0 && (!first || typing[activity] == true)) pages[activity]?.tell("window.lift && lift(0)")
             return false
         }
         held = insets
