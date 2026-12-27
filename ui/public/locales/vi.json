@@ -92,6 +92,8 @@
  "setHoldTab": "Nhấn giữ một từ để mở trong thẻ mới",
  "setHoldTabOn": "Tắt đi để chọn và sao chép văn bản",
  "setHoldTabOff": "Hiện nhấn giữ sẽ chọn văn bản",
+ "setDictIcons": "Biểu tượng từ điển",
+ "setDictIconsAbout": "Chạm để đến từ điển, nhấn giữ để mở menu của nó. Trên màn hình rộng, dải luôn ở trên cùng",
  "setEachTab": "Mỗi từ trong một thẻ riêng",
  "setEachTabAbout": "Nếu không, từ mới sẽ thay từ trước trong cùng thẻ",
  "setBehind": "Mở thẻ trong nền",

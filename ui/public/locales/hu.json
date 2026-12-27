@@ -92,6 +92,8 @@
  "setHoldTab": "A szó nyomva tartása új lapon nyitja meg",
  "setHoldTabOn": "Kapcsolja ki, ha szöveget szeretne kijelölni és másolni",
  "setHoldTabOff": "A nyomva tartás most szöveget jelöl ki",
+ "setDictIcons": "Szótárikonok",
+ "setDictIconsAbout": "Koppintásra a szótárhoz ugrik, nyomva tartásra megnyílik a menüje. Széles képernyőn a sáv mindig felül van",
  "setEachTab": "Minden szó saját lapon",
  "setEachTabAbout": "Egyébként az új szó ugyanazon a lapon felváltja az előzőt",
  "setBehind": "Lapok megnyitása a háttérben",

@@ -141,6 +141,8 @@ const defaults = {
   dictsBy: '' as '' | 'name' | 'date',
   /** How open tabs are shown on a phone: a strip above the article or at the bottom, or a number that leads to cards. */
   tabs: 'strip' as 'cards' | 'strip' | 'low',
+  /** Icons of the dictionaries that have the word, in a row above the article or at the bottom. */
+  dictIcons: '' as '' | 'top' | 'low',
   /** Every word opens in a tab of its own, not in place of the one being read. */
   eachTab: false,
   /** Holding a word in an article opens it in a new tab instead of selecting it. */

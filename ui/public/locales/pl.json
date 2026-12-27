@@ -92,6 +92,8 @@
  "setHoldTab": "Przytrzymanie słowa otwiera je w nowej karcie",
  "setHoldTabOn": "Wyłącz, aby zaznaczać i kopiować tekst haseł",
  "setHoldTabOff": "Teraz przytrzymanie zaznacza tekst",
+ "setDictIcons": "Ikony słowników",
+ "setDictIconsAbout": "Dotknięcie prowadzi do słownika, przytrzymanie otwiera jego menu. Na szerokim ekranie pasek jest zawsze u góry",
  "setEachTab": "Każde słowo w osobnej karcie",
  "setEachTabAbout": "W przeciwnym razie nowe słowo zastępuje poprzednie w tej samej karcie",
  "setBehind": "Otwieraj karty w tle",

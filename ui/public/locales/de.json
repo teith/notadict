@@ -92,6 +92,8 @@
  "setHoldTab": "Langes Drücken öffnet ein Wort in neuem Tab",
  "setHoldTabOn": "Ausschalten, um Text in Artikeln zu markieren und zu kopieren",
  "setHoldTabOff": "Langes Drücken markiert jetzt Text",
+ "setDictIcons": "Wörterbuchsymbole",
+ "setDictIconsAbout": "Tippen führt zum Wörterbuch, langes Drücken öffnet sein Menü. Auf breiten Bildschirmen ist die Leiste immer oben",
  "setEachTab": "Jedes Wort in eigenem Tab",
  "setEachTabAbout": "Sonst ersetzt ein neues Wort das vorige im selben Tab",
  "setBehind": "Tabs im Hintergrund öffnen",

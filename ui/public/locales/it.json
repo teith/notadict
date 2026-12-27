@@ -92,6 +92,8 @@
  "setHoldTab": "Tenendo premuta una parola si apre in una nuova scheda",
  "setHoldTabOn": "Disattiva per selezionare e copiare il testo delle voci",
  "setHoldTabOff": "Ora la pressione prolungata seleziona il testo",
+ "setDictIcons": "Icone dei dizionari",
+ "setDictIconsAbout": "Tocca per andare al dizionario, tieni premuto per il suo menu. Su uno schermo largo la barra è sempre in alto",
  "setEachTab": "Ogni parola nella propria scheda",
  "setEachTabAbout": "Altrimenti la nuova parola sostituisce la precedente nella stessa scheda",
  "setBehind": "Apri le schede in background",

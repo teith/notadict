@@ -92,6 +92,8 @@
  "setHoldTab": "Långt tryck öppnar ordet i en ny flik",
  "setHoldTabOn": "Stäng av för att markera och kopiera text i artiklar",
  "setHoldTabOff": "Långt tryck markerar nu text",
+ "setDictIcons": "Ordboksikoner",
+ "setDictIconsAbout": "Tryck för att gå till ordboken, tryck länge för dess meny. På en bred skärm är raden alltid högst upp",
  "setEachTab": "Varje ord i en egen flik",
  "setEachTabAbout": "Annars ersätter ett nytt ord det förra i samma flik",
  "setBehind": "Öppna flikar i bakgrunden",

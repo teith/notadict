@@ -92,6 +92,8 @@
  "setHoldTab": "長押しで単語を新しいタブで開く",
  "setHoldTabOn": "記事の文字を選択してコピーするにはオフにします",
  "setHoldTabOff": "現在、長押しは文字の選択です",
+ "setDictIcons": "辞書のアイコン",
+ "setDictIconsAbout": "タップでその辞書へ移動、長押しでメニューを開きます。広い画面では常に上部に表示されます",
  "setEachTab": "単語ごとに別のタブで開く",
  "setEachTabAbout": "オフのときは、同じタブで前の単語と入れ替わります",
  "setBehind": "タブをバックグラウンドで開く",

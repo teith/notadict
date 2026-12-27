@@ -92,6 +92,8 @@
  "setHoldTab": "Podržení slova ho otevře na nové kartě",
  "setHoldTabOn": "Vypněte, chcete-li označovat a kopírovat text hesel",
  "setHoldTabOff": "Podržení teď označuje text",
+ "setDictIcons": "Ikony slovníků",
+ "setDictIconsAbout": "Klepnutím přejdete ke slovníku, podržením otevřete jeho nabídku. Na široké obrazovce je pruh vždy nahoře",
  "setEachTab": "Každé slovo na vlastní kartě",
  "setEachTabAbout": "Jinak nové slovo nahradí předchozí na téže kartě",
  "setBehind": "Otevírat karty na pozadí",

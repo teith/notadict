@@ -92,6 +92,8 @@
  "setHoldTab": "Mantener pulsada una palabra la abre en otra pestaña",
  "setHoldTabOn": "Desactive para seleccionar y copiar texto de los artículos",
  "setHoldTabOff": "Ahora la pulsación larga selecciona texto",
+ "setDictIcons": "Iconos de diccionarios",
+ "setDictIconsAbout": "Toque para ir al diccionario, mantenga pulsado para abrir su menú. En pantallas anchas la barra siempre está arriba",
  "setEachTab": "Cada palabra en su propia pestaña",
  "setEachTabAbout": "Si no, la palabra nueva sustituye a la anterior en la misma pestaña",
  "setBehind": "Abrir pestañas en segundo plano",

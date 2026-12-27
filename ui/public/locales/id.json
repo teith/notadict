@@ -92,6 +92,8 @@
  "setHoldTab": "Tekan lama untuk membuka kata di tab baru",
  "setHoldTabOn": "Matikan untuk memilih dan menyalin teks artikel",
  "setHoldTabOff": "Saat ini tekan lama memilih teks",
+ "setDictIcons": "Ikon kamus",
+ "setDictIconsAbout": "Ketuk untuk membuka kamus, tekan lama untuk menunya. Di layar lebar, baris ini selalu di atas",
  "setEachTab": "Setiap kata di tabnya sendiri",
  "setEachTabAbout": "Jika tidak, kata baru menggantikan kata sebelumnya di tab yang sama",
  "setBehind": "Buka tab di latar belakang",

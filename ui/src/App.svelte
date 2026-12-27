@@ -6,6 +6,7 @@
   import type { FrameMessage } from './lib/Card.svelte';
   import { bar, buttons, places, type ButtonId, type Place } from './lib/bars.svelte';
   import DictIcon, { learn } from './lib/DictIcon.svelte';
+  import DictStrip from './lib/DictStrip.svelte';
   import { drop, favorites, keep, kept } from './lib/favorites.svelte.ts';
   import { fit } from './lib/fit';
   import Grip from './lib/Grip.svelte';
@@ -1253,8 +1254,10 @@
   let footed = $derived(!typing && !lift && overlay !== 'find' && (screen.at === 'word' || !popup));
   /** Where the strip of tabs is now. At the bottom it shares one block with the buttons, and goes away with them. */
   let stripAt = $derived(!strip || full || (screen.at === 'search' && !wide) ? '' : wide || prefs.tabs !== 'low' ? 'top' : footed ? 'bottom' : '');
+  /** The same for the icons of dictionaries. They are next to the article, also while it is on its way: nothing moves when it comes. */
+  let iconsAt = $derived(!prefs.dictIcons || popup || bare || screen.at !== 'word' || (found && !shown.length) ? '' : wide || prefs.dictIcons !== 'low' ? 'top' : footed ? 'bottom' : '');
   /** There is more in the block at the bottom than the buttons. */
-  let docked = $derived(low || stripAt === 'bottom');
+  let docked = $derived(low || stripAt === 'bottom' || iconsAt === 'bottom');
   function cover(at: 'above' | 'below', height: number) {
     if (at === 'above') above = height; else below = height;
     if (screen.at === 'word') around[at] = height;
@@ -1628,6 +1631,9 @@
 {#snippet tabStrip()}
   <TabStrip {tabs} tab={screen.at === 'word' ? tab : 0} {wide} low={stripAt === 'bottom'} onopen={(x) => openTab(x.id)} onclose={closeTab} onnew={newTab} />
 {/snippet}
+{#snippet dictIcons()}
+  <DictStrip dicts={shown} current={page?.current ?? ''} {coming} {dark} low={iconsAt === 'bottom'} onopen={(id) => page?.view?.jump(id, true)} onmenu={(id) => { menuOf = id; raise('article'); }} />
+{/snippet}
 {#snippet kindsOf()}
   <!-- A choice for those who are searching; at home there is nothing to choose yet. -->
   {#if ['search', 'texts'].includes(screen.at) && !bare && !popup}
@@ -1649,9 +1655,10 @@
   {#if side}<Grip bind:side />{/if}
   <div class="top">
   <div class="fade"></div>
-  <div class="bars" {@attach tall((h) => cover('above', h), at, strip, edges.top)}>
+  <div class="bars" {@attach tall((h) => cover('above', h), at, strip, iconsAt, edges.top)}>
   {#if !low}{@render field()}{@render kindsOf()}{/if}
   {#if stripAt === 'top'}{@render tabStrip()}{/if}
+  {#if iconsAt === 'top'}{@render dictIcons()}{/if}
   </div>
   </div>
 
@@ -1726,9 +1733,10 @@
 
   {#if edges.buttons}<div class="fade buttons"></div>{/if}
   {#if prefs.reader && footed}<div class="fade paper"></div>{/if}
-  <div class={['foot', { alone: !footed }]} {@attach tall((h) => footed && cover('below', h), at, stripAt, edges.bottom)}>
+  <div class={['foot', { alone: !footed }]} {@attach tall((h) => footed && cover('below', h), at, stripAt, iconsAt, edges.bottom)}>
     <div class={{ dock: docked }} bind:this={dock} style:transform={shift ? `translateY(${-shift}px)` : null}
       onfocusin={guess} onfocusout={fallBack}>
+      {#if iconsAt === 'bottom'}{@render dictIcons()}{/if}
       {#if stripAt === 'bottom'}{@render tabStrip()}{/if}
       {#if low}{@render kindsOf()}{@render field()}{/if}
       {#if footed}
@@ -2208,7 +2216,7 @@
   .dock {
     pointer-events: auto;
   }
-  /* One block: the tabs or what is searched in, the field, and the buttons in the place that they always have. */
+  /* One block: the dictionaries, the tabs or what is searched in, the field, and the buttons in the place that they always have. */
   .dock {
     margin: 4px 12px calc(10px + var(--edge-bottom));
     padding-top: 6px;
