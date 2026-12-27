@@ -86,6 +86,7 @@
   const ENOUGH = 3;
   let tried = $state(load('tried', 0));
   // Those who used the app before this was counted. Statistics are read only until there are enough.
+  // svelte-ignore state_referenced_locally
   if (tried < ENOUGH && Math.max(recent.length, Object.keys(stats.now.words).length) >= ENOUGH) store('tried', (tried = ENOUGH));
   /** The group open on the screen of dictionaries. */
   let managed = $state('');
