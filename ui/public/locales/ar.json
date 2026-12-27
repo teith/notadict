@@ -12,7 +12,7 @@
  "welcomeApp": "اختر المجلد الذي يحوي القواميس. تبقى في مكانها ولا يُنسخ شيء.",
  "welcomeWeb": "اختر ملفات القواميس أو أفلتها هنا. تبقى في هذا المتصفح ولا تُرسل إلى أي مكان.",
  "formatSounds": "أصوات",
- "formats": "الصيغ المدعومة: DSL و LSD و MDX و StarDict و BGL و dictd و XDXF و Slob و GLS وأرشيفات LSA ومجلدات الأصوات وأرشيفاتها",
+ "formats": "الصيغ المدعومة: DSL و LSD و MDX و StarDict و BGL و dictd و XDXF و Slob و ZIM و Aard و SDict و LD2 و EPWING و GLS وأرشيفات LSA ومجلدات الأصوات وأرشيفاتها",
  "similar": "لا يوجد تطابق تام. كلمات مشابهة:",
  "nothing": "لا توجد نتائج",
  "notIn": "غير موجودة في أي من القواميس المفعّلة",

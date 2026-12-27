@@ -1,4 +1,5 @@
 import { backend } from './backend';
+import { film } from './film.svelte.ts';
 import { load } from './pictures';
 
 let audio: HTMLAudioElement | undefined;
@@ -17,10 +18,14 @@ async function start(mine: number, s: { mime: string; data: string }, onstop?: (
   });
 }
 
-/** Plays a recording from a dictionary. */
+/** Plays a recording from a dictionary, or shows a film: see Film.svelte. */
 export async function play(id: string, name: string) {
   const mine = ++turn;
-  await start(mine, await backend.call('media', { id, name }));
+  const s = await backend.call('media', { id, name });
+  if (s.mime !== 'video/mpeg') return start(mine, s);
+  if (mine !== turn) return;
+  audio?.pause();
+  film.data = s.data;
 }
 
 /** Plays a recording that an article has on a site. It is loaded once and kept. */

@@ -12,7 +12,7 @@
  "welcomeApp": "Sözlüklerinizin bulunduğu klasörü seçin. Yerlerinde kalırlar, hiçbir şey kopyalanmaz.",
  "welcomeWeb": "Sözlük dosyalarını seçin ya da buraya sürükleyin. Bu tarayıcıda saklanır, hiçbir yere gönderilmez.",
  "formatSounds": "Ses",
- "formats": "DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, GLS, LSA arşivleri, ses klasörleri ve arşivleri desteklenir",
+ "formats": "DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, ZIM, Aard, SDict, LD2, EPWING, GLS, LSA arşivleri, ses klasörleri ve arşivleri desteklenir",
  "similar": "Tam eşleşme yok. Benzer sözcükler:",
  "nothing": "Hiçbir şey bulunamadı",
  "notIn": "Açık sözlüklerin hiçbirinde yok",

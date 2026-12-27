@@ -12,7 +12,7 @@
  "welcomeApp": "Wählen Sie den Ordner mit Ihren Wörterbüchern. Sie bleiben, wo sie sind, nichts wird kopiert.",
  "welcomeWeb": "Wählen Sie Wörterbuchdateien oder ziehen Sie sie hierher. Sie werden in diesem Browser gespeichert und nirgendwohin gesendet.",
  "formatSounds": "Audio",
- "formats": "Unterstützt werden DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, GLS, LSA-Archive sowie Ordner und Archive mit Audiodateien",
+ "formats": "Unterstützt werden DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, ZIM, Aard, SDict, LD2, EPWING, GLS, LSA-Archive sowie Ordner und Archive mit Audiodateien",
  "similar": "Kein genauer Treffer. Ähnliche Wörter:",
  "nothing": "Nichts gefunden",
  "notIn": "In keinem der aktivierten Wörterbücher",

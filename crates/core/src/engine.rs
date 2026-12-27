@@ -562,6 +562,11 @@ impl Engine {
         // Many programs have files called `.index`.
         paths.retain(|f| match f.0.to_lowercase().strip_suffix(".index") {
             Some(base) => [".dict", ".dict.dz"].iter().any(|e| files.real().contains_key(&format!("{base}{e}"))),
+            // And others have files called `CATALOG`.
+            None if formats::is_book_list(&f.0) => {
+                let dir = formats::stem(&f.0).to_lowercase();
+                files.real().keys().any(|n| n.strip_prefix(&dir).is_some_and(formats::is_of_book))
+            }
             None => true,
         });
         paths.extend(formats::sounds::folders(files.real().values(), &paths));
@@ -1249,6 +1254,8 @@ impl Engine {
             Some(wav) => ("audio/wav", wav),
             // An archive cuts its recordings out as .wav, whatever their names say.
             None if data.starts_with(b"RIFF") => ("audio/wav", data),
+            // Films on discs have names without extensions.
+            None if data.starts_with(&[0, 0, 1, 0xba]) || data.starts_with(&[0, 0, 1, 0xb3]) => ("video/mpeg", data),
             None => (render::mime(&name), data),
         };
         Ok(packed(mime, &data))

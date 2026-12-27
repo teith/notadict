@@ -12,7 +12,7 @@
  "welcomeApp": "অভিধানের ফোল্ডারটি বাছুন। সেগুলো নিজের জায়গায় থাকবে, কিছুই কপি হবে না।",
  "welcomeWeb": "অভিধানের ফাইল বাছুন বা এখানে ছাড়ুন। সেগুলো এই ব্রাউজারেই থাকে, কোথাও পাঠানো হয় না।",
  "formatSounds": "শব্দধ্বনি",
- "formats": "DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, GLS, LSA আর্কাইভ এবং অডিওর ফোল্ডার ও আর্কাইভ চলে",
+ "formats": "DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, ZIM, Aard, SDict, LD2, EPWING, GLS, LSA আর্কাইভ এবং অডিওর ফোল্ডার ও আর্কাইভ চলে",
  "similar": "হুবহু মিল নেই। কাছাকাছি শব্দ:",
  "nothing": "কিছু পাওয়া যায়নি",
  "notIn": "চালু কোনো অভিধানে নেই",

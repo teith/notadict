@@ -6,6 +6,7 @@ export { cover as coverHome, coverWord } from './cover';
 export { default as DictInfo } from './DictInfo.svelte';
 export { default as Dicts } from './Dicts.svelte';
 export { default as Favorites } from './Favorites.svelte';
+export { default as Film } from './Film.svelte';
 export { default as GroupPick } from './GroupPick.svelte';
 export { default as Headwords } from './Headwords.svelte';
 export { default as Help } from './Help.svelte';

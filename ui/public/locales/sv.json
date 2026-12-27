@@ -12,7 +12,7 @@
  "welcomeApp": "Välj mappen med dina ordböcker. De ligger kvar där de är, ingenting kopieras.",
  "welcomeWeb": "Välj eller dra hit ordboksfiler. De sparas i den här webbläsaren och skickas ingenstans.",
  "formatSounds": "Ljud",
- "formats": "DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, GLS, LSA-arkiv samt mappar och arkiv med ljud stöds",
+ "formats": "DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, ZIM, Aard, SDict, LD2, EPWING, GLS, LSA-arkiv samt mappar och arkiv med ljud stöds",
  "similar": "Ingen exakt träff. Liknande ord:",
  "nothing": "Inget hittades",
  "notIn": "Finns inte i någon aktiverad ordbok",

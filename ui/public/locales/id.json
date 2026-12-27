@@ -12,7 +12,7 @@
  "welcomeApp": "Pilih folder berisi kamus Anda. Kamus tetap di tempatnya, tidak ada yang disalin.",
  "welcomeWeb": "Pilih atau jatuhkan file kamus di sini. File disimpan di browser ini dan tidak dikirim ke mana pun.",
  "formatSounds": "Suara",
- "formats": "Mendukung DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, GLS, arsip LSA, serta folder dan arsip suara",
+ "formats": "Mendukung DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, ZIM, Aard, SDict, LD2, EPWING, GLS, arsip LSA, serta folder dan arsip suara",
  "similar": "Tidak ada yang persis sama. Kata yang mirip:",
  "nothing": "Tidak ditemukan",
  "notIn": "Tidak ada di kamus mana pun yang aktif",

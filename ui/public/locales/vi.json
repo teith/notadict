@@ -12,7 +12,7 @@
  "welcomeApp": "Chọn thư mục chứa từ điển. Từ điển vẫn ở nguyên chỗ cũ, không có gì bị sao chép.",
  "welcomeWeb": "Chọn hoặc thả tệp từ điển vào đây. Tệp được lưu trong trình duyệt này và không gửi đi đâu.",
  "formatSounds": "Âm thanh",
- "formats": "Hỗ trợ DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, GLS, tệp LSA, thư mục và tệp nén chứa âm thanh",
+ "formats": "Hỗ trợ DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, ZIM, Aard, SDict, LD2, EPWING, GLS, tệp LSA, thư mục và tệp nén chứa âm thanh",
  "similar": "Không có kết quả khớp hoàn toàn. Từ tương tự:",
  "nothing": "Không tìm thấy gì",
  "notIn": "Không có trong từ điển nào đang bật",
