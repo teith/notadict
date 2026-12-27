@@ -448,6 +448,13 @@
     box?.scrollBy({ top: by * Math.max(48, box.clientHeight - above - below - 48), behavior: prefs.reader ? 'auto' : 'smooth' });
   }
 
+  /** To the very end of it, or to the start. */
+  function leafFar(by: number) {
+    if (screen.at === 'word') return page?.view?.edge(by);
+    const box = main ?? list;
+    box?.scrollTo({ top: by < 0 ? 0 : box.scrollHeight, behavior: prefs.reader ? 'auto' : 'smooth' });
+  }
+
   // ---- search
 
   function choose(id: string) {
@@ -1156,6 +1163,8 @@
 
   interface Act {
     run: () => void;
+    /** After a long press. */
+    hold?: () => void;
     off?: boolean;
     on?: boolean;
     /** Instead of the usual name. */
@@ -1183,10 +1192,10 @@
       case 'groups': return { run: () => raise('groups'), on: !!prefs.group || !!muted.ids.length };
       case 'newTab': return { run: newTab };
       case 'tabs': return { run: showTabs, off: !tabs.length };
-      case 'pageDown': return { run: () => leaf(1) };
-      case 'pageUp': return { run: () => leaf(-1) };
-      case 'nextDict': return { run: () => page?.view?.turn(1), off };
-      case 'prevDict': return { run: () => page?.view?.turn(-1), off };
+      case 'pageDown': return { run: () => leaf(1), hold: () => leafFar(1) };
+      case 'pageUp': return { run: () => leaf(-1), hold: () => leafFar(-1) };
+      case 'nextDict': return { run: () => page?.view?.turn(1), hold: () => page?.view?.far(1), off };
+      case 'prevDict': return { run: () => page?.view?.turn(-1), hold: () => page?.view?.far(-1), off };
       case 'smaller': return { run: () => (prefs.scale -= 10), off: prefs.scale <= 50 };
       case 'bigger': return { run: () => (prefs.scale += 10), off: prefs.scale >= 300 };
       case 'theme': return { run: flip };
@@ -1417,7 +1426,7 @@
 {#snippet button(id: ButtonId, captions = prefs.captions)}
   {const a = $derived(act(id))}
   <button data-id={id} class={{ on: a.on, main: id === 'speak', star: id === 'star', any: id === 'prev' || id === 'next' }} aria-label={a.label ?? t(buttons[id][1])} aria-current={sections.includes(id) && a.on ? 'page' : undefined}
-    aria-pressed={id === 'star' ? !!a.on : undefined} disabled={a.off} onclick={a.run}><i>{@render picture(id, a.on)}</i>{#if captions}<span data-cap={id === 'prev' || id === 'next' ? 'any' : ''}>{a.caption ?? t(buttons[id][2])}</span>{/if}</button>
+    aria-pressed={id === 'star' ? !!a.on : undefined} disabled={a.off} onclick={a.run} oncontextmenu={a.hold && ((e) => (e.preventDefault(), a.hold!()))}><i>{@render picture(id, a.on)}</i>{#if captions}<span data-cap={id === 'prev' || id === 'next' ? 'any' : ''}>{a.caption ?? t(buttons[id][2])}</span>{/if}</button>
 {/snippet}
 {#snippet groupName()}
   <button type="button" class={['group', { on: act('groups').on }]} aria-label={t('groups')} onclick={() => raise('groups')}><Icon name="books" /><span>{muted.only ? nameOf(muted.only) : group()?.name ?? t('groupEvery')}</span></button>
@@ -1548,7 +1557,7 @@
 
   {#if prefs.arrows && !typing && !bare && screen.at !== 'bars' && (prefs.arrows === 'pages' || screen.at === 'word')}
     {const by = $derived(prefs.arrows)}
-    <SideArrows {by} off={by === 'dicts' && !reading} onturn={(n) => (by === 'dicts' ? page?.view?.turn(n) : leaf(n))} />
+    <SideArrows {by} off={by === 'dicts' && !reading} onturn={(n) => (by === 'dicts' ? page?.view?.turn(n) : leaf(n))} onfar={(n) => (by === 'dicts' ? page?.view?.far(n) : leafFar(n))} />
   {/if}
   {#if selection && screen.at === 'word' && !overlay}
     <div class="pick">

@@ -379,7 +379,7 @@
  "pageUp": "向上一頁",
  "pageDown": "向下一頁",
  "setArrows": "翻頁箭頭",
- "setArrowsAbout": "螢幕兩側的兩個按鈕，只在這裡開啟和關閉。",
+ "setArrowsAbout": "螢幕兩側的兩個按鈕，只在這裡開啟和關閉。長按可直接跳到開頭或結尾。",
  "arrowsDicts": "依辭典",
  "arrowsPages": "依螢幕",
  "setVolume": "用音量鍵翻頁",

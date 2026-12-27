@@ -95,6 +95,8 @@
 
   /** Set by a jump: the last cards may be too short to reach the top. */
   let pinned = '';
+  /** The same for the end of the page, 1, or its start, -1: articles on the way there are still to get their heights. */
+  let bound = 0;
   let lastTop = 0;
 
   /** Where in the article of a dictionary to go, once for every link. */
@@ -108,7 +110,7 @@
   }
 
   $effect(() => {
-    page.view = { jump, turn, flip, free, hold: stand };
+    page.view = { jump, turn, flip, edge, far, free, hold: stand };
     return () => (page.view = undefined);
   });
   $effect(() => {
@@ -186,7 +188,7 @@
     // Nothing was scrolled since the last time: the same line, or the way back would end elsewhere.
     if (held && Math.abs(main.scrollTop - held.at) < 2) return;
     held = undefined;
-    if (main.scrollTop < 8 || page.want || pinned) return;
+    if (main.scrollTop < 8 || page.want || pinned || bound) return;
     const c = [...main.querySelectorAll<HTMLElement>('[data-dict]')].find((c) => from(c) + c.offsetHeight > 0);
     if (!c) return;
     const id = c.dataset.dict!;
@@ -219,6 +221,7 @@
   function settle() {
     const c = held && card(held.id);
     if (page.want) seek();
+    else if (bound) rush('auto');
     else if (pinned) bring(pinned, 'auto');
     else if (held && c) {
       const frame = held.line === undefined ? undefined : c.querySelector('iframe');
@@ -245,8 +248,8 @@
     if (held?.id === id && held.line !== undefined && line !== undefined) held.line = line;
     if (shaping) return;
     // Whoever interferes with a smooth way does not get to its end.
-    if (pinned && Date.now() - moved < 100) return settleThen();
-    if (page.want || pinned || (held && Date.now() < held.until)) return void tick().then(() => main && settle());
+    if ((pinned || bound) && Date.now() - moved < 100) return settleThen();
+    if (page.want || pinned || bound || (held && Date.now() < held.until)) return void tick().then(() => main && settle());
     // An article above the screen does not push away what is being read.
     const c = card(id);
     const read = [...main.children].find((x) => from(x) + x.clientHeight > 0);
@@ -341,13 +344,14 @@
   function free() {
     page.want = 0;
     pinned = '';
+    bound = 0;
     if (held) held.until = 0;
   }
   function jump(id: string) {
     const i = shown.findIndex((d) => d.id === id);
     if (i < 0) return;
     if (!isOpen(id, i)) toggle(id, i, true);
-    page.want = 0;
+    page.want = bound = 0;
     pinned = page.current = id;
     if (i < placed.length) return bring(id, how);
     deepen(i + 1, tall);
@@ -377,6 +381,19 @@
     free();
     // A little of what was read stays, so that the eye finds its place.
     main.scrollBy({ top: by * Math.max(48, seen() - 48), behavior: how });
+  }
+  function rush(behavior: ScrollBehavior) {
+    if (behavior === 'smooth') moved = Date.now();
+    main.scrollTo({ top: bound < 0 ? 0 : main.scrollHeight, behavior });
+  }
+  function edge(by: number) {
+    free();
+    bound = by;
+    if (by > 0 && placed.length < shown.length) deepen(shown.length, tall);
+    void tick().then(() => main && bound && rush(how));
+  }
+  function far(by: number) {
+    jump(shown[by < 0 ? 0 : shown.length - 1]?.id);
   }
   function toggle(id: string, i: number, on: boolean) {
     page.opened[id] = on;

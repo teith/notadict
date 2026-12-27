@@ -379,7 +379,7 @@
  "pageUp": "En skärm upp",
  "pageDown": "En skärm ner",
  "setArrows": "Pilar för att bläddra",
- "setArrowsAbout": "Två knappar på skärmens sidor. De slås på och av endast här.",
+ "setArrowsAbout": "Två knappar på skärmens sidor. De slås på och av endast här. Ett långt tryck leder direkt till början eller slutet.",
  "arrowsDicts": "mellan ordböcker",
  "arrowsPages": "skärmvis",
  "setVolume": "Bläddra med volymknapparna",

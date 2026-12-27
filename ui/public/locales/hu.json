@@ -379,7 +379,7 @@
  "pageUp": "Egy képernyővel feljebb",
  "pageDown": "Egy képernyővel lejjebb",
  "setArrows": "Lapozó nyilak",
- "setArrowsAbout": "Két gomb a képernyő szélein. Csak itt kapcsolhatók be és ki.",
+ "setArrowsAbout": "Két gomb a képernyő szélein. Csak itt kapcsolhatók be és ki. Hosszan nyomva egyenesen az elejére vagy a végére visznek.",
  "arrowsDicts": "szótárak között",
  "arrowsPages": "képernyőnként",
  "setVolume": "Lapozás a hangerőgombokkal",
