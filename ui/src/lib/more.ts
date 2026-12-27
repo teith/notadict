@@ -14,6 +14,7 @@ export { default as NoteEdit } from './NoteEdit.svelte';
 export { ask, attend, goOn, wish } from './prepare.svelte.ts';
 export { default as Progress } from './Progress.svelte';
 export { default as Reading } from './Reading.svelte';
+export { default as RelatedWords } from './RelatedWords.svelte';
 export { default as Review } from './Review.svelte';
 export { default as Settings } from './Settings.svelte';
 export { default as Sheet } from './Sheet.svelte';

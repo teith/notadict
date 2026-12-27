@@ -185,7 +185,7 @@ if ((kept.version ?? 0) < 9) kept.tiedUsed = !!kept.panelRelated;
 
 export const prefs: Prefs & { version: number } = $state({ ...defaults, theme: load('theme', ''), ...kept, version: VERSION });
 /** Whether all dictionaries are to be read for related words. */
-export const tiedOn = () => prefs.panel && prefs.panelTied && prefs.tiedUsed;
+export const tiedOn = () => tiedMay() && prefs.tiedUsed;
 export function setTied(on: boolean) {
   prefs.panelTied = on;
   if (on) prefs.panel = prefs.tiedUsed = true;
@@ -196,6 +196,8 @@ export function setPanel(on: boolean) {
   prefs.panel = on;
   if (on && !panelOn()) prefs.panelWords = true;
 }
+/** Whether related words are shown anywhere: in the side panel, and in the popup, which has a button for them. */
+export const tiedMay = () => prefs.panel && prefs.panelTied;
 /** Turns one of its lists on or off. With the last one the panel goes, and comes back with it. */
 export function setList(name: 'panelWords' | 'panelTied', on: boolean) {
   if (!on && !prefs[name === 'panelWords' ? 'panelTied' : 'panelWords']) prefs.panel = false;

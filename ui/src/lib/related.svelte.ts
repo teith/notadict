@@ -28,6 +28,18 @@ export const PARTS = 6;
 export const cut = (whole: string[], kind: string, by: string, words: string[]) => words.length > FEW + 2 && !whole.includes(`${kind}\n${by}`);
 export const cutParts = (whole: string[], kind: string, parts: Part[]) => parts.length > PARTS + 1 && !whole.includes(kind);
 
+/** For a small window: words of one root first, and among them those that end with the word itself, by the
+    alphabet. Whoever reads "ruft … an" looks for "anrufen". */
+export function rootsFirst(groups: Related['groups'], word: string): Related['groups'] {
+  const end = word.toLowerCase();
+  const longer = (w: string) => w.length > word.length && w.toLowerCase().endsWith(end);
+  const sorted = groups.filter((g) => g.kind === 'family').map((g) => ({
+    ...g,
+    parts: g.parts.map((p) => ({ ...p, words: [...p.words.filter((w) => w === word), ...p.words.filter(longer).sort((a, b) => a.localeCompare(b)), ...p.words.filter((w) => w !== word && !longer(w))] })),
+  }));
+  return [...sorted, ...groups.filter((g) => g.kind !== 'family')];
+}
+
 /** More was found for the word while its list is read, and nothing in it moves: new words go
     where the end is not seen, or wait behind a number beside the name of their group, and new
     groups come last. */
