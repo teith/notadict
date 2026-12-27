@@ -810,11 +810,13 @@ impl Engine {
         let open = self.open_related(&info, &live);
         let ready = live.words().count >= MOST;
         let key = fold(word);
-        let near_to = |key: String| Near { live: &live, open: open.as_deref(), writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), hints: HashMap::new(), forms: HashSet::new(), groups: Groups::default() };
+        let near_to = |key: String| Near { live: &live, open: open.as_deref(), writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), hints: HashMap::new(), forms: HashSet::new(), root: None, groups: Groups::default() };
         let mut near = near_to(key);
         let shown = near.find(&info, word)?;
-        // "Fand" has an article, and says nothing of "finden".
-        for base in if shown.is_some() { self.bases(&live, &near)? } else { vec![] } {
+        // "Fand" has an article, and says nothing of "finden". "Befinden" stands apart from "erfinden" without it.
+        let mut bases = if shown.is_some() { self.bases(&live, &near)? } else { vec![] };
+        bases.extend(near.root.take().filter(|r| !bases.contains(r)));
+        for base in bases {
             let mut of = near_to(fold(&base));
             of.find(&info, &base)?;
             let family = of.groups.list.into_iter().filter(|g| g.kind == "family").flat_map(|g| g.parts).flat_map(|p| p.1);
@@ -1433,6 +1435,8 @@ struct Near<'a> {
     hints: HashMap<String, Hint>,
     /// Other forms of the word: they lead to the article that is open.
     forms: HashSet<String>,
+    /// The word that this one has another beginning before: "finden" for "befinden".
+    root: Option<String>,
     groups: Groups,
 }
 enum Hint {
@@ -2061,6 +2065,9 @@ impl Near<'_> {
         const VOWELS: usize = 24;
         const ALIKE: f32 = 1.9;
         const HELP: f32 = 1.4;
+        const SHORTER: usize = 12;
+        /// Shorter words end others by chance.
+        const ROOT: usize = 4;
         // With their help it may be less, but a small dictionary has not taught much.
         let taught = (open.count as f32 / 10_000.0).ln() / 6f32.ln();
         let enough = ALONE - 0.8 * taught.clamp(0.0, 1.0);
@@ -2084,25 +2091,46 @@ impl Near<'_> {
             k.sure += if help > 0.0 { help.max(nothing(k)) } else { nothing(k) };
         }
         found.retain(|k| k.sure >= enough);
-        let usual = family::usual(&open.roots.rules, self, &w, &mut found, enough);
+        let rules = &open.roots.rules;
+        let mut usual = family::usual(rules, self, &w, &mut found, enough);
+        let beginning = |k: &family::Kin| w.len() > k.word.len() && w.ends_with(&k.word) && family::is_usual(rules, &w[..w.len() - k.word.len()], k.word.len(), 0.0);
+        if !found.iter().any(|k| beginning(k)) {
+            if let Some(word) = family::root(rules, self, &w, enough) {
+                found.retain(|k| k.word != word);
+                usual.insert(word.clone());
+                found.push(family::Kin { word, sure: enough, way: family::Way::Before, compound: false });
+            }
+        }
         // "Befund" beside "befinden": here only the articles can tell.
         let mut turned = family::vowels(self, &w);
         turned.retain(|k| !found.iter().any(|f| f.word == k.word));
         turned.dedup_by(|a, b| a.word == b.word);
         turned.truncate(VOWELS);
         let doubtful: Vec<String> = turned.iter().map(|k| String::from_utf16_lossy(&k.word)).collect();
-        for (mut k, other) in turned.into_iter().zip(self.speeches(&doubtful, habits)?) {
-            let said = mine.echoes(&other, family::common(&k.word, &w)) * if own_language { 0.6 } else { 1.0 };
-            let near = || other.names(&k.word, &w).max(mine.names(&w, &k.word)) > 0.0;
+        let one_root = |w: &[u16], mine: &Speech, k: &[u16], other: &Speech, short: f32| {
+            let said = mine.echoes(other, family::common(k, w)) * if own_language { 0.6 } else { 1.0 };
+            let near = || other.names(k, w).max(mine.names(w, k)) > 0.0;
             // "Hello" and "hell" are translations of "hallo" and "Hölle".
-            let alike = match family::consonants(&k.word) {
+            let alike = match family::consonants(k) {
                 0..=2 => false,
-                3 => said >= ALIKE || said >= HELP && near(),
+                3 => said >= short || said >= HELP && near(),
                 _ => said >= HELP,
             };
-            if alike || other.has(&w, own_language) || mine.has(&k.word, own_language) {
-                k.sure = enough;
-                found.push(k);
+            alike || other.has(w, own_language) || mine.has(k, own_language)
+        };
+        let mut unsaid = Vec::new();
+        for (mut k, other) in turned.into_iter().zip(self.speeches(&doubtful, habits)?) {
+            k.sure = enough;
+            if one_root(&w, &mine, &k.word, &other, ALIKE) { &mut found } else { &mut unsaid }.push(k);
+        }
+        // "Состояние" and "данные осмотра" do not tell that they are of one root, but "finden" and "Fund" do.
+        let shorter: Vec<(usize, [Vec<u16>; 2])> = unsaid.iter().enumerate()
+            .flat_map(|(i, k)| family::without_beginning(rules, self, &w, &k.word).into_iter().map(move |p| (i, p))).take(SHORTER).collect();
+        let words: Vec<String> = shorter.iter().flat_map(|p| &p.1).map(|w| String::from_utf16_lossy(w)).collect();
+        for ((i, [a, b]), said) in shorter.iter().zip(self.speeches(&words, habits)?.chunks(2)) {
+            // That both take the same beginning speaks for them too.
+            if one_root(a, &said[0], b, &said[1], HELP) && !found.iter().any(|f| f.word == unsaid[*i].word) {
+                found.push(unsaid[*i].clone());
             }
         }
         // Compounds come after the words made of this one alone: there can be hundreds.
@@ -2132,6 +2160,7 @@ impl Near<'_> {
             if k.compound && back && !large(long) && large(short) {
                 continue;
             }
+            let name = word.clone();
             // "Schonzeit" has nothing to do with "schön", but "häuslich" has with "Haus".
             if same || k.way == family::Way::Vowel {
                 self.show("family", "", word);
@@ -2149,6 +2178,11 @@ impl Near<'_> {
                 if !theirs(&others) {
                     self.show("family", "", word);
                 }
+            }
+            // "Finden" in "befinden", and in "wiederfinden" too.
+            let inside = !k.compound && k.word.len() >= ROOT && beginning(k);
+            if inside && self.groups.seen[1].contains(&fold(&name)) && self.root.as_ref().is_none_or(|r| r.chars().count() > name.chars().count()) {
+                self.root = Some(name);
             }
         }
         Ok(())

@@ -747,6 +747,41 @@ pub fn family(rules: &Rules, list: &dyn Headwords, word: &[u16], least: f32) -> 
     out
 }
 
+/// What two words are without a usual beginning that they share, where both are words too: "finden" and
+/// "Fund" for "befinden" and "Befund". The longest first. "Schalter" and "schielt" are not "sc" and "halter".
+pub fn without_beginning(rules: &Rules, list: &dyn Headwords, w: &[u16], other: &[u16]) -> Vec<[Vec<u16>; 2]> {
+    const ROOT: usize = 4;
+    // "Laid" and "load" are too short to tell anything.
+    let solid = |w: &[u16]| w.len() >= ROOT && consonants(w) >= 3;
+    (2..common(w, other))
+        .filter(|i| solid(&w[*i..]) && solid(&other[*i..]))
+        .filter(|i| is_usual(rules, &w[..*i], w.len().max(other.len()) - i, SELDOM) && list.has(&w[*i..]) && list.has(&other[*i..]))
+        .map(|i| [w[i..].to_vec(), other[i..].to_vec()])
+        .collect()
+}
+
+/// So many times a beginning leaves a word, and at least so often beside mere chance. Read by eye in
+/// German, Dutch and English: below that are "cheroot" and "strijden" ("rijden"), above it hardly anything wrong.
+const TIMES: f32 = 3.0;
+const OFTEN: f32 = 0.19;
+/// Where something else speaks for the pair: German "be" is below the other.
+const SELDOM: f32 = 0.1;
+
+/// Whether many words of this dictionary have this beginning before others, as "be" and not "schwieger".
+pub fn is_usual(rules: &Rules, start: &[u16], root: usize, often: f32) -> bool {
+    let seen = rules.start(start, root);
+    start.len() > 1 && seen.times.exp() >= TIMES && (seen.times - seen.chance).exp() >= often
+}
+
+/// "Finden" for "befinden" where neither looks sure: the other way round it may be one of many.
+pub fn root(rules: &Rules, list: &dyn Headwords, w: &[u16], enough: f32) -> Option<Vec<u16>> {
+    (2..w.len().saturating_sub(3)).filter(|i| is_usual(rules, &w[..*i], w.len() - i, OFTEN) && list.has(&w[*i..])).take(2).find_map(|i| {
+        let base = &w[i..];
+        let mut of = direct(rules, list, base, enough);
+        usual(rules, list, base, &mut of, enough).contains(w).then(|| base.to_vec())
+    })
+}
+
 /// "Ankommen" beside "kommen": so many words begin with "an" that it says little by itself. But where a word
 /// takes several beginnings for sure, others that are usual in this dictionary belong to it as well. Answers
 /// which ones came to `found` by that.
@@ -754,21 +789,13 @@ pub fn usual(rules: &Rules, list: &dyn Headwords, w: &[u16], found: &mut Vec<Kin
     /// So many beginnings, and the shortest word. Shorter ones end others by chance.
     const SURELY: usize = 3;
     const ROOT: usize = 4;
-    /// A beginning leaves a word so many times, and at least so often beside mere chance. Read by eye in
-    /// German, Dutch and English: below that are "cheroot" and "strijden" ("rijden"), above it hardly anything wrong.
-    const TIMES: f32 = 3.0;
-    const OFTEN: f32 = 0.19;
     /// A longer word with so many beginnings takes nearly all there are: "angehen", "absehen".
     const MANY: usize = 12;
-    const SELDOM: f32 = 0.1;
     const MOST: usize = 600;
     if w.len() < ROOT {
         return HashSet::new();
     }
-    let common = |start: &[u16], often: f32| {
-        let seen = rules.start(start, w.len());
-        start.len() > 1 && seen.times.exp() >= TIMES && (seen.times - seen.chance).exp() >= often
-    };
+    let common = |start: &[u16], often: f32| is_usual(rules, start, w.len(), often);
     let before = |k: &&Kin| k.way == Way::Before && k.word.len() > w.len() && common(&k.word[..k.word.len() - w.len()], OFTEN);
     let sure = found.iter().filter(before).count();
     if sure < SURELY {

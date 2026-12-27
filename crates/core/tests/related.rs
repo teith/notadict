@@ -810,6 +810,36 @@ fn another_vowel_in_the_root() {
     assert_eq!(family(&english, "Hölle"), "");
 }
 
+/// "Befinden" and "Befund" have nothing in common in Russian, but "finden" and "Fund" have. And words with
+/// other beginnings stand under the word that all of them have.
+#[test]
+fn other_beginnings_of_one_word() {
+    let article = |w: &str, text: &str| format!("{w}\n\t[m1]{text}[/m]\n");
+    let mut all: Vec<String> = Vec::new();
+    // What the dictionary is to learn its beginnings from.
+    for root in "stellen halten fahren nehmen zahlen suchen lassen treten schreiben legen handeln kleiden steigen dienen reisen werben".split(' ') {
+        all.extend(["", "be", "er", "auf", "vor", "ab"].iter().map(|start| article(&format!("{start}{root}"), "-")));
+    }
+    all.extend([
+        ("finden", "находить, отыскивать"), ("Fund", "находка"), ("erfinden", "изобретать; от finden"), ("auffinden", "разыскать; от finden"),
+        ("vorfinden", "заставать"), ("abfinden", "удовлетворять"), ("befinden", "считать, признавать; от finden"), ("Befund", "состояние; данные осмотра"),
+        // A pair that nothing speaks for.
+        ("binden", "вязать"), ("Bund", "союз"), ("abbinden", "отвязывать"), ("Abbund", "сборка"),
+    ].map(|(w, text)| article(w, text)));
+    let b = Book::new("de-ru.dsl", &dsl("German", "Russian", &all.concat())).ready();
+    let family = |w: &str| b.of(w).split("; ").find(|g| g.starts_with("family: ")).unwrap_or("").to_string();
+    let befinden = family("befinden");
+    let (own, finden) = befinden.split_once(" [finden] ").unwrap_or_else(|| panic!("{befinden}"));
+    assert!(own.contains("finden") && own.contains("Befund"), "{befinden}");
+    for w in ["erfinden", "auffinden", "vorfinden"] {
+        assert!(finden.contains(w), "{w}: {befinden}");
+    }
+    assert!(family("Befund").contains("befinden"), "{}", family("Befund"));
+    assert!(!family("abbinden").contains("Abbund"), "{}", family("abbinden"));
+    // The word itself has them without a name.
+    assert!(!family("finden").contains('['), "{}", family("finden"));
+}
+
 /// The lists of dictd leave out hyphens, and several of their words may have one article.
 #[test]
 fn headwords_of_dictd() {
