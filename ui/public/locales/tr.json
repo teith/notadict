@@ -376,7 +376,7 @@
  "pageUp": "Bir ekran yukarı",
  "pageDown": "Bir ekran aşağı",
  "setArrows": "Sayfa çevirme okları",
- "setArrowsAbout": "Ekranın yanlarında iki düğme. Yalnızca buradan açılıp kapatılır.",
+ "setArrowsAbout": "Ekranın yanlarında iki düğme. Yalnızca buradan açılıp kapatılır. Uzun basış doğrudan başa ya da sona götürür.",
  "arrowsDicts": "sözlükler arasında",
  "arrowsPages": "ekran ekran",
  "setVolume": "Ses tuşlarıyla sayfa çevir",

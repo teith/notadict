@@ -376,7 +376,7 @@
  "pageUp": "Écran précédent",
  "pageDown": "Écran suivant",
  "setArrows": "Flèches pour tourner les pages",
- "setArrowsAbout": "Deux boutons sur les côtés de l’écran. Ils s’activent et se désactivent uniquement ici.",
+ "setArrowsAbout": "Deux boutons sur les côtés de l’écran. Ils s’activent et se désactivent uniquement ici. Un appui long mène directement au début ou à la fin.",
  "arrowsDicts": "entre dictionnaires",
  "arrowsPages": "écran par écran",
  "setVolume": "Tourner les pages avec les touches de volume",

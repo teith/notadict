@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A long press on the buttons that turn pages goes to the very end of the page or to its start, and on those of dictionaries to the last or the first one. It works on the arrows at the sides of the screen and on the bars.
 - The list of dictionaries shows a loudspeaker at those that have recordings: inside their own files, in an archive or a folder next to them, and banks of recordings. "Only with sound", beside the orders of the list, leaves only them. The first look goes through the names of files once; the start of the app does nothing for it.
 - The side panel can be made narrower or wider: drag its edge beside the article, or the handle on it, sideways. The width is kept. In a narrow panel the letters of the list are a little smaller. Every word of the list takes one line now, and what has no room ends with "…". Settings → Side panel brings the usual width back.
 - About a dictionary: a button beside the path opens its folder in the file manager.

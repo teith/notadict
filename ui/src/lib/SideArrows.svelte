@@ -3,11 +3,11 @@
   import { t } from './i18n';
   import Icon from './Icon.svelte';
 
-  let { by, off, onturn }: { by: 'pages' | 'dicts'; off: boolean; onturn: (by: -1 | 1) => void } = $props();
+  let { by, off, onturn, onfar }: { by: 'pages' | 'dicts'; off: boolean; onturn: (by: -1 | 1) => void; /** After a long press: as far as it goes. */ onfar: (by: -1 | 1) => void } = $props();
 </script>
 
-<button class="up" disabled={off} aria-label={t(by === 'dicts' ? 'previousDict' : 'pageUp')} onclick={() => onturn(-1)}><i><Icon name={by === 'dicts' ? 'prevDict' : 'up'} /></i></button>
-<button class="down" disabled={off} aria-label={t(by === 'dicts' ? 'nextDict' : 'pageDown')} onclick={() => onturn(1)}><i><Icon name={by === 'dicts' ? 'nextDict' : 'down'} /></i></button>
+<button class="up" disabled={off} aria-label={t(by === 'dicts' ? 'previousDict' : 'pageUp')} onclick={() => onturn(-1)} oncontextmenu={(e) => (e.preventDefault(), onfar(-1))}><i><Icon name={by === 'dicts' ? 'prevDict' : 'up'} /></i></button>
+<button class="down" disabled={off} aria-label={t(by === 'dicts' ? 'nextDict' : 'pageDown')} onclick={() => onturn(1)} oncontextmenu={(e) => (e.preventDefault(), onfar(1))}><i><Icon name={by === 'dicts' ? 'nextDict' : 'down'} /></i></button>
 
 <style>
   /* What is pressed is taller than what is seen, but no wider: words are beside it. */

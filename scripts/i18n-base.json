@@ -376,7 +376,7 @@
  "pageUp": "Screen up",
  "pageDown": "Screen down",
  "setArrows": "Arrows to turn pages",
- "setArrowsAbout": "Two buttons at the sides of the screen. They are turned on and off only here.",
+ "setArrowsAbout": "Two buttons at the sides of the screen. They are turned on and off only here. A long press goes straight to the start or to the end.",
  "arrowsDicts": "between dictionaries",
  "arrowsPages": "by a screen",
  "setVolume": "Turn pages with volume keys",

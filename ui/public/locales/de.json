@@ -376,7 +376,7 @@
  "pageUp": "Eine Seite nach oben",
  "pageDown": "Eine Seite nach unten",
  "setArrows": "Pfeile zum Blättern",
- "setArrowsAbout": "Zwei Tasten an den Bildschirmseiten. Sie werden nur hier ein- und ausgeschaltet.",
+ "setArrowsAbout": "Zwei Tasten an den Bildschirmseiten. Sie werden nur hier ein- und ausgeschaltet. Langes Drücken führt direkt zum Anfang oder zum Ende.",
  "arrowsDicts": "zwischen Wörterbüchern",
  "arrowsPages": "seitenweise",
  "setVolume": "Mit Lautstärketasten blättern",

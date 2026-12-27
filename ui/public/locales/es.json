@@ -376,7 +376,7 @@
  "pageUp": "Pantalla arriba",
  "pageDown": "Pantalla abajo",
  "setArrows": "Flechas para pasar página",
- "setArrowsAbout": "Dos botones a los lados de la pantalla. Se activan y desactivan solo aquí.",
+ "setArrowsAbout": "Dos botones a los lados de la pantalla. Se activan y desactivan solo aquí. Una pulsación larga lleva directamente al principio o al final.",
  "arrowsDicts": "entre diccionarios",
  "arrowsPages": "por pantallas",
  "setVolume": "Pasar página con los botones de volumen",

@@ -8,6 +8,10 @@ export interface View {
   turn(by: number): void;
   /** One screen down or up. */
   flip(by: number): void;
+  /** To the very end of the page or to its start. */
+  edge(by: number): void;
+  /** To the last dictionary or to the first one. */
+  far(by: number): void;
   free(): void;
   /** Remembers how high the card of a dictionary stands; the answer puts it there again when others came or went. */
   hold(id: string): () => void;

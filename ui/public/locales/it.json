@@ -376,7 +376,7 @@
  "pageUp": "Schermata su",
  "pageDown": "Schermata giù",
  "setArrows": "Frecce per voltare pagina",
- "setArrowsAbout": "Due pulsanti ai lati dello schermo. Si attivano e disattivano solo qui.",
+ "setArrowsAbout": "Due pulsanti ai lati dello schermo. Si attivano e disattivano solo qui. Una pressione lunga porta direttamente all’inizio o alla fine.",
  "arrowsDicts": "tra i dizionari",
  "arrowsPages": "per schermate",
  "setVolume": "Sfoglia con i tasti del volume",

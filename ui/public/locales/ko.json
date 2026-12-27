@@ -376,7 +376,7 @@
  "pageUp": "한 화면 위로",
  "pageDown": "한 화면 아래로",
  "setArrows": "페이지 넘김 화살표",
- "setArrowsAbout": "화면 양옆의 버튼 두 개. 여기에서만 켜고 끕니다.",
+ "setArrowsAbout": "화면 양옆의 버튼 두 개. 여기에서만 켜고 끕니다. 길게 누르면 맨 처음이나 맨 끝으로 바로 이동합니다.",
  "arrowsDicts": "사전 단위",
  "arrowsPages": "화면 단위",
  "setVolume": "음량 버튼으로 넘기기",

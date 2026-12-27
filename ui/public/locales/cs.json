@@ -376,7 +376,7 @@
  "pageUp": "O obrazovku nahoru",
  "pageDown": "O obrazovku dolů",
  "setArrows": "Šipky k listování",
- "setArrowsAbout": "Dvě tlačítka po stranách obrazovky. Zapínají a vypínají se jen zde.",
+ "setArrowsAbout": "Dvě tlačítka po stranách obrazovky. Zapínají a vypínají se jen zde. Dlouhé podržení vede rovnou na začátek nebo na konec.",
  "arrowsDicts": "mezi slovníky",
  "arrowsPages": "po obrazovkách",
  "setVolume": "Listovat tlačítky hlasitosti",

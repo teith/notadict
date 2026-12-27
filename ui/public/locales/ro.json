@@ -376,7 +376,7 @@
  "pageUp": "Un ecran în sus",
  "pageDown": "Un ecran în jos",
  "setArrows": "Săgeți pentru răsfoit",
- "setArrowsAbout": "Două butoane pe marginile ecranului. Se pornesc și se opresc numai de aici.",
+ "setArrowsAbout": "Două butoane pe marginile ecranului. Se pornesc și se opresc numai de aici. O apăsare lungă duce direct la început sau la sfârșit.",
  "arrowsDicts": "între dicționare",
  "arrowsPages": "câte un ecran",
  "setVolume": "Răsfoiește cu butoanele de volum",
