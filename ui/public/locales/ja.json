@@ -173,6 +173,8 @@
  "infoAbout": "説明",
  "infoNoAbout": "説明はありません",
  "copyPath": "パスをコピー",
+ "openFolder": "ファイルマネージャーでフォルダを開く",
+ "openFolderNobody": "この端末には、他のアプリからフォルダを開けるファイルマネージャーがありません",
  "infoError": "エラー",
  "reindex": "索引を作り直す",
  "refresh": "辞書を更新",

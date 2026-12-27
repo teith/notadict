@@ -173,6 +173,8 @@
  "infoAbout": "Description",
  "infoNoAbout": "Aucune description",
  "copyPath": "Copier le chemin",
+ "openFolder": "Ouvrir le dossier dans le gestionnaire de fichiers",
+ "openFolderNobody": "Aucun gestionnaire de fichiers de cet appareil ne peut ouvrir un dossier depuis une autre application",
  "infoError": "Erreur",
  "reindex": "Réindexer",
  "refresh": "Actualiser les dictionnaires",

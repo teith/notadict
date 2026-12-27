@@ -173,6 +173,8 @@
  "infoAbout": "Leírás",
  "infoNoAbout": "Nincs leírás",
  "copyPath": "Útvonal másolása",
+ "openFolder": "Mappa megnyitása a fájlkezelőben",
+ "openFolderNobody": "Ezen az eszközön egyik fájlkezelő sem tud mappát megnyitni másik alkalmazásból",
  "infoError": "Hiba",
  "reindex": "Újraindexelés",
  "refresh": "Szótárak frissítése",

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- About a dictionary: a button beside the path opens its folder in the file manager.
+
 ## 0.8.0
 
 - The app opens faster, most of all on slow phones. Android draws the first screen itself, before the browser inside the app has started, and a word can be typed or tapped there at once. Dictionaries are made ready meanwhile, each opened only when it is needed, and the first search does not wait for them. After an update they are looked through anew, and that happens as soon as the update is there, not when the app is opened.

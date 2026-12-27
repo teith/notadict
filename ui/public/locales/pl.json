@@ -173,6 +173,8 @@
  "infoAbout": "Opis",
  "infoNoAbout": "Brak opisu",
  "copyPath": "Kopiuj ścieżkę",
+ "openFolder": "Otwórz folder w menedżerze plików",
+ "openFolderNobody": "Żaden menedżer plików na tym urządzeniu nie potrafi otworzyć folderu z innej aplikacji",
  "infoError": "Błąd",
  "reindex": "Indeksuj ponownie",
  "refresh": "Odśwież słowniki",
