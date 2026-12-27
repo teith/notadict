@@ -19,7 +19,7 @@
   import { backend, native } from './backend';
   import { untrack } from 'svelte';
   import DictIcon from './DictIcon.svelte';
-  import { t } from './i18n';
+  import { problem, t } from './i18n';
   import Icon from './Icon.svelte';
   import { idle } from './later';
   import type { Look } from './settings.svelte.ts';
@@ -152,7 +152,7 @@
     served = false;
     backend.call('article', { id, word, look: how }).then(
       (a) => !stale && ([src, html] = ['', a.html]),
-      (e) => !stale && (error = String(e)),
+      (e) => !stale && (error = problem(e)),
     );
     return () => (stale = true);
   });
@@ -285,7 +285,7 @@
       send({ type: 'begin', html: backend.blank });
       if (late) send({ type: 'rest', html: late });
     }
-    else if (m.type === 'failed') [error, failed] = [String(m.text), true];
+    else if (m.type === 'failed') [error, failed] = [problem(m.text), true];
     else if (m.type === 'here') clearTimeout(asking);
     else if (m.type === 'mistake') error = t('jsMistake', String(m.text).slice(0, 300));
     else if (m.type === 'sound') {

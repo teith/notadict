@@ -1,7 +1,7 @@
 <script lang="ts">
   import { backend, type Dict } from './backend';
   import { addFolder, drop, favorites, keep, take, toXml, type Folder } from './favorites.svelte.ts';
-  import { count, t } from './i18n';
+  import { count, problem, t } from './i18n';
   import Icon from './Icon.svelte';
   import { within } from './groups.svelte';
   import Rows from './Rows.svelte';
@@ -43,7 +43,7 @@
     drop(word);
     keep(word, to);
   }
-  const save = (name: string, text: string) => backend.save(name, text).then((ok) => ok && onsay(t('saved')), (e) => onsay(t('error', String(e))));
+  const save = (name: string, text: string) => backend.save(name, text).then((ok) => ok && onsay(t('saved')), (e) => onsay(t('error', problem(e))));
   let busy = $state(false);
   /** A file that Anki imports: words and their first articles. */
   async function anki() {
@@ -56,7 +56,7 @@
         rows.push(`${safe(word)}\t${safe(text)}`);
       } catch (e) {
         busy = false;
-        return onsay(t('error', String(e)));
+        return onsay(t('error', problem(e)));
       }
     }
     busy = false;

@@ -5,7 +5,7 @@
   import DictIcon from './DictIcon.svelte';
   import { favorites } from './favorites.svelte.ts';
   import { newId, sortOut } from './groups.svelte';
-  import { count, date, formatName, number, t } from './i18n';
+  import { count, date, formatName, number, problem, t } from './i18n';
   import Icon from './Icon.svelte';
   import { pairName } from './lang';
   import { language } from './language.svelte';
@@ -185,7 +185,7 @@
   };
   let atWork = $derived(new Set(working.split(',')));
   const status = (d: Dict) =>
-    atWork.has(d.id) ? t('indexing') : d.state === 'new' ? t(working ? 'waiting' : 'notIndexed') : d.state === 'error' ? d.error : count('words', d.words);
+    atWork.has(d.id) ? t('indexing') : d.state === 'new' ? t(working ? 'waiting' : 'notIndexed') : d.state === 'error' ? problem(d.error) : count('words', d.words);
   let fresh = $derived(dicts.filter((d) => d.state === 'new' && d.enabled).length);
 </script>
 

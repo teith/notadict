@@ -44,6 +44,20 @@ const ru = {
   busy: 'Словарь уже открыт в другой вкладке. Закройте её и обновите страницу.',
   empty: 'В этой папке нет поддерживаемых словарей',
   error: 'Ошибка: {0}',
+  badFile: 'Файл повреждён или это не словарь',
+  badCut: 'Файл неполный. Скачайте или скопируйте его заново',
+  badMissing: 'Рядом с файлом .ifo нет файла {0}',
+  badSounds: 'Здесь нет звуков',
+  badPacked: 'Словарь нужно сначала распаковать из архива',
+  badBooks: 'Рядом с этим файлом нет книг из его списка',
+  badLocked: 'Словарь защищён регистрационным ключом',
+  badKind: 'Этот вид файла пока не поддерживается',
+  badIndex: 'Не удалось сохранить индекс',
+  badGone: 'Файл не найден',
+  badFull: 'На устройстве не хватает места',
+  badAccess: 'Нет доступа к файлу',
+  badDelete: 'Не удалось удалить файл',
+  badWrite: 'Не удалось сохранить файл',
   no: 'нет',
   langAny: 'любой',
   searchAll: 'Искать во всех словарях',
@@ -590,6 +604,20 @@ const en: typeof ru = {
   busy: 'The dictionary is open in another tab. Close it and reload this page.',
   empty: 'There are no supported dictionaries in this folder',
   error: 'Error: {0}',
+  badFile: 'The file is damaged or is not a dictionary',
+  badCut: 'The file is not complete. Download or copy it again',
+  badMissing: 'There is no {0} next to the .ifo file',
+  badSounds: 'There are no sounds here',
+  badPacked: 'Unpack the dictionary from the archive first',
+  badBooks: 'The books listed in this file are not next to it',
+  badLocked: 'The dictionary is locked with a registration key',
+  badKind: 'This kind of file is not supported yet',
+  badIndex: 'The index could not be saved',
+  badGone: 'The file was not found',
+  badFull: 'There is not enough space on the device',
+  badAccess: 'No access to the file',
+  badDelete: 'The file could not be deleted',
+  badWrite: 'The file could not be saved',
   no: 'no',
   langAny: 'any',
   searchAll: 'Search in all dictionaries',
@@ -1143,6 +1171,33 @@ const latin = (s: string) => /^[^\u0590-\u08ff\ufb1d-\ufeff]*$/.test(s) && /[a-z
 const put = (text: string, arg: string) => text.replace('{0}', () => (language.rtl && latin(arg) ? `\u200e${arg}\u200e` : arg));
 
 export const t = (key: Key, arg = '') => put(text(key), arg);
+/** What the engine and the system say in English, and the texts for it. The first that fits counts. */
+const PROBLEMS: [RegExp, Key][] = [
+  [/(\S+) is missing next to the \.ifo file/, 'badMissing'],
+  [/the file is not complete/, 'badCut'],
+  [/no sounds in the (folder|archive)/, 'badSounds'],
+  [/taken out of the archive first/, 'badPacked'],
+  [/the books of this list are not there/, 'badBooks'],
+  [/locked with a registration key/, 'badLocked'],
+  [/the dictionary is not ready/, 'notIndexed'],
+  [/the index was not saved/, 'badIndex'],
+  [/not supported: /, 'badKind'],
+  [/damaged file: /, 'badFile'],
+  [/the file is gone|No such file/, 'badGone'],
+  [/No space left/, 'badFull'],
+  [/Permission den/i, 'badAccess'],
+  [/the file was not deleted/, 'badDelete'],
+  [/cannot write there/, 'badWrite'],
+];
+/** An error in the language of the reader. One that is not known stays as it is. */
+export function problem(e: unknown) {
+  const said = String(e);
+  for (const [what, key] of PROBLEMS) {
+    const found = what.exec(said);
+    if (found) return t(key, found[1]);
+  }
+  return said;
+}
 /** From one thing to the next, the way the text goes. */
 export const arrow = () => (language.rtl ? '←' : '→');
 /** A dictionary format as people call it. */
@@ -1151,6 +1206,17 @@ export const formatName = (format: string) => (format === 'Sounds' || format ===
 /** A number as it is written in the language, always with the digits 0 to 9. */
 export const number = (n: number) => n.toLocaleString(`${language.code}-u-nu-latn`);
 const formats = new Map<string, Intl.DateTimeFormat>();
+/** The size of a file. Old browsers do not know the units of other languages. */
+export function size(bytes: number) {
+  const large = bytes >= 1e6;
+  const n = large ? bytes / 1e6 : Math.max(1, Math.round(bytes / 1e3));
+  const how = { style: 'unit', unit: large ? 'megabyte' : 'kilobyte', maximumFractionDigits: 1 };
+  try {
+    return n.toLocaleString(`${language.code}-u-nu-latn`, how as Intl.NumberFormatOptions);
+  } catch {
+    return `${number(Math.round(n * 10) / 10)} ${large ? 'MB' : 'KB'}`;
+  }
+}
 /** A date, with the same digits. The browser needs as long to find out how a language writes them as for fifty dates. */
 export function date(d: Date, how: Intl.DateTimeFormatOptions) {
   const key = language.code + JSON.stringify(how);

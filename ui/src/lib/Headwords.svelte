@@ -3,7 +3,7 @@
   import { untrack } from 'svelte';
   import { backend, type Dict } from './backend';
   import type { WordList } from './headwords.svelte.ts';
-  import { t } from './i18n';
+  import { problem, t } from './i18n';
 
   let { dict, list, depth, onopen, onsay }: {
     dict: Dict;
@@ -36,7 +36,7 @@
     const mine = ++asked;
     const { filter } = list;
     const from = fresh ? 0 : list.next!;
-    const r = await backend.call('headwords', { id: dict.id, filter, from, limit: 200 }).catch((e) => void onsay(t('error', String(e))));
+    const r = await backend.call('headwords', { id: dict.id, filter, from, limit: 200 }).catch((e) => void onsay(t('error', problem(e))));
     if (!r || mine !== asked) return;
     if (fresh) {
       [list.pieces, list.heights, drawn] = [[], [], []];
@@ -84,7 +84,7 @@
       }
       if (await backend.save(`${dict.name}.txt`, all.join('\n') + '\n')) onsay(t('saved'));
     } catch (e) {
-      onsay(t('error', String(e)));
+      onsay(t('error', problem(e)));
     }
     saving = false;
   }
