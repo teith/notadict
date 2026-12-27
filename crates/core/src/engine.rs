@@ -25,6 +25,7 @@ use std::{
 mod packed;
 mod pictures;
 mod related;
+mod sounds;
 mod start;
 mod texts;
 
@@ -146,6 +147,16 @@ struct Info {
     /// Tells which files were next to it when it could not be read: others may help.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     failed: String,
+}
+
+impl Info {
+    /// What the interface hears of it: whether there may be a picture instead of where that is.
+    /// Most have none, and with hundreds of them the questions would add up.
+    fn told(&self) -> Value {
+        let mut all = json!(self);
+        all["picture"] = json!(self.picture.is_some() || formats::may_have_icon(&self.path));
+        all
+    }
 }
 
 #[derive(Clone)]
@@ -305,6 +316,8 @@ pub struct Engine {
     served: Mutex<Vec<(String, Arc<Vec<u8>>)>>,
     /// Pictures that the reader has loaded from sites, the oldest first.
     pictures: Mutex<Vec<pictures::Kept>>,
+    /// Whether there are recordings in files, as far as somebody has looked.
+    sounds: OnceLock<Mutex<sounds::Known>>,
 }
 
 /// Words inside a phrase that can lead to it.
@@ -464,6 +477,7 @@ impl Engine {
             related: Default::default(),
             served: Mutex::default(),
             pictures,
+            sounds: OnceLock::new(),
         }
     }
 
@@ -491,6 +505,7 @@ impl Engine {
                     ["words", "inner", "files", "icon"].iter().for_each(|k| self.store.remove(&Self::cache_name(&info, k)));
                     self.drop_texts(&info);
                     self.drop_related(&info);
+                    self.forget_sounds(&info);
                 }
                 self.drop_places(s("id"));
                 self.drop_pictures(s("id"))
@@ -498,6 +513,7 @@ impl Engine {
             "files" => self.belongings(s("id")),
             "about" => self.about(s("id"), s("lang")),
             "dates" => Ok(self.dates(&args["ids"])),
+            "with_sounds" => Ok(self.with_sounds()),
             "languages" => self.languages(s("id"), args),
             "suggest" => self.suggest_expected(s("query"), args),
             "lookup" => self.lookup_expected(s("word"), args),
@@ -529,7 +545,7 @@ impl Engine {
     }
 
     fn dicts(&self) -> Value {
-        json!(self.slots.read().unwrap().iter().map(|s| &s.info).collect::<Vec<_>>())
+        json!(self.slots.read().unwrap().iter().map(|s| s.info.told()).collect::<Vec<_>>())
     }
 
     /// Looks at the files again. With `quick` what is known is enough: from another window, or
@@ -556,6 +572,11 @@ impl Engine {
         // Many programs have files called `.index`.
         paths.retain(|f| match f.0.to_lowercase().strip_suffix(".index") {
             Some(base) => [".dict", ".dict.dz"].iter().any(|e| files.real().contains_key(&format!("{base}{e}"))),
+            // And others have files called `CATALOG`.
+            None if formats::is_book_list(&f.0) => {
+                let dir = formats::stem(&f.0).to_lowercase();
+                files.real().keys().any(|n| n.strip_prefix(&dir).is_some_and(formats::is_of_book))
+            }
             None => true,
         });
         paths.extend(formats::sounds::folders(files.real().values(), &paths));
@@ -728,7 +749,7 @@ impl Engine {
             return bad("no such dictionary");
         };
         if info.state == State::Ready && !again {
-            return Ok(json!(info));
+            return Ok(info.told());
         }
         let files = self.files.read().unwrap().clone();
         let mut run = || -> Result<Option<Arc<Live>>> {
@@ -770,8 +791,9 @@ impl Engine {
             *slot = Slot { info: info.clone(), live };
         }
         drop((slots, look));
+        self.forget_sounds(&info);
         self.save_catalogue();
-        Ok(json!(info))
+        Ok(info.told())
     }
 
     /// What is known about a dictionary from itself or from an `.ann` file next to it, or null.
@@ -1242,6 +1264,8 @@ impl Engine {
             Some(wav) => ("audio/wav", wav),
             // An archive cuts its recordings out as .wav, whatever their names say.
             None if data.starts_with(b"RIFF") => ("audio/wav", data),
+            // Films on discs have names without extensions.
+            None if data.starts_with(&[0, 0, 1, 0xba]) || data.starts_with(&[0, 0, 1, 0xb3]) => ("video/mpeg", data),
             None => (render::mime(&name), data),
         };
         Ok(packed(mime, &data))

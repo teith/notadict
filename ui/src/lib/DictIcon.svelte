@@ -1,10 +1,16 @@
 <script module lang="ts">
-  import { backend, type Picture } from './backend';
+  import { backend, type Dict, type Picture } from './backend';
+
+  /** Those that have no picture. */
+  let bare = new Set<string>();
+  /** For the app to call with every new list. */
+  export const learn = (dicts: Dict[]) => void (bare = new Set(dicts.filter((d) => !d.picture).map((d) => d.id)));
 
   const address = (i: Picture) => (i ? `data:${i.mime};base64,${i.data}` : '');
   const known = new Map<string, string>();
   /** Some have come with the word and need no waiting. */
   function there(id: string) {
+    if (bare.has(id)) return '';
     const came = backend.icon?.(id);
     return known.get(id) ?? (came === undefined ? undefined : address(came));
   }

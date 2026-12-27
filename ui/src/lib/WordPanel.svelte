@@ -7,9 +7,10 @@
   import { t } from './i18n';
   import Icon from './Icon.svelte';
   import RelatedWords from './RelatedWords.svelte';
+  import { language } from './language.svelte';
   import { prefs, tiedSeen } from './settings.svelte.ts';
 
-  let { dicts, dict = $bindable(), word, reached, dark, below, onopen, onapart, onfail }: {
+  let { dicts, dict = $bindable(), word, reached, width, sizing, most, lined, dark, below, onsize, onopen, onapart, onfail }: {
     /** Those that can be leafed through. */
     dicts: Dict[];
     /** Id of the one whose words are here. */
@@ -18,9 +19,18 @@
     word: string;
     /** Id of the one whose article the reader has scrolled to. */
     reached: string;
+    /** Of the panel, in pixels, and what it would be while a finger moves its edge. */
+    width: number;
+    sizing?: number;
+    /** It gets no wider than that. */
+    most: number;
+    /** The panel waits for the end, and only a line follows the finger. */
+    lined: boolean;
     dark: boolean;
     /** How much of the list the bar at the bottom covers. */
     below: number;
+    /** The edge was moved by so much since it was touched; without a number nothing comes of it. */
+    onsize: (by?: number, end?: boolean) => void;
     onopen: (word: string) => void;
     /** In a tab of its own. */
     onapart: (word: string, e: Event) => void;
@@ -221,26 +231,70 @@
     wanted = undefined;
   }
   function down(e: PointerEvent) {
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    take(e);
+  }
+  function lead(e: PointerEvent) {
+    // It goes on from here, or it would begin with a jump.
     grip = e.clientY - part * room();
     held = true;
     const near = words[rowAt(list.scrollTop + seen() / 2)];
     hint = near ? [...near[1]].slice(0, 3).join('').trim() : '';
   }
   function move(e: PointerEvent) {
-    if (!held) return;
+    if (!held) {
+      if (!taken || e.pointerId !== taken.id) return;
+      const x = Math.abs(e.clientX - taken.x), y = Math.abs(e.clientY - taken.y);
+      if (taken.on || (x >= START && x > y)) return drag(e);
+      if (y < START) return;
+      lead(e);
+    }
     part = Math.max(0, Math.min(1, (e.clientY - grip) / room()));
     const idle = wanted === undefined;
     wanted = part;
     if (idle) void follow();
   }
-  function up() {
+  function up(e: PointerEvent) {
+    drop(e);
     held = false;
     void more();
   }
+
+  // ---- the edge: how wide the panel is. The handle stands on it and goes both ways.
+  // Under the finger only the article moves, over a list that is as wide as it can get, so
+  // that one sees which words have room. Everything is laid out when the finger is lifted.
+
+  /** So far a finger goes before it is known where to, in pixels. */
+  const START = 5;
+  let taken = $state.raw<{ id: number; x: number; y: number; on: boolean }>();
+  const gone = (e: PointerEvent) => (e.clientX - taken!.x) * (language.rtl ? -1 : 1);
+  function take(e: PointerEvent) {
+    if (taken) return;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    taken = { id: e.pointerId, x: e.clientX, y: e.clientY, on: false };
+  }
+  function drag(e: PointerEvent) {
+    if (!taken || e.pointerId !== taken.id) return;
+    if (!taken.on) {
+      if (Math.abs(gone(e)) < START) return;
+      taken = { ...taken, x: e.clientX, on: true };
+    }
+    onsize(gone(e));
+  }
+  function drop(e: PointerEvent) {
+    if (!taken || e.pointerId !== taken.id) return;
+    if (taken.on) onsize(e.type === 'pointerup' ? gone(e) : undefined, true);
+    taken = undefined;
+  }
+  // The panel may be closed under the finger.
+  $effect(() => () => onsize());
+  let live = $derived(sizing !== undefined && !lined);
+  /** A narrow list has smaller letters, but not much: they are to be read. */
+  const letters = (w: number) => (w >= 148 ? 16 : w >= 134 ? 15 : 14);
+  let now = $derived(live ? sizing! : width);
+  let handled = $derived(count > 60 && !choosing && !tied);
 </script>
 
-<nav class={{ both }} aria-label={chosen?.name}>
+<nav class={{ both, narrow: now < 148 }} style:--letters={`${letters(width)}px`} style:--small={`${letters(now) - 2}px`} style:--laid={live ? `${width}px` : null} aria-label={chosen?.name}>
   <div class="head">
     <button class="name" aria-expanded={choosing} onclick={() => (choosing = !choosing)}>
       {#if chosen}{#key dict}<DictIcon id={dict} name={chosen.name} {dark} size={22} />{/key}{/if}
@@ -254,19 +308,11 @@
       </div>
     {/if}
   </div>
-  <div class={['list', { covered: choosing || tied }]} bind:this={list} {onscroll}>
+  <div class={['list', { covered: choosing || tied }]} style:width={live ? `${most}px` : null} style:--letters={`${letters(now)}px`} bind:this={list} {onscroll}>
     {#each words as w (w[0])}<button class={{ on: w[0] === at }} aria-current={w[0] === at || undefined} dir="auto" onclick={() => open(w)}
         oncontextmenu={(e) => onapart(w[1], e)}>{w[1]}</button>{/each}
   </div>
-  <div class="track" bind:this={track}>
-    {#if count > 60 && !choosing && !tied}
-      <div class={['handle', { held }]} data-still role="presentation" style:transform={`translateY(${part * (track ? room() : 0)}px)`}
-        onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
-        {#if held && hint}<output>{hint}</output>{/if}
-      </div>
-    {/if}
-  </div>
-  {#if tied && !choosing}<RelatedWords {dict} {word} bind:along {onopen} {onapart} {onfail} />{/if}
+  {#if tied && !choosing}<RelatedWords {dict} {word} bind:along sizing={sizing !== undefined} {onopen} {onapart} {onfail} />{/if}
   {#if choosing}
     <div class="list dicts">
       {#each dicts as d (d.id)}
@@ -274,6 +320,17 @@
       {/each}
     </div>
   {/if}
+  <div class={['edge', { bare: !handled, lined: lined && sizing !== undefined, taken }]} data-still role="presentation"
+    style:transform={lined && sizing !== undefined ? `translateX(${(sizing - width) * (language.rtl ? -1 : 1)}px)` : null}
+    onpointerdown={take} onpointermove={drag} onpointerup={drop} onpointercancel={drop}></div>
+  <div class="track" bind:this={track}>
+    {#if handled}
+      <div class={['handle', { held: held || taken }]} data-still role="presentation" style:transform={`translateY(${part * (track ? room() : 0)}px)`}
+        onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
+        {#if held && hint}<output>{hint}</output>{/if}
+      </div>
+    {/if}
+  </div>
 </nav>
 
 <style>
@@ -359,6 +416,13 @@
     visibility: hidden;
     font-weight: 600;
   }
+  .narrow .kinds {
+    margin: 2px 8px 8px 6px;
+  }
+  .narrow .kinds button {
+    padding: 0 2px;
+    font-size: var(--small);
+  }
   .kinds button + button {
     margin-left: 3px;
     border-radius: 8px 18px 18px 8px;
@@ -393,18 +457,19 @@
     bottom: 0;
     left: 0;
   }
+  /* Always one line, so that another width moves no word up or down. */
   .list button {
-    display: flex;
-    align-items: center;
+    display: block;
     width: 100%;
-    min-height: 42px;
-    padding: 6px 10px;
+    height: 42px;
+    padding: 0 10px;
     border-radius: 14px;
-    font-size: 16px;
-    line-height: 1.25;
+    font-size: var(--letters);
+    line-height: 42px;
     text-align: left;
-    overflow-wrap: anywhere;
-    word-break: break-word;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .list button:active {
     background: var(--soft);
@@ -415,15 +480,58 @@
     font-weight: 600;
   }
   .list .dict {
+    display: flex;
+    align-items: center;
+    height: auto;
     min-height: 50px;
+    padding: 6px 10px;
     font-size: 14px;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    white-space: normal;
   }
   .dict span {
     flex: 1;
     min-width: 0;
     margin-left: 10px;
   }
+  /* What a finger can take is mostly the empty space at both sides of the edge. */
+  .edge {
+    position: absolute;
+    top: 0;
+    right: -10px;
+    bottom: 0;
+    z-index: 1;
+    width: 18px;
+    cursor: ew-resize;
+    touch-action: none;
+  }
+  /* Where the handle is missing something else shows that the edge can be moved. */
+  .bare::after {
+    content: '';
+    position: absolute;
+    top: calc(50% - var(--below) / 2 - 22px);
+    right: 11px;
+    width: 4px;
+    height: 44px;
+    border-radius: 2px;
+    background: var(--line);
+  }
+  .bare.taken::after {
+    background: var(--accent);
+  }
+  .lined::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 9px;
+    bottom: 0;
+    width: 2px;
+    background: var(--accent);
+  }
   .track {
+    z-index: 1;
     position: absolute;
     top: calc(var(--head) + 4px);
     right: 0;

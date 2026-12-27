@@ -1,7 +1,7 @@
 <script lang="ts">
   // What dictionaries are prepared for besides looking words up: two things that do not depend on
   // each other, each with a switch of its own and with what has become of it.
-  import type { Dict } from './backend';
+  import { backend, type Dict } from './backend';
   import { number, t } from './i18n';
   import { cannot, failed, learnRead, now, over, read, wanted, wish, type Kind } from './prepare.svelte.ts';
   import { prefs, tiedOn } from './settings.svelte.ts';
@@ -24,6 +24,11 @@
       row('texts', t('prepTexts'), t('prepTextsAbout', size), prefs.textsAhead, some, (d) => d.texts, some.every((d) => d.texts || cannot(d))),
     ];
   });
+  function turn(kind: Kind, on: boolean) {
+    wish(kind, on);
+    // It takes long, so it will be left alone with it.
+    if (on) backend.askToTell?.();
+  }
   /** `over`: nothing more will come. */
   function row(kind: Kind, name: string, about: string, on: boolean, all: Dict[], has: (d: Dict) => boolean, over: boolean) {
     const done = all.filter(has).length;
@@ -44,7 +49,7 @@
     <li>
       <label>
         <span><b>{k.name}</b>{#each k.lines as line, i (i)}<small class={{ one: k.on || k.part !== undefined }}>{line}</small>{/each}</span>
-        <input type="checkbox" role="switch" checked={k.on} onchange={(e) => wish(k.kind, e.currentTarget.checked)} />
+        <input type="checkbox" role="switch" checked={k.on} onchange={(e) => turn(k.kind, e.currentTarget.checked)} />
       </label>
       {#if k.part !== undefined}<i style:transform={`scaleX(${k.part})`}></i>{/if}
     </li>

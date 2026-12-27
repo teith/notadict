@@ -26,6 +26,7 @@ export function browser(): Backend {
       return true;
     },
     place: async () => null,
+    openFolder: async () => false,
     remove: (paths) => send('remove', paths),
     folders: async () => [],
     forgetFolder: async () => {},
@@ -63,7 +64,9 @@ export function browser(): Backend {
     onSystemFont: () => {},
     popupFull: () => {},
     dock: () => {},
+    reading: () => {},
     volumeKeys: () => {},
+    busy: async () => true,
     openMain: () => {},
     close: () => {},
   };

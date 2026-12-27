@@ -36,6 +36,8 @@
     | { type: 'scroll'; top: number; center?: boolean }
     | { type: 'scale'; value: number }
     | { type: 'touch' }
+    /** Two taps on an empty place. */
+    | { type: 'twice'; id: string }
     /** A finger goes sideways, so far from where it came down. */
     | ({ type: 'swipe'; id: string } & Swipe)
     | { type: 'found'; id: string; count: number }
@@ -167,6 +169,9 @@
   $effect(() => {
     if (ready) send(JSON.parse(ruled));
   });
+  $effect(() => {
+    if (ready) send({ type: 'twice', on: prefs.doubleTap });
+  });
   let searched = '';
   $effect(() => {
     if (!open) return void (searched && onmessage({ type: 'found', id, count: 0 }));
@@ -246,6 +251,9 @@
   /** Finds out how high the article is now, on the screen or not, and where its line is. */
   export const measure = () => ask({ type: 'measure' });
 
+  /** An article that was never opened waits until it is near the screen again. */
+  export const rest = () => void (loaded || (near = false));
+
   /** Whether the reader has just touched this very article: a script could send what it has read to a site. */
   const touched = () => document.activeElement === frame && navigator.userActivation?.isActive !== false;
 
@@ -298,6 +306,9 @@
     }
     else if (m.type === 'select') {
       if (typeof m.text === 'string') onmessage({ type: 'select', text: m.text, clear: () => send({ type: 'unselect' }) });
+    }
+    else if (m.type === 'twice') {
+      if (prefs.doubleTap && touched()) onmessage({ type: 'twice', id });
     }
     else if (m.type === 'touch') onmessage(m);
   }

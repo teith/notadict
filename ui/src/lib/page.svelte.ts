@@ -1,6 +1,7 @@
 // A word on the screen, or one that waits in memory to come back at once.
 import type { Found } from './backend';
 import { prefs } from './settings.svelte.ts';
+import type { Spot } from './tabs';
 
 export interface View {
   /** `mine`: the reader asked for this dictionary. */
@@ -9,7 +10,15 @@ export interface View {
   turn(by: number): void;
   /** One screen down or up. */
   flip(by: number): void;
+  /** To the very end of the page or to its start. */
+  edge(by: number): void;
+  /** To the last dictionary or to the first one. */
+  far(by: number): void;
+  /** Folds all dictionaries, or unfolds them when none is open. */
+  sweep(): void;
   free(): void;
+  /** Remembers how high the card of a dictionary stands; the answer puts it there again when others came or went. */
+  hold(id: string): () => void;
 }
 
 /** How many cards a page has before there is a word for it, as many as are loaded at once. */
@@ -50,6 +59,10 @@ export class WordPage {
   reached = $state('');
   /** Cards opened or closed on this page only. */
   opened = $state<Record<string, boolean>>({});
+  /** Whether all others are open, once they were folded or unfolded together. */
+  all = $state<boolean>();
+  /** Where the dictionary being read was before that, and where the page came to stand. */
+  folded?: { id: string; top: number; at: number };
   /** All dictionaries, however many the settings allow at once. */
   everything = $state(false);
   /** Matches of the search on the page. */
@@ -72,7 +85,7 @@ export class WordPage {
   scroll: number;
   view?: View;
 
-  constructor(readonly tab: number, readonly word: string, scroll = 0, /** Id of the dictionary whose link led here. */ readonly from?: string) {
+  constructor(readonly tab: number, readonly word: string, scroll = 0, /** Id of the dictionary whose link led here. */ readonly from?: string, public spot?: Spot) {
     this.want = this.scroll = scroll;
   }
 }

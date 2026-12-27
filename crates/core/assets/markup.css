@@ -23,7 +23,8 @@
 .all .more::before{background:linear-gradient(var(--notadict-link),var(--notadict-link)) center/14px 2px no-repeat}
 [data-condensed][data-format=dsl] [class^=m],[data-condensed][data-format=lsd] [class^=m]{margin-left:0}
 [data-condensed] .heads h3{margin:2px 0}
-a.snd{display:inline-flex;width:30px;height:30px;margin:0 4px;border-radius:50%;background:rgba(127,140,156,.2);vertical-align:middle}
-a.snd::before{content:"";margin:auto;width:16px;height:16px;background:var(--notadict-link);clip-path:polygon(0 32%,28% 32%,62% 4%,62% 96%,28% 68%,0 68%)}
+a.snd,a.film{display:inline-flex;width:30px;height:30px;margin:0 4px;border-radius:50%;background:rgba(127,140,156,.2);vertical-align:middle}
+a.snd::before,a.film::before{content:"";margin:auto;width:16px;height:16px;background:var(--notadict-link);clip-path:polygon(0 32%,28% 32%,62% 4%,62% 96%,28% 68%,0 68%)}
+a.film::before{clip-path:polygon(20% 6%,94% 50%,20% 94%)}
 .p[title]{text-decoration:underline dotted;text-decoration-color:var(--notadict-dim);text-underline-offset:3px}
-@supports (color:color-mix(in srgb,red,blue)){.more,a.snd{background:color-mix(in srgb,var(--notadict-link) 14%,transparent)}}
+@supports (color:color-mix(in srgb,red,blue)){.more,a.snd,a.film{background:color-mix(in srgb,var(--notadict-link) 14%,transparent)}}

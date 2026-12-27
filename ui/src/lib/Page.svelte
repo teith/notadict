@@ -12,7 +12,7 @@
   import Sites from './Sites.svelte';
   import type { Rules } from './swipe';
 
-  let { page, active, dark, looks, tall, above, below, aside, dim, led, swipes, finding, mark, onmessage, onmove, onwhole, onopen, onall, onnote, onmenu, similar }: {
+  let { page, active, dark, looks, tall, above, below, aside, dim, led, swipes, finding, mark, onmessage, ontwice, onmove, onwhole, onopen, onall, onnote, onmenu, similar }: {
     page: WordPage;
     active: boolean;
     dark: boolean;
@@ -31,6 +31,8 @@
     finding: string;
     mark?: { id: string; index: number };
     onmessage: (m: FrameMessage) => void;
+    /** Two taps on an empty place outside of the articles, which tell about theirs themselves. */
+    ontwice: () => void;
     /** The page was scrolled, by so much. */
     onmove: (by: number) => void;
     /** Every article that is on the screen has come. Missing when nobody waits for that, or when it would not be all. */
@@ -48,7 +50,7 @@
   let main: HTMLElement;
   let found = $derived(page.found);
   let shown = $derived(page.shown);
-  const isOpen = (id: string, i: number) => page.opened[id] ?? (!closed[id] && (!prefs.collapseAfter || i < prefs.collapseAfter));
+  const isOpen = (id: string, i: number) => page.opened[id] ?? page.all ?? (!closed[id] && (!prefs.collapseAfter || i < prefs.collapseAfter));
   let open = $derived(shown.filter((d, i) => isOpen(d.id, i)));
   /** How high a card is before its article comes. */
   const height = (d: { id: string }, i: number) => (isOpen(d.id, i) ? 152 : 56);
@@ -93,6 +95,8 @@
 
   /** Set by a jump: the last cards may be too short to reach the top. */
   let pinned = '';
+  /** The same for the end of the page, 1, or its start, -1: articles on the way there are still to get their heights. */
+  let bound = 0;
   let lastTop = 0;
 
   /** Where in the article of a dictionary to go, once for every link. */
@@ -106,11 +110,11 @@
   }
 
   $effect(() => {
-    page.view = { jump, turn, flip, free };
+    page.view = { jump, turn, flip, edge, far, sweep, free, hold: stand };
     return () => (page.view = undefined);
   });
   $effect(() => {
-    if (found && page.want) void tick().then(() => (main.scrollTop = page.want));
+    if (found && page.want) void tick().then(() => main && settle());
   });
 
   // ---- Another width, when the list of words comes or goes. Text cannot be laid out anew in
@@ -184,7 +188,7 @@
     // Nothing was scrolled since the last time: the same line, or the way back would end elsewhere.
     if (held && Math.abs(main.scrollTop - held.at) < 2) return;
     held = undefined;
-    if (main.scrollTop < 8 || page.want || pinned) return;
+    if (main.scrollTop < 8 || page.want || pinned || bound) return;
     const c = [...main.querySelectorAll<HTMLElement>('[data-dict]')].find((c) => from(c) + c.offsetHeight > 0);
     if (!c) return;
     const id = c.dataset.dict!;
@@ -194,10 +198,30 @@
     // The page may be gone by now.
     if (main) held = { id, top: line === undefined ? from(c) : top + line, line, at: 0, until: 0 };
   }
+  /** Goes back to where the reader was, as far as that is known before the article at that place has come. */
+  function seek() {
+    const { spot } = page;
+    const i = spot ? shown.findIndex((d) => d.id === spot.id) : -1;
+    if (i >= placed.length) {
+      deepen(i + 1, tall);
+      return void tick().then(() => main && page.want && seek());
+    }
+    const c = spot && card(spot.id);
+    if (c) page.want = Math.max(1, main.scrollTop + from(c) + Math.min(spot.into, c.clientHeight));
+    main.scrollTop = page.want;
+    arrive();
+  }
+  /** Whether the page has come there, and nothing will move it. */
+  function arrive() {
+    const { spot, want } = page;
+    if (!want || Math.abs(main.scrollTop - want) >= 2) return;
+    if (!spot || come.has(spot.id) || !open.some((d) => d.id === spot.id)) [page.want, page.scroll] = [0, main.scrollTop];
+  }
   /** Goes where the page should be, once heights are known. */
   function settle() {
     const c = held && card(held.id);
-    if (page.want) main.scrollTop = page.want;
+    if (page.want) seek();
+    else if (bound) rush('auto');
     else if (pinned) bring(pinned, 'auto');
     else if (held && c) {
       const frame = held.line === undefined ? undefined : c.querySelector('iframe');
@@ -236,8 +260,8 @@
     if (held?.id === id && held.line !== undefined && line !== undefined) held.line = line;
     if (shaping) return;
     // Whoever interferes with a smooth way does not get to its end.
-    if (pinned && Date.now() - moved < 100) return settleThen();
-    if (page.want || pinned || (held && Date.now() < held.until)) return void tick().then(() => main && settle());
+    if ((pinned || bound) && Date.now() - moved < 100) return settleThen();
+    if (page.want || pinned || bound || (held && Date.now() < held.until)) return void tick().then(() => main && settle());
     // An article above the screen does not push away what is being read.
     const c = card(id);
     const read = [...main.children].find((x) => from(x) + x.clientHeight > 0);
@@ -257,6 +281,11 @@
   $effect(() => {
     if (!onwhole) later(() => (turns = Infinity));
   });
+  function ready(id: string) {
+    come.add(id);
+    if (page.want && page.spot?.id === id) void tick().then(() => main && settle());
+    void whole();
+  }
   /** The height of an article that has come may leave no room for the others. */
   async function whole() {
     await tick();
@@ -282,21 +311,29 @@
     const at = main.scrollTop;
     // The page finds its place by itself: that is no reading, and the bars stay.
     const alone = !!page.want || (!!held && Date.now() < held.until);
-    if (Math.abs(at - page.want) < 2) page.want = 0;
+    arrive();
     if (!page.want) page.scroll = at;
+    const was = page.current;
+    look();
+    if (!alone && page.current !== was) page.reached = page.current;
     if (Math.abs(at - lastTop) > 12) {
       onmove(alone ? 0 : at < 80 ? -1 : at - lastTop);
       lastTop = at;
     }
-    const was = page.current;
-    look();
-    if (!alone && page.current !== was) page.reached = page.current;
   }
   function look() {
-    let id = '';
-    for (const c of main.querySelectorAll<HTMLElement>('[data-dict]')) {
-      if (id && from(c) > 80) break;
-      id = c.dataset.dict!;
+    // The last one that begins above this line. There may be two hundred, and this runs with every move.
+    const all = main.querySelectorAll<HTMLElement>('[data-dict]');
+    let [a, b] = [0, all.length - 1];
+    while (a < b) {
+      const m = (a + b + 1) >> 1;
+      if (from(all[m]) > 80) b = m - 1; else a = m;
+    }
+    let id = all[a]?.dataset.dict ?? '';
+    if (id && !page.want) {
+      // The end of the one before it may still be there.
+      const top = a && from(all[a - 1]) + all[a - 1].clientHeight > 0 ? all[a - 1] : all[a];
+      page.spot = { id: top.dataset.dict!, into: Math.round(-from(top)) };
     }
     const at = main.scrollTop;
     if (pinned) id = pinned;
@@ -321,18 +358,32 @@
   function free() {
     page.want = 0;
     pinned = '';
+    bound = 0;
     if (held) held.until = 0;
   }
   function jump(id: string, mine = false) {
     const i = shown.findIndex((d) => d.id === id);
     if (i < 0) return;
     if (!isOpen(id, i)) toggle(id, i, true);
-    page.want = 0;
+    page.want = bound = 0;
     pinned = page.current = id;
     if (mine) page.reached = id;
     if (i < placed.length) return bring(id, how);
     deepen(i + 1, tall);
     void tick().then(() => main && bring(id, how));
+  }
+  function stand(id: string) {
+    const c = card(id);
+    const top = c ? from(c) : 0;
+    return () => {
+      const c = card(id);
+      // Among the others it may be too far down to be there yet.
+      if (!c) return jump(id);
+      free();
+      main.scrollTop += from(c) - top;
+      // Bars do not come and go because of this.
+      lastTop = main.scrollTop;
+    };
   }
   function turn(by: number) {
     const i = shown.findIndex((d) => d.id === page.current);
@@ -346,12 +397,74 @@
     // A little of what was read stays, so that the eye finds its place.
     main.scrollBy({ top: by * Math.max(48, seen() - 48), behavior: how });
   }
+  function rush(behavior: ScrollBehavior) {
+    if (behavior === 'smooth') moved = Date.now();
+    main.scrollTo({ top: bound < 0 ? 0 : main.scrollHeight, behavior });
+  }
+  function edge(by: number) {
+    free();
+    bound = by;
+    if (by > 0 && placed.length < shown.length) deepen(shown.length, tall);
+    void tick().then(() => main && bound && rush(how));
+  }
+  function far(by: number) {
+    jump(shown[by < 0 ? 0 : shown.length - 1]?.id, true);
+  }
+  /** Folds every article, so that the page becomes a list of its dictionaries, or unfolds them all. */
+  function sweep() {
+    if (!main || !shown.length) return;
+    const on = !open.length;
+    free();
+    held = undefined;
+    // Nothing was scrolled or opened since they were folded: back into the article, to the same line.
+    const back = on && page.folded && Math.abs(main.scrollTop - page.folded.at) < 2 ? page.folded : undefined;
+    const top = [...main.querySelectorAll<HTMLElement>('[data-dict]')].find((c) => from(c) + c.clientHeight > 0)?.dataset.dict;
+    const id = back?.id ?? ((!on && page.current) || top || shown[0].id);
+    const c = card(id);
+    const was = back?.top ?? (c ? from(c) : 8);
+    page.folded = undefined;
+    // While they were folded, many were near the screen. Now only those that will be there may load.
+    if (on) for (const d of placed) cards[seat(d.id)]?.rest();
+    page.opened = {};
+    page.all = on;
+    deepen(placed.length, tall);
+    void tick().then(() => {
+      const c = main && card(id);
+      if (!c) return;
+      // The heading of what was read stays on the screen, though its article began above it.
+      const to = on ? was : Math.min(Math.max(8, was), seen() - c.clientHeight);
+      main.scrollTop += from(c) - to;
+      // Bars do not come and go because of this.
+      lastTop = main.scrollTop;
+      if (on) return;
+      page.folded = { id, top: was, at: lastTop };
+      // It is still the one being read, and not the next heading below it.
+      page.current = id;
+      if (was < 24) pinned = id;
+    });
+  }
   function toggle(id: string, i: number, on: boolean) {
     page.opened[id] = on;
+    // In the list of dictionaries they are opened and closed only to look into them.
+    if (page.all === false) return;
     // Remembered, unless the card was folded only for its place on the page.
     if (on) delete closed[id];
     else if (!prefs.collapseAfter || i < prefs.collapseAfter) closed[id] = true;
     store('closed', closed);
+  }
+
+  /** The same rules as in frame.js. */
+  function twice(el: HTMLElement) {
+    let last: MouseEvent | undefined;
+    const click = (e: MouseEvent) => {
+      const before = last;
+      last = undefined;
+      if ((e.target as Element).closest('button, a, input, [data-dict]')) return;
+      if (before && e.timeStamp - before.timeStamp < 400 && Math.hypot(e.clientX - before.clientX, e.clientY - before.clientY) < 40) ontwice();
+      else last = e;
+    };
+    el.addEventListener('click', click);
+    return () => el.removeEventListener('click', click);
   }
 
   function receive(m: FrameMessage) {
@@ -367,7 +480,7 @@
   }
 </script>
 
-<main class={{ active, led, veiled, beside: room > 0 }} style:--above={`${above}px`} style:--below={`${below}px`} style:--aside={room ? `${room}px` : null} style:opacity={veiled || (!active && aside !== room) ? 0 : dim ? 1 - dim : null} bind:this={main} {onscroll} onpointerdown={free} onwheel={free} aria-hidden={!active}>
+<main class={{ active, led, veiled, beside: room > 0 }} style:--above={`${above}px`} style:--below={`${below}px`} style:--aside={room ? `${room}px` : null} style:opacity={veiled || (!active && aside !== room) ? 0 : dim ? 1 - dim : null} bind:this={main} {@attach twice} {onscroll} onpointerdown={free} onwheel={free} aria-hidden={!active}>
   {#if found}
     <NoteCard word={found.word} onedit={onnote} />
     {#if found.dicts.length}
@@ -376,7 +489,7 @@
       {/if}
       {#each placed as d, i (seat(d.id))}
         <Card bind:this={() => cards[seat(d.id)], (card) => (cards[seat(d.id)] = card)} id={d.id} name={d.name} word={d.words.join('\n')} place={() => placeIn(d.id)} look={lookOf(d.id, looks)} scale={prefs.scale} zoom={prefs.views[d.id]?.scale} colored={prefs.colored} {dark} wait={open.indexOf(d) >= turns} eager={i < 3 || !!finding}
-          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} {active} unseen={!!onwhole} {swipes} onmessage={receive} width={late[d.id]} onsize={(line) => onsize(d.id, line)} onready={() => { come.add(d.id); whole(); }} onmenu={() => onmenu(d.id)} />
+          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} {active} unseen={!!onwhole} {swipes} onmessage={receive} width={late[d.id]} onsize={(line) => onsize(d.id, line)} onready={() => ready(d.id)} onmenu={() => onmenu(d.id)} />
       {/each}
       {#if placed.length < shown.length}
         <div class="end" bind:this={end}></div>

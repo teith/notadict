@@ -2,7 +2,7 @@
 
 ## What a dictionary brings
 
-Articles in MDX, MDD and Slob are web pages with styles, pictures and scripts of their own. They are shown as they are: each dictionary in an isolated frame that sees neither the app, nor other dictionaries, nor the network.
+Articles in MDX, MDD, Slob, ZIM and Aard are web pages with styles, pictures and scripts of their own. They are shown as they are: each dictionary in an isolated frame that sees neither the app, nor other dictionaries, nor the network.
 
 - A `.css` file next to the dictionary wins over the one with the same name inside the MDD, as in GoldenDict.
 - Addresses such as `/img/x.png` or `../x.png` and `@import` are looked up inside the dictionary. Styles from the internet are not loaded.

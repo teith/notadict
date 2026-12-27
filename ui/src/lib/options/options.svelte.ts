@@ -17,6 +17,7 @@ import Js from './Js.svelte';
 import HelpLink from './HelpLink.svelte';
 import History from './History.svelte';
 import PanelButton from './PanelButton.svelte';
+import PanelWidth from './PanelWidth.svelte';
 import { parts, type PartId } from './parts.svelte.ts';
 import RelatedGroups from './RelatedGroups.svelte';
 import Reset from './Reset.svelte';
@@ -70,7 +71,7 @@ export const options: Option[] = [
   { part: 'article', name: 'fontSize', find: 'findScale', kind: 'view', view: Scale },
   { part: 'article', name: 'setCondensed', about: 'setCondensedAbout', kind: 'toggle', key: 'condensed' },
   { part: 'article', name: 'setExtra', about: 'setExtraAbout', kind: 'toggle', key: 'extra' },
-  { part: 'article', name: 'setCollapse', find: 'findCollapse', kind: 'choose', key: 'collapseAfter', choices: few },
+  { part: 'article', name: 'setCollapse', about: 'setCollapseAbout', find: 'findCollapse', kind: 'choose', key: 'collapseAfter', choices: few },
   { part: 'article', name: 'setStop', kind: 'choose', key: 'stopAfter', choices: few },
   { part: 'article', name: 'setLink', about: 'setLinkAbout', kind: 'choose', key: 'linkDict', choices: () => [['first', t('linkFirst')], ['only', t('linkOnly')], ['', t('linkUsual')]] },
   { part: 'article', name: 'setAutoplay', about: 'setAutoplayAbout', find: 'findAutoplay', kind: 'toggle', key: 'autoplay' },
@@ -83,6 +84,7 @@ export const options: Option[] = [
   { part: 'article', name: 'customJs', about: 'customJsAbout', find: 'findJs', kind: 'view', view: Js, block: true },
 
   { part: 'panel', name: 'setPanel', about: 'partPanel', find: 'findSwipe', kind: 'toggle', key: 'panel', now: panelOn, set: setPanel },
+  { part: 'panel', name: 'panelWidth', about: 'panelWidthAbout', when: panelOn, kind: 'view', view: PanelWidth },
   { part: 'panel', head: 'panelOpen', name: 'setSwipe', about: () => ({ page: 'setSwipeAbout', edge: 'setSwipeEdge', bar: 'setSwipeBar', '': 'setSwipeOff' } as const)[prefs.swipe], find: 'findSwipe', when: () => panelOn() && !prefs.reader, kind: 'choose', key: 'swipe', choices: () => [['page', t('swipePage')], ['edge', t('swipeEdge')], ['bar', t('swipeBar')], ['', t('off')]] },
   { part: 'panel', head: 'panelOpen', name: 'setSwipeFar', about: 'setSwipeFarAbout', find: 'findSwipe', when: () => panelOn() && !!prefs.swipe && !prefs.reader, kind: 'choose', key: 'swipeFar', choices: () => [[0, t('swipeShort')], [1, t('swipeUsual')], [2, t('swipeLong')]] },
   { part: 'panel', head: 'panelOpen', name: 'panelButton', about: 'panelButtonAbout', find: 'findBars', when: panelOn, kind: 'view', view: PanelButton },
@@ -93,6 +95,7 @@ export const options: Option[] = [
 
   { part: 'touch', name: 'setTap', about: 'setTapAbout', find: 'findTap', kind: 'toggle', key: 'tapWord' },
   { part: 'touch', name: 'setHoldTab', about: () => (prefs.holdTab ? 'setHoldTabOn' : 'setHoldTabOff'), find: 'findHold', kind: 'toggle', key: 'holdTab' },
+  { part: 'touch', name: 'setDouble', about: 'setDoubleAbout', find: 'findDouble', kind: 'toggle', key: 'doubleTap' },
   { part: 'touch', name: 'help', find: 'findHelp', kind: 'view', view: HelpLink },
   { part: 'touch', name: 'setVolume', when: android, kind: 'toggle', key: 'volumeKeys' },
 

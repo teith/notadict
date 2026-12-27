@@ -306,21 +306,35 @@
   let selecting = false;
   /** The finger has opened a tab already; lifting it means nothing more. */
   let held = false;
+  /** Two taps on an empty place mean something to the app. */
+  let twice = false;
+  /** The last tap on an empty place. */
+  let tapped = null;
   addEventListener('pointerdown', () => (selecting = !getSelection().isCollapsed), true);
   addEventListener('click', (e) => {
+    const before = tapped;
+    tapped = null;
     if (held) return;
     const el = e.target;
     if (el.tagName === 'IMG' && !el.closest('a')) return el.classList.toggle('full-size');
     const old = document.querySelector('.notadict-tip');
     if (old) old.remove();
-    if (e.defaultPrevented || selecting || !getSelection().isCollapsed) return;
+    const second = before && e.timeStamp - before.at < 400 && Math.hypot(e.screenX - before.x, e.screenY - before.y) < 40;
+    // A mouse selects the nearest word with its second click, even far from it.
+    if (e.defaultPrevented || selecting || !(second || getSelection().isCollapsed)) return;
     // Buttons and folding sections of the dictionary keep their own meaning.
     if (el.closest('a,button,input,select,textarea,label,summary,svg,audio,video,[onclick]') || getComputedStyle(el).cursor === 'pointer') return;
     const hint = el.closest('.p[title],abbr[title],span[title],i[title]');
     if (hint && hint.title) return tip(hint);
-    if (!('tap' in root.dataset)) return;
-    const word = wordAt(e.clientX, e.clientY);
-    if (word) post({ type: 'lookup', word, apart: e.ctrlKey || e.metaKey });
+    const tap = 'tap' in root.dataset;
+    const word = (tap || twice) && wordAt(e.clientX, e.clientY);
+    if (word) {
+      if (tap && getSelection().isCollapsed) post({ type: 'lookup', word, apart: e.ctrlKey || e.metaKey });
+    } else if (twice && !second) tapped = { at: e.timeStamp, x: e.screenX, y: e.screenY };
+    else if (twice) {
+      getSelection().removeAllRanges();
+      post({ type: 'twice' });
+    }
   });
 
   // ---- Holding a word opens it in a new tab, a moment before the system would select it.
@@ -442,6 +456,8 @@
       for (const el of document.querySelectorAll('[data-notadict-sound]')) if (el.getAttribute('data-notadict-sound') === m.url) {
         if (m.state) el.setAttribute('data-notadict-state', m.state); else el.removeAttribute('data-notadict-state');
       }
+    } else if (m.type === 'twice') {
+      twice = !!m.on;
     } else if (m.type === 'scale') {
       document.body.style.zoom = `${m.value}%`;
       pinching = m.pinch !== false;
@@ -613,7 +629,7 @@
     else setInterval(size, 400);
     size();
     // The first recording, so that the app can play it without a tap in here.
-    const sound = document.querySelector('a[href^="sound:"]');
+    const sound = document.querySelector('a[href^="sound:"]:not(.film)');
     post({ type: 'ready', sound: sound && sound.getAttribute('href') });
   });
 })();
