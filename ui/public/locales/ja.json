@@ -338,6 +338,8 @@
  "sortOwn": "自分の順序",
  "sortName": "名前順",
  "sortDate": "日付順",
+ "hasSound": "音声あり",
+ "onlySound": "音声ありのみ",
  "groupsManage": "グループと辞書を管理",
  "moveTop": "先頭へ",
  "moveUp": "上へ",

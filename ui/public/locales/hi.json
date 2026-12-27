@@ -338,6 +338,8 @@
  "sortOwn": "मेरा क्रम",
  "sortName": "नाम के अनुसार",
  "sortDate": "तारीख के अनुसार",
+ "hasSound": "ध्वनि है",
+ "onlySound": "केवल ध्वनि वाले",
  "groupsManage": "समूह और शब्दकोश सँभालें",
  "moveTop": "सबसे ऊपर",
  "moveUp": "ऊपर",

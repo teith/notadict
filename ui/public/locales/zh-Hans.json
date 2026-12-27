@@ -338,6 +338,8 @@
  "sortOwn": "我的顺序",
  "sortName": "按名称",
  "sortDate": "按日期",
+ "hasSound": "有发音",
+ "onlySound": "仅显示有发音的",
  "groupsManage": "管理分组和词典",
  "moveTop": "移到最前",
  "moveUp": "上移",

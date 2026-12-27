@@ -338,6 +338,8 @@
  "sortOwn": "Saját sorrend",
  "sortName": "Név szerint",
  "sortDate": "Dátum szerint",
+ "hasSound": "Van hang",
+ "onlySound": "Csak hanggal",
  "groupsManage": "Csoportok és szótárak kezelése",
  "moveTop": "Az elejére",
  "moveUp": "Feljebb",

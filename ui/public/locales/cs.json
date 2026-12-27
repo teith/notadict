@@ -338,6 +338,8 @@
  "sortOwn": "Moje pořadí",
  "sortName": "Podle názvu",
  "sortDate": "Podle data",
+ "hasSound": "Obsahuje zvuk",
+ "onlySound": "Jen se zvukem",
  "groupsManage": "Spravovat skupiny a slovníky",
  "moveTop": "Na začátek",
  "moveUp": "Výš",

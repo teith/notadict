@@ -338,6 +338,8 @@
  "sortOwn": "내 순서",
  "sortName": "이름순",
  "sortDate": "날짜순",
+ "hasSound": "소리 있음",
+ "onlySound": "소리 있는 것만",
  "groupsManage": "그룹과 사전 관리",
  "moveTop": "맨 앞으로",
  "moveUp": "위로",

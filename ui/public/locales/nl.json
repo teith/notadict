@@ -338,6 +338,8 @@
  "sortOwn": "Mijn volgorde",
  "sortName": "Op naam",
  "sortDate": "Op datum",
+ "hasSound": "Heeft geluid",
+ "onlySound": "Alleen met geluid",
  "groupsManage": "Groepen en woordenboeken beheren",
  "moveTop": "Naar het begin",
  "moveUp": "Omhoog",

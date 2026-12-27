@@ -338,6 +338,8 @@
  "sortOwn": "ترتیب من",
  "sortName": "بر اساس نام",
  "sortDate": "بر اساس تاریخ",
+ "hasSound": "صدا دارد",
+ "onlySound": "فقط با صدا",
  "groupsManage": "مدیریت گروه‌ها و واژه‌نامه‌ها",
  "moveTop": "به بالاترین جا",
  "moveUp": "بالا",

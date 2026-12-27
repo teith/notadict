@@ -25,6 +25,7 @@ use std::{
 mod packed;
 mod pictures;
 mod related;
+mod sounds;
 mod start;
 mod texts;
 
@@ -305,6 +306,8 @@ pub struct Engine {
     served: Mutex<Vec<(String, Arc<Vec<u8>>)>>,
     /// Pictures that the reader has loaded from sites, the oldest first.
     pictures: Mutex<Vec<pictures::Kept>>,
+    /// Whether there are recordings in files, as far as somebody has looked.
+    sounds: OnceLock<Mutex<sounds::Known>>,
 }
 
 /// Words inside a phrase that can lead to it.
@@ -464,6 +467,7 @@ impl Engine {
             related: Default::default(),
             served: Mutex::default(),
             pictures,
+            sounds: OnceLock::new(),
         }
     }
 
@@ -491,6 +495,7 @@ impl Engine {
                     ["words", "inner", "files", "icon"].iter().for_each(|k| self.store.remove(&Self::cache_name(&info, k)));
                     self.drop_texts(&info);
                     self.drop_related(&info);
+                    self.forget_sounds(&info);
                 }
                 self.drop_places(s("id"));
                 self.drop_pictures(s("id"))
@@ -498,6 +503,7 @@ impl Engine {
             "files" => self.belongings(s("id")),
             "about" => self.about(s("id"), s("lang")),
             "dates" => Ok(self.dates(&args["ids"])),
+            "with_sounds" => Ok(self.with_sounds()),
             "languages" => self.languages(s("id"), args),
             "suggest" => self.suggest_expected(s("query"), args),
             "lookup" => self.lookup_expected(s("word"), args),
@@ -770,6 +776,7 @@ impl Engine {
             *slot = Slot { info: info.clone(), live };
         }
         drop((slots, look));
+        self.forget_sounds(&info);
         self.save_catalogue();
         Ok(json!(info))
     }

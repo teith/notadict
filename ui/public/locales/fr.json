@@ -338,6 +338,8 @@
  "sortOwn": "Mon ordre",
  "sortName": "Par nom",
  "sortDate": "Par date",
+ "hasSound": "Contient du son",
+ "onlySound": "Avec son uniquement",
  "groupsManage": "Gérer les groupes et les dictionnaires",
  "moveTop": "Au début",
  "moveUp": "Monter",

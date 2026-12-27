@@ -338,6 +338,8 @@
  "sortOwn": "Мій порядок",
  "sortName": "За назвою",
  "sortDate": "За датою",
+ "hasSound": "Є звук",
+ "onlySound": "Лише зі звуком",
  "groupsManage": "Налаштувати групи та словники",
  "moveTop": "На початок",
  "moveUp": "Вище",

@@ -338,6 +338,8 @@
  "sortOwn": "Urutan saya",
  "sortName": "Menurut nama",
  "sortDate": "Menurut tanggal",
+ "hasSound": "Ada suara",
+ "onlySound": "Hanya yang bersuara",
  "groupsManage": "Kelola grup dan kamus",
  "moveTop": "Ke paling atas",
  "moveUp": "Naik",

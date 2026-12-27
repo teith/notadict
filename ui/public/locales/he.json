@@ -338,6 +338,8 @@
  "sortOwn": "הסדר שלי",
  "sortName": "לפי שם",
  "sortDate": "לפי תאריך",
+ "hasSound": "יש צליל",
+ "onlySound": "רק עם צליל",
  "groupsManage": "ניהול קבוצות ומילונים",
  "moveTop": "לראש הרשימה",
  "moveUp": "למעלה",
