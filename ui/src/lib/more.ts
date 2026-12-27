@@ -5,6 +5,7 @@ export { default as BarsEdit } from './BarsEdit.svelte';
 export { cover as coverHome, coverWord } from './cover';
 export { default as DictInfo } from './DictInfo.svelte';
 export { default as Dicts } from './Dicts.svelte';
+export { default as Ends } from './Ends.svelte';
 export { default as Favorites } from './Favorites.svelte';
 export { default as Film } from './Film.svelte';
 export { default as GroupPick } from './GroupPick.svelte';

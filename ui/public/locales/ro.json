@@ -399,6 +399,8 @@
  "dictsHere": "Dicționarele din articol",
  "pageUp": "Un ecran în sus",
  "pageDown": "Un ecran în jos",
+ "listEnd": "La sfârșitul listei",
+ "listStart": "La începutul listei",
  "setArrows": "Săgeți pentru răsfoit",
  "setArrowsAbout": "Două butoane pe marginile ecranului. Se pornesc și se opresc numai de aici. O apăsare lungă duce direct la început sau la sfârșit.",
  "arrowsDicts": "între dicționare",

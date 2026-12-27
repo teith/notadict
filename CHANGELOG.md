@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+**Favourites**
+- In long lists, a button appears while you scroll and takes you straight to the end of the list, or back to the beginning when you scroll up.
+
 **Audio**
 - Pronunciations in dictionaries made from DWDS play again. The site moved its recordings, and the old links in the dictionaries stopped working.
 

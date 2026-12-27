@@ -399,6 +399,8 @@
  "dictsHere": "词条中的词典",
  "pageUp": "向上一屏",
  "pageDown": "向下一屏",
+ "listEnd": "到列表末尾",
+ "listStart": "到列表开头",
  "setArrows": "翻页箭头",
  "setArrowsAbout": "屏幕两侧的两个按钮，只在这里开启和关闭。长按可直接跳到开头或末尾。",
  "arrowsDicts": "按词典",

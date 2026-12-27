@@ -22,7 +22,7 @@
   import Page from './lib/Page.svelte';
   import { SEATS, WordPage } from './lib/page.svelte.ts';
   import { lookedThrough } from './lib/recordings.svelte.ts';
-  import { onscroll } from './lib/lists.svelte';
+  import { onscroll, whole as wholeList } from './lib/lists.svelte';
   import Rows from './lib/Rows.svelte';
   import { dueCount } from './lib/learn.svelte';
   import SideArrows from './lib/SideArrows.svelte';
@@ -52,7 +52,7 @@
    * quicker; until then nothing is where these belong.
    */
   let more = $state.raw<Partial<typeof import('./lib/more')>>({});
-  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, DictInfo, Dicts, Favorites, Film, goOn, GroupPick, Headwords, Help, NoteEdit,
+  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, DictInfo, Dicts, Ends, Favorites, Film, goOn, GroupPick, Headwords, Help, NoteEdit,
     Progress, Reading, RelatedWords, Review, Settings, Sheet, TabCards, Texts, wish, WordPanel } = $derived(more);
   const read = () => import('./lib/more').then((all) => void (more = all), () => {});
 
@@ -480,10 +480,14 @@
   }
 
   /** To the very end of it, or to the start. */
-  function leafFar(by: number) {
+  async function leafFar(by: number) {
     if (listing) return tiedList?.edge(by);
     if (screen.at === 'word') return page?.view?.edge(by);
     const box = main ?? list;
+    if (by > 0) {
+      wholeList();
+      await tick();
+    }
     box?.scrollTo({ top: by < 0 ? 0 : box.scrollHeight, behavior: prefs.reader ? 'auto' : 'smooth' });
   }
 
@@ -1691,6 +1695,9 @@
             <Dicts bind:dicts bind:chosen={managed} {dark} {working} {busy} onadd={add} onrefresh={update} onfolders={() => refresh()} onindex={() => index(true)} onsay={say} oninfo={(d) => { about = d.id; raise('dict'); }} />
           {/if}
         </main>
+        {#if screen.at === 'favorites' && main && Ends}
+          {#key favorites.active}<Ends box={main} raised={!!notice || !!working} onfar={leafFar} />{/key}
+        {/if}
       {/if}
       {#if tied && RelatedWords}
         <div class={['tied', { gone: !listing }]}>

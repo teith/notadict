@@ -399,6 +399,8 @@
  "dictsHere": "Maddedeki sözlükler",
  "pageUp": "Bir ekran yukarı",
  "pageDown": "Bir ekran aşağı",
+ "listEnd": "Listenin sonuna",
+ "listStart": "Listenin başına",
  "setArrows": "Sayfa çevirme okları",
  "setArrowsAbout": "Ekranın yanlarında iki düğme. Yalnızca buradan açılıp kapatılır. Uzun basış doğrudan başa ya da sona götürür.",
  "arrowsDicts": "sözlükler arasında",

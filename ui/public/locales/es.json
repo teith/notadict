@@ -399,6 +399,8 @@
  "dictsHere": "Diccionarios del artículo",
  "pageUp": "Pantalla arriba",
  "pageDown": "Pantalla abajo",
+ "listEnd": "Ir al final de la lista",
+ "listStart": "Ir al principio de la lista",
  "setArrows": "Flechas para pasar página",
  "setArrowsAbout": "Dos botones a los lados de la pantalla. Se activan y desactivan solo aquí. Una pulsación larga lleva directamente al principio o al final.",
  "arrowsDicts": "entre diccionarios",

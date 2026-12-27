@@ -399,6 +399,8 @@
  "dictsHere": "Slovníky v hesle",
  "pageUp": "O obrazovku nahoru",
  "pageDown": "O obrazovku dolů",
+ "listEnd": "Na konec seznamu",
+ "listStart": "Na začátek seznamu",
  "setArrows": "Šipky k listování",
  "setArrowsAbout": "Dvě tlačítka po stranách obrazovky. Zapínají a vypínají se jen zde. Dlouhé podržení vede rovnou na začátek nebo na konec.",
  "arrowsDicts": "mezi slovníky",

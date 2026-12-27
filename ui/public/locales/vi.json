@@ -399,6 +399,8 @@
  "dictsHere": "Từ điển trong mục từ",
  "pageUp": "Lên một màn hình",
  "pageDown": "Xuống một màn hình",
+ "listEnd": "Đến cuối danh sách",
+ "listStart": "Về đầu danh sách",
  "setArrows": "Mũi tên lật trang",
  "setArrowsAbout": "Hai nút ở hai bên màn hình. Chỉ bật và tắt tại đây. Nhấn giữ để đến thẳng đầu hoặc cuối.",
  "arrowsDicts": "giữa các từ điển",

@@ -399,6 +399,8 @@
  "dictsHere": "Dicionários no verbete",
  "pageUp": "Tela para cima",
  "pageDown": "Tela para baixo",
+ "listEnd": "Ir para o fim da lista",
+ "listStart": "Ir para o início da lista",
  "setArrows": "Setas para virar páginas",
  "setArrowsAbout": "Dois botões nas laterais da tela. São ligados e desligados só aqui. Um toque longo leva direto ao início ou ao fim.",
  "arrowsDicts": "entre dicionários",
