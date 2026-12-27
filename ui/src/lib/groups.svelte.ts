@@ -4,12 +4,15 @@ import { languageName } from './lang';
 import { prefs, type Group } from './settings.svelte.ts';
 
 /** Forgotten when the app is closed. */
-export const muted = $state({ ids: [] as string[] });
+export const muted = $state({ ids: [] as string[], /** The one that all others are silenced for. */ only: '' });
+export const unmute = () => Object.assign(muted, { ids: [], only: '' });
 
 export const group = () => prefs.groups.find((g) => g.id === prefs.group);
 export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 export function within(dicts: Dict[]): Within {
+  // It may be off, or not in the group: as the first one it is searched in all the same.
+  if (muted.only) return { dicts: [muted.only], first: muted.only };
   const g = group();
   if (!g && !muted.ids.length) return {};
   return { dicts: (g?.dicts ?? dicts.map((d) => d.id)).filter((id) => !muted.ids.includes(id)) };

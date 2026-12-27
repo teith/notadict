@@ -127,6 +127,11 @@ async fn delete_files(window: WebviewWindow, paths: Vec<String>) -> Answer<()> {
 async fn place(window: WebviewWindow, path: String) -> Answer<Option<String>> {
     on_host(window, move |h, _| Ok(h.files().place(&path))).await
 }
+/// Shows the folder of a dictionary in the file manager.
+#[tauri::command]
+async fn open_folder(window: WebviewWindow, path: String) -> Answer<bool> {
+    on_host(window, move |h, w| h.open_folder(w, &path)).await
+}
 #[tauri::command]
 async fn speak(window: WebviewWindow, text: String, lang: String) -> Answer<()> {
     on_host(window, move |h, _| h.speak(&text, &lang)).await
@@ -379,7 +384,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            call, add_folder, folders, forget_folder, delete_files, place, speak, open_url, picture, paste, copy, share, language_names, save, take_query, shown, cover, theme, popup_full,
+            call, add_folder, folders, forget_folder, delete_files, place, open_folder, speak, open_url, picture, paste, copy, share, language_names, save, take_query, shown, cover, theme, popup_full,
             dock, keyboard, volume_keys, busy, ask_to_tell, open_main, close
         ])
         .build(context)

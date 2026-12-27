@@ -61,6 +61,11 @@ pub trait Dictionary: Send + Sync {
     fn resource(&self, _name: &str) -> Result<Option<Vec<u8>>> {
         Ok(None)
     }
+    /// Whether there are recordings among what [`Dictionary::resource`] finds. Kinds that can have them are
+    /// named in [`may_have_sound`].
+    fn has_sound(&self) -> bool {
+        false
+    }
     /// Reads what [`Sink::resource`] reported.
     fn resource_at(&self, _loc: (u64, u64)) -> Result<Vec<u8>> {
         Err(Error::Bad("no such resource".into()))
@@ -163,6 +168,12 @@ pub const ICONS: [&str; 4] = [".png", ".bmp", ".ico", ".jpg"];
 pub fn may_have_icon(path: &str) -> bool {
     let path = path.to_lowercase();
     path.ends_with(".bgl") || path.ends_with(".lsd")
+}
+
+/// Whether [`Dictionary::has_sound`] can be true for this file, which has to be opened to ask it. Other kinds
+/// report their files when they are scanned.
+pub fn may_have_sound(path: &str) -> bool {
+    path.to_lowercase().ends_with(".lsd")
 }
 
 /// Whether a file belongs to a dictionary; `tail` is what follows their common

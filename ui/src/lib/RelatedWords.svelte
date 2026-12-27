@@ -9,10 +9,12 @@
   import { cut, cutParts, FEW, groupNames, grow, PARTS, type Shown } from './related.svelte.ts';
   import { prefs } from './settings.svelte.ts';
 
-  let { dict, word, onopen, onapart, onfail }: {
+  let { dict, word, sizing, onopen, onapart, onfail }: {
     dict: string;
     /** The one being read, as this dictionary writes it. */
     word: string;
+    /** A finger moves the edge of the panel. The list gets its new width after that. */
+    sizing: boolean;
     onopen: (word: string) => void;
     /** In a tab of its own. */
     onapart: (word: string, e: Event) => void;
@@ -137,6 +139,21 @@
     stands = target(w);
     onopen(w);
   }
+  /** The word at the top and how high it is: another width puts words into other lines. */
+  let top: { el: HTMLElement; y: number } | undefined;
+  const high = (el: HTMLElement) => el.getBoundingClientRect().top - box.getBoundingClientRect().top;
+  $effect(() => {
+    const on = sizing;
+    untrack(() => {
+      if (on) {
+        const el = box.scrollTop > 8 ? [...box.querySelectorAll<HTMLElement>('h2, [data-word]')].find((el) => high(el) >= 0) : undefined;
+        top = el && { el, y: high(el) };
+        return;
+      }
+      if (top?.el.isConnected) box.scrollTop += high(top.el) - top.y;
+      top = undefined;
+    });
+  });
   const minutes = (s: number) => t('relMinutes', number(Math.max(1, Math.round(s / 60))));
 </script>
 
@@ -173,9 +190,9 @@
   .box {
     position: absolute;
     top: calc(var(--head) + 2px);
-    right: 0;
     bottom: 0;
     left: 0;
+    width: var(--laid, 100%);
     padding: 8px 10px calc(var(--below) + 24px) 14px;
     overflow-y: auto;
     overflow-x: hidden;
@@ -238,7 +255,7 @@
     min-height: 34px;
     padding: 4px 9px;
     border-radius: 12px;
-    font-size: 16px;
+    font-size: var(--letters);
     line-height: 1.25;
     text-align: left;
     overflow-wrap: anywhere;

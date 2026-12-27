@@ -77,6 +77,16 @@ pub fn real_path(uri: &str) -> Option<String> {
     }
 }
 
+/// What the documents of Android call a folder that lies there: `/storage/emulated/0/Dicts` is `primary:Dicts`.
+pub fn folder_id(path: &str) -> Option<String> {
+    let path = path.trim_end_matches('/');
+    let (volume, rest) = match path.strip_prefix("/storage/emulated/0") {
+        Some(rest) => ("primary", rest),
+        None => path.strip_prefix("/storage/").map(|p| p.split_at(p.find('/').unwrap_or(p.len())))?,
+    };
+    (rest.is_empty() || rest.starts_with('/')).then(|| format!("{volume}:{}", rest.trim_start_matches('/')))
+}
+
 /// `%D0%B0` is `а`.
 fn decoded(text: &str) -> Option<String> {
     let mut out = Vec::with_capacity(text.len());
@@ -304,6 +314,8 @@ mod tests {
         assert_eq!(of("providers.downloads", "raw%3A%2Fstorage%2Femulated%2F0%2FDownload%2Fe.mdx").unwrap(), "/storage/emulated/0/Download/e.mdx");
         assert_eq!(of("providers.downloads", "msf%3A12"), None);
         assert_eq!(real_path("content://cloud/document/primary%3Aa"), None);
+        let ids = ["/storage/emulated/0/Dicts/New", "/storage/emulated/0", "/storage/1A2B-3C4D/a/", "/storage/1A2B-3C4D", "/data/a"].map(folder_id);
+        assert_eq!(ids.each_ref().map(|i| i.as_deref()), [Some("primary:Dicts/New"), Some("primary:"), Some("1A2B-3C4D:a"), Some("1A2B-3C4D:"), None]);
         assert_eq!(own("primary%3Aa%2"), None);
     }
 
