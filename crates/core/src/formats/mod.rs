@@ -5,6 +5,7 @@ mod bgl;
 mod bits;
 mod dictd;
 pub mod dsl;
+mod epwing;
 mod gls;
 mod ld2;
 mod lsa;
@@ -136,9 +137,13 @@ pub fn resource_key(path: &str) -> String {
 }
 
 /// Files that start a dictionary. The rest are its companions. An `.index` only
-/// counts with a `.dict` next to it, which is for the caller to check.
+/// counts with a `.dict` next to it, and a list of electronic books only with the books,
+/// which is for the caller to check.
 pub fn is_main_file(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+    if is_book_list(&name) {
+        return true;
+    }
     let name = name.strip_suffix(".dz").unwrap_or(&name);
     !name.starts_with('.')
         && [".dsl", ".lsd", ".mdx", ".ifo", ".bgl", ".index", ".lsa", ".xdxf", ".gls", ".slob", ".zip", ".zips", ".zim", ".zimaa", ".aar", ".dct", ".ld2", ".ldx"].iter().any(|e| name.ends_with(e))
@@ -147,13 +152,35 @@ pub fn is_main_file(path: &str) -> bool {
         && !["_abrv.dsl", "_abrv.lsd", "_abrv.ifo"].iter().any(|e| name.ends_with(e))
 }
 
+/// The list of electronic books that a disc begins with. It has no extension.
+pub fn is_book_list(path: &str) -> bool {
+    matches!(path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase().as_str(), "catalogs" | "catalog")
+}
+
+/// Whether a file is one of an electronic book, by its path in lower case after the folder of
+/// the list. Only what surely is: whoever deletes a dictionary deletes these.
+pub fn is_of_book(tail: &str) -> bool {
+    let mut parts = tail.split('/');
+    let name = |n: &str, begins: &[&str]| begins.iter().any(|b| n.starts_with(b));
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(_), Some("data"), Some(file), None) => name(file, &["honmon"]),
+        (Some(_), Some("gaiji"), Some(file), None) => name(file, &["ga"]),
+        (Some(_), Some("start" | "start.ebz"), None, _) => true,
+        _ => false,
+    }
+}
+
 /// The path without `.dz`.
 pub fn unpacked(path: &str) -> &str {
     path.strip_suffix(".dz").or(path.strip_suffix(".DZ")).unwrap_or(path)
 }
 
-/// The path without the extensions of the format.
+/// The path without the extensions of the format. For a list of electronic books it is the
+/// folder.
 pub fn stem(path: &str) -> &str {
+    if is_book_list(path) {
+        return &path[..path.rfind('/').map_or(0, |n| n + 1)];
+    }
     let p = unpacked(path);
     let name = p.rfind('/').map_or(0, |n| n + 1);
     p[name..].rfind('.').map_or(p, |n| &p[..name + n])
@@ -172,6 +199,9 @@ pub fn may_have_icon(path: &str) -> bool {
 /// Whether a file belongs to a dictionary; `tail` is what follows their common
 /// stem, in lower case.
 pub fn is_companion(main: &str, tail: &str) -> bool {
+    if is_book_list(main) {
+        return is_of_book(tail);
+    }
     let main = main.to_lowercase();
     let tail = tail.strip_prefix("_abrv").unwrap_or(tail);
     let plain = tail.strip_suffix(".dz").or(tail.strip_suffix(".gz")).unwrap_or(tail);
@@ -208,6 +238,8 @@ pub fn open(vfs: &dyn Vfs, path: &str) -> Result<Box<dyn Dictionary>> {
         Box::new(sounds::Archive::open(vfs, path)?)
     } else if p.ends_with(".zim") || p.ends_with(".zimaa") {
         Box::new(zim::Zim::open(vfs, path)?)
+    } else if is_book_list(path) {
+        Box::new(epwing::Epwing::open(vfs, path)?)
     } else if p.ends_with(".ld2") || p.ends_with(".ldx") {
         Box::new(ld2::Ld2::open(vfs, path)?)
     } else if p.ends_with(".aar") {

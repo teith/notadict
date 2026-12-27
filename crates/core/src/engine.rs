@@ -556,6 +556,11 @@ impl Engine {
         // Many programs have files called `.index`.
         paths.retain(|f| match f.0.to_lowercase().strip_suffix(".index") {
             Some(base) => [".dict", ".dict.dz"].iter().any(|e| files.real().contains_key(&format!("{base}{e}"))),
+            // And others have files called `CATALOG`.
+            None if formats::is_book_list(&f.0) => {
+                let dir = formats::stem(&f.0).to_lowercase();
+                files.real().keys().any(|n| n.strip_prefix(&dir).is_some_and(formats::is_of_book))
+            }
             None => true,
         });
         paths.extend(formats::sounds::folders(files.real().values(), &paths));
