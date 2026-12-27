@@ -840,25 +840,56 @@ fn other_beginnings_of_one_word() {
     assert!(!family("finden").contains('['), "{}", family("finden"));
 }
 
-/// "Befinden" is a usual word in explanations: those of "befingern" and "befeinden" have it, and neither is of its root.
-#[test]
-fn a_word_in_passing_is_no_root() {
+/// A small German dictionary with "befinden" and the words of `more`, and with hardly any but regular verbs.
+fn with_befinden(more: &[(&str, &str)]) -> String {
     let article = |w: &str, text: &str| format!("{w}\n\t[m1]{text}[/m]\n");
     let mut all: Vec<String> = Vec::new();
     for (i, root) in "stellen halten fahren nehmen zahlen suchen lassen treten schreiben legen handeln kleiden steigen dienen reisen werben".split(' ').enumerate() {
         all.extend(["", "be", "er", "auf", "vor", "ab"].iter().map(|start| article(&format!("{start}{root}"), &format!("Wort{start} {i}"))));
     }
     all.extend([
-        ("finden", "entdecken, antreffen"), ("Fund", "das, was man entdeckt"), ("fingern", "mit den Fingern arbeiten"), ("Feind", "jemand, der hasst"),
+        ("Fund", "das, was man entdeckt"), ("fingern", "mit den Fingern arbeiten"), ("Feind", "jemand, der hasst"),
         ("befinden", "für etwas halten, sich aufhalten"), ("Befund", "was ein Arzt befinden kann"),
-        ("befingern", "was in der Nähe zu befinden ist, mit den Fingern berühren"), ("befeinden", "sich in Feindschaft befinden"),
-    ].map(|(w, text)| article(w, text)));
-    let b = Book::new("de.dsl", &dsl("German", "German", &all.concat())).ready();
-    let family = |w: &str| b.of(w).split("; ").find(|g| g.starts_with("family: ")).unwrap_or("").to_string();
-    let befinden = family("befinden");
-    assert!(befinden.contains("Befund"), "{befinden}");
-    assert!(!befinden.contains("befingern") && !befinden.contains("befeinden"), "{befinden}");
-    assert!(!family("befingern").contains("befinden") && !family("befeinden").contains("befinden"), "{} {}", family("befingern"), family("befeinden"));
+        ("befingern", "was in der Nähe zu befinden ist, mit den Fingern berühren"), ("befeinden", "sich in Feindschaft befinden"), ("befenden", "jemanden angreifen"),
+    ].iter().chain(more).map(|(w, text)| article(w, text)));
+    dsl("German", "German", &all.concat())
+}
+
+/// "Befinden" is a usual word in explanations: those of "befingern" and "befeinden" have it, and neither is of its root.
+#[test]
+fn a_word_in_passing_is_no_root() {
+    let finden = ("finden", "entdecken, antreffen");
+    // "Feinden" is a form, and a word of the list as "finden" is.
+    for more in [&[finden][..], &[finden, ("Feinden", "Dativ Plural von Feind")]] {
+        let b = Book::new("de.dsl", &with_befinden(more)).ready();
+        let family = |w: &str| b.of(w).split("; ").find(|g| g.starts_with("family: ")).unwrap_or("").to_string();
+        let befinden = family("befinden");
+        assert!(befinden.contains("Befund"), "{befinden}");
+        assert!(!befinden.contains("befingern") && !befinden.contains("befeinden") && !befinden.contains("befenden"), "{befinden}");
+        assert!(!family("befingern").contains("befinden") && !family("befeinden").contains("befinden"), "{} {}", family("befingern"), family("befeinden"));
+    }
+}
+
+/// Without "finden" a dictionary cannot tell that "befeinden" is of another root, but the others can.
+#[test]
+fn most_dictionaries_know_better() {
+    let family = |others: usize| {
+        let files = Mem::default();
+        files.put("wrong.dsl", with_befinden(&[]).as_bytes()).unwrap();
+        (0..others).for_each(|i| files.put(&format!("right{i}.dsl"), with_befinden(&[("finden", "entdecken, antreffen")]).as_bytes()).unwrap());
+        let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+        let call = |method: &str, args: Value| engine.call(method, &args).unwrap();
+        let ids: Vec<Value> = call("refresh", Value::Null).as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+        for id in &ids {
+            call("index", json!({ "id": id }));
+            while call("relate", json!({ "id": id }))["stage"] != "ready" {}
+        }
+        let r = call("related_all", json!({ "of": ids.iter().map(|id| json!({ "id": id, "word": "befinden" })).collect::<Vec<_>>() }));
+        r["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "family").unwrap()["parts"].to_string()
+    };
+    assert!(family(1).contains("befeinden"));
+    let all = family(12);
+    assert!(all.contains("Befund") && !all.contains("befeinden"), "{all}");
 }
 
 /// A dictionary of phrases has "Befund" far down in a table, and one of etymology has pages of its grammar

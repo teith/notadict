@@ -1,5 +1,7 @@
-//! Forms of words in the common list of several dictionaries. Lists for pronunciation or frequency have "befindet",
-//! "befindest" and "befindendem" as words of their own, and "Befund" would be lost among them.
+//! What the words of one root in the common list of several dictionaries tell about each other.
+//!
+//! Forms: lists for pronunciation or frequency have "befindet", "befindest" and "befindendem" as words of their own,
+//! and "Befund" would be lost among them.
 //!
 //! No list tells that it is full of forms, and the reader may have no Hunspell file. But every dictionary has shown
 //! how often one ending takes the place of another in it. "-en" and "-est" do so all over a list with forms and hardly
@@ -99,6 +101,32 @@ pub(super) fn without_forms(all: &mut [Asked]) {
     let full: Vec<bool> = (0..all.len()).map(|i| sure.iter().filter(|g| g.1.contains(&i)).count() >= FORMS).collect();
     // What only lists full of forms have needs less.
     let gone: HashSet<&String> = find(LESS, &|of| of.iter().all(|i| full[*i])).into_iter().map(|g| g.0).collect();
+    if !gone.is_empty() {
+        all.iter_mut().for_each(|a| a.keep_in_family(|w| !gone.contains(&fold(w))));
+    }
+}
+
+/// Takes words of one root away that hardly any dictionary puts there, though many have them. One of a hundred
+/// dictionaries is always wrong: "befeinden" is explained as "sich in Feindschaft befinden".
+pub(super) fn without_outvoted(all: &mut [Asked]) {
+    /// One of so many. In German dictionaries every second word that one of eight puts there is right yet, as
+    /// "Fund" beside "befinden".
+    const PART: usize = 12;
+    // Who has nothing at all to say of the word has no voice.
+    let voices: Vec<&Asked> = all.iter().filter(|a| a.family().next().is_some()).collect();
+    let mut named: HashMap<String, usize> = HashMap::new();
+    for a in &voices {
+        for key in a.family().map(|w| fold(w)).collect::<HashSet<_>>() {
+            *named.entry(key).or_default() += 1;
+        }
+    }
+    let doubtful: Vec<(&String, usize)> = named.iter().filter(|n| n.1 * PART <= voices.len()).map(|n| (n.0, *n.1)).collect();
+    if doubtful.is_empty() {
+        return;
+    }
+    let has: Vec<Vec<bool>> = each(voices, |a| doubtful.iter().map(|(w, _)| a.has(w)).collect());
+    let gone: HashSet<&String> = doubtful.iter().enumerate()
+        .filter(|(i, (_, times))| times * PART <= has.iter().filter(|h| h[*i]).count()).map(|(_, (w, _))| *w).collect();
     if !gone.is_empty() {
         all.iter_mut().for_each(|a| a.keep_in_family(|w| !gone.contains(&fold(w))));
     }

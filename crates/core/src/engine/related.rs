@@ -857,12 +857,13 @@ impl Engine {
             let ready = live.words().count >= MOST || is_bank(&info) || open.as_ref().is_some_and(|o| o.ties.is_some());
             // One damaged dictionary is no reason to show nothing of the others.
             let (shown, about, groups) = self.near(&info, &live, open.as_deref(), word).unwrap_or_default();
-            (Asked { keys: [fold(word), about], shown, open, groups }, ready)
+            (Asked { keys: [fold(word), about], shown, live, open, groups }, ready)
         });
         let left = answers.iter().filter(|a| !a.1).count();
         let mut answers: Vec<Asked> = answers.into_iter().map(|a| a.0).collect();
         let word = answers.iter().find_map(|a| a.shown.clone());
         alike::without_forms(&mut answers);
+        alike::without_outvoted(&mut answers);
         let part = |(by, words): (String, Vec<String>)| json!({ "by": by, "words": words });
         let groups: Vec<_> = joined(answers.into_iter().map(|a| a.groups).collect()).into_iter().map(|g| json!({ "kind": g.kind, "parts": g.parts.into_iter().map(part).collect::<Vec<_>>() })).collect();
         Ok(json!({ "word": word, "groups": groups, "left": left }))
@@ -911,6 +912,7 @@ pub(super) struct Asked {
     /// The folded word, and the one that its article is about: "befinden" for "befindet".
     keys: [String; 2],
     shown: Option<String>,
+    live: Arc<Live>,
     open: Option<Arc<Open>>,
     groups: Vec<Group>,
 }
@@ -924,6 +926,11 @@ impl Asked {
     /// Words of one root.
     pub(super) fn family(&self) -> impl Iterator<Item = &String> {
         self.groups.iter().filter(|g| g.kind == "family").flat_map(|g| &g.parts).flat_map(|p| &p.1)
+    }
+    /// Whether a folded word is one of its main words.
+    pub(super) fn has(&self, key: &str) -> bool {
+        let Some(open) = self.open.as_deref().filter(|o| o.roots.filter.maybe(key)) else { return false };
+        self.live.words().some(key, SAME).is_ok_and(|found| found.iter().any(|e| open.roots.mains.has(e.0)))
     }
     pub(super) fn keep_in_family(&mut self, f: impl Fn(&str) -> bool) {
         for g in self.groups.iter_mut().filter(|g| g.kind == "family") {
@@ -2280,7 +2287,7 @@ impl Near<'_> {
                 _ => said >= HELP,
             };
             // "Sich in Feindschaft befinden" explains "befeinden", and does not say where it comes from.
-            alike || (other.has(w, own_language) || mine.has(k, own_language)) && !family::one_without(rules, self, w, k)
+            alike || (other.has(w, own_language) || mine.has(k, own_language)) && !family::parted(rules, self, w, k)
         };
         let mut unsaid = Vec::new();
         for (mut k, other) in turned.into_iter().zip(self.speeches(&doubtful, habits)?) {
@@ -2297,7 +2304,7 @@ impl Near<'_> {
             let words: Vec<String> = shorter.iter().flat_map(|p| &p.1).map(|w| String::from_utf16_lossy(w)).collect();
             for ((i, [a, b]), said) in shorter.iter().zip(self.speeches(&words, habits)?.chunks(2)) {
                 let k = &unsaid[*i];
-                let inside = there.contains(&k.word) && (own_language || !mine.means.contains(&k.word));
+                let inside = there.contains(&k.word) && (own_language || !mine.means.contains(&k.word)) && !family::parted(rules, self, &w, &k.word);
                 // That both take the same beginning speaks for them too.
                 if (inside || one_root(a, &said[0], b, &said[1], HELP)) && !found.iter().any(|f| f.word == k.word) {
                     found.push(k.clone());
@@ -2305,7 +2312,7 @@ impl Near<'_> {
             }
         }
         // "Befingern" beside "befinden": nothing but letters speaks for it. That its explanation has "befindet" says nothing.
-        let doubtful: Vec<Vec<u16>> = found.iter().filter(|k| matches!(k.way, family::Way::Turn | family::Way::Front) && family::apart(rules, self, &w, &k.word))
+        let doubtful: Vec<Vec<u16>> = found.iter().filter(|k| matches!(k.way, family::Way::Turn | family::Way::Front) && (family::apart(rules, self, &w, &k.word) || family::parted(rules, self, &w, &k.word)))
             .map(|k| k.word.clone()).collect();
         let words: Vec<String> = doubtful.iter().map(|w| String::from_utf16_lossy(w)).collect();
         let apart: Vec<&Vec<u16>> = doubtful.iter().zip(self.speeches(&words, habits)?)

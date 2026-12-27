@@ -780,13 +780,21 @@ pub fn apart(rules: &Rules, list: &dyn Headwords, w: &[u16], other: &[u16]) -> b
             && !direct(rules, list, a, 0.0).iter().any(|k| k.word == b)
     })
 }
-/// "Befinden" is "be" and "finden", and "befeinden" is "be" and no word: whether just one of two words that share a
-/// usual beginning is a word without it.
-pub fn one_without(rules: &Rules, list: &dyn Headwords, w: &[u16], other: &[u16]) -> bool {
+/// "Befinden" is "be" and "finden", while "befeinden" is "be" and no word, or "feinden", which comes from "Feind".
+/// So the longer words are of two roots, whatever else they share: one of them is no word without a usual beginning,
+/// or one that a shorter word is in. "Fund" of "Befund" is a word by itself, and may well be of the other.
+pub fn parted(rules: &Rules, list: &dyn Headwords, w: &[u16], other: &[u16]) -> bool {
     const ROOT: usize = 4;
-    (2..=common(w, other)).any(|i| {
+    /// "Hausfrau" and "Haushalt" have a word in common.
+    const START: usize = 3;
+    let derived = |x: &[u16], beside: &[u16]| (ROOT..x.len()).any(|i| i > common(x, beside) && list.has(&x[..i]));
+    (2..=common(w, other).min(START)).any(|i| {
         let (a, b) = (&w[i..], &other[i..]);
-        a.len().min(b.len()) >= ROOT && list.has(a) != list.has(b) && is_usual(rules, &w[..i], a.len().max(b.len()), SELDOM)
+        a.len().min(b.len()) >= ROOT && common(a, b) < SHORT && is_usual(rules, &w[..i], a.len().max(b.len()), SELDOM)
+            && match (list.has(a), list.has(b)) {
+                (true, true) => derived(a, b) || derived(b, a),
+                (a, b) => a != b,
+            }
     })
 }
 
