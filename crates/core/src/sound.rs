@@ -118,10 +118,8 @@ fn ima_block(block: &[u8], channels: usize, out: &mut Vec<i16>) -> Option<()> {
             for i in 0..8 {
                 let code = (bytes[i / 2] >> (i % 2 * 4) & 15) as i32;
                 let step = STEPS[*index as usize];
-                let mut by = step >> 3;
-                for (bit, part) in [(4, step), (2, step >> 1), (1, step >> 2)] {
-                    by += if code & bit != 0 { part } else { 0 };
-                }
+                // Rounded once, as ffmpeg does it, and not in each part.
+                let by = ((2 * (code & 7) + 1) * step) >> 3;
                 *value = (*value + if code & 8 != 0 { -by } else { by }).clamp(-32768, 32767);
                 *index = (*index + MOVES[(code & 7) as usize]).clamp(0, 88);
                 out[from + i * channels + c] = *value as i16;
