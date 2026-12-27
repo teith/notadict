@@ -3,7 +3,7 @@
   import { backend, type Dict } from './backend';
   import { changed, learnDates } from './dates.svelte.ts';
   import DictLook from './DictLook.svelte';
-  import { arrow, date, formatName, number, t } from './i18n';
+  import { arrow, date, formatName, number, problem, size, t } from './i18n';
   import Icon from './Icon.svelte';
   import { languageName } from './lang';
   import { language } from './language.svelte';
@@ -43,7 +43,7 @@
     try {
       if (!(await backend.openFolder(dict.path))) onsay(t('openFolderNobody'));
     } catch (e) {
-      onsay(t('error', String(e)));
+      onsay(t('error', problem(e)));
     }
   }
   let copied = $state(false);
@@ -51,7 +51,7 @@
     try {
       await backend.copy(place);
     } catch (e) {
-      return onsay(t('error', String(e)));
+      return onsay(t('error', problem(e)));
     }
     copied = true;
     setTimeout(() => (copied = false), 1500);
@@ -60,7 +60,6 @@
   async function set(from?: string, to?: string) {
     onchange(await backend.call('languages', { id: dict.id, from, to }));
   }
-  const size = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`);
 </script>
 
 <dl>
@@ -68,7 +67,7 @@
   {#if dict.state === 'ready'}<dt>{t('infoWords')}</dt><dd>{number(dict.words)}</dd>{/if}
   <dt>{t('infoFile')}</dt><dd class="file"><span dir="ltr">{place}</span>{#if near}<button class="icon" aria-label={t('openFolder')} title={t('openFolder')} onclick={show}><Icon name="folder" /></button>{/if}<button class="icon" aria-label={t('copyPath')} title={t('copyPath')} onclick={copy}><Icon name={copied ? 'check' : 'copy'} /></button></dd>
   {#if !backend.copies}<dt>{t('infoDate')}</dt><dd>{changed(dict) ? date(new Date(changed(dict)!), { day: 'numeric', month: 'long', year: 'numeric' }) : '—'}</dd>{/if}
-  {#if dict.error}<dt>{t('infoError')}</dt><dd class="bad">{dict.error}</dd>{/if}
+  {#if dict.error}<dt>{t('infoError')}</dt><dd class="bad">{problem(dict.error)}{#if problem(dict.error) !== dict.error}<small dir="ltr">{dict.error}</small>{/if}</dd>{/if}
 </dl>
 {#if about}
   <details>
@@ -178,6 +177,10 @@
   }
   .item:active {
     background: var(--soft);
+  }
+  .bad small {
+    display: block;
+    opacity: 0.8;
   }
   .bad {
     color: var(--bad);

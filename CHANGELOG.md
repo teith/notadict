@@ -30,6 +30,7 @@
 - Related words: words of one root are found when its vowel changes ("befinden" and "Befund", "sing" and "sang", "recordar" and "recuerdo"), if the articles of the dictionary show that they belong together.
 - Related words: French and Spanish headwords with the end of another form ("ogival, ale", "amigo, ga") have words of one root and phrases too. In Cambridge dictionaries, words with an article of two parts ("can", "part") have their subjects again. In Webster's, phrases no longer get the synonyms of other phrases from the same article.
 - Dictionaries are prepared for related words anew once after this update, if you use them.
+- Errors are told in the language of the app: what is wrong with a dictionary, no space on the device, no access to a file. Before, they were in English for everybody. The page of a dictionary shows the English original too, for reports. Sizes of files have the units of the language.
 
 ## 0.8.0
 

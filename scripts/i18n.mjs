@@ -1,6 +1,7 @@
 // Keeps the files of ui/public/locales in step with the texts in ui/src/lib/i18n.ts.
 //
 //   npm run i18n                     what is missing or wrong; fails when something is wrong
+//   npm run i18n release             the same before a release: fails when anything is not translated
 //   npm run i18n todo                texts to translate, with the Russian and the English ones
 //   npm run i18n take de <file>      adds lines "key=text" to a language
 //   npm run i18n done                all is translated: later changes of English texts will be noticed
@@ -59,7 +60,7 @@ if (what === 'take') {
   for (const [code, form] of codes) {
     const all = load(code);
     const missing = keys.filter((k) => !(k in all));
-    if (missing.length) console.log(`${code}: ${missing.length} of ${keys.length} not translated`);
+    if (missing.length) (what === 'release' ? bad : console.log)(`${code}: ${missing.length} of ${keys.length} not translated: ${missing.join(', ')}`);
     for (const [k, text] of Object.entries(all)) {
       if (!(k in en)) { extra.add(k); continue; }
       const forms = text.split('|');
@@ -72,7 +73,9 @@ if (what === 'take') {
     }
   }
   if (extra.size) console.log(`translated, but not in i18n.ts: ${[...extra].join(', ')}`);
-  if (stale.length) console.log(`English has changed: ${stale.join(', ')}`);
+  if (stale.length) (what === 'release' ? bad : console.log)(`English has changed: ${stale.join(', ')}`);
+  const unseen = keys.filter((k) => !(k in base));
+  if (what === 'release' && unseen.length) bad(`not marked as translated: ${unseen.join(', ')}`);
   console.log(wrong ? `${wrong} wrong` : 'nothing wrong');
   process.exitCode = wrong ? 1 : 0;
 }

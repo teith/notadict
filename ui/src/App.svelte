@@ -10,7 +10,7 @@
   import { fit } from './lib/fit';
   import Grip from './lib/Grip.svelte';
   import { group, muted, unmute, within } from './lib/groups.svelte';
-  import { count, t } from './lib/i18n';
+  import { count, problem, t } from './lib/i18n';
   import { language } from './lib/language.svelte';
   import { WordList } from './lib/headwords.svelte.ts';
   import Icon from './lib/Icon.svelte';
@@ -974,7 +974,7 @@
     quiet = setTimeout(() => (notice = undefined), time);
   }
   function fail(e: unknown): undefined {
-    say(String(e) === 'busy' ? t('busy') : t('error', String(e)));
+    say(String(e) === 'busy' ? t('busy') : t('error', problem(e)));
   }
 
   const isNew = (d: Dict) => d.state === 'new' && d.enabled;
@@ -1114,7 +1114,7 @@
     const paths = await backend.call('files', { id: d.id }).catch(fail);
     if (!paths || !confirm(t(backend.copies ? 'removeAsk' : 'deleteAsk', d.name) + '\n\n' + paths.join('\n'))) return;
     lower();
-    const gone = await backend.remove(paths).then(() => true, (e) => say(String(e).includes('readonly') ? t('readonly') : t('error', String(e))));
+    const gone = await backend.remove(paths).then(() => true, (e) => say(String(e).includes('readonly') ? t('readonly') : t('error', problem(e))));
     if (gone) await backend.call('forget', { id: d.id }).catch(fail);
     await refresh();
   }

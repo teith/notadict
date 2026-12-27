@@ -68,6 +68,7 @@ The icon is drawn in `src-tauri/icons/source`. After a change copy `icon.svg` th
 cargo test             # the core
 npm run check          # types of the interface, after `npm run wasm`
 npm run i18n           # translations
+npm run i18n release   # before each release: fails when a text is not translated into all languages
 cargo run --release --example dictcli -p dict-core -- <folder> <cache> suggest '{"query":"horse"}'
 FREE=300 cargo run --release --example dictcli -p dict-core -- <folder> <cache> dicts     # index like a phone with 300 MB of free memory
 cargo run --release --example related -p dict-core -- <folder> <cache> happy sail     # related words of these
