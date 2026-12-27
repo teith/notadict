@@ -430,7 +430,7 @@ private fun touches(activity: Activity, webView: WebView) {
 /** Set on the intent of a popup that the user has moved to the other side. */
 private const val SIDE = "side"
 
-/** The largest part of the screen that a popup takes at a reader's request. */
+/** A reader that asks for more of the screen than this from the bottom does not mean the room beside the word. */
 private const val MOST = 0.7
 
 /** Windows with the keyboard in them. Popups take all the room above it then. */
@@ -465,12 +465,41 @@ private fun asked(activity: Activity): Boolean? {
     }
 }
 
+/** What a popup leaves free beside it. */
+private fun margin(activity: Activity) = (8 * activity.resources.displayMetrics.density).toInt()
+
+/** The height of every popup, wherever the word is: a bit less than half of the screen, whichever side it stands at. */
+private fun half(activity: Activity) = screen(activity).run { height / 2 - maxOf(top, bottom) } - margin(activity)
+
+/** How far from its edge of the screen a popup stands, `edge` being what the reader wants. */
+private fun away(activity: Activity, top: Boolean, edge: Int) =
+    if (edge > 0) edge.coerceAtLeast(bar(activity, top)) else bar(activity, top) + margin(activity)
+
+private fun bar(activity: Activity, top: Boolean) = screen(activity).let { if (top) it.top else it.bottom }
+
+private fun edge(activity: Activity, top: Boolean) = activity.intent.getIntExtra(if (top) "EXTRA_MARGIN_TOP" else "EXTRA_MARGIN_BOTTOM", 0)
+
+/**
+ * The side that a reader asked for, or the other one when the word would be covered there. Only a reader that
+ * names margins tells where the word is: its height ends at the word. Less than half of the screen on one side
+ * of the word means more than half on the other. The height of the others may be just a size they like, and the
+ * side is then the right one.
+ */
+private fun clear(activity: Activity): Boolean? {
+    val top = asked(activity) ?: return null
+    val intent = activity.intent
+    val height = intent.getIntExtra("EXTRA_HEIGHT", 0)
+    if (height <= 0 || !(intent.hasExtra("EXTRA_MARGIN_TOP") || intent.hasExtra("EXTRA_MARGIN_BOTTOM"))) return top
+    val edge = edge(activity, top)
+    return if (height + edge - away(activity, top, edge) < half(activity)) !top else top
+}
+
 private fun moved(activity: Activity) = activity.intent.run { if (hasExtra(SIDE)) getBooleanExtra(SIDE, false) else null }
 
 /** Whether a popup stands at the top; null when it takes the whole screen. */
 internal fun side(activity: Activity): Boolean? = when {
     activity !is Popup || isFull(activity) -> null
-    else -> moved(activity) ?: asked(activity) ?: settings(activity).getBoolean("popupTop", false)
+    else -> moved(activity) ?: clear(activity) ?: settings(activity).getBoolean("popupTop", false)
 }
 
 /** The screen with its bars: at the top with the clock, at the bottom with the buttons. */
@@ -507,10 +536,11 @@ private fun measure(activity: Activity): Screen {
 }
 
 /**
- * Size and place of the popup. It must not cover the word it is about. Readers
- * with the ColorDict interface say where the room is. For the others it takes
- * no more than half of the screen, so that a word in the other half stays
- * visible, and one touch moves it from one half to the other.
+ * Size and place of the popup. It must not cover the word it is about, and it
+ * has the same size each time. So it takes no more than half of the screen: a
+ * word in the other half stays visible. Readers with the ColorDict interface
+ * say where the word is, and the popup goes to the side with more room. For the
+ * others one touch moves it from one half to the other.
  */
 fun shape(activity: Activity) {
     val window = activity.window
@@ -528,25 +558,16 @@ fun shape(activity: Activity) {
     }
     val screen = screen(activity)
     val dp = activity.resources.displayMetrics.density
-    val margin = (8 * dp).toInt()
-    val bar = if (top) screen.top else screen.bottom
-    // The reader's numbers are about the side it chose.
-    val told = moved(activity) == null && asked(activity) != null
-    val edge = intent.getIntExtra(if (top) "EXTRA_MARGIN_TOP" else "EXTRA_MARGIN_BOTTOM", 0).takeIf { told && it > 0 }
-    val away = edge?.coerceAtLeast(bar) ?: (bar + margin)
+    val margin = margin(activity)
+    val reader = asked(activity)
+    // The margin is about the side that the reader chose, the width about both.
+    val away = away(activity, top, if (moved(activity) == null && reader == top) edge(activity, top) else 0)
     val room = screen.height - screen.top - screen.bottom - 2 * margin
-    val half = screen.height / 2 - maxOf(screen.top, screen.bottom) - margin
-    val wanted = intent.getIntExtra("EXTRA_HEIGHT", 0)
-    val height = when {
-        typing[activity] == true -> room
-        // The far edge stays where the reader wants it, or the popup would reach the word.
-        told && wanted > 0 -> minOf(wanted + (edge ?: 0) - away, (screen.height * MOST).toInt())
-        else -> half
-    }
+    val height = if (typing[activity] == true) room else half(activity)
     // The page counts in larger pixels, and the first screen is drawn from the lower edge up, see Sketch.kt.
     val whole = floor(floor(height.coerceAtLeast((220 * dp).toInt()).coerceAtMost(room) / dp) * dp).toInt()
-    val width = intent.getIntExtra("EXTRA_WIDTH", 0).takeIf { told && it > 0 } ?: minOf(screen.width - 2 * margin, (560 * dp).toInt())
-    val across = (intent.getIntExtra("EXTRA_GRAVITY", 0) and Gravity.HORIZONTAL_GRAVITY_MASK).takeIf { told && it != 0 } ?: Gravity.CENTER_HORIZONTAL
+    val width = intent.getIntExtra("EXTRA_WIDTH", 0).takeIf { reader != null && it > 0 } ?: minOf(screen.width - 2 * margin, (560 * dp).toInt())
+    val across = (intent.getIntExtra("EXTRA_GRAVITY", 0) and Gravity.HORIZONTAL_GRAVITY_MASK).takeIf { reader != null && it != 0 } ?: Gravity.CENTER_HORIZONTAL
     window.setLayout(minOf(width, screen.width), whole)
     window.attributes = window.attributes.apply {
         gravity = across or if (top) Gravity.TOP else Gravity.BOTTOM
