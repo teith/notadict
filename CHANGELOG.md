@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Backups now include the order of your dictionaries, which of them are turned off, and the languages you set for them. You can load a backup before or after choosing the dictionary folder. Backups made in earlier versions don't have this, so save a new one.
+
 ## 0.8.1
 
 **New formats**
