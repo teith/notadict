@@ -751,6 +751,23 @@ fn forms_are_no_words_of_one_root() {
     assert_eq!(family(&book(&[], true), "barvod"), "family: barvodik");
 }
 
+/// "Fand" has an article of its own, and only the file with forms knows that it is "finden".
+#[test]
+fn an_irregular_form_has_the_family_of_its_word() {
+    let articles = ["fand", "finden", "Finder", "erfinden", "Montag", "Montage"].map(|w| format!("{w}\n\t[m1]{}[/m]\n", if w == "fand" { "discovered" } else { "finden" })).concat();
+    let text = dsl("German", "English", &articles);
+    let dic = "4\nfand st:finden\nMontage st:Montag\nfinden\nMontag\n";
+    let family = |aff: &str, dic_name: &str| {
+        let book = Book::of_files(&[("a.dsl", text.as_bytes()), (aff, b"SET UTF-8\n"), (dic_name, dic.as_bytes())]).ready();
+        ["fand", "Montage"].map(|w| book.of(w).split("; ").find(|g| g.starts_with("family: ")).unwrap_or("").to_string())
+    };
+    let [fand, montage] = family("de_DE.aff", "de_DE.dic");
+    assert!(fand.starts_with("family: [finden] finden"), "{fand}");
+    assert!(!montage.contains("[Montag]"), "{montage}");
+    // English forms are none of German words.
+    assert_eq!(family("en_US.aff", "en_US.dic")[0], "");
+}
+
 /// "Find" and "found": many words differ in a vowel only, so the articles decide.
 #[test]
 fn another_vowel_in_the_root() {

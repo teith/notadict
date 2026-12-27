@@ -429,6 +429,28 @@ impl Engine {
         ties::Part::open(self.store.get(&Self::cache_name(info, &format!("ties{i}")))?).ok()
     }
 
+    /// Words that this one is an irregular form of, as the reader's Hunspell files for its language
+    /// name them ("fand st:finden"), where the family does not have them. Letters can tell nothing of
+    /// those. Of regular ones they do, and rules alone would make "Montage" a form of "Montag".
+    fn bases(&self, info: &Info, near: &Near) -> Result<Vec<String>> {
+        const MOST: usize = 2;
+        let Some(own) = letters(&near.key).filter(|_| !info.meta.from.is_empty()) else { return Ok(vec![]) };
+        let spellers = self.spellers.read().unwrap().clone();
+        let mut out: Vec<String> = Vec::new();
+        for speller in spellers.iter().filter(|s| s.language() == info.meta.from) {
+            let Some(morph) = self.morph(speller) else { continue };
+            for text in morph.named(&near.shown) {
+                let of = fold(text);
+                let irregular = letters(&of).is_some_and(|of| family::common(&of, &own) * 3 < of.len() * 2);
+                if irregular && !near.groups.seen[1].contains(&of) && !out.iter().any(|w| fold(w) == of) {
+                    out.extend(near.word(text));
+                }
+            }
+        }
+        out.truncate(MOST);
+        Ok(out)
+    }
+
     /// Some lists have "books", "book's" and all other forms as words of their own, and the words of
     /// one root would be lost among them. A form goes when the word that it is of is there.
     fn without_forms(&self, open: &Open, live: &Live, key: &str, list: &mut Vec<Group>) -> Result<()> {
@@ -460,10 +482,10 @@ impl Engine {
         /// Forms stand beside their words, so a few pieces of the list are enough.
         const PLACES: u32 = 12;
         const PIECE: usize = 40;
-        /// One word of so many has to be a form. In a Russian list full of them it is every second,
-        /// in most others not one of ten. English ones reach a fourth, but the rules for English
-        /// make "manipulation" and "kindness" too, which must not go.
-        const PART: usize = 3;
+        /// So many of a hundred words have to be forms. In a Russian list full of them it is
+        /// every second. German and English ones reach a third, but there the rules make
+        /// "Verwirrung" and "kindness" too, which must not go.
+        const PART: usize = 45;
         let spellers = self.spellers.read().unwrap().clone();
         let names: Vec<String> = spellers.iter().map(|s| s.saved()).collect();
         let mut known = open.speller.lock().unwrap_or_else(|e| e.into_inner());
@@ -493,7 +515,7 @@ impl Engine {
             let (mut forms, mut seen) = (0, 0);
             for piece in &pieces {
                 // Some languages have thousands of rules, and most lists are told apart soon.
-                if seen >= 3 * PIECE && forms * 2 * PART < seen {
+                if seen >= 3 * PIECE && forms * 200 < seen * PART {
                     break;
                 }
                 seen += piece.len();
@@ -504,7 +526,7 @@ impl Engine {
                 best = (forms, Some(s.clone()));
             }
         }
-        let speller = best.1.filter(|_| best.0 * PART >= all);
+        let speller = best.1.filter(|_| best.0 * 100 >= all * PART);
         *known = Some((names, speller.clone()));
         Ok(speller)
     }
@@ -771,8 +793,21 @@ impl Engine {
         let open = self.open_related(&info, &live);
         let ready = live.words().count >= MOST;
         let key = fold(word);
-        let mut near = Near { live: &live, open: open.as_deref(), writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), hints: HashMap::new(), forms: HashSet::new(), groups: Groups::default() };
+        let near_to = |key: String| Near { live: &live, open: open.as_deref(), writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), hints: HashMap::new(), forms: HashSet::new(), groups: Groups::default() };
+        let mut near = near_to(key);
         let shown = near.find(&info, word)?;
+        // "Fand" has an article, and says nothing of "finden".
+        for base in if shown.is_some() && near.open.is_some() { self.bases(&info, &near)? } else { vec![] } {
+            let mut of = near_to(fold(&base));
+            of.find(&info, &base)?;
+            let family = of.groups.list.into_iter().filter(|g| g.kind == "family").flat_map(|g| g.parts).flat_map(|p| p.1);
+            for w in std::iter::once(base.clone()).chain(family) {
+                let key = fold(&w);
+                if key != near.key {
+                    near.groups.add("family", &base, w, key);
+                }
+            }
+        }
         if near.open.is_some_and(|o| o.roots.habits.small) {
             let mut list = std::mem::take(&mut near.groups.list);
             let mut left = 60;

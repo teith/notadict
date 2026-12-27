@@ -303,7 +303,7 @@ impl Morph {
     }
 
     /// Bases the word list itself names for a form.
-    fn named(&self, word: &str) -> Vec<&str> {
+    pub fn named(&self, word: &str) -> Vec<&str> {
         let key = fold(word);
         let form = |p: &(u32, u32, u32)| &self.told[p.0 as usize..p.1 as usize];
         let from = self.pairs.partition_point(|p| form(p) < key.as_str());
