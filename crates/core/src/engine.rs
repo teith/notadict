@@ -1272,7 +1272,7 @@ impl Engine {
                 }
             }
         };
-        let (mime, data) = match sound::speex_to_wav(&data) {
+        let (mime, data) = match sound::speex_to_wav(&data).or_else(|| sound::adpcm_to_wav(&data)) {
             Some(wav) => ("audio/wav", wav),
             // An archive cuts its recordings out as .wav, whatever their names say.
             None if data.starts_with(b"RIFF") => ("audio/wav", data),
