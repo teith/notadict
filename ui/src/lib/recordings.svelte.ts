@@ -7,9 +7,19 @@ let ids = $state.raw(new Set<string>());
 let asking = false;
 let again = false;
 
+/** How many times the folders were looked through. Recordings come and go without a change in the list of dictionaries. */
+let looks = $state(0);
+export const lookedThrough = () => void looks++;
+
 export const hasSound = (id: string) => ids.has(id);
 
-export async function learnSounds() {
+/** In an effect it is asked again after each look through the folders. */
+export function learnSounds() {
+  void looks;
+  void ask();
+}
+
+async function ask() {
   if (asking) return void (again = true);
   asking = true;
   do {

@@ -20,6 +20,7 @@
   import { asked, parts, type PartId } from './lib/options/parts.svelte.ts';
   import Page from './lib/Page.svelte';
   import { SEATS, WordPage } from './lib/page.svelte.ts';
+  import { lookedThrough } from './lib/recordings.svelte.ts';
   import { onscroll } from './lib/lists.svelte';
   import Rows from './lib/Rows.svelte';
   import { dueCount } from './lib/learn.svelte';
@@ -921,6 +922,7 @@
     loaded = true;
     // The same list must not disturb the reader.
     if (next && JSON.stringify(next) !== JSON.stringify(dicts)) dicts = next;
+    if (!how.quick) lookedThrough();
     return next;
   }
   /** So many dictionaries are indexed at the same time. A browser has one thread for all of them, and a phone needs one for the reader. */
