@@ -12,6 +12,7 @@ mod slob;
 pub mod sounds;
 mod stardict;
 mod xdxf;
+mod zim;
 pub mod zip;
 
 use crate::{engine::Vfs, lang, text, Error, Result};
@@ -137,7 +138,7 @@ pub fn is_main_file(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
     let name = name.strip_suffix(".dz").unwrap_or(&name);
     !name.starts_with('.')
-        && [".dsl", ".lsd", ".mdx", ".ifo", ".bgl", ".index", ".lsa", ".xdxf", ".gls", ".slob", ".zip", ".zips"].iter().any(|e| name.ends_with(e))
+        && [".dsl", ".lsd", ".mdx", ".ifo", ".bgl", ".index", ".lsa", ".xdxf", ".gls", ".slob", ".zip", ".zips", ".zim", ".zimaa"].iter().any(|e| name.ends_with(e))
         // Files of dictionaries, not archives of their own.
         && !name.ends_with(".files.zip") && name != "res.zip"
         && !["_abrv.dsl", "_abrv.lsd", "_abrv.ifo"].iter().any(|e| name.ends_with(e))
@@ -162,7 +163,7 @@ pub const ICONS: [&str; 4] = [".png", ".bmp", ".ico", ".jpg"];
 /// opened, which takes long on Android.
 pub fn may_have_icon(path: &str) -> bool {
     let path = path.to_lowercase();
-    path.ends_with(".bgl") || path.ends_with(".lsd")
+    [".bgl", ".lsd", ".zim", ".zimaa"].iter().any(|e| path.ends_with(e))
 }
 
 /// Whether a file belongs to a dictionary; `tail` is what follows their common
@@ -179,7 +180,10 @@ pub fn is_companion(main: &str, tail: &str) -> bool {
         &[".idx", ".dict", ".syn", ".ifo"]
     } else if main.ends_with(".index") {
         &[".dict"]
-    } else if [".bgl", ".lsa", ".slob", ".zip", ".zips"].iter().any(|e| main.ends_with(e)) {
+    } else if main.ends_with(".zimaa") {
+        // Large ones come in parts: name.zimaa, name.zimab...
+        return picture || plain.strip_prefix(".zim").is_some_and(|n| n.len() == 2 && n.bytes().all(|b| b.is_ascii_lowercase()));
+    } else if [".bgl", ".lsa", ".slob", ".zim", ".zip", ".zips"].iter().any(|e| main.ends_with(e)) {
         &[]
     } else if main.ends_with(".gls") || main.ends_with(".gls.dz") {
         &[".gls", ".gls.files.zip"]
@@ -199,6 +203,8 @@ pub fn open(vfs: &dyn Vfs, path: &str) -> Result<Box<dyn Dictionary>> {
         Box::new(sounds::Folder::open(vfs, path)?)
     } else if p.ends_with(".zip") || p.ends_with(".zips") {
         Box::new(sounds::Archive::open(vfs, path)?)
+    } else if p.ends_with(".zim") || p.ends_with(".zimaa") {
+        Box::new(zim::Zim::open(vfs, path)?)
     } else if p.ends_with(".slob") {
         Box::new(slob::Slob::open(vfs, path)?)
     } else if p.ends_with(".xdxf") || p.ends_with(".xdxf.dz") {
