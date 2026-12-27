@@ -5,10 +5,11 @@
   import DictIcon from './DictIcon.svelte';
   import { favorites } from './favorites.svelte.ts';
   import { newId, sortOut } from './groups.svelte';
-  import { count, date, formatName, t } from './i18n';
+  import { count, date, formatName, number, t } from './i18n';
   import Icon from './Icon.svelte';
   import { pairName } from './lang';
   import { language } from './language.svelte';
+  import { opened } from './opened';
   import { ask, isAsked } from './prepare.svelte.ts';
   import Prepared from './Prepared.svelte';
   import { prefs, type Group } from './settings.svelte.ts';
@@ -72,18 +73,36 @@
 
   const save = () =>
     backend.call('arrange', { order: dicts.map((d) => d.id), off: dicts.filter((d) => !d.enabled).map((d) => d.id) });
-  /** Places are those on the screen: a filter may hide some rows between them. */
-  function move(from: number, to: number) {
-    const list = [...members];
-    const d = shown[from];
-    const goal = members.indexOf(shown[to]);
-    list.splice(list.indexOf(d), 1);
-    list.splice(goal, 0, d);
-    if (!group) return void (dicts = list);
-    const ids = list.map((d) => d.id);
+  function move(ids: string[], anchor: string, after: boolean) {
+    const them = new Set(ids);
+    const list = members.filter((d) => !them.has(d.id));
+    list.splice(list.findIndex((d) => d.id === anchor) + (after ? 1 : 0), 0, ...members.filter((d) => them.has(d.id)));
+    if (!group) {
+      dicts = list;
+      return void save();
+    }
+    const order = list.map((d) => d.id);
     // Dictionaries that are missing now, say on a card that was taken out, stay in the group.
-    group.dicts = [...ids, ...group.dicts.filter((id) => !ids.includes(id))];
+    group.dicts = [...order, ...group.dicts.filter((id) => !order.includes(id))];
   }
+
+  /** Dictionaries selected to be moved together. */
+  let selected = $state.raw<string[]>([]);
+  let marked = $derived(by ? [] : selected.filter((id) => members.some((d) => d.id === id)));
+  let sortable = $state<ReturnType<typeof Sortable>>();
+  let choosing = $derived(marked.length > 0);
+  $effect(() => {
+    if (!choosing) return;
+    const close = () => void (selected = []);
+    opened.push(close);
+    return () => {
+      const i = opened.indexOf(close);
+      if (i >= 0) opened.splice(i, 1);
+    };
+  });
+  const steps = [['top', 'moveTop'], ['up', 'moveUp'], ['down', 'moveDown'], ['bottom', 'moveBottom']] as const;
+  let seen = $derived(shown.filter((d) => marked.includes(d.id)).length);
+
   function toggle(d: Dict, on: boolean) {
     if (!group) {
       d.enabled = on;
@@ -102,6 +121,7 @@
   }
   function choose(id: string) {
     tidy();
+    selected = [];
     chosen = id;
     naming = false;
   }
@@ -154,13 +174,14 @@
   let fresh = $derived(dicts.filter((d) => d.state === 'new' && d.enabled).length);
 </script>
 
-{#snippet line(d: Dict, on: boolean)}
+{#snippet line(d: Dict, on: boolean, mark?: boolean)}
   <button class={['text', { off: !d.enabled }]} onclick={() => oninfo(d)}>
     <DictIcon id={d.id} name={d.name} {dark} ready={d.state === 'ready'} size={26} />
     <span><b dir="auto">{d.name}</b><small class={{ bad: d.state === 'error' }}>{#if by === 'date' && changed(d)}{date(new Date(changed(d)!), { day: 'numeric', month: 'short', year: 'numeric' })}&ensp;{/if}{formatName(d.format)}{#if d.from || d.to}&ensp;{pairName(d.from, d.to, '?')}{/if}&ensp;{status(d)}</small></span>
   </button>
   {#if atWork.has(d.id)}<span class="bar"></span>{/if}
-  <input type="checkbox" role="switch" aria-label={d.name} checked={on} onchange={(e) => toggle(d, e.currentTarget.checked)} />
+  {#if mark !== undefined}<span class={['mark', { on: mark }]}>{#if mark}<Icon name="check" />{/if}</span>
+  {:else}<input type="checkbox" role="switch" aria-label={d.name} checked={on} onchange={(e) => toggle(d, e.currentTarget.checked)} />{/if}
 {/snippet}
 
 <Pull busy={turning} onpull={look} />
@@ -221,8 +242,8 @@
   {#if shown.length && by}
     <ul class="grouped"><Rows items={shown} id={(d) => d.id}>{#snippet row(d)}<li>{@render line(d, group ? true : d.enabled)}</li>{/snippet}</Rows></ul>
   {:else if shown.length}
-    <Sortable items={shown} onmove={move} ondone={() => !group && save()}>
-      {#snippet row(d)}{@render line(d, group ? true : d.enabled)}{/snippet}
+    <Sortable bind:this={sortable} items={shown} bind:marked={() => marked, (ids) => (selected = ids)} onmove={move}>
+      {#snippet row(d, mark)}{@render line(d, group ? true : d.enabled, mark)}{/snippet}
     </Sortable>
   {/if}
   {#if group && others.length}
@@ -258,6 +279,16 @@
         <button class="icon" aria-label={t('forget', f.name)} onclick={() => forget(f)}><Icon name="close" /></button></p>
     {/each}
     {#if morphology.length}<p class="morph">{t('morphology', morphology.map((m) => m.path.split('/').pop()!.replace(/\.aff$/i, '') + (m.words ? '' : ` (${t('morphologyBad')})`)).join(', '))}</p>{/if}
+  </div>
+{/if}
+
+{#if choosing}
+  <div class="chosen" role="toolbar">
+    <button aria-label={t('close')} onclick={() => (selected = [])}><Icon name="close" /></button>
+    <span role="status">{t('marked', number(marked.length))}</span>
+    {#each steps as [where, name] (where)}
+      <button aria-label={t(name)} title={t(name)} disabled={seen === shown.length || (!seen && (where === 'up' || where === 'down'))} onclick={() => sortable?.go(where)}><Icon name={where} /></button>
+    {/each}
   </div>
 {/if}
 
@@ -462,6 +493,61 @@
   }
   input[role='switch'] {
     margin: 0 12px 0 4px;
+  }
+  .mark {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    margin: 0 26px 0 18px;
+    border: 2px solid var(--m3-outline);
+    border-radius: 12px;
+  }
+  .mark.on {
+    border-color: var(--m3-primary);
+    background: var(--m3-primary);
+    color: var(--m3-on-primary);
+  }
+  .mark :global(svg) {
+    width: 16px;
+    height: 16px;
+  }
+  .chosen {
+    /* Above the bar at the bottom: the padding of the page is counted already. */
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    height: 56px;
+    margin: 8px 12px 0;
+    padding: 0 4px;
+    border-radius: 28px;
+    background: var(--m3-primary);
+    color: var(--m3-on-primary);
+  }
+  .chosen span {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .chosen button {
+    flex: none;
+    width: 46px;
+    height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: inherit;
+  }
+  .chosen button:disabled {
+    opacity: 0.4;
   }
   .fresh {
     position: relative;

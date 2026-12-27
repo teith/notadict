@@ -333,6 +333,8 @@
  "moveTop": "Başa",
  "moveUp": "Yukarı",
  "moveDown": "Aşağı",
+ "moveBottom": "Sona",
+ "marked": "Seçilen: {0}",
  "progress": "İlerleme",
  "progressEmpty": "Her gün kaç sözcüğe baktığınızı, hangilerine döndüğünüzü ve hangi sözlükleri okuduğunuzu burada göreceksiniz.",
  "progressOff": "İstatistikler ayarlarda kapalı.",

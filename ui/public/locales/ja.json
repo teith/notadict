@@ -333,6 +333,8 @@
  "moveTop": "先頭へ",
  "moveUp": "上へ",
  "moveDown": "下へ",
+ "moveBottom": "末尾へ",
+ "marked": "選択中: {0}",
  "progress": "進捗",
  "progressEmpty": "毎日何語調べたか、どの単語を見返しているか、どの辞書を読んでいるかがここに表示されます。",
  "progressOff": "統計は設定でオフになっています。",

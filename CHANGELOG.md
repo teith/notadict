@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Several dictionaries can be moved at once. A long press on a dictionary, or a tap on its handle, selects it, and taps select more. Selected ones are carried together, by a long press or by the handle, or go up, down and to either end with the arrows at the bottom; those from different places gather one below the other. "Back" or the cross ends the selection. This works in "My order", in groups too.
+- A dictionary can be carried by a long press anywhere in its row, not only by the handle.
+
 ## 0.8.0
 
 - The app opens faster, most of all on slow phones. Android draws the first screen itself, before the browser inside the app has started, and a word can be typed or tapped there at once. Dictionaries are made ready meanwhile, each opened only when it is needed, and the first search does not wait for them. After an update they are looked through anew, and that happens as soon as the update is there, not when the app is opened.

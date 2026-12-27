@@ -333,6 +333,8 @@
  "moveTop": "Para o início",
  "moveUp": "Subir",
  "moveDown": "Descer",
+ "moveBottom": "Para o fim",
+ "marked": "Selecionados: {0}",
  "progress": "Progresso",
  "progressEmpty": "Aqui você verá quantas palavras procura por dia, a quais volta e quais dicionários lê.",
  "progressOff": "As estatísticas estão desativadas nos ajustes.",
