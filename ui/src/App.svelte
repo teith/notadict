@@ -1507,7 +1507,7 @@
     <div class={['stage', { gone: showList && !wide, moving }]} bind:this={stage} style:transform={moving ? across(edging ? sizing! : pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
       {#each pages as p (p.key)}
         <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} tall={tallest} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
-          onmessage={(m) => onmessage(p, m)} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onwhole={seen || (found && !found.dicts.length && !suggestions) ? undefined : whole} onopen={open}
+          onmessage={(m) => onmessage(p, m)} ontwice={() => { if (prefs.doubleTap && muted.only && p === page) void all(p.current); }} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onwhole={seen || (found && !found.dicts.length && !suggestions) ? undefined : whole} onopen={open}
           onall={() => { unmute(); choose(''); }} onnote={() => note(found?.word ?? p.word)}
           onmenu={(id) => { menuOf = id; raise('article'); }} similar={wide ? undefined : words} />
       {/each}

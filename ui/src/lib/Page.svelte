@@ -12,7 +12,7 @@
   import Sites from './Sites.svelte';
   import type { Rules } from './swipe';
 
-  let { page, active, dark, looks, tall, above, below, aside, dim, led, swipes, finding, mark, onmessage, onmove, onwhole, onopen, onall, onnote, onmenu, similar }: {
+  let { page, active, dark, looks, tall, above, below, aside, dim, led, swipes, finding, mark, onmessage, ontwice, onmove, onwhole, onopen, onall, onnote, onmenu, similar }: {
     page: WordPage;
     active: boolean;
     dark: boolean;
@@ -31,6 +31,8 @@
     finding: string;
     mark?: { id: string; index: number };
     onmessage: (m: FrameMessage) => void;
+    /** Two taps on an empty place outside of the articles, which tell about theirs themselves. */
+    ontwice: () => void;
     /** The page was scrolled, by so much. */
     onmove: (by: number) => void;
     /** Every article that is on the screen has come. Missing when nobody waits for that, or when it would not be all. */
@@ -352,6 +354,20 @@
     store('closed', closed);
   }
 
+  /** The same rules as in frame.js. */
+  function twice(el: HTMLElement) {
+    let last: MouseEvent | undefined;
+    const click = (e: MouseEvent) => {
+      const before = last;
+      last = undefined;
+      if ((e.target as Element).closest('button, a, input, [data-dict]')) return;
+      if (before && e.timeStamp - before.timeStamp < 400 && Math.hypot(e.clientX - before.clientX, e.clientY - before.clientY) < 40) ontwice();
+      else last = e;
+    };
+    el.addEventListener('click', click);
+    return () => el.removeEventListener('click', click);
+  }
+
   function receive(m: FrameMessage) {
     if (m.type === 'touch') free();
     else if (m.type === 'found') page.hits[m.id] = m.count;
@@ -365,7 +381,7 @@
   }
 </script>
 
-<main class={{ active, led, veiled, beside: room > 0 }} style:--above={`${above}px`} style:--below={`${below}px`} style:--aside={room ? `${room}px` : null} style:opacity={veiled || (!active && aside !== room) ? 0 : dim ? 1 - dim : null} bind:this={main} {onscroll} onpointerdown={free} onwheel={free} aria-hidden={!active}>
+<main class={{ active, led, veiled, beside: room > 0 }} style:--above={`${above}px`} style:--below={`${below}px`} style:--aside={room ? `${room}px` : null} style:opacity={veiled || (!active && aside !== room) ? 0 : dim ? 1 - dim : null} bind:this={main} {@attach twice} {onscroll} onpointerdown={free} onwheel={free} aria-hidden={!active}>
   {#if found}
     <NoteCard word={found.word} onedit={onnote} />
     {#if found.dicts.length}
