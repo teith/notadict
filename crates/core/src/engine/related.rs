@@ -496,9 +496,11 @@ impl Engine {
         /// every second. German and English ones reach a third, but there the rules make
         /// "Verwirrung" and "kindness" too, which must not go.
         const PART: usize = 45;
-        /// So many of a hundred have to be known. Rare words are not, nor names and most forms, but
-        /// of another language there are far less.
+        /// So many of a hundred have to be known. Rare words are not, nor names and most forms, so
+        /// it may be few, but then the files for other languages know far less.
         const KNOWN: usize = 10;
+        const FEW: usize = 3;
+        const TIMES: usize = 3;
         let spellers = self.spellers.read().unwrap().clone();
         let names: Vec<String> = spellers.iter().map(|s| s.saved()).collect();
         let mut known = open.speller.lock().unwrap_or_else(|e| e.into_inner());
@@ -523,8 +525,11 @@ impl Engine {
         }
         let all: usize = pieces.iter().map(Vec::len).sum();
         let words = |morph: &Morph| pieces.iter().flatten().filter(|w| morph.knows(w)).count();
-        let best = spellers.iter().filter_map(|s| Some((words(self.morph(s)?), s))).rev().max_by_key(|s| s.0);
-        let speller = best.filter(|(n, _)| all > 0 && n * 100 >= all * KNOWN).map(|(_, s)| s.clone());
+        let mut best: Vec<(usize, &Arc<Speller>)> = spellers.iter().filter_map(|s| Some((words(self.morph(s)?), s))).collect();
+        best.sort_by_key(|s| std::cmp::Reverse(s.0));
+        let next = best.get(1).map_or(0, |s| s.0);
+        let enough = |n: usize| all > 0 && (n * 100 >= all * KNOWN || n * 100 >= all * FEW && n >= next * TIMES);
+        let speller = best.first().filter(|s| enough(s.0)).map(|s| s.1.clone());
         let full = |morph: &Morph| {
             let (mut forms, mut seen) = (0, 0);
             for piece in &pieces {
