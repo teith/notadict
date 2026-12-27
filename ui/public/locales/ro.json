@@ -221,6 +221,8 @@
  "next": "Următorul",
  "previous": "Anteriorul",
  "findOnPage": "Găsește în articole",
+ "findExact": "Cuvânt exact",
+ "findCase": "Majuscule/minuscule",
  "paste": "Caută cuvântul din clipboard",
  "clipboardEmpty": "Nu există text în clipboard",
  "copyWord": "Copiază „{0}”",

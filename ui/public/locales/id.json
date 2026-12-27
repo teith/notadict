@@ -221,6 +221,8 @@
  "next": "Berikutnya",
  "previous": "Sebelumnya",
  "findOnPage": "Cari dalam artikel",
+ "findExact": "Kata persis",
+ "findCase": "Cocokkan huruf besar/kecil",
  "paste": "Cari kata dari papan klip",
  "clipboardEmpty": "Tidak ada teks di papan klip",
  "copyWord": "Salin “{0}”",

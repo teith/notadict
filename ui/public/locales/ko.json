@@ -221,6 +221,8 @@
  "next": "다음",
  "previous": "이전",
  "findOnPage": "항목에서 찾기",
+ "findExact": "정확한 단어",
+ "findCase": "대소문자 구분",
  "paste": "클립보드의 단어 찾기",
  "clipboardEmpty": "클립보드에 글자가 없습니다",
  "copyWord": "“{0}” 복사",

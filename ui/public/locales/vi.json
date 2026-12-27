@@ -221,6 +221,8 @@
  "next": "Tiếp",
  "previous": "Trước",
  "findOnPage": "Tìm trong mục từ",
+ "findExact": "Đúng từ này",
+ "findCase": "Phân biệt hoa thường",
  "paste": "Tra từ trong bảng nhớ tạm",
  "clipboardEmpty": "Bảng nhớ tạm không có văn bản",
  "copyWord": "Sao chép “{0}”",

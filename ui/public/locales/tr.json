@@ -221,6 +221,8 @@
  "next": "Sonraki",
  "previous": "Önceki",
  "findOnPage": "Maddelerde bul",
+ "findExact": "Tam sözcük",
+ "findCase": "Büyük/küçük harf duyarlı",
  "paste": "Panodaki sözcüğü ara",
  "clipboardEmpty": "Panoda metin yok",
  "copyWord": "“{0}” kopyala",

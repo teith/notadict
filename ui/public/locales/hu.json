@@ -221,6 +221,8 @@
  "next": "Következő",
  "previous": "Előző",
  "findOnPage": "Keresés a szócikkekben",
+ "findExact": "Pontos szó",
+ "findCase": "Kis- és nagybetűk",
  "paste": "A vágólapon lévő szó keresése",
  "clipboardEmpty": "A vágólapon nincs szöveg",
  "copyWord": "„{0}” másolása",

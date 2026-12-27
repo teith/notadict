@@ -221,6 +221,8 @@
  "next": "Weiter",
  "previous": "Zurück",
  "findOnPage": "In Artikeln suchen",
+ "findExact": "Genaues Wort",
+ "findCase": "Groß-/Kleinschreibung",
  "paste": "Wort aus der Zwischenablage nachschlagen",
  "clipboardEmpty": "Kein Text in der Zwischenablage",
  "copyWord": "„{0}“ kopieren",

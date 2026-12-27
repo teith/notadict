@@ -221,6 +221,8 @@
  "next": "次へ",
  "previous": "前へ",
  "findOnPage": "記事内を検索",
+ "findExact": "完全一致の単語",
+ "findCase": "大文字と小文字を区別",
  "paste": "クリップボードの単語を検索",
  "clipboardEmpty": "クリップボードに文字がありません",
  "copyWord": "「{0}」をコピー",
