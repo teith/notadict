@@ -345,6 +345,8 @@
  "moveTop": "맨 앞으로",
  "moveUp": "위로",
  "moveDown": "아래로",
+ "moveBottom": "맨 뒤로",
+ "marked": "선택됨: {0}",
  "progress": "진행 상황",
  "progressEmpty": "매일 몇 단어를 찾는지, 어떤 단어로 돌아오는지, 어떤 사전을 읽는지 여기에 표시됩니다.",
  "progressOff": "설정에서 통계가 꺼져 있습니다.",

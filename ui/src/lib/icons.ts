@@ -14,6 +14,7 @@ const lines = {
   down: 'M6 9l6 6 6-6',
   up: 'M6 15l6-6 6 6',
   top: 'M6 5h12M6 16l6-6 6 6M12 10v10',
+  bottom: 'M6 19h12M6 8l6 6 6-6M12 14V4',
   chart: 'M4 20h16M7 16v-5M12 16V5M17 16V9',
   note: 'M6 4h12v11l-5 5H6ZM13 20v-5h5M9 8.500h6M9 12h4',
   grid: 'M5 5h5v5H5ZM14 5h5v5h-5ZM5 14h5v5H5ZM14 14h5v5h-5Z',

@@ -345,6 +345,8 @@
  "moveTop": "Az elejére",
  "moveUp": "Feljebb",
  "moveDown": "Lejjebb",
+ "moveBottom": "A végére",
+ "marked": "Kijelölve: {0}",
  "progress": "Haladás",
  "progressEmpty": "Itt láthatja, naponta hány szót keres, melyekhez tér vissza, és melyik szótárakat olvassa.",
  "progressOff": "A statisztika ki van kapcsolva a beállításokban.",

@@ -345,6 +345,8 @@
  "moveTop": "La început",
  "moveUp": "Mai sus",
  "moveDown": "Mai jos",
+ "moveBottom": "La sfârșit",
+ "marked": "Selectate: {0}",
  "progress": "Progres",
  "progressEmpty": "Aici veți vedea câte cuvinte căutați zilnic, la care reveniți și ce dicționare citiți.",
  "progressOff": "Statisticile sunt dezactivate în setări.",
