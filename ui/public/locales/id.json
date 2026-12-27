@@ -175,6 +175,8 @@
  "infoAbout": "Deskripsi",
  "infoNoAbout": "Tidak ada deskripsi",
  "copyPath": "Salin lokasi file",
+ "openFolder": "Buka folder di pengelola file",
+ "openFolderNobody": "Tidak ada pengelola file di perangkat ini yang dapat membuka folder dari aplikasi lain",
  "infoError": "Kesalahan",
  "reindex": "Indeks ulang",
  "refresh": "Perbarui kamus",

@@ -175,6 +175,8 @@
  "infoAbout": "Description",
  "infoNoAbout": "No description",
  "copyPath": "Copy the path",
+ "openFolder": "Open the folder in the file manager",
+ "openFolderNobody": "No file manager on this device can open a folder for another app",
  "infoError": "Error",
  "reindex": "Index again",
  "refresh": "Update dictionaries",

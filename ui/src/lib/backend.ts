@@ -183,6 +183,8 @@ export interface Backend {
   add(files?: File[], progress?: (name: string, part: number) => void): Promise<boolean>;
   /** Where a file of a dictionary is, as file managers show it; null when it is not a file of this device. */
   place(path: string): Promise<string | null>;
+  /** Shows its folder in the file manager. False when no app can do that. */
+  openFolder(path: string): Promise<boolean>;
   /** Deletes files for good. */
   remove(paths: string[]): Promise<void>;
   folders(): Promise<Folder[]>;
@@ -296,6 +298,7 @@ const app: Backend = {
   icon: (id) => page.first?.found?.icons[id],
   add: () => invoke('add_folder'),
   place: (path) => invoke('place', { path }),
+  openFolder: (path) => invoke('open_folder', { path }),
   remove: (paths) => invoke('delete_files', { paths }),
   folders: () => invoke('folders'),
   forgetFolder: (id) => invoke('forget_folder', { id }),

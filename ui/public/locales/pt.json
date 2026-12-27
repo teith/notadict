@@ -175,6 +175,8 @@
  "infoAbout": "Descrição",
  "infoNoAbout": "Sem descrição",
  "copyPath": "Copiar o caminho",
+ "openFolder": "Abrir a pasta no gerenciador de arquivos",
+ "openFolderNobody": "Nenhum gerenciador de arquivos deste dispositivo pode abrir uma pasta a partir de outro aplicativo",
  "infoError": "Erro",
  "reindex": "Indexar de novo",
  "refresh": "Atualizar dicionários",

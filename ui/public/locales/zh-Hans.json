@@ -175,6 +175,8 @@
  "infoAbout": "简介",
  "infoNoAbout": "没有简介",
  "copyPath": "复制路径",
+ "openFolder": "在文件管理器中打开文件夹",
+ "openFolderNobody": "此设备上没有文件管理器可以从其他应用打开文件夹",
  "infoError": "错误",
  "reindex": "重新建立索引",
  "refresh": "更新词典",
