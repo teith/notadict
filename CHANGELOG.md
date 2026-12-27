@@ -14,6 +14,13 @@
 - A dictionary can be carried by a long press anywhere in its row, not only by the handle.
 - When Android takes the page away from the app to get memory, the app goes on with the article that was open, at the same place. Before, it came back with its first screen.
 - A word that is in a hundred dictionaries scrolls with less work for the processor, and the list of dictionaries asks only for pictures that there are.
+- Related words: many more translations and synonyms are read. Up to now a translation could be missed when it was the last one before the number of the next meaning, when it stood at the very end of an article, when a mark of gender stood between its words, when it began like the mark of a part of speech ("a spider", "с трудом"), or when a longer expression stood in the same list. Verbs of Czech dictionaries were not read at all.
+- Related words: fewer that have nothing to do with the word. Explanations such as "jemand, der singt" or "то, что…" and lists of subjects before a colon are no longer taken for translations. Dictionaries made from Wiktionary have such an explanation under each translation; the synonyms in it are shown instead.
+- Related words in the side panel are those of the article being read: scroll to another dictionary, and the list follows. While words of the list are read one by one it stays, and a dictionary can still be chosen by its name at the top.
+- Related words: some dictionaries have all forms of each word in their list. Words of one root are no longer lost among those, if there are Hunspell files for the language (`.aff` and `.dic`). Irregular forms ("gesungen", "fand") have the words of their main word, if those files know it.
+- Related words: words of one root are found when its vowel changes ("befinden" and "Befund", "sing" and "sang", "recordar" and "recuerdo"), if the articles of the dictionary show that they belong together.
+- Related words: French and Spanish headwords with the end of another form ("ogival, ale", "amigo, ga") have words of one root and phrases too. In Cambridge dictionaries, words with an article of two parts ("can", "part") have their subjects again. In Webster's, phrases no longer get the synonyms of other phrases from the same article.
+- Dictionaries are prepared for related words anew once after this update, if you use them.
 
 ## 0.8.0
 

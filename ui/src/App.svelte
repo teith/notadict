@@ -1514,7 +1514,7 @@
     {#if leafing || moving}
       <div class={['leaves', { still: !moving }]} style:width={`${edging ? sizing : panelWidth}px`} style:transition={gliding ? `transform ${pace}, opacity ${pace}` : null}
         style:transform={moving ? across((out - 1) * 32) : null} style:opacity={moving ? 0.3 + 0.7 * out : null}>
-        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} width={panelWidth} {sizing} {most} {lined} {dark} {below} onsize={resize} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict, stays(panelDict)); }} onfail={fail} />
+        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} reached={page?.reached ?? ''} width={panelWidth} {sizing} {most} {lined} {dark} {below} onsize={resize} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict, stays(panelDict)); }} onfail={fail} />
       </div>
     {/if}
     {#if showList && !leafing}<nav class="list" bind:this={list} {onscroll}>{@render words()}</nav>{/if}
@@ -1635,7 +1635,7 @@
     <Sheet title={t('dictsHere')} onclose={lower}>
       {#each shown as d (d.id)}
         <div class="jump">
-          <button class={['item', { active: d.id === page?.current }]} onclick={() => { lower(); page?.view?.jump(d.id); }}><DictIcon id={d.id} name={d.name} {dark} size={24} /><span>{d.name}</span></button>
+          <button class={['item', { active: d.id === page?.current }]} onclick={() => { lower(); page?.view?.jump(d.id, true); }}><DictIcon id={d.id} name={d.name} {dark} size={24} /><span>{d.name}</span></button>
           {#if shown.length > 1}
             <button class="icon" aria-label={t('muteOthers', d.name)} onclick={() => only(d.id)}><Icon name="only" /></button>
             <button class="icon" aria-label={t('mute', d.name)} onclick={() => mute(d.id)}><Icon name="hide" /></button>

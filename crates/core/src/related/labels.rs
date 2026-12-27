@@ -316,6 +316,13 @@ const POS: &[(Pos, &str)] = &[
     (Pos::Name, "proper noun|proper name|pn|eigenname|nom propre|nombre propio|nome proprio|имя собственное|имя собств|固有名詞|geographical name|biographical name"),
 ];
 
+/// Some of these names mean more than a part of speech. "Part." is a mark, but "part", "spare
+/// part", "a spider" and "с трудом" are words like all others.
+const EVERYDAY: &str = "a|s|v|is|ad|det|determiner|aux|art|part|nom|number|numeral|phrase|phrases|idiom|idioms|proverb|expression|locution|article|particle|partikel|exclamation|conjunction|\
+     prefix|suffix|abbreviation|acronym|initialism|masculine|feminine|neuter|präfix|abkürzung|préfixe|suffixe|abréviation|conjonction|artículo|prefijo|sufijo|abreviatura|conjunción|\
+     articolo|prefisso|suffisso|abbreviazione|congiunzione|artigo|conjunção|czas|rzecz|skrót|spojka|částice|zkratka|ige|isim|fiil|zarf|\
+     с|союз|выражение|частица|предлог|приставка|суффикс|наречие|сокращение|идиома|частка";
+
 /// Names by their folded texts. Most of what is looked up is none of them, and the first two
 /// letters are enough to tell: folding every piece of every article would take longer than
 /// all the rest.
@@ -467,17 +474,24 @@ pub fn also(word: &str) -> bool {
     word.len() <= 12 && matches!(&*word.to_lowercase(), "also" | "auch" | "aussi" | "ook" | "även" | "också" | "også" | "también" | "também" | "anche" | "też" | "także" | "též" | "také" | "также" | "тж" | "також")
 }
 
+/// How a list ends that could be longer.
+const SO_ON: [&str; 24] = [
+    " etc", " &c", " et cetera", " and others", " and so on", " and the like", " usw", " u. a", " u.a", " ecc", " и т", " и т. д", " и т.д", " и т. п", " и т.п", " и др", " и пр", " и проч", " та ін", " і т. д", " itd", " itp", " atd", " apod",
+];
+
 /// "Glad, merry etc." and "дом и т. д." without their end.
 pub fn so_on(text: &str) -> &str {
-    const ENDS: [&str; 24] = [
-        " etc", " &c", " et cetera", " and others", " and so on", " and the like", " usw", " u. a", " u.a", " ecc", " и т", " и т. д", " и т.д", " и т. п", " и т.п", " и др", " и пр", " и проч", " та ін", " і т. д", " itd", " itp", " atd", " apod",
-    ];
     let bare = text.trim_end_matches([' ', '.', ',']);
     // Most pieces end in another letter.
     if !bare.ends_with(['c', 'a', 's', 'n', 'e', 'w', 'd', 'p', 'т', 'д', 'п', 'р', 'ч', 'н']) {
         return text;
     }
-    ENDS.iter().find_map(|end| bare.strip_suffix(end)).filter(|rest| rest.contains(is_letter)).unwrap_or(text)
+    SO_ON.iter().find_map(|end| bare.strip_suffix(end)).filter(|rest| rest.contains(is_letter)).unwrap_or(text)
+}
+
+/// Whether a list ends here: "etc", "нырнуть и т. п".
+pub fn ends(text: &str) -> bool {
+    SO_ON.iter().any(|end| end[1..] == *text) || so_on(text) != text
 }
 
 /// "Clean; as, a clean face; hence, honest": after examples comes another meaning.
@@ -561,6 +575,29 @@ pub fn numbered(text: &str, letters: bool) -> Option<&str> {
     (ends && !head.is_empty()).then_some(head)
 }
 
+/// "Обычно в выражении", "seulement dans cette locution": an expression with the word follows.
+pub fn of_phrases(text: &str) -> bool {
+    let last = text.rsplit(' ').next().unwrap_or("");
+    matches!(last, "выражении" | "выражениях" | "выраж" | "сочетании" | "сочетаниях" | "сочет") || matches!(mark(last), Some(Mark::Group(Kind::Phrase)))
+}
+
+/// "То, что пролито", "osoba, która śpiewa": the second part tells which one is meant. English and
+/// French have no comma there, and "die" may as well be an article.
+pub fn clause(text: &str) -> bool {
+    text.split_once(' ').is_some_and(|(first, _)| {
+        matches!(
+            first,
+            "что" | "чего" | "чему" | "чем" | "кто" | "кого" | "кому" | "чей" | "чья" | "чьё" | "чьи" | "где" | "куда" | "когда" | "що" | "хто" | "який" | "яка" | "яке" | "які" | "co" | "kto" | "kdo" | "kde" | "gdzie" | "jenž" | "jež" | "čo" | "was" | "wer" | "wo" | "dessen" | "deren"
+        ) || ["котор", "котр", "któr", "kter", "ktor", "welch"].iter().any(|w| first.starts_with(w))
+    })
+}
+
+/// Marks of gender and number that stand behind a noun. "Ср." is more often "compare".
+pub fn gender(text: &str) -> bool {
+    let is = |w: &str| matches!(w, "m" | "f" | "n" | "nt" | "mf" | "pl" | "sg" | "mpl" | "fpl" | "npl" | "masc" | "fem" | "neut" | "м" | "ж" | "мн");
+    text.len() <= 12 && text.starts_with(is_letter) && text.split([' ', '/', '.', ',']).filter(|w| !w.is_empty()).all(is)
+}
+
 /// "Cyganić (imperfective) ocyganić" are two verbs of one meaning.
 pub fn aspect(text: &str) -> bool {
     matches!(&*fold(text.trim()), "imperfective" | "perfective" | "impf" | "imperf" | "ipf" | "pf" | "perf" | "ndk" | "dk" | "несов" | "сов" | "нсв" | "св")
@@ -604,6 +641,12 @@ pub fn lead(text: &str) -> Option<(Mark, &str, &str)> {
     Some((m, name, rest.trim()))
 }
 
+/// Whether the name of a part of speech is a word of its own: "part", "number", "союз".
+pub fn is_everyday(text: &str) -> bool {
+    static SET: OnceLock<HashSet<String>> = OnceLock::new();
+    text.len() <= 30 && SET.get_or_init(|| EVERYDAY.split('|').map(fold).collect()).contains(&fold(text.trim_matches(|c: char| !is_word(c))))
+}
+
 /// The part of speech that a caption names: "adj.", "сущ.", "v. t.", "n [C]".
 pub fn pos(text: &str) -> Option<Pos> {
     if text.len() > 60 {
@@ -623,7 +666,10 @@ pub fn pos(text: &str) -> Option<Pos> {
     let (last, before) = parts.split_last()?;
     // "die pl.", but not "sharp; hard, as f, p, s".
     let number = || last.starts_with("pl") && before.iter().all(|w| article(w));
-    of(parts[0]).or_else(|| of(last).filter(|_| last.chars().count() > 2 || number()))
+    // "A, n", but not "a spider" and "a part".
+    let marks = || parts.iter().all(|p| of(p).is_some()) && !parts.iter().all(|p| is_everyday(p));
+    let told = |s: &str| of(s).filter(|_| !is_everyday(s) || marks());
+    told(parts[0]).or_else(|| told(last).filter(|_| last.chars().count() > 2 || number()))
 }
 
 /// What the class of an element or a type of a reference says.

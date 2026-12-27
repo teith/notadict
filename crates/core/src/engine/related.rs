@@ -58,6 +58,13 @@ pub(super) struct State {
     failed: Mutex<HashSet<String>>,
 }
 
+/// The Hunspell file for a list, and whether the list is full of forms by it.
+#[derive(Clone)]
+struct Spelled {
+    speller: Arc<Speller>,
+    full: bool,
+}
+
 struct Open {
     roots: Roots,
     ties: Option<Vec<ties::Part>>,
@@ -66,6 +73,8 @@ struct Open {
     large: Vec<u8>,
     /// Main headwords, as far as the dictionary tells them from others.
     count: usize,
+    /// The Hunspell files there were, and which of them knows the words of the list.
+    speller: Mutex<Option<(Vec<String>, Option<Spelled>)>>,
 }
 impl Open {
     /// Whether the list is full of forms of words.
@@ -409,7 +418,7 @@ impl Engine {
         };
         let count = if roots.mains.told() { roots.mains.count() } else { roots.entries as usize };
         let (ties, large) = parts().map_or((None, vec![]), |(ties, large)| (Some(ties), large));
-        Some(Arc::new(Open { roots, ties, large, count }))
+        Some(Arc::new(Open { roots, ties, large, count, speller: Mutex::default() }))
     }
 
     /// Whether all files of a dictionary are there. It costs little to ask that of many.
@@ -425,6 +434,118 @@ impl Engine {
 
     fn part(&self, info: &Info, i: usize) -> Option<ties::Part> {
         ties::Part::open(self.store.get(&Self::cache_name(info, &format!("ties{i}")))?).ok()
+    }
+
+    /// Words that this one is an irregular form of, as the reader's Hunspell files for its language
+    /// name them ("fand st:finden"), where the family does not have them. Letters can tell nothing of
+    /// those. Of regular ones they do, and rules alone would make "Montage" a form of "Montag".
+    fn bases(&self, live: &Live, near: &Near) -> Result<Vec<String>> {
+        const MOST: usize = 2;
+        let Some(spelled) = near.open.filter(|_| letters(&near.key).is_some()).map(|o| self.speller_of(o, live)).transpose()?.flatten() else { return Ok(vec![]) };
+        let Some(morph) = self.morph(&spelled.speller) else { return Ok(vec![]) };
+        let large = |w: &str| w.starts_with(char::is_uppercase);
+        let own: Vec<u16> = near.key.encode_utf16().collect();
+        let mut out: Vec<String> = Vec::new();
+        for (text, same) in morph.named_as(&near.shown) {
+            let key = fold(text);
+            let of: Vec<u16> = key.encode_utf16().collect();
+            let irregular = family::common(&of, &own) * 3 < of.len() * 2;
+            if irregular && !near.groups.seen[1].contains(&key) && !out.iter().any(|w| fold(w) == key) {
+                // "Garen" is not "gären", and "Gefahren" are not "gefahren", but "Took" is where all
+                // words have capitals.
+                out.extend(near.word(text).filter(|w| w.to_lowercase() == text.to_lowercase() && (same || large(w))));
+            }
+        }
+        out.truncate(MOST);
+        Ok(out)
+    }
+
+    /// Some lists have "books", "book's" and all other forms as words of their own, and the words of
+    /// one root would be lost among them. A form goes when the word that it is of is there.
+    fn without_forms(&self, open: &Open, live: &Live, key: &str, list: &mut Vec<Group>) -> Result<()> {
+        let Some(group) = list.iter_mut().find(|g| g.kind == "family") else { return Ok(()) };
+        let Some(spelled) = self.speller_of(open, live)?.filter(|s| s.full) else { return Ok(()) };
+        let Some(morph) = self.morph(&spelled.speller) else { return Ok(()) };
+        let mut there: HashSet<String> = group.parts.iter().flat_map(|p| &p.1).map(|w| fold(w)).collect();
+        there.insert(key.to_string());
+        // Without the word itself one of its forms stands for it, and that may be the one being read.
+        let mut told: HashSet<String> = forms_of(morph, key).into_iter().filter(|of| !there.contains(of)).collect();
+        for (_, words) in &mut group.parts {
+            words.retain(|w| {
+                let of = forms_of(morph, w);
+                if of.iter().any(|of| there.contains(of) || told.contains(of)) {
+                    there.remove(&fold(w));
+                    return false;
+                }
+                told.extend(of);
+                true
+            });
+        }
+        group.parts.retain(|p| !p.1.is_empty());
+        list.retain(|g| !g.parts.is_empty());
+        Ok(())
+    }
+
+    /// The Hunspell dictionary that has the words of the list. Few dictionaries name their language,
+    /// and files with words can have any name.
+    fn speller_of(&self, open: &Open, live: &Live) -> Result<Option<Spelled>> {
+        /// Forms stand beside their words, so a few pieces of the list are enough.
+        const PLACES: u32 = 12;
+        const PIECE: usize = 40;
+        /// So many of a hundred words have to be forms. In a Russian list full of them it is
+        /// every second. German and English ones reach a third, but there the rules make
+        /// "Verwirrung" and "kindness" too, which must not go.
+        const PART: usize = 45;
+        /// So many of a hundred have to be known. Rare words are not, nor names and most forms, so
+        /// it may be few, but then the files for other languages know far less.
+        const KNOWN: usize = 10;
+        const FEW: usize = 3;
+        const TIMES: usize = 3;
+        let spellers = self.spellers.read().unwrap().clone();
+        let names: Vec<String> = spellers.iter().map(|s| s.saved()).collect();
+        let mut known = open.speller.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, speller)) = known.as_ref().filter(|k| k.0 == names) {
+            return Ok(speller.clone());
+        }
+        let mut pieces: Vec<Vec<String>> = Vec::new();
+        // Not in order: the first ones are from everywhere too.
+        for i in (0..if spellers.is_empty() { 0 } else { PLACES }).map(|i| i * 5 % PLACES) {
+            let mut piece = Vec::new();
+            let from = (live.words().count as u64 * (2 * i as u64 + 1) / (2 * PLACES as u64)) as u32;
+            let mut left = 4 * PIECE;
+            live.words().walk(from, |_, e| {
+                let word = e.own().word;
+                if letters(&fold(&word)).is_some() && !piece.contains(&word) {
+                    piece.push(word);
+                }
+                left -= 1;
+                left > 0 && piece.len() < PIECE
+            })?;
+            pieces.push(piece);
+        }
+        let all: usize = pieces.iter().map(Vec::len).sum();
+        let words = |morph: &Morph| pieces.iter().flatten().filter(|w| morph.knows(w)).count();
+        let mut best: Vec<(usize, &Arc<Speller>)> = spellers.iter().filter_map(|s| Some((words(self.morph(s)?), s))).collect();
+        best.sort_by_key(|s| std::cmp::Reverse(s.0));
+        let next = best.get(1).map_or(0, |s| s.0);
+        let enough = |n: usize| all > 0 && (n * 100 >= all * KNOWN || n * 100 >= all * FEW && n >= next * TIMES);
+        let speller = best.first().filter(|s| enough(s.0)).map(|s| s.1.clone());
+        let full = |morph: &Morph| {
+            let (mut forms, mut seen) = (0, 0);
+            for piece in &pieces {
+                // Some languages have thousands of rules, and most lists are told apart soon.
+                if seen >= 3 * PIECE && forms * 200 < seen * PART {
+                    return false;
+                }
+                seen += piece.len();
+                let there: HashSet<String> = piece.iter().map(|w| fold(w)).collect();
+                forms += piece.iter().filter(|w| forms_of(morph, w).iter().any(|of| there.contains(of))).count();
+            }
+            forms * 100 >= all * PART
+        };
+        let speller = speller.map(|speller| Spelled { full: self.morph(&speller).is_some_and(full), speller });
+        *known = Some((names, speller.clone()));
+        Ok(speller)
     }
 
     /// Forgets everything about a dictionary that changes or goes away.
@@ -689,8 +810,21 @@ impl Engine {
         let open = self.open_related(&info, &live);
         let ready = live.words().count >= MOST;
         let key = fold(word);
-        let mut near = Near { live: &live, open: open.as_deref(), writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), hints: HashMap::new(), forms: HashSet::new(), groups: Groups::default() };
+        let near_to = |key: String| Near { live: &live, open: open.as_deref(), writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), hints: HashMap::new(), forms: HashSet::new(), groups: Groups::default() };
+        let mut near = near_to(key);
         let shown = near.find(&info, word)?;
+        // "Fand" has an article, and says nothing of "finden".
+        for base in if shown.is_some() { self.bases(&live, &near)? } else { vec![] } {
+            let mut of = near_to(fold(&base));
+            of.find(&info, &base)?;
+            let family = of.groups.list.into_iter().filter(|g| g.kind == "family").flat_map(|g| g.parts).flat_map(|p| p.1);
+            for w in std::iter::once(base.clone()).chain(family) {
+                let key = fold(&w);
+                if key != near.key {
+                    near.groups.add("family", &base, w, key);
+                }
+            }
+        }
         if near.open.is_some_and(|o| o.roots.habits.small) {
             let mut list = std::mem::take(&mut near.groups.list);
             let mut left = 60;
@@ -700,6 +834,9 @@ impl Engine {
                 }
             }
             near.groups.list = list;
+        }
+        if let Some(open) = near.open {
+            self.without_forms(open, &live, &near.key, &mut near.groups.list)?;
         }
         let part = |(by, words): &(String, Vec<String>)| json!({ "by": by, "words": words });
         let groups: Vec<_> = near.groups.list.iter().map(|g| json!({ "kind": g.kind, "parts": g.parts.iter().map(part).collect::<Vec<_>>() })).collect();
@@ -727,6 +864,9 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
     let mut leads = 0;
     // Verbs, adjectives and adverbs, and those of them that begin with a capital.
     let (mut plain, mut capital) = (0, 0);
+    // Lines that stand under the first one of a sense, and those that have far more headwords in
+    // them than it has.
+    let (mut under, mut told) = (0, 0);
     // Short articles with a link, which may be pages of forms.
     let mut pages: Vec<(String, Page)> = Vec::new();
     let mut spots = Spots::new(live.words().count, 12, 10);
@@ -741,8 +881,13 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
                 Err(_) => continue,
             };
             lines.add(short(&html), &e.word);
-            let facts = rel::read_with_words(short(&html), &e.word, Custom::default(), LONGEST, &mut |w| filter.maybe(&fold(w)));
+            let facts = rel::read_with_words(short(&html), &e.word, Custom { told: true, ..Custom::default() }, LONGEST, &mut |w| filter.maybe(&fold(w)));
             let mine = rel::writing(&e.word);
+            for lines in facts.mixed.windows(2).filter(|l| !l[0].under && l[1].under) {
+                let [(first, of), (known, all)] = [&lines[0], &lines[1]].map(|l| l.headwords(&e.fold, |w| filter.maybe(w)));
+                under += (all > 0 && of > 0) as u32;
+                told += (known * 100 >= all * 35 && known * of >= first * all * 2 && known > 0 && of > 0) as u32;
+            }
             said += !facts.pieces.is_empty() as u32;
             named += !facts.pos.is_empty() as u32;
             counts.push(facts.count);
@@ -795,6 +940,7 @@ fn habits(info: &Info, live: &Live, filter: &Filter, mains: &Mains) -> Result<Ha
         wrapped: lines.wrapped(),
         cut: lines.cuts(),
         stuck: lines.stuck(),
+        told: !own && under >= 10 && told * 2 >= under,
         apart: !own && said >= 10 && apart * 10 >= said * 6,
         prose: counts.get(counts.len() / 2).is_some_and(|n| *n > 20) && named * 5 < read,
         heads: heads * 10 >= read * 3,
@@ -936,23 +1082,28 @@ fn unsaid(text: &str, all: bool) -> String {
 /// Pages may have a lot of markup before the first word.
 const FIRST: [usize; 3] = [160, 700, 6000];
 
-/// The first words of an article.
-struct Begins(String);
+/// The first words of an article, and whether the first one is only the number of its first part.
+struct Begins(String, bool);
 impl Begins {
     fn of(html: &str) -> Self {
-        let mut words = Vec::new();
+        let (mut words, mut part) = (Vec::new(), false);
         for most in &FIRST[1..] {
             let (text, all) = beginning(html, *most);
+            part = rel::first_part(&text).is_some();
             words = fulltext::words(&text).map(|w| w.0).take(20).collect();
             if all || words.len() > 12 {
                 break;
             }
         }
-        Begins(format!(" {} ", words.join(" ")))
+        Begins(format!(" {} ", words.join(" ")), part)
+    }
+    fn word(&self) -> Option<&str> {
+        self.0.split(' ').nth(1 + self.1 as usize)
     }
     /// Whether a folded headword comes first.
     fn first(&self, fold: &str) -> bool {
-        spelt(self.0.split(' '), fold)
+        let words = self.0.split(' ');
+        spelt(words.clone(), fold) || (self.1 && spelt(words.skip(2), fold))
     }
 }
 /// Whether the first of these words are a folded headword. Some lists have "yellowbellied" for
@@ -1089,14 +1240,21 @@ fn note(notes: &mut ties::Notes, roots: &Roots, n: u32, word: &str, facts: &Fact
     for t in &facts.topics {
         notes.add(Space::Topic, &fold(t), n, 0);
     }
-    if roots.habits.own {
-        for m in facts.meanings(word, roots) {
-            notes.add(Space::Named, &m.key, n, spelled(NEAR + class(m.pos) * 3 + m.stands as u8, &m.text));
-        }
-    } else {
+    for m in explained(facts, word, roots) {
+        notes.add(Space::Named, &m.key, n, spelled(NEAR + class(m.pos) * 3 + m.stands as u8, &m.text));
+    }
+    if !roots.habits.own {
         for (i, m) in facts.meanings(word, roots).into_iter().enumerate() {
             notes.add(Space::Said, &m.key, n, spelled(class(m.pos) << 2 | turn(i, m.weak), &m.text));
         }
+    }
+}
+/// Short explanations in the language of the word, if the dictionary has them.
+fn explained(facts: &Facts, word: &str, roots: &Roots) -> Vec<rel::Meaning> {
+    match &roots.habits {
+        h if h.own => facts.meanings(word, roots),
+        h if h.told => facts.explained(word, roots),
+        _ => vec![],
     }
 }
 
@@ -1247,6 +1405,16 @@ impl Groups {
             None => parts.insert(if by.is_empty() { 0 } else { parts.len() }, (by.into(), vec![word])),
         }
     }
+}
+
+/// The words that this one is only a form of, folded. Rules of Hunspell make other words too:
+/// "unhappy", and "Gewöhnung" of "gewöhnen", which its capital letter tells.
+fn forms_of(morph: &Morph, word: &str) -> Vec<String> {
+    let large = |w: &str| w.starts_with(char::is_uppercase);
+    let key = fold(word);
+    let Some(own) = letters(&key) else { return vec![] };
+    let begins = |of: &str| letters(of).is_some_and(|of| family::common(&of, &own) >= SHORT.min(of.len()));
+    morph.stems(word).iter().filter(|s| large(s) || !large(word)).map(|s| fold(s)).filter(|of| *of != key && begins(of)).collect()
 }
 
 /// Looks for words near one word.
@@ -1537,7 +1705,8 @@ impl Near<'_> {
             "see" | "link" if !rel::in_phrase(&key, &self.key) => 5,
             _ => 7,
         };
-        if fits && !self.forms.contains(&key) && unnumbered(&key) != unnumbered(&self.key) && word.chars().count() <= 60 && word.split_whitespace().count() <= long && rel::writing(&key) == self.writing {
+        let itself = |key: &str| unnumbered(key) == unnumbered(&self.key);
+        if fits && !self.forms.contains(&key) && !itself(&key) && !rel::without_end(&word).is_some_and(|w| itself(&fold(w))) && word.chars().count() <= 60 && word.split_whitespace().count() <= long && rel::writing(&key) == self.writing {
             self.groups.add(kind, by, word, key);
         }
     }
@@ -1551,6 +1720,9 @@ impl Near<'_> {
         let mut names = vec![self.key.clone()];
         if let Some(bare) = self.without_number(&self.key)? {
             self.key = bare;
+        }
+        if let Some(word) = rel::without_end(&self.shown) {
+            names.push(std::mem::replace(&mut self.key, fold(word)));
         }
         // What belongs to a word belongs to its forms.
         let form = own.html.is_empty() && !own.of.is_empty();
@@ -1611,7 +1783,7 @@ impl Near<'_> {
             let main = card.iter().filter(|w| begins.first(&fold(w))).max_by_key(|w| w.len()).cloned();
             // Some files have a copy of the article for each of its words. One that begins with
             // "launch sites" is not about "launch".
-            let main = main.or_else(|| self.word(begins.0.split(' ').nth(1)?).filter(|_| heads && !begins.first(&key)));
+            let main = main.or_else(|| self.word(begins.word()?).filter(|_| heads && !begins.first(&key)));
             let mut about_it = true;
             if let Some(main) = main.filter(|w| bare(&fold(w)) != key && !again(&shown, &fold(w))) {
                 first.push(main);
@@ -1645,8 +1817,8 @@ impl Near<'_> {
                     kind => self.show(name(kind), "", w),
                 }
             }
-            if let Some(open) = self.open.filter(|_| own_language) {
-                for m in facts.meanings(word, &open.roots) {
+            if let Some(open) = self.open {
+                for m in explained(facts, word, &open.roots) {
                     if let Some(w) = self.word(&m.text).filter(|w| whole(w) && whole(&shown)) {
                         if !a_mark(&self.named(&m.key, |_| true)?) && self.fits(&w, &classes)? {
                             self.show("near", "", w);
@@ -1884,6 +2056,11 @@ impl Near<'_> {
         /// they can help. Fitted on lists of derived words of twelve languages.
         const ALONE: f32 = 2.0;
         const LEAST: f32 = -2.0;
+        /// How many words with another vowel are asked for, and how alike their translations have to
+        /// be: for words of three consonants, and for longer ones or with a form of the other in the article.
+        const VOWELS: usize = 24;
+        const ALIKE: f32 = 1.9;
+        const HELP: f32 = 1.4;
         // With their help it may be less, but a small dictionary has not taught much.
         let taught = (open.count as f32 / 10_000.0).ln() / 6f32.ln();
         let enough = ALONE - 0.8 * taught.clamp(0.0, 1.0);
@@ -1907,6 +2084,26 @@ impl Near<'_> {
             k.sure += if help > 0.0 { help.max(nothing(k)) } else { nothing(k) };
         }
         found.retain(|k| k.sure >= enough);
+        // "Befund" beside "befinden": here only the articles can tell.
+        let mut turned = family::vowels(self, &w);
+        turned.retain(|k| !found.iter().any(|f| f.word == k.word));
+        turned.dedup_by(|a, b| a.word == b.word);
+        turned.truncate(VOWELS);
+        let doubtful: Vec<String> = turned.iter().map(|k| String::from_utf16_lossy(&k.word)).collect();
+        for (mut k, other) in turned.into_iter().zip(self.speeches(&doubtful, habits)?) {
+            let said = mine.echoes(&other, family::common(&k.word, &w)) * if own_language { 0.6 } else { 1.0 };
+            let near = || other.names(&k.word, &w).max(mine.names(&w, &k.word)) > 0.0;
+            // "Hello" and "hell" are translations of "hallo" and "Hölle".
+            let alike = match family::consonants(&k.word) {
+                0..=2 => false,
+                3 => said >= ALIKE || said >= HELP && near(),
+                _ => said >= HELP,
+            };
+            if alike || other.has(&w, own_language) || mine.has(&k.word, own_language) {
+                k.sure = enough;
+                found.push(k);
+            }
+        }
         // Compounds come after the words made of this one alone: there can be hundreds.
         let compound = |k: &family::Kin| k.compound && k.word.len() > w.len();
         found.sort_by(|a, b| compound(a).cmp(&compound(b)).then(b.sure.total_cmp(&a.sure)));
@@ -1927,7 +2124,7 @@ impl Near<'_> {
                 continue;
             }
             // "Schonzeit" has nothing to do with "schön", but "häuslich" has with "Haus".
-            if same {
+            if same || k.way == family::Way::Vowel {
                 self.show("family", "", word);
             } else if !k.compound && k.sure >= ALONE {
                 // "Förderlich" belongs to "fördern", where "fordern" is a word too.
@@ -2091,12 +2288,15 @@ struct Speech {
     words: Vec<(Vec<u16>, usize)>,
     /// The longest words of translations.
     said: Vec<Vec<u16>>,
+    /// All words of short translations.
+    means: Vec<Vec<u16>>,
 }
 impl Speech {
     fn add(&mut self, html: &str, facts: &Facts, word: &str, habits: &Habits) {
         let usual = |w: &str| habits.usual.iter().any(|u| u == w);
         let words = rel::opening(html, word, WORDS).into_iter().enumerate().filter(|(_, w)| !usual(w));
         self.words.extend(words.filter_map(|(i, w)| Some((letters(&w)?, i))));
+        self.words.extend(facts.below.iter().filter_map(|w| Some((letters(&fold(w))?, WORDS))));
         // "Etc." and "signifie" stand in articles of all words, and "--Shak." or "Bossuet" only
         // tell whose words were before.
         let tells = |m: &rel::Meaning| !(habits.own && m.weak && m.text.starts_with(char::is_uppercase));
@@ -2104,7 +2304,10 @@ impl Speech {
             let (w, letters) = m.key.split(' ').filter_map(|w| Some((w, letters(w)?))).max_by_key(|w| w.1.len())?;
             (!usual(w)).then_some(letters)
         };
-        self.said.extend(facts.meanings(word, &Nothing).into_iter().filter(tells).take(8).filter_map(longest));
+        let meanings: Vec<rel::Meaning> = facts.meanings(word, &Nothing).into_iter().filter(tells).take(8).collect();
+        let short = meanings.iter().filter(|m| m.key.split(' ').count() < 3);
+        self.means.extend(short.flat_map(|m| m.key.split(' ')).filter_map(letters));
+        self.said.extend(meanings.into_iter().filter_map(longest));
     }
 
     /// How much it says for a word that a translation of it begins as one of this word does:
@@ -2120,6 +2323,12 @@ impl Speech {
             (6.0 * (part - 0.55) + if both > same { 0.8 } else { 0.0 }).min(2.0)
         };
         self.said.iter().flat_map(|x| other.said.iter().map(move |y| share(x, y))).fold(0.0, f32::max)
+    }
+
+    /// Whether the article begins with something about this word: "p. p. of sing". The "hell"
+    /// that "Hölle" is translated with is a word of the other language, and not "hell".
+    fn has(&self, other: &[u16], own_language: bool) -> bool {
+        self.words.iter().any(|(w, _)| w == other) && (own_language || !self.means.iter().any(|w| w == other))
     }
 
     /// How much it says for the other word that the article of `of` has it, or has
@@ -2173,6 +2382,17 @@ impl Headwords for Near<'_> {
             words
         });
         (0..list.len()).for_each(|i| f(list.get(i)));
+    }
+    fn under(&self, stem: &[u16], f: &mut dyn FnMut(&[u16])) {
+        const CROWD: usize = 4000;
+        let stem = String::from_utf16_lossy(stem);
+        if self.live.words().about(&stem).is_ok_and(|n| n <= CROWD) {
+            let _ = self.live.words().keys(&stem, |n, k| {
+                if let Some(w) = letters(bare(k)).filter(|_| self.main(n)) {
+                    f(&w);
+                }
+            });
+        }
     }
     fn ending(&self, with: &[u16], most: usize, f: &mut dyn FnMut(&[u16])) -> usize {
         self.open.map_or(0, |o| o.roots.ending(with, most, f).unwrap_or(0))

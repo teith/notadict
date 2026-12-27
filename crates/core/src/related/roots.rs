@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{bad, io::read_vec, Result, Source};
 
-pub const VERSION: &str = "DICTKN08";
+pub const VERSION: &str = "DICTKN09";
 const HEAD: usize = 8 + 10 + 32;
 const BLOCK: usize = 32;
 
@@ -102,6 +102,8 @@ pub struct Habits {
     pub cut: bool,
     /// Articles have the entries that come after them at their end.
     pub stuck: bool,
+    /// Senses are told in the language of the headword too, under their translations.
+    pub told: bool,
     /// Translations are in another writing than headwords.
     pub apart: bool,
     /// Articles are texts about things, not definitions.
@@ -124,12 +126,12 @@ pub struct Habits {
 }
 impl Habits {
     pub fn custom(&self) -> super::Custom<'_> {
-        super::Custom { wrapped: self.wrapped, cut: self.cut, stuck: self.stuck, foreign: !self.own && !self.apart, usual: &self.usual }
+        super::Custom { wrapped: self.wrapped, cut: self.cut, stuck: self.stuck, told: self.told, foreign: !self.own && !self.apart, usual: &self.usual }
     }
 }
 impl Habits {
     fn bits(&self) -> u16 {
-        [self.own, self.wrapped, self.apart, self.prose, self.heads, self.small, self.leads, self.capitals, self.cut, self.stuck].iter().rev().fold(0, |bits, b| bits << 1 | *b as u16)
+        [self.own, self.wrapped, self.apart, self.prose, self.heads, self.small, self.leads, self.capitals, self.cut, self.stuck, self.told].iter().rev().fold(0, |bits, b| bits << 1 | *b as u16)
     }
 }
 
@@ -217,7 +219,7 @@ impl Roots {
             return bad("the file of roots is cut");
         }
         let is = |bit: u8| u16::from_le_bytes([head[16], head[17]]) >> bit & 1 != 0;
-        let habits = Habits { own: is(0), wrapped: is(1), apart: is(2), prose: is(3), heads: is(4), small: is(5), leads: is(6), capitals: is(7), cut: is(8), stuck: is(9), usual, linked, forms };
+        let habits = Habits { own: is(0), wrapped: is(1), apart: is(2), prose: is(3), heads: is(4), small: is(5), leads: is(6), capitals: is(7), cut: is(8), stuck: is(9), told: is(10), usual, linked, forms };
         Ok(Roots { rules, habits, mains, entries, filter, table, firsts, blocks, src })
     }
 
@@ -326,7 +328,7 @@ mod tests {
         let (words, rules, order) = learner.finish();
         let mut mains = Mains::new(3000);
         [0, 7, 63, 64, 2999].into_iter().for_each(|n| mains.add(n));
-        let habits = Habits { own: true, wrapped: true, cut: true, stuck: true, apart: false, prose: false, heads: false, small: true, leads: true, capitals: true, usual: vec!["of".into(), "и".into()], linked: vec!["deutsch".into()], forms: vec!["plural of".into(), "of".into()] };
+        let habits = Habits { own: true, wrapped: true, cut: true, stuck: true, told: true, apart: false, prose: false, heads: false, small: true, leads: true, capitals: true, usual: vec!["of".into(), "и".into()], linked: vec!["deutsch".into()], forms: vec!["plural of".into(), "of".into()] };
         let file = build(&words, &order, &rules, &filter, &mains, &habits, 3000);
         let roots = Roots::open(Arc::new(file)).unwrap();
         assert!(roots.habits.bits() == habits.bits() && roots.habits.wrapped && roots.habits.cut && !roots.habits.apart && roots.habits.usual == habits.usual && roots.habits.linked == habits.linked && roots.habits.forms == habits.forms && roots.entries == 3000);

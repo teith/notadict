@@ -598,6 +598,20 @@ fn words_of_one_article() {
     let mut words = vec![of("cliché", "cliché, ée<br>worn out", &["cliché, ée", "clichés"])];
     words.extend(["jeune", "neuf", "usé", "vieux"].map(|w| of(w, w, &[])));
     assert_eq!(stardict("Little fr-en", &words).ready().of("cliché"), "card: clichés");
+
+    // Where that is the headword, others still write the word alone.
+    let words = [
+        of("ogival, ale", "ogival, ale<br>gothique.<br>ogival", &["ogival"]),
+        of("cylindro-ogival", "en cylindre, ogival", &[]),
+        of("gothique", "très ancien ; ogival", &[]),
+        of("neuf, euve.2", "neuf, euve<br>Synonymes : neuf, nouveau", &["neuf.2"]),
+        of("neuf.1", "huit et un", &["neuf"]),
+        of("nouveau", "Synonymes : neuf", &[]),
+    ];
+    let book = stardict("Little fr-fr", &words).ready();
+    assert_eq!(book.of("ogival, ale"), "near: gothique; phrase: cylindro-ogival");
+    assert_eq!(book.of("neuf, euve.2"), "syn: nouveau");
+    assert_eq!(book.of("neuf"), "card: neuf.1; syn: nouveau");
 }
 
 /// Files of dictd: headwords and the article that they lead to.
@@ -611,6 +625,22 @@ fn dictd(articles: &[(&[&str], &str)]) -> Book {
     }
     index.sort();
     Book::of_files(&[("d.index", index.concat().as_bytes()), ("d.dict", text.as_bytes())]).ready()
+}
+
+/// "▪ I. can … ▪ II. can …": the number of its first part is not the word that an article is about.
+#[test]
+fn articles_of_two_parts() {
+    let part = |n: &str, text: &str| format!("\t[m0][b][c darkmagenta]▪ [u]{n}[/u][/c][/b][/m]\n{text}");
+    let topic = |of: &str| format!("\t[m3][c darkslategray][u]Thesaurus[/u][sup]+[/sup]:[/c] <<↑{of}>>[/m]\n");
+    let verb = "\t[m1][b]can[/b] [c]verb[/c][/m]\n\t[m2]to know how to do a thing[/m]\n";
+    let noun = "\t[m1][b]can[/b] [c]noun[/c][/m]\n\t[m2]a closed box of thin metal[/m]\n";
+    let can = part("I.", &format!("{verb}{}", topic("Abilities"))) + &part("II.", &format!("{noun}{}", topic("Boxes")));
+    let one = |word: &str, of: &str| format!("{word}\n\t[m1][b]{word}[/b] [c]noun[/c][/m]\n\t[m2]what the word {word} says of itself[/m]\n{}", topic(of));
+    let boxes = ["crate", "carton", "casket", "trunk"];
+    let body = format!("can\n{can}{}{}I\n\t[m1][b]I[/b] [c]pronoun[/c][/m]\n\t[m2]the person who speaks[/m]\n", boxes.map(|w| one(w, "Boxes")).concat(), one("talent", "Abilities"));
+    let b = Book::new("en.dsl", &dsl("English", "English", &body)).ready();
+    assert_eq!(b.of("crate"), "topic: [Boxes] can, carton, casket, trunk");
+    assert_eq!(b.of("can"), "topic: [Abilities] talent [Boxes] carton, casket, crate, trunk");
 }
 
 /// "Marsh hawk" has some lines of its own in the article "marsh". In some files it leads to that
@@ -633,7 +663,8 @@ fn phrases_in_the_article_of_their_word() {
     let ar = |word: &str, text: &str| format!("<ar><k>{word}</k>\n{}</ar>\n", text.replace('{', "<kref>").replace('}', "</kref>"));
     let copies: String = words.iter().map(|w| ar(w, marsh)).chain(others.iter().map(|(w, text)| ar(w, text))).collect();
     let copies = Book::new("w.xdxf", &format!("<?xml version=\"1.0\"?>\n<xdxf lang_from=\"ENG\" lang_to=\"ENG\" format=\"visual\"><full_name>Little</full_name>\n{copies}</xdxf>")).ready();
-    assert_eq!(leads.of("Marsh hawk"), "syn: Hen harrier, Mouse hawk; card: Marsh, Marsh fever");
+    // Nothing tells that the first file is in one language.
+    assert_eq!(leads.of("Marsh hawk"), "syn: Hen harrier, Mouse hawk; same: [A bird of prey] Hawk; card: Marsh, Marsh fever");
     assert_eq!(copies.of("Marsh hawk"), "syn: Hen harrier, Mouse hawk; card: Marsh");
     assert_eq!(copies.of("Marsh fever"), "near: Ague; card: Marsh");
     for b in [leads, copies] {
@@ -686,6 +717,97 @@ fn words_of_one_root() {
     assert_eq!(of(167), "");
     // The same name under a citation or a word of many articles says nothing.
     assert_eq!((of(47).as_str(), of(127).as_str()), ("", "family: unfiphu, fiphuer"));
+}
+
+/// A list with all forms of all words, and a Hunspell dictionary that knows them.
+#[test]
+fn forms_are_no_words_of_one_root() {
+    let some = |n: usize, of: &str| of.split(' ').nth(n % of.split(' ').count()).unwrap().to_string();
+    let stem = |n: usize| some(n, "bar den gol kim lut mer nos pil rug sat tev") + &some(n / 11, "vod zan fip hul gor kas led mig");
+    let book = |forms: &[&str], spelled: bool| {
+        let mut words: Vec<(String, String)> = Vec::new();
+        for n in 0..88 {
+            words.push((stem(n), stem(n)));
+            words.extend(forms.iter().map(|f| (stem(n) + f, stem(n))));
+            words.extend((n % 2 == 0).then(|| (stem(n) + "ik", stem(n))));
+        }
+        words.sort();
+        let list = words.iter().map(|(w, of)| format!("{w}\n\t[m1]{of}[/m]\n")).collect::<String>();
+        let dic = (0..88).map(|n| format!("{}/A\n", stem(n))).collect::<String>();
+        let (dsl, dic) = (dsl("English", "German", &list), format!("88\n{dic}"));
+        // "Ik" is no form, but this dictionary makes it like one.
+        let aff = "SET UTF-8\nSFX A Y 5\nSFX A 0 om .\nSFX A 0 ami .\nSFX A 0 ov .\nSFX A 0 u .\nSFX A 0 ik .\n";
+        let files: &[(&str, &[u8])] = &[("a.dsl", dsl.as_bytes()), ("en.aff", aff.as_bytes()), ("en.dic", dic.as_bytes())];
+        Book::of_files(if spelled { files } else { &files[..1] }).ready()
+    };
+    let family = |b: &Book, w: &str| b.of(w).split("; ").find(|g| g.starts_with("family: ")).unwrap_or("").to_string();
+    let forms = ["om", "ami", "ov", "u"];
+    let (plain, spelled) = (book(&forms, false), book(&forms, true));
+    assert!(family(&plain, "barvod").contains("barvodami"), "{}", family(&plain, "barvod"));
+    // The forms are gone, and one that is read has the word itself.
+    assert!(!family(&spelled, "barvod").contains("barvodami"), "{}", family(&spelled, "barvod"));
+    assert_eq!(family(&spelled, "barvodami"), "family: barvod");
+    // A list without them loses nothing.
+    assert_eq!(family(&book(&[], true), "barvod"), "family: barvodik");
+}
+
+/// "Fand" has an article of its own, and only the file with forms knows that it is "finden".
+#[test]
+fn an_irregular_form_has_the_family_of_its_word() {
+    let words = ["fand", "finden", "Finder", "erfinden", "Montag", "Montage", "getäuscht", "tauschen", "Gefahren", "fahren", "gar", "gären", "ging", "gehen"];
+    let articles: String = words.iter().map(|w| format!("{w}\n\t[m1]{}[/m]\n", if w.contains("find") || w.contains("Find") { "finden" } else { "-" })).collect();
+    // The dictionary does not name its language, and neither do the files.
+    let text = dsl("", "", &articles);
+    let dic = "9\nfand st:finden\nMontage st:Montag\ngetauscht st:tauschen\ngefahren st:fahren\ngar st:garen\nging st:gehen\nfinden\nFinder\nfahren\n";
+    let book = |files: &[(&str, &str)]| {
+        let all: Vec<(&str, &[u8])> = [("a.dsl", text.as_bytes())].into_iter().chain(files.iter().map(|f| (f.0, f.1.as_bytes()))).collect();
+        Book::of_files(&all).ready()
+    };
+    let family = |b: &Book, w: &str| b.of(w).split("; ").find(|g| g.starts_with("family: ")).unwrap_or("").to_string();
+    let other = [("a1.aff", "SET UTF-8\n"), ("a1.dic", "3\nfound st:find\nfand st:gehen\nhouse\n")];
+    let own = [("b1.aff", "SET UTF-8\n"), ("b1.dic", dic)];
+    let german = book(&[other, own].concat());
+    assert!(family(&german, "fand").starts_with("family: [finden] finden"), "{}", family(&german, "fand"));
+    assert_eq!(family(&german, "ging"), "family: [gehen] gehen");
+    // What letters can tell is left to them.
+    assert!(!family(&german, "Montage").contains("[Montag]"));
+    // Marks and capitals make other words: the file has "getauscht", "gefahren" and "garen".
+    for w in ["getäuscht", "Gefahren", "gar"] {
+        assert_eq!(family(&german, w), "", "{w}");
+    }
+    assert_eq!(family(&book(&[]), "fand"), "");
+}
+
+/// "Find" and "found": many words differ in a vowel only, so the articles decide.
+#[test]
+fn another_vowel_in_the_root() {
+    let article = |w: &str, lines: &[&str]| format!("{w}\n{}", lines.iter().map(|l| format!("\t[m1]{l}[/m]\n")).collect::<String>());
+    let german = Book::new("de.dsl", &dsl("German", "German", &[
+        article("befinden", &["für etwas halten, feststellen", "[b]Befund[/b], was jemand festgestellt hat"]),
+        article("Befund", &["Ergebnis einer Prüfung"]),
+        article("Befand", &["ein Fluss in Afrika"]),
+        article("Befundbuch", &["Heft für Ergebnisse"]),
+    ].concat())).ready();
+    let family = |book: &Book, w: &str| book.of(w).split("; ").find(|g| g.starts_with("family: ")).unwrap_or("").to_string();
+    // A line of the article begins with the word, and it goes both ways.
+    assert_eq!(family(&german, "befinden"), "family: Befund");
+    assert!(family(&german, "Befund").starts_with("family: befinden"), "{}", family(&german, "Befund"));
+
+    let english = Book::new("de-en.dsl", &dsl("German", "English", &[
+        article("Fund", &["discovery"]),
+        article("finden", &["discover"]),
+        article("Fonds", &["fund"]),
+        article("sang", &["past tense of [i]singen[/i]"]),
+        article("singen", &["chant"]),
+        article("sengen", &["scorch"]),
+        article("Hölle", &["hell"]),
+        article("Halle", &["hall"]),
+        article("hell", &["bright"]),
+    ].concat())).ready();
+    // Their translations are alike, or one names the other. "Fund" in English is another word.
+    assert_eq!(family(&english, "Fund"), "family: finden");
+    assert_eq!(family(&english, "singen"), "family: sang");
+    assert_eq!(family(&english, "Hölle"), "");
 }
 
 /// The lists of dictd leave out hyphens, and several of their words may have one article.
