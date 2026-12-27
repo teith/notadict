@@ -179,7 +179,20 @@ impl<R: Runtime> Host<R> {
         Ok(())
     }
 
+    pub fn reading(&self, _: &WebviewWindow<R>, _word: &str, _tab: u32) -> Result<(), String> {
+        Ok(())
+    }
+
     pub fn volume_keys(&self, _on: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Nobody stops an app here because it is not seen.
+    pub fn busy(&self, _: &WebviewWindow<R>, _work: serde_json::Value) -> Result<bool, String> {
+        Ok(true)
+    }
+
+    pub fn ask_to_tell(&self, _: &WebviewWindow<R>) -> Result<(), String> {
         Ok(())
     }
 

@@ -1,10 +1,11 @@
 <script lang="ts">
   import { flushSync, setContext, tick, untrack } from 'svelte';
   import { backend, native, type Dict, type Found, type Start, type Suggestions, type TextHit } from './lib/backend';
+  import { over, turn as inTurn } from './lib/away';
   import { readable, textOf, type Article } from './lib/article';
   import type { FrameMessage } from './lib/Card.svelte';
   import { bar, buttons, places, type ButtonId, type Place } from './lib/bars.svelte';
-  import DictIcon from './lib/DictIcon.svelte';
+  import DictIcon, { learn } from './lib/DictIcon.svelte';
   import { drop, favorites, keep, kept } from './lib/favorites.svelte.ts';
   import { fit } from './lib/fit';
   import Grip from './lib/Grip.svelte';
@@ -20,12 +21,14 @@
   import { asked, parts, type PartId } from './lib/options/parts.svelte.ts';
   import Page from './lib/Page.svelte';
   import { SEATS, WordPage } from './lib/page.svelte.ts';
+  import { lookedThrough } from './lib/recordings.svelte.ts';
   import { onscroll } from './lib/lists.svelte';
   import Rows from './lib/Rows.svelte';
   import { dueCount } from './lib/learn.svelte';
   import SideArrows from './lib/SideArrows.svelte';
   import { opened } from './lib/opened';
   import { cache, load, look, paint, painted, panelOn, prefs, setSystemDynamic, setSystemFont, store, tiedOn } from './lib/settings.svelte.ts';
+  import { film } from './lib/film.svelte.ts';
   import { play } from './lib/sound';
   import { countDict, countWord } from './lib/stats.svelte';
   import { reopen, step, turn, type Tab } from './lib/tabs';
@@ -49,7 +52,7 @@
    * quicker; until then nothing is where these belong.
    */
   let more = $state.raw<Partial<typeof import('./lib/more')>>({});
-  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, DictInfo, Dicts, Favorites, goOn, GroupPick, Headwords, Help, NoteEdit,
+  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, DictInfo, Dicts, Favorites, Film, goOn, GroupPick, Headwords, Help, NoteEdit,
     Progress, Reading, Review, Settings, Sheet, TabCards, Texts, wish, WordPanel } = $derived(more);
   const read = () => import('./lib/more').then((all) => void (more = all), () => {});
 
@@ -68,6 +71,7 @@
   /** Missing until they are known. */
   let suggestions = $state.raw<Suggestions & { query: string }>();
   let dicts = $state<Dict[]>([]);
+  $effect.pre(() => learn(dicts));
   let loaded = $state(false);
   /** Ids of the dictionaries being indexed, with commas between them. */
   let working = $state('');
@@ -208,7 +212,7 @@
   function pageOf(x: Tab) {
     let p = pages.find((p) => p.tab === x.id && p.word === x.word && p.from === x.from);
     if (!p) {
-      p = new WordPage(x.id, x.word, x.scroll, x.from);
+      p = new WordPage(x.id, x.word, x.scroll, x.from, x.spot);
       pages = [...pages, p];
     }
     p.listed = !!x.listed;
@@ -927,6 +931,7 @@
     loaded = true;
     // The same list must not disturb the reader.
     if (next && JSON.stringify(next) !== JSON.stringify(dicts)) dicts = next;
+    if (!how.quick) lookedThrough();
     return next;
   }
   /** So many dictionaries are indexed at the same time. A browser has one thread for all of them, and a phone needs one for the reader. */
@@ -956,10 +961,14 @@
       return ids;
     };
     const now = new Set<string>();
+    let most = 1;
     const work = async () => {
       for (let ids; (ids = next()).length; ) {
         ids.forEach((id) => now.add(id));
         working = [...now].join();
+        const left = dicts.filter(isNew).length;
+        most = Math.max(most, left);
+        await inTurn('index', t('indexing'), dicts.find((d) => d.id === ids[0])?.name ?? '', most > 1 ? 1 - left / most : null);
         const done = await backend.call('index_all', { ids }).catch(fail);
         ids.forEach((id) => now.delete(id));
         for (const d of done ?? []) {
@@ -974,6 +983,7 @@
     // A look at the folders meanwhile may have answered later than some of them, though it knows less.
     await scan({ quick: true });
     working = '';
+    over('index');
     settled = true;
     again();
     void backend.call('warm', {}).catch(fail);
@@ -1039,8 +1049,10 @@
   async function reindex(d: Dict) {
     lower();
     working = d.id;
+    await inTurn('index', t('indexing'), d.name, null);
     const done = await backend.call('index', { id: d.id, again: true }).catch(fail);
     working = '';
+    over('index');
     if (!done) return;
     dicts[dicts.findIndex((x) => x.id === d.id)] = done;
     if (done.state === 'ready') say(count('words', done.words));
@@ -1337,6 +1349,10 @@
   later(() => void $effect.root(() => {
     $effect(() => backend.popupFull(prefs.popupFull));
     $effect(() => {
+      // Android may take the page away from the app, and the next one goes on here.
+      if (!waits && !popup) backend.reading(screen.at === 'word' ? now?.word ?? '' : '', tab);
+    });
+    $effect(() => {
       if (!waits) backend.volumeKeys(prefs.volumeKeys && (screen.at === 'word' || prefs.reader));
     });
     if (backend.cover) $effect(foresee);
@@ -1505,7 +1521,7 @@
     <div class={['stage', { gone: showList && !wide, moving }]} bind:this={stage} style:transform={moving ? across(edging ? sizing! : pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
       {#each pages as p (p.key)}
         <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} tall={tallest} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
-          onmessage={(m) => onmessage(p, m)} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onwhole={seen || (found && !found.dicts.length && !suggestions) ? undefined : whole} onopen={open}
+          onmessage={(m) => onmessage(p, m)} ontwice={() => { if (prefs.doubleTap && muted.only && p === page) void all(p.current); }} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) [now.scroll, now.spot] = [p.scroll, p.spot]; }} onwhole={seen || (found && !found.dicts.length && !suggestions) ? undefined : whole} onopen={open}
           onall={() => { unmute(); choose(''); }} onnote={() => note(found?.word ?? p.word)}
           onmenu={(id) => { menuOf = id; raise('article'); }} similar={wide ? undefined : words} />
       {/each}
@@ -1630,6 +1646,9 @@
         <button class="item" onclick={() => all(page?.current)}><Icon name="show" />{t('unmute')}</button>
       {/if}
     </Sheet>
+  {/if}
+  {#if film.data && Film}
+    {#key film.data}<Film data={film.data} onclose={() => (film.data = undefined)} onfail={() => say(t('noSound'))} />{/key}
   {/if}
 </div>
 

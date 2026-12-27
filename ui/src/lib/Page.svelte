@@ -12,7 +12,7 @@
   import Sites from './Sites.svelte';
   import type { Rules } from './swipe';
 
-  let { page, active, dark, looks, tall, above, below, aside, dim, led, swipes, finding, mark, onmessage, onmove, onwhole, onopen, onall, onnote, onmenu, similar }: {
+  let { page, active, dark, looks, tall, above, below, aside, dim, led, swipes, finding, mark, onmessage, ontwice, onmove, onwhole, onopen, onall, onnote, onmenu, similar }: {
     page: WordPage;
     active: boolean;
     dark: boolean;
@@ -31,6 +31,8 @@
     finding: string;
     mark?: { id: string; index: number };
     onmessage: (m: FrameMessage) => void;
+    /** Two taps on an empty place outside of the articles, which tell about theirs themselves. */
+    ontwice: () => void;
     /** The page was scrolled, by so much. */
     onmove: (by: number) => void;
     /** Every article that is on the screen has come. Missing when nobody waits for that, or when it would not be all. */
@@ -112,7 +114,7 @@
     return () => (page.view = undefined);
   });
   $effect(() => {
-    if (found && page.want) void tick().then(() => (main.scrollTop = page.want));
+    if (found && page.want) void tick().then(() => main && settle());
   });
 
   // ---- Another width, when the list of words comes or goes. Text cannot be laid out anew in
@@ -196,10 +198,29 @@
     // The page may be gone by now.
     if (main) held = { id, top: line === undefined ? from(c) : top + line, line, at: 0, until: 0 };
   }
+  /** Goes back to where the reader was, as far as that is known before the article at that place has come. */
+  function seek() {
+    const { spot } = page;
+    const i = spot ? shown.findIndex((d) => d.id === spot.id) : -1;
+    if (i >= placed.length) {
+      deepen(i + 1, tall);
+      return void tick().then(() => main && page.want && seek());
+    }
+    const c = spot && card(spot.id);
+    if (c) page.want = Math.max(1, main.scrollTop + from(c) + Math.min(spot.into, c.clientHeight));
+    main.scrollTop = page.want;
+    arrive();
+  }
+  /** Whether the page has come there, and nothing will move it. */
+  function arrive() {
+    const { spot, want } = page;
+    if (!want || Math.abs(main.scrollTop - want) >= 2) return;
+    if (!spot || come.has(spot.id) || !open.some((d) => d.id === spot.id)) [page.want, page.scroll] = [0, main.scrollTop];
+  }
   /** Goes where the page should be, once heights are known. */
   function settle() {
     const c = held && card(held.id);
-    if (page.want) main.scrollTop = page.want;
+    if (page.want) seek();
     else if (bound) rush('auto');
     else if (pinned) bring(pinned, 'auto');
     else if (held && c) {
@@ -248,6 +269,11 @@
   $effect(() => {
     if (!onwhole) later(() => (turns = Infinity));
   });
+  function ready(id: string) {
+    come.add(id);
+    if (page.want && page.spot?.id === id) void tick().then(() => main && settle());
+    void whole();
+  }
   /** The height of an article that has come may leave no room for the others. */
   async function whole() {
     await tick();
@@ -273,19 +299,27 @@
     const at = main.scrollTop;
     // The page finds its place by itself: that is no reading, and the bars stay.
     const alone = !!page.want || (!!held && Date.now() < held.until);
-    if (Math.abs(at - page.want) < 2) page.want = 0;
+    arrive();
     if (!page.want) page.scroll = at;
+    look();
     if (Math.abs(at - lastTop) > 12) {
       onmove(alone ? 0 : at < 80 ? -1 : at - lastTop);
       lastTop = at;
     }
-    look();
   }
   function look() {
-    let id = '';
-    for (const c of main.querySelectorAll<HTMLElement>('[data-dict]')) {
-      if (id && from(c) > 80) break;
-      id = c.dataset.dict!;
+    // The last one that begins above this line. There may be two hundred, and this runs with every move.
+    const all = main.querySelectorAll<HTMLElement>('[data-dict]');
+    let [a, b] = [0, all.length - 1];
+    while (a < b) {
+      const m = (a + b + 1) >> 1;
+      if (from(all[m]) > 80) b = m - 1; else a = m;
+    }
+    let id = all[a]?.dataset.dict ?? '';
+    if (id && !page.want) {
+      // The end of the one before it may still be there.
+      const top = a && from(all[a - 1]) + all[a - 1].clientHeight > 0 ? all[a - 1] : all[a];
+      page.spot = { id: top.dataset.dict!, into: Math.round(-from(top)) };
     }
     const at = main.scrollTop;
     if (pinned) id = pinned;
@@ -369,6 +403,20 @@
     store('closed', closed);
   }
 
+  /** The same rules as in frame.js. */
+  function twice(el: HTMLElement) {
+    let last: MouseEvent | undefined;
+    const click = (e: MouseEvent) => {
+      const before = last;
+      last = undefined;
+      if ((e.target as Element).closest('button, a, input, [data-dict]')) return;
+      if (before && e.timeStamp - before.timeStamp < 400 && Math.hypot(e.clientX - before.clientX, e.clientY - before.clientY) < 40) ontwice();
+      else last = e;
+    };
+    el.addEventListener('click', click);
+    return () => el.removeEventListener('click', click);
+  }
+
   function receive(m: FrameMessage) {
     if (m.type === 'touch') free();
     else if (m.type === 'found') page.hits[m.id] = m.count;
@@ -382,7 +430,7 @@
   }
 </script>
 
-<main class={{ active, led, veiled, beside: room > 0 }} style:--above={`${above}px`} style:--below={`${below}px`} style:--aside={room ? `${room}px` : null} style:opacity={veiled || (!active && aside !== room) ? 0 : dim ? 1 - dim : null} bind:this={main} {onscroll} onpointerdown={free} onwheel={free} aria-hidden={!active}>
+<main class={{ active, led, veiled, beside: room > 0 }} style:--above={`${above}px`} style:--below={`${below}px`} style:--aside={room ? `${room}px` : null} style:opacity={veiled || (!active && aside !== room) ? 0 : dim ? 1 - dim : null} bind:this={main} {@attach twice} {onscroll} onpointerdown={free} onwheel={free} aria-hidden={!active}>
   {#if found}
     <NoteCard word={found.word} onedit={onnote} />
     {#if found.dicts.length}
@@ -391,7 +439,7 @@
       {/if}
       {#each placed as d, i (seat(d.id))}
         <Card bind:this={() => cards[seat(d.id)], (card) => (cards[seat(d.id)] = card)} id={d.id} name={d.name} word={d.words.join('\n')} place={() => placeIn(d.id)} look={lookOf(d.id, looks)} scale={prefs.scale} zoom={prefs.views[d.id]?.scale} colored={prefs.colored} {dark} wait={open.indexOf(d) >= turns} eager={i < 3 || !!finding}
-          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} {active} unseen={!!onwhole} {swipes} onmessage={receive} width={late[d.id]} onsize={(line) => onsize(d.id, line)} onready={() => { come.add(d.id); whole(); }} onmenu={() => onmenu(d.id)} />
+          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} {active} unseen={!!onwhole} {swipes} onmessage={receive} width={late[d.id]} onsize={(line) => onsize(d.id, line)} onready={() => ready(d.id)} onmenu={() => onmenu(d.id)} />
       {/each}
       {#if placed.length < shown.length}
         <div class="end" bind:this={end}></div>

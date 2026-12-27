@@ -321,9 +321,23 @@ impl<R: Runtime> Host<R> {
         self.run_in::<Value>(w, "keyboard", json!({})).map(drop)
     }
 
+    /// What is being read in the app and in which tab, for a page that has to begin anew. Empty on other screens.
+    pub fn reading(&self, w: &WebviewWindow<R>, word: &str, tab: u32) -> Result<(), String> {
+        self.run_in::<Value>(w, "reading", json!({ "word": word, "tab": tab })).map(drop)
+    }
+
     /// Whether the volume keys turn pages.
     pub fn volume_keys(&self, on: bool) -> Result<(), String> {
         self.run::<Value>("volumeKeys", json!({ "full": on })).map(drop)
+    }
+
+    /// What the app is busy with, or null. Answers whether that may go on out of sight.
+    pub fn busy(&self, w: &WebviewWindow<R>, work: Value) -> Result<bool, String> {
+        Ok(self.run_in::<Picked>(w, "busy", json!({ "work": work }))?.picked)
+    }
+
+    pub fn ask_to_tell(&self, w: &WebviewWindow<R>) -> Result<(), String> {
+        self.run_in::<Value>(w, "askToTell", json!({})).map(drop)
     }
 
     /// Leaves the popup for the app itself.

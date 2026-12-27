@@ -196,6 +196,43 @@ impl ReadAt for Known {
     }
 }
 
+/// A file that was cut into parts.
+pub struct Joined {
+    /// Each with the place where it begins.
+    parts: Vec<(u64, Source)>,
+    len: u64,
+}
+impl Joined {
+    pub fn new(files: Vec<Source>) -> Self {
+        let mut len = 0;
+        let mut begin = |f: &Source| {
+            len += f.len();
+            len - f.len()
+        };
+        let parts = files.into_iter().map(|f| (begin(&f), f)).collect();
+        Joined { parts, len }
+    }
+}
+impl ReadAt for Joined {
+    fn len(&self) -> u64 {
+        self.len
+    }
+    fn read_at(&self, mut pos: u64, mut buf: &mut [u8]) -> std::io::Result<()> {
+        while !buf.is_empty() {
+            let after = self.parts.partition_point(|p| p.0 <= pos);
+            let (begin, file) = after.checked_sub(1).map(|i| &self.parts[i]).ok_or(std::io::ErrorKind::UnexpectedEof)?;
+            let left = (begin + file.len()).saturating_sub(pos).min(buf.len() as u64) as usize;
+            if left == 0 {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+            let (now, rest) = buf.split_at_mut(left);
+            file.read_at(pos - begin, now)?;
+            (pos, buf) = (pos + left as u64, rest);
+        }
+        Ok(())
+    }
+}
+
 /// Opens `.dz`/`.gz` transparently.
 pub fn open_gz(src: Source) -> Result<Source> {
     match DictZip::open(src.clone())? {

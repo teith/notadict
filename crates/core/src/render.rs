@@ -68,7 +68,7 @@ impl Look {
 /// Whether articles are converted from markup of the format. Others are pages by
 /// themselves: their classes only look like ours, `ex` or `def` say.
 fn own_markup(format: &str) -> bool {
-    !matches!(format, "mdx" | "slob")
+    !matches!(format, "mdx" | "slob" | "zim" | "aard")
 }
 
 /// Where pages take pictures, styles and scripts from.
@@ -456,6 +456,77 @@ fn parse_tag(s: &str) -> Option<Tag<'_>> {
     }
 }
 
+/// What becomes of an attribute, see [`with_attributes`].
+pub(crate) enum Attribute {
+    Same,
+    Gone,
+    New(String),
+}
+
+/// Goes through the attributes of a page, without looking into its scripts and styles. `f` is
+/// given the name of a tag, of an attribute, both in small letters, and the value.
+pub(crate) fn with_attributes(html: &str, mut f: impl FnMut(&str, &str, &str) -> Attribute) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = memchr::memchr(b'<', rest.as_bytes()) {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        if rest.starts_with("<!--") {
+            rest = rest.find("-->").map_or("", |n| &rest[n + 3..]);
+            continue;
+        }
+        let Some(tag) = parse_tag(rest) else {
+            out.push('<');
+            rest = &rest[1..];
+            continue;
+        };
+        let source = &rest[..tag.len];
+        rest = &rest[tag.len..];
+        // Mostly nothing changes, and then the tag stays as it is written.
+        let mut new: Option<String> = None;
+        for (i, (key, value)) in tag.attrs.iter().enumerate() {
+            let what = value.map_or(Attribute::Same, |v| f(&tag.name, &key.to_ascii_lowercase(), &entities(v)));
+            if new.is_none() && !matches!(what, Attribute::Same) {
+                let mut begin = format!("<{}", tag.name);
+                tag.attrs[..i].iter().for_each(|a| write_attribute(&mut begin, a.0, a.1));
+                new = Some(begin);
+            }
+            let Some(new) = &mut new else { continue };
+            match what {
+                Attribute::Same => write_attribute(new, key, *value),
+                Attribute::Gone => {}
+                Attribute::New(v) => {
+                    let mut safe = String::new();
+                    escape(&mut safe, &v);
+                    write_attribute(new, key, Some(&safe));
+                }
+            }
+        }
+        match new {
+            Some(new) => {
+                out.push_str(&new);
+                out.push_str(if source.ends_with("/>") { "/>" } else { ">" });
+            }
+            None => out.push_str(source),
+        }
+        if matches!(tag.name.as_str(), "script" | "style") {
+            let (inside, after) = rest.split_at(find_ci(rest, &format!("</{}", tag.name)).unwrap_or(rest.len()));
+            out.push_str(inside);
+            rest = after;
+        }
+    }
+    out + rest
+}
+fn write_attribute(out: &mut String, key: &str, value: Option<&str>) {
+    out.push(' ');
+    out.push_str(key);
+    if let Some(v) = value {
+        out.push_str("=\"");
+        out.push_str(&v.replace('"', "&quot;"));
+        out.push('"');
+    }
+}
+
 /// Tells frame.js that a tap here plays a recording from a site.
 fn far_sound(url: &str) -> String {
     let mut out = String::from(" data-notadict-sound=\"");
@@ -735,7 +806,7 @@ fn address(s: &str) -> (&str, &str) {
 }
 
 /// Characters that an attribute cannot have as they are.
-fn entities(s: &str) -> String {
+pub(crate) fn entities(s: &str) -> String {
     if !s.contains('&') {
         return s.into();
     }
@@ -768,7 +839,7 @@ fn dark_picture(name: &str, data: Vec<u8>) -> Vec<u8> {
     }
 }
 
-fn join(dir: &str, name: &str) -> String {
+pub(crate) fn join(dir: &str, name: &str) -> String {
     let mut parts: Vec<&str> = if name.starts_with('/') { vec![] } else { dir.split('/').filter(|p| !p.is_empty()).collect() };
     for p in name.split('/') {
         match p {

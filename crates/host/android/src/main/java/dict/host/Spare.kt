@@ -199,6 +199,8 @@ fun leave(activity: Activity): Boolean {
         spare = Spare(page.view, page.name, activity)
         return own
     }
+    // Whatever it was busy with ends with it.
+    if (activity !is Popup) over()
     waiting.remove(page.name)
     if (own) destroy(page.view) else drop(page.view, page.name)
     return false
@@ -247,6 +249,7 @@ fun lost(page: WebView): Boolean {
         // Two windows may be seen and lose their pages together. But when the next page goes the same way, it is not the system.
         if (since >= 60_000) lostAt += since else if (since > 500) return false
     }
+    if (activity !is Popup) over()
     val name = pages.remove(activity)!!.name
     starts.remove(name)
     // A popup has nothing but its word, and in the app that may not have been shown yet.
@@ -263,14 +266,28 @@ fun lost(page: WebView): Boolean {
     return true
 }
 
+/** The next page of the app goes on with the article, unless another word has come. */
+private fun goOn(activity: Activity) {
+    if (textOf(activity.intent) == null) reading[activity]?.let { (word, tab) -> activity.intent = opened(word, tab) }
+}
+
 private fun again(activity: Activity) {
     if (activity.isFinishing) return
+    if (activity is Lasting) {
+        goOn(activity)
+        expect(activity)
+    }
     // A popup may have had the page of another one.
     if (activity !is Lasting) activity.recreate()
     else if (coverOf(activity) != null) activity.again()
     else {
         cover(activity, null)
         // The page comes after the first frame of it.
-        activity.window.decorView.postOnAnimation { main.post { if (!activity.isDestroyed) activity.again() } }
+        activity.window.decorView.postOnAnimation { main.post {
+            if (activity.isDestroyed) return@post
+            // Whoever has come back with the icon of the app has brought an intent without a word meanwhile.
+            goOn(activity)
+            activity.again()
+        } }
     }
 }
