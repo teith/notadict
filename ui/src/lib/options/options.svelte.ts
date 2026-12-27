@@ -71,7 +71,7 @@ export const options: Option[] = [
   { part: 'article', name: 'fontSize', find: 'findScale', kind: 'view', view: Scale },
   { part: 'article', name: 'setCondensed', about: 'setCondensedAbout', kind: 'toggle', key: 'condensed' },
   { part: 'article', name: 'setExtra', about: 'setExtraAbout', kind: 'toggle', key: 'extra' },
-  { part: 'article', name: 'setCollapse', find: 'findCollapse', kind: 'choose', key: 'collapseAfter', choices: few },
+  { part: 'article', name: 'setCollapse', about: 'setCollapseAbout', find: 'findCollapse', kind: 'choose', key: 'collapseAfter', choices: few },
   { part: 'article', name: 'setStop', kind: 'choose', key: 'stopAfter', choices: few },
   { part: 'article', name: 'setLink', about: 'setLinkAbout', kind: 'choose', key: 'linkDict', choices: () => [['first', t('linkFirst')], ['only', t('linkOnly')], ['', t('linkUsual')]] },
   { part: 'article', name: 'setAutoplay', about: 'setAutoplayAbout', find: 'findAutoplay', kind: 'toggle', key: 'autoplay' },

@@ -251,6 +251,9 @@
   /** Finds out how high the article is now, on the screen or not, and where its line is. */
   export const measure = () => ask({ type: 'measure' });
 
+  /** An article that was never opened waits until it is near the screen again. */
+  export const rest = () => void (loaded || (near = false));
+
   /** Whether the reader has just touched this very article: a script could send what it has read to a site. */
   const touched = () => document.activeElement === frame && navigator.userActivation?.isActive !== false;
 

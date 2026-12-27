@@ -243,6 +243,7 @@
  "setColored": "Színes fejlécek",
  "setColoredAbout": "Minden szótárnak saját színe van",
  "setCollapse": "Kibontott szótárak",
+ "setCollapseAbout": "A(z) „Tartalom” gomb hosszan nyomva a lap összes szótárát összecsukja vagy kibontja.",
  "setStop": "Szótárak oldalanként",
  "setLink": "Szócikkben lévő hivatkozás után",
  "setLinkAbout": "Hol legyen a hivatkozást tartalmazó szótár. Ha a szó nincs meg benne, a többi nyílik meg.",

@@ -243,6 +243,7 @@
  "setColored": "Titoli colorati",
  "setColoredAbout": "Ogni dizionario ha il suo colore",
  "setCollapse": "Dizionari espansi",
+ "setCollapseAbout": "Una pressione lunga sul pulsante «Indice» comprime o espande tutti i dizionari della pagina.",
  "setStop": "Dizionari per pagina",
  "setLink": "Dopo un link in un articolo",
  "setLinkAbout": "Dove sta il dizionario del link. Se non ha la parola, si aprono gli altri.",

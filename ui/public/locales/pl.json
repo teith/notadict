@@ -243,6 +243,7 @@
  "setColored": "Kolorowe nagłówki",
  "setColoredAbout": "Każdy słownik ma swój kolor",
  "setCollapse": "Rozwinięte słowniki",
+ "setCollapseAbout": "Długie przytrzymanie przycisku „Spis” zwija lub rozwija wszystkie słowniki na stronie.",
  "setStop": "Słowniki na stronie",
  "setLink": "Po linku w artykule",
  "setLinkAbout": "Gdzie ma być słownik z linkiem. Jeśli nie ma w nim słowa, otworzą się pozostałe.",

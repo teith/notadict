@@ -243,6 +243,7 @@
  "setColored": "Colourful headings",
  "setColoredAbout": "Every dictionary has its own colour",
  "setCollapse": "Unfolded dictionaries",
+ "setCollapseAbout": "A long press on the “Contents” button folds and unfolds all dictionaries on the page.",
  "setStop": "Dictionaries on a page",
  "setLink": "After a link in an article",
  "setLinkAbout": "Where the dictionary with the link stands. If it does not have the word, the others open.",

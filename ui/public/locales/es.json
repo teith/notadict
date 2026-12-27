@@ -243,6 +243,7 @@
  "setColored": "Títulos de colores",
  "setColoredAbout": "Cada diccionario tiene su color",
  "setCollapse": "Diccionarios desplegados",
+ "setCollapseAbout": "Una pulsación larga en el botón «Índice» pliega o despliega todos los diccionarios de la página.",
  "setStop": "Diccionarios por página",
  "setLink": "Tras un enlace en un artículo",
  "setLinkAbout": "Dónde aparece el diccionario del enlace. Si no tiene la palabra, se abren los demás.",

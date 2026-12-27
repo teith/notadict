@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A long press on “Contents” folds all dictionaries on the page, so that it becomes a list of them, and one more unfolds them. The dictionary being read stays on the screen, and the next word opens as usual.
 - A long press on the buttons that turn pages goes to the very end of the page or to its start, and on those of dictionaries to the last or the first one. It works on the arrows at the sides of the screen and on the bars.
 - Preparing related words, the search in the text of articles and the indexing of new dictionaries go on when you go to another app or turn the screen off. Before, related words stopped at once, and Android could stop the rest at any moment. A notification shows which dictionary it is at and has a button to stop it; stopped work goes on when you open the app. Android 13 and newer ask whether the app may show it when you turn one of the two switches on, and without that the work goes on all the same. Android 15 and newer allow six hours of it a day. Closing the app from the recent apps stops the work, and what was read is kept.
 - New formats: ZIM (Wikipedia and others from Kiwix, also in parts), Lingoes (LD2, LDX) with pictures and sound inside, EPWING and Electronic Book with pictures, sound, films and letters of their own, Aard (AAR) and SDict (DCT).

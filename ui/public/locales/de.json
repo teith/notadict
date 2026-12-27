@@ -243,6 +243,7 @@
  "setColored": "Farbige Überschriften",
  "setColoredAbout": "Jedes Wörterbuch hat seine eigene Farbe",
  "setCollapse": "Aufgeklappte Wörterbücher",
+ "setCollapseAbout": "Langes Drücken auf „Inhalt“ klappt alle Wörterbücher der Seite zu oder auf.",
  "setStop": "Wörterbücher pro Seite",
  "setLink": "Nach einem Link im Artikel",
  "setLinkAbout": "Wo das Wörterbuch mit dem Link steht. Fehlt das Wort darin, öffnen sich die anderen.",

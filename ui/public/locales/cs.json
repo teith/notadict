@@ -243,6 +243,7 @@
  "setColored": "Barevné nadpisy",
  "setColoredAbout": "Každý slovník má svou barvu",
  "setCollapse": "Rozbalené slovníky",
+ "setCollapseAbout": "Dlouhé podržení tlačítka „Obsah“ sbalí nebo rozbalí všechny slovníky na stránce.",
  "setStop": "Slovníků na stránce",
  "setLink": "Po odkazu v článku",
  "setLinkAbout": "Kde bude slovník s odkazem. Pokud v něm slovo není, otevřou se ostatní.",

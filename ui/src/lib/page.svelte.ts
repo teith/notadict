@@ -13,6 +13,8 @@ export interface View {
   edge(by: number): void;
   /** To the last dictionary or to the first one. */
   far(by: number): void;
+  /** Folds all dictionaries, or unfolds them when none is open. */
+  sweep(): void;
   free(): void;
   /** Remembers how high the card of a dictionary stands; the answer puts it there again when others came or went. */
   hold(id: string): () => void;
@@ -54,6 +56,10 @@ export class WordPage {
   current = $state('');
   /** Cards opened or closed on this page only. */
   opened = $state<Record<string, boolean>>({});
+  /** Whether all others are open, once they were folded or unfolded together. */
+  all = $state<boolean>();
+  /** Where the dictionary being read was before that, and where the page came to stand. */
+  folded?: { id: string; top: number; at: number };
   /** All dictionaries, however many the settings allow at once. */
   everything = $state(false);
   /** Matches of the search on the page. */

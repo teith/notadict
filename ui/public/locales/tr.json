@@ -243,6 +243,7 @@
  "setColored": "Renkli başlıklar",
  "setColoredAbout": "Her sözlüğün kendi rengi olur",
  "setCollapse": "Açık duran sözlükler",
+ "setCollapseAbout": "“İçindekiler” düğmesine uzun basış sayfadaki tüm sözlükleri kapatır ya da açar.",
  "setStop": "Sayfadaki sözlükler",
  "setLink": "Maddedeki bir bağlantıdan sonra",
  "setLinkAbout": "Bağlantının bulunduğu sözlüğün yeri. Kelime onda yoksa diğerleri açılır.",
