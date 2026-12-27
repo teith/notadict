@@ -779,8 +779,8 @@ pub fn usual(rules: &Rules, list: &dyn Headwords, w: &[u16], found: &mut Vec<Kin
     let mut out = HashSet::new();
     list.ending(w, MOST, &mut |c| {
         let start = &c[..c.len() - w.len()];
-        // "Ausgesehen" comes from "gesehen".
-        let nearer = || (2..start.len()).any(|i| common(&start[..i], often) && list.has(&c[i..]));
+        // "Ausgesehen" comes from "gesehen". But "unterstellen" is not "unt" and "erstellen": seldom beginnings do not count here.
+        let nearer = || (2..start.len()).any(|i| common(&start[..i], OFTEN) && list.has(&c[i..]));
         if common(start, often) && !there.contains(c) && !nearer() {
             out.insert(c.to_vec());
         }

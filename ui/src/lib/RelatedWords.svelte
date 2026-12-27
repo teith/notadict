@@ -100,7 +100,7 @@
   }
   /** "Ruft" with an article of its own: whoever reads "ruft … an" wants the words of "rufen". Files with forms
       take "Montage" for a form of "Montag" as well, so the dictionary has to put the two together too: one names
-      the other, or a word belongs to both. Where it has nothing for the form, or only for a noun with the same
+      the other, a word belongs to both, or both take the same beginning ("umgeht", "umgehen"). Where it has nothing for the form, or only for a noun with the same
       letters ("Macht" for "macht"), its main word is all there is. */
   async function mainOf(r: Related, word: string) {
     const small = word === word.toLowerCase() && !!r.word && r.word !== r.word.toLowerCase();
@@ -109,8 +109,10 @@
       const main = await backend.call('related', { id: dict, word: base }).catch(() => undefined);
       const own = main?.groups.find((g) => g.kind === 'family');
       if (!main || !own) continue;
-      const common = own.parts.flatMap((p) => p.words).some((w) => there.has(w));
-      if (there.size && !there.has(base) && !common) continue;
+      const words = new Set(own.parts.flatMap((p) => p.words));
+      const alike = (w: string) => w.length > word.length && w.endsWith(word) && words.has(w.slice(0, -word.length) + base);
+      const agree = there.has(base) || [...there].some((w) => words.has(w) || alike(w));
+      if (there.size && !agree) continue;
       const [first, ...rest] = own.parts;
       const parts = [{ ...first, words: [base, ...first.words.filter((w) => w !== base)] }, ...rest];
       return { ...main, word: main.word ?? base, groups: main.groups.map((g) => (g === own ? { ...g, parts } : g)) };
