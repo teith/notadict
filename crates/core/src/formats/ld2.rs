@@ -1,15 +1,19 @@
 //! Dictionaries of Lingoes, `.ld2` and `.ldx`: rows with the places of words and articles, then
 //! all words, then all articles, cut into pieces of 16 KB that are packed one by one. Everything
 //! is little-endian. The format was found out by Xiaoyun Zhu (lingoes-extractor) and Symeon Huang
-//! (kdictionary-lingoes). Pictures and sounds, and the encrypted name of the dictionary, are not
-//! read.
+//! (kdictionary-lingoes). Behind the dictionary there may be another one of the same kind with files:
+//! rows, names, pictures and sounds. The encrypted name of the dictionary is not read.
 
-use super::{base_name, dsl::{escape, heads_html, url_encode}, Article, Dictionary, Meta, Sink};
+use super::{
+    base_name,
+    dsl::{escape, heads_html, url_encode},
+    Article, Dictionary, Meta, Sink,
+};
 use crate::{
     bad,
     engine::Vfs,
     io::{read_vec, Parts, ReadAt},
-    render::entities,
+    render::{entities, mime, url_decode, with_attributes, Attribute},
     Result, Source,
 };
 use encoding_rs::{Encoding, GB18030, UTF_16LE, UTF_8};
@@ -24,7 +28,20 @@ pub struct Ld2 {
     texts: u64,
     of_words: &'static Encoding,
     of_texts: &'static Encoding,
+    files: Option<Files>,
 }
+
+/// Pictures and sounds.
+struct Files {
+    data: Pieces,
+    count: u64,
+    names: u64,
+    contents: u64,
+}
+/// Bytes of a row of a file: where its name and the file itself begin.
+const FILE_ROW: u64 = 8;
+/// The sign of a part with files.
+const FILES: u64 = 4;
 
 /// Bytes of a row: where the word and the article begin, a sign, how many other entries it
 /// leads to. The word and the article end where those of the next row begin.
@@ -45,6 +62,22 @@ struct Pieces {
     size: u64,
     len: u64,
     cache: Parts,
+}
+
+impl Pieces {
+    /// How much there is without packing and in one piece, then where each piece ends.
+    fn open(src: Source, table: u64) -> Result<Self> {
+        let sizes = read_vec(&*src, table, 8)?;
+        let (len, size) = (le(&sizes[..4]), le(&sizes[4..]));
+        if !(1 << 10..=1 << 24).contains(&size) {
+            return bad("the table of pieces is damaged");
+        }
+        let pieces = len.div_ceil(size);
+        let ends = read_vec(&*src, table + 8, (pieces + 1) * 4)?;
+        // The first number is where the first piece begins.
+        let ends = ends.chunks_exact(4).skip(1).map(|b| le(b) as u32).collect();
+        Ok(Pieces { src, at: table + 8 + (pieces + 1) * 4, ends, size, len, cache: Parts::default() })
+    }
 }
 
 impl ReadAt for Pieces {
@@ -110,19 +143,13 @@ impl Ld2 {
         if end > src.len() {
             return bad("the file is not complete");
         }
-        // How much there is without packing and in one piece, then where each piece ends.
-        let sizes = read_vec(&*src, table, 8)?;
-        let (len, size) = (le(&sizes[..4]), le(&sizes[4..]));
-        if !(1 << 10..=1 << 24).contains(&size) || rows < 2 * ROW || rows + words > len {
+        let data = Pieces::open(src.clone(), table)?;
+        if rows < 2 * ROW || rows + words > data.len {
             return bad("the table of pieces is damaged");
         }
-        let pieces = len.div_ceil(size);
-        let ends = read_vec(&*src, table + 8, (pieces + 1) * 4)?;
-        // The first number is where the first piece begins.
-        let ends: Vec<_> = ends.chunks_exact(4).skip(1).map(|b| le(b) as u32).collect();
-        let data = Pieces { src, at: table + 8 + (pieces + 1) * 4, ends, size, len, cache: Parts::default() };
+        let files = files(&src, end);
         let meta = Meta { name: base_name(path).into(), format: "LD2".into(), ..Meta::default() };
-        let mut d = Ld2 { data, meta, count: rows / ROW - 1, words: rows, texts: rows + words, of_words: UTF_8, of_texts: UTF_8 };
+        let mut d = Ld2 { data, meta, count: rows / ROW - 1, words: rows, texts: rows + words, of_words: UTF_8, of_texts: UTF_8, files };
         d.guess()?;
         Ok(d)
     }
@@ -199,6 +226,87 @@ impl Ld2 {
     }
 }
 
+/// The part with files, if there is one behind the dictionary. A damaged one takes nothing from the words.
+fn files(src: &Source, mut at: u64) -> Option<Files> {
+    // Its sign, length, the lengths of the rows, names and files, and the packed length.
+    while let Ok(head) = read_vec(&**src, at, 24) {
+        let n = |n: usize| le(&head[n * 4..n * 4 + 4]);
+        if n(0) == FILES {
+            let data = Pieces::open(src.clone(), at + 24).ok()?;
+            let whole = n(2) >= FILE_ROW && n(2) + n(3) + n(4) <= data.len;
+            return whole.then(|| Files { data, count: n(2) / FILE_ROW - 1, names: n(2), contents: n(2) + n(3) });
+        }
+        if n(0) == 0 {
+            return None;
+        }
+        at += 8 + n(1);
+    }
+    None
+}
+
+impl Files {
+    fn each(&self, f: &mut dyn FnMut(&str, (u64, u64))) -> Result<()> {
+        let mut at = 0;
+        while at < self.count {
+            let rows = (self.count - at).min(1 << 12);
+            let data = read_vec(&self.data, at * FILE_ROW, (rows + 1) * FILE_ROW)?;
+            let n = |row: u64, half: usize| le(&data[row as usize * 8 + half..][..4]);
+            for row in 0..rows {
+                let (name, end) = (n(row, 0), n(row + 1, 0));
+                let raw = read_vec(&self.data, self.names + name, end.saturating_sub(name))?;
+                let e = if raw.get(1) == Some(&0) {
+                    UTF_16LE
+                } else if std::str::from_utf8(&raw).is_ok() {
+                    UTF_8
+                } else {
+                    GB18030
+                };
+                let name = e.decode_without_bom_handling(&raw).0;
+                let (from, to) = (n(row, 4), n(row + 1, 4));
+                f(name.trim_end_matches('\0'), (from, to.saturating_sub(from)));
+            }
+            at += rows;
+        }
+        Ok(())
+    }
+}
+
+/// What an address of Lingoes leads to: a file inside the dictionary or a word.
+enum Place {
+    File(String),
+    Word(String),
+}
+fn place(address: &str) -> Option<Place> {
+    let (kind, name) = address.trim().strip_prefix("dict://")?.split_once('/')?;
+    let name = url_decode(name);
+    match kind {
+        "res" => Some(Place::File(name)),
+        // "key.[$DictID]"
+        _ if kind.starts_with("key") => Some(Place::Word(name)),
+        _ => None,
+    }
+}
+
+/// A picture is shown, a sound gets a button.
+fn file_html(name: &str) -> String {
+    let url = url_encode(name);
+    if mime(name).starts_with("image/") {
+        format!("<img src=\"{url}\">")
+    } else {
+        format!("<a class=\"snd\" href=\"sound://{url}\"></a>")
+    }
+}
+
+/// HTML inside articles names files and words as Lingoes does.
+fn with_places(html: &str) -> String {
+    with_attributes(html, |tag, key, value| match (tag, key, place(value)) {
+        ("a", "href", Some(Place::File(name))) => Attribute::New(format!("sound://{}", url_encode(&name))),
+        ("a", "href", Some(Place::Word(word))) => Attribute::New(format!("entry://{}", url_encode(&word))),
+        (_, _, Some(Place::File(name))) => Attribute::New(url_encode(&name)),
+        _ => Attribute::Same,
+    })
+}
+
 fn encoding(samples: &[Vec<u8>], cut: bool) -> &'static Encoding {
     // Every second byte of Latin letters, signs and tags is empty there.
     let (all, empty) = samples.iter().fold((0, 0), |n, s| (n.0 + s.len(), n.1 + s.iter().skip(1).step_by(2).filter(|&&b| b == 0).count()));
@@ -241,7 +349,7 @@ fn html_of(xml: &str) -> String {
     while !rest.is_empty() {
         if let Some(inner) = rest.strip_prefix("<![CDATA[") {
             let (html, after) = inner.split_once("]]>").unwrap_or((inner, ""));
-            out.push_str(html);
+            out.push_str(&with_places(html));
             rest = after;
             continue;
         }
@@ -259,11 +367,16 @@ fn html_of(xml: &str) -> String {
         rest = after;
         let close = tag.starts_with('/');
         let name = tag.trim_start_matches('/').split([' ', '/', '\t']).next().unwrap_or("");
+        // `<Ë M="dict://res/a.png" />`
+        if let (Some(Place::File(name)), false) = (attribute(tag, "M").and_then(|m| place(&entities(m))), close) {
+            out.push_str(&file_html(&name));
+            continue;
+        }
         if tag.ends_with('/') {
             match name {
                 "u" => out.push_str(" · "),
                 "n" | "br" | "BR" => out.push_str("<br>"),
-                "hr" | "img" => out.push_str(source),
+                "hr" | "img" => out.push_str(&with_places(source)),
                 _ => {}
             }
             continue;
@@ -300,6 +413,7 @@ fn html_of(xml: &str) -> String {
             ("U" | "x", true) => "</span>",
             ("Y", false) => {
                 let to = attribute(tag, "O").map(entities).unwrap_or_else(|| entities(rest.split('<').next().unwrap()));
+                let to = if let Some(Place::Word(word)) = place(&to) { word } else { to };
                 in_link = true;
                 &format!("<a href=\"entry://{}\">", url_encode(to.trim()))
             }
@@ -327,7 +441,16 @@ impl Dictionary for Ld2 {
                 sink.word(word, (n, 0));
             }
             others.iter().filter(|&&o| o < self.count).for_each(|&o| sink.word(word, (o, 0)));
-        })
+        })?;
+        match &self.files {
+            Some(files) => files.each(&mut |name, loc| sink.resource(name, loc)),
+            None => Ok(()),
+        }
+    }
+
+    fn resource_at(&self, (at, len): (u64, u64)) -> Result<Vec<u8>> {
+        let Some(files) = &self.files else { return bad("no files inside") };
+        read_vec(&files.data, files.contents + at, len)
     }
 
     fn mains(&self, f: &mut dyn FnMut(&str, (u64, u64))) -> Result<bool> {
@@ -349,18 +472,64 @@ impl Dictionary for Ld2 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::testing::{DirVfs, Words};
+    use crate::engine::testing::DirVfs;
     use std::io::Write;
 
+    /// Words and files.
+    #[derive(Default)]
+    struct Found(Vec<(String, (u64, u64))>, Vec<(String, (u64, u64))>);
+    impl Sink for Found {
+        fn word(&mut self, word: &str, loc: (u64, u64)) {
+            self.0.push((word.into(), loc))
+        }
+        fn resource(&mut self, path: &str, loc: (u64, u64)) {
+            self.1.push((path.into(), loc))
+        }
+    }
+
     /// Words, the entries they lead to, and articles.
-    const ENTRIES: [(&str, &[u32], &str); 6] = [
+    const ENTRIES: [(&str, &[u32], &str); 7] = [
         ("abaci", &[1], ""),
         ("abacus", &[], "<C><E>abaci|abacuses</E><F><H><M>ˈæbəkəs</M></H><I><N><Q>n.算盘 &amp; b</Q></N></I></F></C>"),
         ("axes", &[1, 4], ""),
         ("axis", &[], "<C><F><H /><I><N><![CDATA[<b>轴</b>]]><u /><x K=\"#880088\">see <Y O=\"big abacus\">it</Y></x></N></I></F></C>"),
         ("far", &[5], ""),
         ("远方", &[1], "<C><F><I><N>a\u{1e}b</N></I></F></C>"),
+        (
+            "鸟",
+            &[],
+            "<C><F><I><N><Ë M=\"dict://res/no 1.png\" /><Ë M=\"dict://res/a.mp3\" /><Y O=\"dict://key.[$DictID]/big%20far\">f</Y>\
+             <![CDATA[<img src=\"dict://res/no 1.png\"><a href=\"dict://key.[$DictID]/far\">b</a>]]></N></I></F></C>",
+        ),
     ];
+    const FILES_INSIDE: [(&str, &[u8]); 2] = [("a.mp3", b"sound"), ("no 1.png", b"\x89PNG picture")];
+
+    /// Pieces of 1 KB behind the table with their ends.
+    fn pieces(all: &[u8]) -> Vec<u8> {
+        let (mut ends, mut packed) = (vec![0u32], Vec::new());
+        for piece in all.chunks(1 << 10) {
+            let mut z = flate2::write::ZlibEncoder::new(Vec::new(), Default::default());
+            z.write_all(piece).unwrap();
+            packed.extend(z.finish().unwrap());
+            ends.push(packed.len() as u32);
+        }
+        let mut body = [all.len() as u32, 1 << 10].map(u32::to_le_bytes).concat();
+        body.extend(ends.iter().flat_map(|e| e.to_le_bytes()));
+        [body, packed].concat()
+    }
+
+    fn part_of_files() -> Vec<u8> {
+        let (mut rows, mut names, mut data) = (Vec::new(), Vec::new(), Vec::new());
+        for (name, file) in FILES_INSIDE.iter().chain([&("", &b""[..])]) {
+            rows.extend([names.len() as u32, data.len() as u32].map(u32::to_le_bytes).concat());
+            names.extend(name.as_bytes());
+            data.extend(*file);
+        }
+        let sizes = [rows.len(), names.len(), data.len()];
+        let body = pieces(&[rows, names, data].concat());
+        let head = [4, 16 + body.len(), sizes[0], sizes[1], sizes[2], body.len()];
+        [head.map(|n| (n as u32).to_le_bytes()).concat(), body, vec![0; 6]].concat()
+    }
 
     fn file(e: &'static Encoding, kind: u32) -> Vec<u8> {
         let text = |t: &str| if e == UTF_16LE { t.encode_utf16().flat_map(u16::to_le_bytes).collect() } else { e.encode(t).0.into_owned() };
@@ -374,16 +543,7 @@ mod tests {
             texts.extend(text(xml));
         }
         let (sizes, all) = ([rows.len(), words.len(), texts.len()], [rows, words, texts].concat());
-        let (mut ends, mut packed) = (vec![0u32], Vec::new());
-        for piece in all.chunks(1 << 10) {
-            let mut z = flate2::write::ZlibEncoder::new(Vec::new(), Default::default());
-            z.write_all(piece).unwrap();
-            packed.extend(z.finish().unwrap());
-            ends.push(packed.len() as u32);
-        }
-        let mut body = [all.len() as u32, 1 << 10].map(u32::to_le_bytes).concat();
-        body.extend(ends.iter().flat_map(|e| e.to_le_bytes()));
-        body.extend(packed);
+        let body = pieces(&all);
         let index = [0; 24];
         let mut out = b"?LDF".to_vec();
         out.resize(0x5c, 7);
@@ -395,7 +555,7 @@ mod tests {
         }
         let head = [3, (0x1c - 8 + index.len() + body.len()) as u32, index.len() as u32, sizes[0] as u32, sizes[1] as u32, sizes[2] as u32, 0];
         out.extend(head.map(u32::to_le_bytes).concat());
-        [out, index.to_vec(), body].concat()
+        [out, index.to_vec(), body, part_of_files()].concat()
     }
 
     #[test]
@@ -405,10 +565,10 @@ mod tests {
             std::fs::write(dir.path().join("Little.ld2"), file(e, kind)).unwrap();
             let d = Ld2::open(&DirVfs(dir.path().into()), "Little.ld2").unwrap();
             assert_eq!((&*d.meta().name, d.of_words, d.of_texts), ("Little", e, e));
-            let mut found = Words::default();
+            let mut found = Found::default();
             d.scan(&mut found).unwrap();
             let words: Vec<_> = found.0.iter().map(|w| (w.0.as_str(), w.1 .0)).collect();
-            assert_eq!(words, [("abaci", 1), ("abacus", 1), ("axes", 1), ("axes", 4), ("axis", 3), ("far", 5), ("远方", 5), ("远方", 1)]);
+            assert_eq!(words, [("abaci", 1), ("abacus", 1), ("axes", 1), ("axes", 4), ("axis", 3), ("far", 5), ("远方", 5), ("远方", 1), ("鸟", 6)]);
             let article = |n: u64| match d.article("x", (n, 0)).unwrap() {
                 Article::Html(h) => h,
                 _ => panic!(),
@@ -424,9 +584,15 @@ mod tests {
                  <a href=\"entry://big%20abacus\">it</a></span></div></div></div></div>"
             );
             assert!(article(4).ends_with("<h3>远方</h3></div><div><div><div><div>a<br>b</div></div></div></div>"));
+            assert!(article(6).ends_with(
+                "<div><img src=\"no%201.png\"><a class=\"snd\" href=\"sound://a.mp3\"></a><a href=\"entry://big%20far\">f</a>\
+                 <img src=\"no%201.png\"><a href=\"entry://far\">b</a></div></div></div></div>"
+            ), "{}", article(6));
+            let files: Vec<_> = found.1.iter().map(|f| (f.0.as_str(), d.resource_at(f.1).unwrap())).collect();
+            assert_eq!(files, FILES_INSIDE.map(|(name, file)| (name, file.to_vec())));
             let mut mains = Vec::new();
             assert!(d.mains(&mut |w, _| mains.push(w.to_string())).unwrap());
-            assert_eq!(mains, ["abacus", "axis", "远方"]);
+            assert_eq!(mains, ["abacus", "axis", "远方", "鸟"]);
         }
     }
 
@@ -437,9 +603,10 @@ mod tests {
         let all = |data: &[u8]| {
             std::fs::write(dir.path().join("a.ld2"), data).unwrap();
             if let Ok(d) = Ld2::open(&DirVfs(dir.path().into()), "a.ld2") {
-                let mut found = Words::default();
+                let mut found = Found::default();
                 let _ = d.scan(&mut found);
                 found.0.iter().for_each(|w| drop(d.article(&w.0, w.1)));
+                found.1.iter().for_each(|f| drop(d.resource_at(f.1)));
             }
         };
         for n in 0..whole.len() {
