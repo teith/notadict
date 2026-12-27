@@ -88,6 +88,7 @@
  "setTabsAbout": "En pantallas anchas las pestañas siempre van en una barra",
  "tabsCards": "contador y tarjetas",
  "tabsStrip": "barra sobre el artículo",
+ "tabsLow": "barra abajo",
  "setHoldTab": "Mantener pulsada una palabra la abre en otra pestaña",
  "setHoldTabOn": "Desactive para seleccionar y copiar texto de los artículos",
  "setHoldTabOff": "Ahora la pulsación larga selecciona texto",

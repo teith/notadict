@@ -1213,7 +1213,7 @@
   /** Without groups there is nothing to choose from. */
   let choosable = $derived(!!prefs.groups.length || !!muted.ids.length);
   /** From the first word on: otherwise nothing shows that there are tabs, nor how to add one. */
-  let strip = $derived((wide || prefs.tabs === 'strip') && !popup && tabs.length > 0);
+  let strip = $derived((wide || prefs.tabs !== 'cards') && !popup && tabs.length > 0);
   let at = $derived(screen.at);
   let full = $derived(!['home', 'search', 'word'].includes(at));
   /** Nothing to search in yet. */
@@ -1251,6 +1251,10 @@
   ({ above, below } = load('covered', around));
   /** The bar at the bottom is there. */
   let footed = $derived(!typing && !lift && overlay !== 'find' && (screen.at === 'word' || !popup));
+  /** Where the strip of tabs is now. At the bottom it shares one block with the buttons, and goes away with them. */
+  let stripAt = $derived(!strip || full || (screen.at === 'search' && !wide) ? '' : wide || prefs.tabs !== 'low' ? 'top' : footed ? 'bottom' : '');
+  /** There is more in the block at the bottom than the buttons. */
+  let docked = $derived(low || stripAt === 'bottom');
   function cover(at: 'above' | 'below', height: number) {
     if (at === 'above') above = height; else below = height;
     if (screen.at === 'word') around[at] = height;
@@ -1621,6 +1625,9 @@
     {/if}
   </header>{/if}
 {/snippet}
+{#snippet tabStrip()}
+  <TabStrip {tabs} tab={screen.at === 'word' ? tab : 0} {wide} low={stripAt === 'bottom'} onopen={(x) => openTab(x.id)} onclose={closeTab} onnew={newTab} />
+{/snippet}
 {#snippet kindsOf()}
   <!-- A choice for those who are searching; at home there is nothing to choose yet. -->
   {#if ['search', 'texts'].includes(screen.at) && !bare && !popup}
@@ -1637,16 +1644,14 @@
   {/if}
 {/snippet}
 
-<div class={['app', { wide, away: screen.at === 'word' && !bare && prefs.hideBars && !bars && !overlay, split: leafing && !wide, low }]} style:--words={leafing && !wide ? `${panelWidth}px` : null}
+<div class={['app', { wide, away: screen.at === 'word' && !bare && prefs.hideBars && !bars && !overlay, split: leafing && !wide, docked }]} style:--words={leafing && !wide ? `${panelWidth}px` : null}
   style:--above={`${above}px`} style:--below={`${below}px`}>
   {#if side}<Grip bind:side />{/if}
   <div class="top">
   <div class="fade"></div>
   <div class="bars" {@attach tall((h) => cover('above', h), at, strip, edges.top)}>
   {#if !low}{@render field()}{@render kindsOf()}{/if}
-  {#if strip && !full && (screen.at !== 'search' || wide)}
-    <TabStrip {tabs} tab={screen.at === 'word' ? tab : 0} {wide} onopen={(x) => openTab(x.id)} onclose={closeTab} onnew={newTab} />
-  {/if}
+  {#if stripAt === 'top'}{@render tabStrip()}{/if}
   </div>
   </div>
 
@@ -1721,9 +1726,10 @@
 
   {#if edges.buttons}<div class="fade buttons"></div>{/if}
   {#if prefs.reader && footed}<div class="fade paper"></div>{/if}
-  <div class={['foot', { alone: !footed }]} {@attach tall((h) => footed && cover('below', h), at, edges.bottom)}>
-    <div class={{ dock: low }} bind:this={dock} style:transform={shift ? `translateY(${-shift}px)` : null}
+  <div class={['foot', { alone: !footed }]} {@attach tall((h) => footed && cover('below', h), at, stripAt, edges.bottom)}>
+    <div class={{ dock: docked }} bind:this={dock} style:transform={shift ? `translateY(${-shift}px)` : null}
       onfocusin={guess} onfocusout={fallBack}>
+      {#if stripAt === 'bottom'}{@render tabStrip()}{/if}
       {#if low}{@render kindsOf()}{@render field()}{/if}
       {#if footed}
         {#if screen.at === 'word'}
@@ -2202,7 +2208,7 @@
   .dock {
     pointer-events: auto;
   }
-  /* One block: what is searched in, the field, and the buttons in the place that they always have. */
+  /* One block: the tabs or what is searched in, the field, and the buttons in the place that they always have. */
   .dock {
     margin: 4px 12px calc(10px + var(--edge-bottom));
     padding-top: 6px;
@@ -2452,8 +2458,8 @@
     padding: 0 16px 0 12px;
     box-shadow: inset 1px 0 0 rgba(128, 128, 128, 0.35);
   }
-  .app.low .pick,
-  .app.low .notice {
+  .app.docked .pick,
+  .app.docked .notice {
     bottom: calc(var(--below) + 10px);
   }
   .notice {

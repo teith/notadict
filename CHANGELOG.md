@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+**Tabs**
+- The tab strip can be at the bottom, in one block with the buttons and, if you moved it there, the search bar. It hides while the keyboard is open. Turn it on in Settings → Tabs and bars → “Tab style on phones”. On wide screens the strip stays at the top.
+
 ## 0.8.1
 
 **New formats**

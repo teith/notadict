@@ -113,8 +113,8 @@ internal class Sketch private constructor(private val file: JSONObject, private 
         return x >= at(0) && x < at(0) + at(2) && y >= at(1) && y < at(1) + at(3)
     }
 
-    /** The bar at the bottom covers a part of the list. */
-    fun choiceAt(x: Float, y: Float) = choices.find { it.area.contains(x, y) && y < file.getDouble("low") * scale }
+    /** The bar at the bottom covers a part of the list. Tabs may stand on it. */
+    fun choiceAt(x: Float, y: Float) = choices.find { it.area.contains(x, y) && (it.tab != 0 || y < file.getDouble("low") * scale) }
 
     /** Whether it was made for such a window. The page knows its own size in whole pixels, which are larger. */
     fun fits(width: Int, height: Int, edges: Edges?): Boolean {

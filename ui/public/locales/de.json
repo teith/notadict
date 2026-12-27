@@ -88,6 +88,7 @@
  "setTabsAbout": "Auf breiten Bildschirmen sind Tabs immer eine Leiste",
  "tabsCards": "Zähler und Karten",
  "tabsStrip": "Leiste über dem Artikel",
+ "tabsLow": "Leiste unten",
  "setHoldTab": "Langes Drücken öffnet ein Wort in neuem Tab",
  "setHoldTabOn": "Ausschalten, um Text in Artikeln zu markieren und zu kopieren",
  "setHoldTabOff": "Langes Drücken markiert jetzt Text",

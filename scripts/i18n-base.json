@@ -88,6 +88,7 @@
  "setTabsAbout": "Wide screens always use a tab strip",
  "tabsCards": "tab count and cards",
  "tabsStrip": "strip above the article",
+ "tabsLow": "strip at the bottom",
  "setHoldTab": "Long-press a word to open it in a new tab",
  "setHoldTabOn": "Turn this off to select and copy text in articles",
  "setHoldTabOff": "A long press now selects text",

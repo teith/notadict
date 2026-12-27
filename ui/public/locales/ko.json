@@ -88,6 +88,7 @@
  "setTabsAbout": "넓은 화면에서는 항상 탭 막대로 표시됩니다",
  "tabsCards": "개수와 카드",
  "tabsStrip": "항목 위의 탭 막대",
+ "tabsLow": "아래쪽 탭 막대",
  "setHoldTab": "길게 누르면 단어를 새 탭에서 열기",
  "setHoldTabOn": "항목의 글자를 선택하고 복사하려면 끄세요",
  "setHoldTabOff": "지금은 길게 누르면 글자가 선택됩니다",

@@ -88,6 +88,7 @@
  "setTabsAbout": "Sur un écran large, les onglets forment toujours une barre",
  "tabsCards": "compteur et cartes",
  "tabsStrip": "barre au-dessus de l’article",
+ "tabsLow": "barre en bas",
  "setHoldTab": "L’appui long ouvre le mot dans un nouvel onglet",
  "setHoldTabOn": "Désactivez pour sélectionner et copier le texte des articles",
  "setHoldTabOff": "L’appui long sélectionne le texte",

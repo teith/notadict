@@ -88,6 +88,7 @@
  "setTabsAbout": "Em telas largas as abas ficam sempre em uma barra",
  "tabsCards": "contador e cartões",
  "tabsStrip": "barra acima do verbete",
+ "tabsLow": "barra em baixo",
  "setHoldTab": "Tocar e segurar uma palavra a abre em nova aba",
  "setHoldTabOn": "Desative para selecionar e copiar o texto dos verbetes",
  "setHoldTabOff": "Agora tocar e segurar seleciona o texto",

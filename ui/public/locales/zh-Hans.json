@@ -88,6 +88,7 @@
  "setTabsAbout": "在宽屏上，标签页始终显示为标签栏",
  "tabsCards": "数字和卡片",
  "tabsStrip": "词条上方的标签栏",
+ "tabsLow": "底部的标签栏",
  "setHoldTab": "长按单词在新标签页中打开",
  "setHoldTabOn": "如需选择和复制词条文字，请关闭",
  "setHoldTabOff": "当前长按为选择文字",

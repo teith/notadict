@@ -88,6 +88,7 @@
  "setTabsAbout": "広い画面では常にタブバーで表示されます",
  "tabsCards": "数とカード",
  "tabsStrip": "記事の上のタブバー",
+ "tabsLow": "下部のタブバー",
  "setHoldTab": "長押しで単語を新しいタブで開く",
  "setHoldTabOn": "記事の文字を選択してコピーするにはオフにします",
  "setHoldTabOff": "現在、長押しは文字の選択です",

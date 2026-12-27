@@ -88,6 +88,7 @@
  "setTabsAbout": "Su uno schermo largo le schede sono sempre una barra",
  "tabsCards": "contatore e riquadri",
  "tabsStrip": "barra sopra la voce",
+ "tabsLow": "barra in basso",
  "setHoldTab": "Tenendo premuta una parola si apre in una nuova scheda",
  "setHoldTabOn": "Disattiva per selezionare e copiare il testo delle voci",
  "setHoldTabOff": "Ora la pressione prolungata seleziona il testo",

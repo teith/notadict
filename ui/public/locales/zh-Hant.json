@@ -88,6 +88,7 @@
  "setTabsAbout": "在寬螢幕上，分頁一律顯示為分頁列",
  "tabsCards": "數字和卡片",
  "tabsStrip": "詞條上方的分頁列",
+ "tabsLow": "底部的分頁列",
  "setHoldTab": "長按單字在新分頁中開啟",
  "setHoldTabOn": "若要選取和複製詞條文字，請關閉",
  "setHoldTabOff": "目前長按為選取文字",
