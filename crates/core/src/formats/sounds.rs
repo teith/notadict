@@ -3,7 +3,7 @@
 
 use super::{base_name, dsl::{escape, heads_html, is_sound, url_encode}, resource_key, zip, Article, Dictionary, Meta, Sink};
 use crate::{bad, engine::{Look, Vfs}, Result, Source};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Formats whose recordings serve all other dictionaries.
 pub const BANKS: [&str; 3] = ["LSA", "Sounds", "ZIP"];
@@ -101,6 +101,41 @@ pub fn folders<'a>(files: impl IntoIterator<Item = &'a (String, u64)>, mains: &[
         }
     }
     out.into_iter().filter(|d| d.1 .0 >= ENOUGH).map(|(dir, d)| (dir.to_string(), d.1)).collect()
+}
+
+/// Whose recordings lie loose, among dictionaries with these main files. The answer is in their order.
+/// `x.dsl.files/` belongs to `x.dsl`, `res/` to StarDict beside it, and the rest of a folder to its only dictionary.
+pub fn beside<'a>(files: impl IntoIterator<Item = &'a str>, mains: &[&str]) -> Vec<bool> {
+    let mut out = vec![false; mains.len()];
+    // Those that a folder is asked about: right in it, and by the name of their own one.
+    let (mut here, mut own): (HashMap<String, Vec<usize>>, HashMap<String, usize>) = Default::default();
+    for (i, main) in mains.iter().enumerate().filter(|m| !m.1.ends_with('/')) {
+        let main = main.to_lowercase();
+        here.entry(main[..main.rfind('/').map_or(0, |n| n + 1)].to_string()).or_default().push(i);
+        own.insert(format!("{}.files/", super::unpacked(&main)), i);
+    }
+    // There may be tens of thousands in one folder.
+    let mut seen = HashSet::new();
+    for path in files.into_iter().filter(|f| is_sound(f)) {
+        let dir = &path[..path.rfind('/').map_or(0, |n| n + 1)];
+        if !seen.insert(dir) {
+            continue;
+        }
+        let dir = dir.to_lowercase();
+        let ends = dir.rmatch_indices('/').map(|(n, _)| n + 1).chain([0]);
+        for end in ends {
+            let above = &dir[..end];
+            if let Some(&i) = own.get(above) {
+                out[i] = true;
+                break;
+            }
+            let Some(all) = here.get(above) else { continue };
+            let res = dir[end..].starts_with("res/");
+            all.iter().filter(|&&i| all.len() == 1 || res && mains[i].to_lowercase().ends_with(".ifo")).for_each(|&i| out[i] = true);
+            break;
+        }
+    }
+    out
 }
 
 pub struct Folder {
@@ -205,6 +240,13 @@ mod tests {
         assert_eq!(last("De-Haus.ogg"), "Haus");
         assert_eq!(words("en-suite.ogg"), ["en-suite"]);
         assert_eq!(last("LL-Q1860 (eng)-Some One-well-known.wav"), "well-known");
+    }
+
+    #[test]
+    fn whose_recordings() {
+        let files = ["a/One/audio/x/1.mp3", "a/X.dsl.files/2.wav", "a/res/3.ogg", "a/4.mp3", "a/y.dsl.files/5.png", "b/res/6.wav"];
+        let mains = ["a/one/one.mdx", "a/x.dsl.dz", "a/s.ifo", "a/y.dsl", "b/z.dsl", "c/", "one.dsl"];
+        assert_eq!(beside(files, &mains), [true, true, true, false, true, false, false]);
     }
 
     #[test]

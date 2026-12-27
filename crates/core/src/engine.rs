@@ -488,7 +488,7 @@ impl Engine {
                 // Nobody waits for other work with the list of dictionaries in hand.
                 let info = self.slots.read().unwrap().iter().find(|x| x.info.id == s("id")).map(|x| x.info.clone());
                 if let Some(info) = info {
-                    ["words", "inner", "files", "icon"].iter().for_each(|k| self.store.remove(&Self::cache_name(&info, k)));
+                    ["words", "inner", "files", "icon", "sound"].iter().for_each(|k| self.store.remove(&Self::cache_name(&info, k)));
                     self.drop_texts(&info);
                     self.drop_related(&info);
                 }
@@ -498,6 +498,7 @@ impl Engine {
             "files" => self.belongings(s("id")),
             "about" => self.about(s("id"), s("lang")),
             "dates" => Ok(self.dates(&args["ids"])),
+            "sounding" => Ok(self.sounding()),
             "languages" => self.languages(s("id"), args),
             "suggest" => self.suggest_expected(s("query"), args),
             "lookup" => self.lookup_expected(s("word"), args),
@@ -802,6 +803,52 @@ impl Engine {
             Some((id, json!(self.vfs.changed(file?)?)))
         });
         Value::Object(dates.into_iter().flatten().collect())
+    }
+
+    /// Ids of dictionaries that have recordings. Like dates, only for those who look at the list.
+    fn sounding(&self) -> Value {
+        let slots = self.slots.read().unwrap().clone();
+        let files = self.files.read().unwrap().clone();
+        let all = files.list(Look::Known);
+        let mains: Vec<_> = slots.iter().map(|s| s.info.path.as_str()).collect();
+        let loose = formats::sounds::beside(all.iter().map(|f| f.0.as_str()), &mains);
+        let zips: HashSet<String> = all.iter().map(|f| f.0.to_lowercase()).filter(|f| f.ends_with(".files.zip")).collect();
+        drop(all);
+        let found = each(slots.into_iter().zip(loose).collect(), |(Slot { info, live }, loose): (Slot, bool)| {
+            let zip = format!("{}.files.zip", formats::unpacked(&info.path));
+            let packed = || {
+                let mut any = false;
+                let _ = formats::zip::list(&*files.open(&zip).ok()?, |name, _| any |= formats::dsl::is_sound(name));
+                Some(any)
+            };
+            let there = loose
+                || is_bank(&info)
+                || live.is_some_and(|l| self.sound_inside(&info, &l))
+                || zips.contains(&zip.to_lowercase()) && packed() == Some(true);
+            there.then_some(info.id)
+        });
+        json!(found.into_iter().flatten().collect::<Vec<_>>())
+    }
+    fn sound_inside(&self, info: &Info, live: &Live) -> bool {
+        if info.path.to_lowercase().ends_with(".lsd") {
+            // Only the file itself knows, and it takes long to open.
+            let name = Self::cache_name(info, "sound");
+            if let Some(kept) = self.store.get(&name).and_then(|s| io::read_all(&*s).ok()) {
+                return kept == b"1";
+            }
+            let Ok(dict) = live.dict() else { return false };
+            let has = dict.has_sound();
+            let _ = self.store.put(&name, if has { b"1" } else { b"0" });
+            return has;
+        }
+        let mut has = false;
+        if let Some(names) = live.resources() {
+            let _ = names.walk(0, |_, e| {
+                has = formats::dsl::is_sound(e.fold);
+                !has
+            });
+        }
+        has
     }
 
     /// Every file of a dictionary, the main one first.

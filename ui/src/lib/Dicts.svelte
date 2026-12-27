@@ -60,6 +60,17 @@
   $effect(() => {
     if (by === 'date') void learnDates(dicts);
   });
+  /** Dictionaries that have recordings. Asked for again when there are others or one has got its index. */
+  let sounding = $state.raw(new Set<string>());
+  let known = $derived(dicts.map((d) => d.id + d.size + d.state).sort().join());
+  $effect(() => {
+    void known;
+    // Meanwhile the list would only change again.
+    if (working || looking) return;
+    let gone = false;
+    void backend.call('sounding', {}).then((ids) => !gone && (sounding = new Set(ids)), () => {});
+    return () => void (gone = true);
+  });
   let names = $derived(new Intl.Collator(language.code, { numeric: true, sensitivity: 'base' }));
   /** Only for the eyes: the order of search stays. */
   function sorted(list: Dict[]) {
@@ -158,6 +169,7 @@
   <button class={['text', { off: !d.enabled }]} onclick={() => oninfo(d)}>
     <DictIcon id={d.id} name={d.name} {dark} ready={d.state === 'ready'} size={26} />
     <span><b dir="auto">{d.name}</b><small class={{ bad: d.state === 'error' }}>{#if by === 'date' && changed(d)}{date(new Date(changed(d)!), { day: 'numeric', month: 'short', year: 'numeric' })}&ensp;{/if}{formatName(d.format)}{#if d.from || d.to}&ensp;{pairName(d.from, d.to, '?')}{/if}&ensp;{status(d)}</small></span>
+    {#if sounding.has(d.id)}<i role="img" aria-label={t('hasSound')} title={t('hasSound')}><Icon name="speak" /></i>{/if}
   </button>
   {#if atWork.has(d.id)}<span class="bar"></span>{/if}
   <input type="checkbox" role="switch" aria-label={d.name} checked={on} onchange={(e) => toggle(d, e.currentTarget.checked)} />
@@ -435,6 +447,14 @@
     flex: 1;
     min-width: 0;
     padding: 4px 6px 4px 10px;
+  }
+  .text i {
+    margin-right: 6px;
+    color: var(--dim);
+  }
+  .text i :global(svg) {
+    width: 18px;
+    height: 18px;
   }
   .off {
     opacity: 0.5;
