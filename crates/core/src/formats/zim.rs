@@ -352,6 +352,10 @@ impl Zim {
     }
 }
 
+/// Styles of MediaWiki leave a place for its menu at the left. The page itself takes that back in the
+/// style of its `<body>`, which is lost inside the page of the app.
+const WITHOUT_SIDEBAR: &str = "<style>.mw-body{margin:0!important;border:0!important;padding:0!important}</style>";
+
 fn leads_out(link: &str) -> bool {
     let scheme = link.split_once(':').map_or(String::new(), |s| s.0.to_ascii_lowercase());
     link.starts_with("//") || matches!(&*scheme, "http" | "https" | "ftp" | "mailto" | "tel" | "geo" | "irc" | "javascript" | "data" | "magnet")
@@ -427,7 +431,11 @@ impl Dictionary for Zim {
         if ["<h1", "<h2", "<h3"].iter().any(|h| text.contains(h)) {
             html.clear();
         }
-        Ok(Article::Html(html + &self.page(without_title(&text), &e)))
+        html.push_str(&self.page(without_title(&text), &e));
+        if html.contains("mw-body") {
+            html.push_str(WITHOUT_SIDEBAR);
+        }
+        Ok(Article::Html(html))
     }
 
     fn heavy(&self) -> bool {
@@ -474,6 +482,7 @@ mod tests {
             let Article::Html(html) = d.article(&to, loc(&to)).unwrap() else { panic!() };
             assert!(html.contains("<a href=\"entry://%D0%A7%D0%B0%D1%80%D0%BD%D0%B0%D0%B2%D1%96%D0%BA\" title=\"Чарнавік\""), "{html}");
             assert!(!html.contains("<title"));
+            assert!(html.ends_with(WITHOUT_SIDEBAR));
             let style = html.split("rel=\"stylesheet\" href=\"").nth(1).unwrap().split('"').next().unwrap();
             assert!(d.resource(style).unwrap().is_some_and(|css| css.len() > 100), "{style}");
             assert!(d.resource("nothing.css").unwrap().is_none());
