@@ -228,11 +228,16 @@ fn dictionaries_with_recordings() {
 #[test]
 fn recordings_next_to_a_dictionary() {
     let dsl = || b"#NAME \"x\"\n\nword\n [s]one.wav[/s]\n".to_vec();
+    let dz = || {
+        let mut out = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+        std::io::Write::write_all(&mut out, &dsl()).unwrap();
+        out.finish().unwrap()
+    };
     let files = vec![
-        ("a.dsl.dz", dsl()),
+        ("a.dsl.dz", dz()),
         ("a.dsl.files.zip", archive("One.wav")),
         // GoldenDict takes these names too.
-        ("b.dsl.dz", dsl()),
+        ("b.dsl.dz", dz()),
         ("b.dsl.dz.files.zip", archive("One.wav")),
         ("c.dsl", dsl()),
         ("c.dsl.dz.files/one.wav", b"x".to_vec()),
@@ -244,6 +249,7 @@ fn recordings_next_to_a_dictionary() {
     let all = e.call("refresh", &Value::Null).unwrap();
     assert_eq!(all.as_array().unwrap().len(), 5);
     for d in all.as_array().unwrap() {
+        assert_eq!(e.call("index", &json!({ "id": d["id"] })).unwrap()["state"], "ready");
         let m = e.call("media", &json!({ "id": d["id"], "name": "one.wav" }));
         match d["path"].as_str().unwrap() {
             "none.dsl" => assert_eq!(m.unwrap(), json!({ "lost": "one.wav" })),
