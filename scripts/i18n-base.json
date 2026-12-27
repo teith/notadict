@@ -33,6 +33,8 @@
  "removeAsk": "Remove “{0}” from this browser?",
  "noSpeech": "This device has no speech for the language",
  "noSound": "The sound could not be played",
+ "soundLost": "“{0}” is neither in the dictionary nor next to it. Its sounds may come in a separate file.",
+ "soundBad": "This device cannot play the recording: {0}",
  "busy": "The dictionary is open in another tab. Close it and reload this page.",
  "empty": "There are no supported dictionaries in this folder",
  "error": "Error: {0}",

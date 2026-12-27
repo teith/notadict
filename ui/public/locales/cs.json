@@ -33,6 +33,8 @@
  "removeAsk": "Odebrat „{0}“ z tohoto prohlížeče?",
  "noSpeech": "Zařízení nemá hlas pro tento jazyk",
  "noSound": "Zvuk se nepodařilo přehrát",
+ "soundLost": "Nahrávka „{0}“ není ve slovníku ani vedle něj. Jeho zvuky mohou být v samostatném souboru.",
+ "soundBad": "Toto zařízení neumí nahrávku přehrát: {0}",
  "busy": "Slovník je otevřený na jiné kartě. Zavřete ji a načtěte stránku znovu.",
  "empty": "V této složce nejsou podporované slovníky",
  "error": "Chyba: {0}",

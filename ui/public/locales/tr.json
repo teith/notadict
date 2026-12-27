@@ -33,6 +33,8 @@
  "removeAsk": "“{0}” bu tarayıcıdan kaldırılsın mı?",
  "noSpeech": "Bu cihazda bu dil için ses yok",
  "noSound": "Ses çalınamadı",
+ "soundLost": "“{0}” ne sözlükte ne de yanında var. Sesleri ayrı bir dosyada olabilir.",
+ "soundBad": "Bu cihaz kaydı çalamıyor: {0}",
  "busy": "Sözlük başka bir sekmede açık. O sekmeyi kapatıp bu sayfayı yenileyin.",
  "empty": "Bu klasörde desteklenen sözlük yok",
  "error": "Hata: {0}",

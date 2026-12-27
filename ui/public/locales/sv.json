@@ -33,6 +33,8 @@
  "removeAsk": "Ta bort ”{0}” från den här webbläsaren?",
  "noSpeech": "Enheten saknar talsyntes för språket",
  "noSound": "Ljudet kunde inte spelas upp",
+ "soundLost": "Inspelningen ”{0}” finns varken i ordboken eller bredvid den. Ljuden kan ligga i en egen fil.",
+ "soundBad": "Enheten kan inte spela upp inspelningen: {0}",
  "busy": "Ordboken är öppen i en annan flik. Stäng den och ladda om sidan.",
  "empty": "Det finns inga ordböcker som stöds i den här mappen",
  "error": "Fel: {0}",

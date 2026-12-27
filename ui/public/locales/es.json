@@ -33,6 +33,8 @@
  "removeAsk": "¿Eliminar «{0}» de este navegador?",
  "noSpeech": "Este dispositivo no tiene voz para este idioma",
  "noSound": "No se pudo reproducir el sonido",
+ "soundLost": "La grabación «{0}» no está en el diccionario ni junto a él. Puede que sus sonidos estén en un archivo aparte.",
+ "soundBad": "Este dispositivo no puede reproducir la grabación: {0}",
  "busy": "El diccionario está abierto en otra pestaña. Ciérrela y recargue esta página.",
  "empty": "No hay diccionarios compatibles en esta carpeta",
  "error": "Error: {0}",
