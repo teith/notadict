@@ -8,6 +8,9 @@ const WIDTHS = [20, 40, 60, 120, 250, 330, 500, 960, 1280, 1920, 3840];
 
 /** The addresses to try for a picture or a recording, one after another. */
 function addresses(url: string) {
+  // DWDS has moved its recordings and refuses the old addresses, which dictionaries made from it still have.
+  const dwds = /^https:\/\/media\.dwds\.de\/dwds2\/(audio\/.+)$/i.exec(url);
+  if (dwds) return [`https://www.dwds.de/${dwds[1]}`];
   // The MP3 that Wikimedia makes of every recording is smaller and plays everywhere.
   const s = /^(https:\/\/upload\.wikimedia\.org\/wikipedia\/[^/]+)\/(?:transcoded\/)?(\w\/\w\w)\/([^/?]+\.(?:og[ga]|opus|wav|flac))(?:\/[^/]+)?$/i.exec(url);
   if (s) return [`${s[1]}/transcoded/${s[2]}/${s[3]}/${s[3]}.mp3`, `${s[1]}/${s[2]}/${s[3]}`];
