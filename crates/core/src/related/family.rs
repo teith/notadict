@@ -760,6 +760,30 @@ pub fn without_beginning(rules: &Rules, list: &dyn Headwords, w: &[u16], other: 
         .collect()
 }
 
+/// "Befinden" and "befingern" share more letters than "finden" and "fingern", the words that they are made from:
+/// those have only a beginning in common, so the longer ones need their articles to tell that they are of one root.
+pub fn apart(rules: &Rules, list: &dyn Headwords, w: &[u16], other: &[u16]) -> bool {
+    /// "Morgensonne" and "Morgenstunde" have a word in common, and not a mere beginning.
+    const START: usize = 3;
+    const ROOT: usize = 5;
+    let end = common(w, other).min(START);
+    (2..=end).any(|i| {
+        let (a, b) = (&w[i..], &other[i..]);
+        a.len().min(b.len()) >= ROOT && common(a, b) <= SHORT && list.has(a) && list.has(b)
+            && is_usual(rules, &w[..i], a.len().max(b.len()), SELDOM)
+            && !direct(rules, list, a, 0.0).iter().any(|k| k.word == b)
+    })
+}
+/// "Befinden" is "be" and "finden", and "befeinden" is "be" and no word: whether just one of two words that share a
+/// usual beginning is a word without it.
+pub fn one_without(rules: &Rules, list: &dyn Headwords, w: &[u16], other: &[u16]) -> bool {
+    const ROOT: usize = 4;
+    (2..=common(w, other)).any(|i| {
+        let (a, b) = (&w[i..], &other[i..]);
+        a.len().min(b.len()) >= ROOT && list.has(a) != list.has(b) && is_usual(rules, &w[..i], a.len().max(b.len()), SELDOM)
+    })
+}
+
 /// So many times a beginning leaves a word, and at least so often beside mere chance. Read by eye in
 /// German, Dutch and English: below that are "cheroot" and "strijden" ("rijden"), above it hardly anything wrong.
 const TIMES: f32 = 3.0;

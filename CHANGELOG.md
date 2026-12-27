@@ -6,6 +6,7 @@
 - Word families now include words with the same root and other prefixes, listed under the word they share: "befinden" also shows "finden" with "erfinden", "empfinden" and "vorfinden".
 - "Befund" now appears for "befinden" even if their articles have nothing in common, as long as the dictionary connects "finden" and "Fund", or mentions "Befund" anywhere in the article.
 - Grammar pages ("Infinitiv, substantivierter") and numbered pages of a dictionary's appendix ("S132") no longer appear among related words.
+- Words that only look alike are no longer listed as one family because a definition happens to use one of them ("befingern" and "befeinden" for "befinden").
 - Your dictionaries don't need to be processed again for this.
 
 ## 0.8.1

@@ -840,6 +840,27 @@ fn other_beginnings_of_one_word() {
     assert!(!family("finden").contains('['), "{}", family("finden"));
 }
 
+/// "Befinden" is a usual word in explanations: those of "befingern" and "befeinden" have it, and neither is of its root.
+#[test]
+fn a_word_in_passing_is_no_root() {
+    let article = |w: &str, text: &str| format!("{w}\n\t[m1]{text}[/m]\n");
+    let mut all: Vec<String> = Vec::new();
+    for (i, root) in "stellen halten fahren nehmen zahlen suchen lassen treten schreiben legen handeln kleiden steigen dienen reisen werben".split(' ').enumerate() {
+        all.extend(["", "be", "er", "auf", "vor", "ab"].iter().map(|start| article(&format!("{start}{root}"), &format!("Wort{start} {i}"))));
+    }
+    all.extend([
+        ("finden", "entdecken, antreffen"), ("Fund", "das, was man entdeckt"), ("fingern", "mit den Fingern arbeiten"), ("Feind", "jemand, der hasst"),
+        ("befinden", "für etwas halten, sich aufhalten"), ("Befund", "was ein Arzt befinden kann"),
+        ("befingern", "was in der Nähe zu befinden ist, mit den Fingern berühren"), ("befeinden", "sich in Feindschaft befinden"),
+    ].map(|(w, text)| article(w, text)));
+    let b = Book::new("de.dsl", &dsl("German", "German", &all.concat())).ready();
+    let family = |w: &str| b.of(w).split("; ").find(|g| g.starts_with("family: ")).unwrap_or("").to_string();
+    let befinden = family("befinden");
+    assert!(befinden.contains("Befund"), "{befinden}");
+    assert!(!befinden.contains("befingern") && !befinden.contains("befeinden"), "{befinden}");
+    assert!(!family("befingern").contains("befinden") && !family("befeinden").contains("befinden"), "{} {}", family("befingern"), family("befeinden"));
+}
+
 /// A dictionary of phrases has "Befund" far down in a table, and one of etymology has pages of its grammar
 /// and its sources among the words.
 #[test]

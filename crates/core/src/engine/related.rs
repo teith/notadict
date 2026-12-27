@@ -2132,7 +2132,8 @@ impl Near<'_> {
                 3 => said >= short || said >= HELP && near(),
                 _ => said >= HELP,
             };
-            alike || other.has(w, own_language) || mine.has(k, own_language)
+            // "Sich in Feindschaft befinden" explains "befeinden", and does not say where it comes from.
+            alike || (other.has(w, own_language) || mine.has(k, own_language)) && !family::one_without(rules, self, w, k)
         };
         let mut unsaid = Vec::new();
         for (mut k, other) in turned.into_iter().zip(self.speeches(&doubtful, habits)?) {
@@ -2149,13 +2150,20 @@ impl Near<'_> {
             let words: Vec<String> = shorter.iter().flat_map(|p| &p.1).map(|w| String::from_utf16_lossy(w)).collect();
             for ((i, [a, b]), said) in shorter.iter().zip(self.speeches(&words, habits)?.chunks(2)) {
                 let k = &unsaid[*i];
-                let inside = there.contains(&k.word) && !mine.means.contains(&k.word);
+                let inside = there.contains(&k.word) && (own_language || !mine.means.contains(&k.word));
                 // That both take the same beginning speaks for them too.
                 if (inside || one_root(a, &said[0], b, &said[1], HELP)) && !found.iter().any(|f| f.word == k.word) {
                     found.push(k.clone());
                 }
             }
         }
+        // "Befingern" beside "befinden": nothing but letters speaks for it. That its explanation has "befindet" says nothing.
+        let doubtful: Vec<Vec<u16>> = found.iter().filter(|k| matches!(k.way, family::Way::Turn | family::Way::Front) && family::apart(rules, self, &w, &k.word))
+            .map(|k| k.word.clone()).collect();
+        let words: Vec<String> = doubtful.iter().map(|w| String::from_utf16_lossy(w)).collect();
+        let apart: Vec<&Vec<u16>> = doubtful.iter().zip(self.speeches(&words, habits)?)
+            .filter(|(k, other)| mine.echoes(other, family::common(k, &w)) <= 0.0).map(|(k, _)| k).collect();
+        found.retain(|k| !apart.contains(&&k.word));
         // Compounds come after the words made of this one alone: there can be hundreds.
         let compound = |k: &family::Kin| k.compound && k.word.len() > w.len();
         found.sort_by(|a, b| compound(a).cmp(&compound(b)).then(b.sure.total_cmp(&a.sure)));
