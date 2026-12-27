@@ -22,6 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod card;
 mod packed;
 mod pictures;
 mod related;
@@ -522,6 +523,7 @@ impl Engine {
             "forget_text" => self.forget_text(s("id")),
             "text" => self.text(s("id"), s("word")),
             "gist" => self.gist(s("word"), &self.chosen(args), args["whole"].as_bool().unwrap_or(false)),
+            "card" => self.card(s("word"), &self.chosen(args)),
             "headwords" => self.headwords(s("id"), s("filter"), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
             "neighbours" => self.neighbours(s("id"), args["word"].as_str(), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
             "related" => self.related(s("id"), s("word")),

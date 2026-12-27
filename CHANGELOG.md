@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+**Favourites**
+- Save your favourites as flashcards for ReWord: the word, its transcription and a short translation. If you've written your own translation in a note, it's used first; otherwise the translation comes from your dictionaries. Open Favourites → “Save flashcards for ReWord”, then import the file in ReWord.
+
 **Audio**
 - Pronunciations in dictionaries made from DWDS play again. The site moved its recordings, and the old links in the dictionaries stopped working.
 

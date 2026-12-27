@@ -84,6 +84,9 @@ interface Methods {
   lookup: [{ word: string } & Within, Found];
   /** How the first article for a word begins. */
   gist: [{ word: string; whole?: boolean } & Within, { text: string; name: string }];
+  /** For a card to learn a word: a transcription without brackets and a short translation, or how an article begins when
+      no dictionary translates the word (`whole` is false then). */
+  card: [{ word: string } & Within, { sound: string; text: string; whole: boolean }];
   /** Search in the text of articles; `missing` dictionaries have no index for it. */
   texts: [{ query: string; from?: number[] | null; limit?: number } & Within, { hits: TextHit[]; next: number[] | null; missing: string[] }];
   /** Does a part of the work and tells how much is done, 1 when all. */
