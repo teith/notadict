@@ -21,6 +21,7 @@
   import { asked, parts, type PartId } from './lib/options/parts.svelte.ts';
   import Page from './lib/Page.svelte';
   import { SEATS, WordPage } from './lib/page.svelte.ts';
+  import { lookedThrough } from './lib/recordings.svelte.ts';
   import { onscroll } from './lib/lists.svelte';
   import Rows from './lib/Rows.svelte';
   import { dueCount } from './lib/learn.svelte';
@@ -923,6 +924,7 @@
     loaded = true;
     // The same list must not disturb the reader.
     if (next && JSON.stringify(next) !== JSON.stringify(dicts)) dicts = next;
+    if (!how.quick) lookedThrough();
     return next;
   }
   /** So many dictionaries are indexed at the same time. A browser has one thread for all of them, and a phone needs one for the reader. */
@@ -1510,7 +1512,7 @@
     <div class={['stage', { gone: showList && !wide, moving }]} bind:this={stage} style:transform={moving ? across(edging ? sizing! : pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
       {#each pages as p (p.key)}
         <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} tall={tallest} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
-          onmessage={(m) => onmessage(p, m)} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) [now.scroll, now.spot] = [p.scroll, p.spot]; }} onwhole={seen || (found && !found.dicts.length && !suggestions) ? undefined : whole} onopen={open}
+          onmessage={(m) => onmessage(p, m)} ontwice={() => { if (prefs.doubleTap && muted.only && p === page) void all(p.current); }} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) [now.scroll, now.spot] = [p.scroll, p.spot]; }} onwhole={seen || (found && !found.dicts.length && !suggestions) ? undefined : whole} onopen={open}
           onall={() => { unmute(); choose(''); }} onnote={() => note(found?.word ?? p.word)}
           onmenu={(id) => { menuOf = id; raise('article'); }} similar={wide ? undefined : words} />
       {/each}

@@ -60,7 +60,7 @@
   $effect(() => {
     // Whenever one was added, removed or indexed.
     void dicts.map((d) => d.state);
-    void learnSounds();
+    learnSounds();
   });
   /** Those with recordings stay in the order that was chosen before, and are not remembered: next time all are there. */
   function show(how: string) {
