@@ -134,6 +134,7 @@
  "prepReady": "Připravené slovníky: {0}",
  "prepAll": "Připraveno pro všechny slovníky",
  "prepWaits": "Čeká, až přijde na řadu",
+ "stop": "Zastavit",
  "prepFailed": "Ostatní se nepodařilo přečíst",
  "textsHow": "Najde slovo nebo frázi uvnitř hesel: v příkladech, výkladech i překladech.",
  "textsAny": "slova kdekoli v hesle",

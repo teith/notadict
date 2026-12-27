@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Preparing related words, the search in the text of articles and the indexing of new dictionaries go on when you go to another app or turn the screen off. Before, related words stopped at once, and Android could stop the rest at any moment. A notification shows which dictionary it is at and has a button to stop it; stopped work goes on when you open the app. Android 13 and newer ask whether the app may show it when you turn one of the two switches on, and without that the work goes on all the same. Android 15 and newer allow six hours of it a day. Closing the app from the recent apps stops the work, and what was read is kept.
 - New formats: ZIM (Wikipedia and others from Kiwix, also in parts), Lingoes (LD2, LDX) with pictures and sound inside, EPWING and Electronic Book with pictures, sound, films and letters of their own, Aard (AAR) and SDict (DCT).
 - The list of dictionaries shows a loudspeaker at those that have recordings: inside their own files, in an archive or a folder next to them, and banks of recordings. "Only with sound", beside the orders of the list, leaves only them. The first look goes through the names of files once; the start of the app does nothing for it.
 - The side panel can be made narrower or wider: drag its edge beside the article, or the handle on it, sideways. The width is kept. In a narrow panel the letters of the list are a little smaller. Every word of the list takes one line now, and what has no room ends with "…". Settings → Side panel brings the usual width back.

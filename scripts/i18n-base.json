@@ -134,6 +134,7 @@
  "prepReady": "Dictionaries ready: {0}",
  "prepAll": "Ready for all dictionaries",
  "prepWaits": "Waits for its turn",
+ "stop": "Stop",
  "prepFailed": "The others could not be read",
  "textsHow": "Finds a word or a phrase inside articles: in examples, definitions and translations.",
  "textsAny": "the words anywhere in an article",

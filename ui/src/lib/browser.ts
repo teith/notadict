@@ -66,6 +66,7 @@ export function browser(): Backend {
     dock: () => {},
     reading: () => {},
     volumeKeys: () => {},
+    busy: async () => true,
     openMain: () => {},
     close: () => {},
   };

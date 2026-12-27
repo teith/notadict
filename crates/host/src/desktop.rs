@@ -187,6 +187,15 @@ impl<R: Runtime> Host<R> {
         Ok(())
     }
 
+    /// Nobody stops an app here because it is not seen.
+    pub fn busy(&self, _: &WebviewWindow<R>, _work: serde_json::Value) -> Result<bool, String> {
+        Ok(true)
+    }
+
+    pub fn ask_to_tell(&self, _: &WebviewWindow<R>) -> Result<(), String> {
+        Ok(())
+    }
+
     pub fn open_main(&self, _: &WebviewWindow<R>, _word: &str) -> Result<(), String> {
         Ok(())
     }

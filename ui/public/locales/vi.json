@@ -134,6 +134,7 @@
  "prepReady": "Từ điển đã sẵn sàng: {0}",
  "prepAll": "Đã sẵn sàng cho mọi từ điển",
  "prepWaits": "Đang chờ đến lượt",
+ "stop": "Dừng",
  "prepFailed": "Không đọc được các từ điển còn lại",
  "textsHow": "Tìm từ hoặc cụm từ bên trong mục từ: trong ví dụ, định nghĩa và bản dịch.",
  "textsAny": "các từ ở bất kỳ đâu trong mục từ",

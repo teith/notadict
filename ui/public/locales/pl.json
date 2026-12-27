@@ -134,6 +134,7 @@
  "prepReady": "Gotowe słowniki: {0}",
  "prepAll": "Gotowe dla wszystkich słowników",
  "prepWaits": "Czeka na swoją kolej",
+ "stop": "Zatrzymaj",
  "prepFailed": "Pozostałych nie udało się odczytać",
  "textsHow": "Znajduje słowo lub frazę wewnątrz haseł: w przykładach, definicjach i tłumaczeniach.",
  "textsAny": "słowa w dowolnym miejscu hasła",

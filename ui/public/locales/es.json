@@ -134,6 +134,7 @@
  "prepReady": "Diccionarios listos: {0}",
  "prepAll": "Listo para todos los diccionarios",
  "prepWaits": "Espera su turno",
+ "stop": "Detener",
  "prepFailed": "No se pudieron leer los demás",
  "textsHow": "Encuentra una palabra o frase dentro de los artículos: en ejemplos, definiciones y traducciones.",
  "textsAny": "las palabras en cualquier parte del artículo",
