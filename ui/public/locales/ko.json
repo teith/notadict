@@ -12,7 +12,7 @@
  "welcomeApp": "사전이 있는 폴더를 선택하세요. 사전은 원래 위치에 그대로 있고 아무것도 복사하지 않습니다.",
  "welcomeWeb": "사전 파일을 선택하거나 끌어다 놓으세요. 이 브라우저에 저장되며 어디로도 전송되지 않습니다.",
  "formatSounds": "소리",
- "formats": "DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, GLS, LSA 파일, 소리가 든 폴더와 압축 파일을 지원합니다",
+ "formats": "DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, ZIM, Aard, SDict, LD2, EPWING, GLS, LSA 파일, 소리가 든 폴더와 압축 파일을 지원합니다",
  "similar": "정확히 일치하는 단어가 없습니다. 비슷한 단어:",
  "nothing": "찾은 결과가 없습니다",
  "notIn": "켜진 사전 어디에도 없습니다",

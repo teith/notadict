@@ -12,7 +12,7 @@
  "welcomeApp": "選擇存放辭典的資料夾。辭典會留在原處，不會複製任何內容。",
  "welcomeWeb": "選擇或拖入辭典檔案。檔案儲存在這個瀏覽器中，不會傳送到任何地方。",
  "formatSounds": "音訊",
- "formats": "支援 DSL、LSD、MDX、StarDict、BGL、dictd、XDXF、Slob、GLS、LSA 音訊檔，以及包含音訊的資料夾和壓縮檔",
+ "formats": "支援 DSL、LSD、MDX、StarDict、BGL、dictd、XDXF、Slob、ZIM、Aard、SDict、LD2、EPWING、GLS、LSA 音訊檔，以及包含音訊的資料夾和壓縮檔",
  "similar": "沒有完全相符的結果。相近的單字：",
  "nothing": "找不到任何結果",
  "notIn": "已啟用的辭典中都沒有收錄",

@@ -12,7 +12,7 @@
  "welcomeApp": "Vyberte složku se slovníky. Zůstanou na svém místě, nic se nekopíruje.",
  "welcomeWeb": "Vyberte nebo přetáhněte soubory slovníků. Uloží se v tomto prohlížeči a nikam se neodesílají.",
  "formatSounds": "Zvuky",
- "formats": "Podporovány jsou DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, GLS, archivy LSA a složky a archivy se zvuky",
+ "formats": "Podporovány jsou DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, ZIM, Aard, SDict, LD2, EPWING, GLS, archivy LSA a složky a archivy se zvuky",
  "similar": "Přesná shoda nenalezena. Podobná slova:",
  "nothing": "Nic nenalezeno",
  "notIn": "Není v žádném zapnutém slovníku",

@@ -15,4 +15,15 @@ The layout of Babylon files was looked up in the documentation and source of pyg
 The layout of Slob files is documented by its author, Igor Tkach, at https://github.com/itkach/slob;
 `slob.rs` is our own code, and its test files were made by pyglossary.
 
+Our own code too, with what is known about these formats from others:
+- ZIM: https://wiki.openzim.org/wiki/ZIM_file_format. The files in `crates/core/tests/fixtures/zim` come
+  from https://github.com/openzim/zim-testing-suite and hold a part of the Belarusian Wikibooks (CC BY-SA 3.0,
+  its authors are named in the articles).
+- Aard: the documentation of aardtools by Igor Tkach.
+- SDict: the Perl modules of Alexey Semenoff; `crates/core/tests/fixtures/sdict/test.dct` is the test
+  file of these modules (the same licence as Perl).
+- Lingoes: lingoes-extractor by Xiaoyun Zhu (MIT) and kdictionary-lingoes by Symeon Huang (GPL-3.0-or-later).
+- EPWING and Electronic Book: the EB library by Motoyuki Kasahara (BSD). The book in
+  `crates/core/tests/fixtures/epwing` is our own, made with FreePWING and packed by ebzip.
+
 Not used: lingvoreader / lsdreader. It is published without a licence.

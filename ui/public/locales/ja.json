@@ -12,7 +12,7 @@
  "welcomeApp": "辞書の入ったフォルダを選択してください。辞書は元の場所に残り、コピーはされません。",
  "welcomeWeb": "辞書ファイルを選択するか、ここにドロップしてください。このブラウザに保存され、どこにも送信されません。",
  "formatSounds": "音声",
- "formats": "DSL、LSD、MDX、StarDict、BGL、dictd、XDXF、Slob、GLS、LSA アーカイブ、音声のフォルダとアーカイブに対応しています",
+ "formats": "DSL、LSD、MDX、StarDict、BGL、dictd、XDXF、Slob、ZIM、Aard、SDict、LD2、EPWING、GLS、LSA アーカイブ、音声のフォルダとアーカイブに対応しています",
  "similar": "完全に一致する単語はありません。似た単語：",
  "nothing": "見つかりませんでした",
  "notIn": "有効な辞書のどれにもありません",

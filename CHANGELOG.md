@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New formats: ZIM (Wikipedia and others from Kiwix, also in parts), Lingoes (LD2, LDX), EPWING and Electronic Book with pictures, sound and letters of their own, Aard (AAR) and SDict (DCT).
+
 ## 0.8.0
 
 - The app opens faster, most of all on slow phones. Android draws the first screen itself, before the browser inside the app has started, and a word can be typed or tapped there at once. Dictionaries are made ready meanwhile, each opened only when it is needed, and the first search does not wait for them. After an update they are looked through anew, and that happens as soon as the update is there, not when the app is opened.

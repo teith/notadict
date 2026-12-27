@@ -39,7 +39,7 @@ fn unpack(data: Vec<u8>) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     if data.starts_with(b"BZh") {
         bzip2::read::BzDecoder::new(&data[..]).take(LARGEST).read_to_end(&mut out)?;
-    } else if data.first().is_some_and(|b| b & 15 == 8) && data.len() > 1 && be(&data[..2]) % 31 == 0 {
+    } else if data.first().is_some_and(|b| b & 15 == 8) && data.len() > 1 && be(&data[..2]).is_multiple_of(31) {
         flate2::read::ZlibDecoder::new(&data[..]).take(LARGEST).read_to_end(&mut out)?;
     } else {
         return Ok(data);
