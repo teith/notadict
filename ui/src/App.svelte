@@ -552,8 +552,16 @@
   function onfocus() {
     focused = true;
     if (screen.at === 'search' || screen.at === 'texts') return;
+    const field = input;
     go({ at: 'search' });
     input?.select();
+    // From an article it goes down to the keyboard, and that is another field.
+    void tick().then(() => {
+      if (!input || input === field) return;
+      input.focus();
+      input.select();
+      backend.keyboard?.();
+    });
     void suggest();
   }
   /** The keyboard, from the bottom of the screen. */
@@ -1177,6 +1185,11 @@
     : ['favorites', 'progress', 'dicts', 'settings'].includes(screen.at) || bare && screen.at === 'home' ? ''
     : screen.at === 'setting' ? (wide ? '' : 'title')
     : ['tabs', 'review', 'reading', 'headwords', 'bars'].includes(screen.at) ? 'title' : 'search');
+  /**
+   * The field for a word stands above the bar at the bottom, and above the keyboard. Not over an article: it has
+   * its tools there, and Material wants no two of such bars on a phone. The button for a search is among them.
+   */
+  let low = $derived(prefs.searchLow && !popup && !wide && head === 'search' && screen.at !== 'word');
   let title = $derived(screen.at === 'headwords' ? dicts.find((d) => screen.at === 'headwords' && d.id === screen.id)?.name ?? ''
     : screen.at === 'setting' ? t(parts.find((p) => screen.at === 'setting' && p.id === screen.part)!.name)
     : screen.at === 'tabs' || screen.at === 'review' || screen.at === 'reading' || screen.at === 'bars' ? t(screen.at) : '');
@@ -1192,6 +1205,8 @@
   let around = $state({ above: 66, below: 78 });
   // svelte-ignore state_referenced_locally
   ({ above, below } = load('covered', around));
+  /** The bar at the bottom is there. */
+  let footed = $derived(!typing && overlay !== 'find' && (screen.at === 'word' || !popup));
   function cover(at: 'above' | 'below', height: number) {
     if (at === 'above') above = height; else below = height;
     if (screen.at === 'word') around[at] = height;
@@ -1512,12 +1527,7 @@
   {/if}
 {/snippet}
 
-<div class={['app', { wide, away: screen.at === 'word' && !bare && prefs.hideBars && !bars && !overlay, split: leafing && !wide }]} style:--words={leafing && !wide ? `${panelWidth}px` : null}
-  style:--above={`${above}px`} style:--below={`${below}px`}>
-  {#if side}<Grip bind:side />{/if}
-  <div class="top">
-  <div class="fade"></div>
-  <div class="bars" {@attach tall((h) => cover('above', h), at, strip, edges.top)}>
+{#snippet field()}
   {#if head || overlay === 'find'}<header>
     {#if overlay === 'find'}
       <form onsubmit={(e) => { e.preventDefault(); seek(1); }} role="search">
@@ -1563,7 +1573,8 @@
       </form>
     {/if}
   </header>{/if}
-
+{/snippet}
+{#snippet kindsOf()}
   <!-- A choice for those who are searching; at home there is nothing to choose yet. -->
   {#if ['search', 'texts'].includes(screen.at) && !bare && !popup}
     <div class="kinds" role="tablist" aria-label={t('search')}>
@@ -1577,6 +1588,15 @@
       </button>
     </div>
   {/if}
+{/snippet}
+
+<div class={['app', { wide, away: screen.at === 'word' && !bare && prefs.hideBars && !bars && !overlay, split: leafing && !wide, low }]} style:--words={leafing && !wide ? `${panelWidth}px` : null}
+  style:--above={`${above}px`} style:--below={`${below}px`}>
+  {#if side}<Grip bind:side />{/if}
+  <div class="top">
+  <div class="fade"></div>
+  <div class="bars" {@attach tall((h) => cover('above', h), at, strip, edges.top)}>
+  {#if !low}{@render field()}{@render kindsOf()}{/if}
   {#if strip && !full && (screen.at !== 'search' || wide)}
     <TabStrip {tabs} tab={screen.at === 'word' ? tab : 0} {wide} onopen={(x) => openTab(x.id)} onclose={closeTab} onnew={newTab} />
   {/if}
@@ -1653,14 +1673,17 @@
   {/if}
 
   {#if edges.buttons}<div class="fade buttons"></div>{/if}
-  {#if !typing && overlay !== 'find'}
-    {#if prefs.reader && (screen.at === 'word' || !popup)}<div class="fade paper"></div>{/if}
-    {#if screen.at === 'word'}
-      <footer {@attach fitted} {@attach tall((h) => cover('below', h), edges.bottom)} {@attach sideways(swipe, () => (prefs.swipe === 'bar' ? swipes : undefined))} class={['tools', { bold: !prefs.captions }]}>{#each fitting('bottom') as id (id)}{@render button(id)}{/each}</footer>
-    {:else if !popup}
-      <footer {@attach fitted} {@attach tall((h) => cover('below', h), edges.bottom)} class={['sections', { bold: !prefs.captions }]}>{#each bar('main') as id (id)}{@render button(id)}{/each}</footer>
+  {#if prefs.reader && (footed || low)}<div class="fade paper"></div>{/if}
+  <div class={['foot', { alone: !footed }]} {@attach tall((h) => footed && cover('below', h), at, edges.bottom)}>
+    {#if low}<div class="lifted"><div class="fade veil"></div>{@render kindsOf()}{@render field()}</div>{/if}
+    {#if footed}
+      {#if screen.at === 'word'}
+        <footer {@attach fitted} {@attach sideways(swipe, () => (prefs.swipe === 'bar' ? swipes : undefined))} class={['tools', { bold: !prefs.captions }]}>{#each fitting('bottom') as id (id)}{@render button(id)}{/each}</footer>
+      {:else}
+        <footer {@attach fitted} class={['sections', { bold: !prefs.captions }]}>{#each bar('main') as id (id)}{@render button(id)}{/each}</footer>
+      {/if}
     {/if}
-  {/if}
+  </div>
 
   {#if overlay === 'menu'}
     <Sheet onclose={lower}>
@@ -2116,15 +2139,36 @@
     width: 44px;
     color: var(--dim);
   }
-  /* Floating pill bottom navigation bar in APKUpdater Material 3 Expressive style */
-  footer {
-    display: flex;
-    align-items: center;
+  .foot {
     position: absolute;
     right: 0;
     bottom: 0;
     left: 0;
     z-index: 3;
+    /* What is between the bars can be touched. */
+    pointer-events: none;
+  }
+  footer,
+  .lifted > :global(*) > :global(*) {
+    pointer-events: auto;
+  }
+  /* The keyboard covers what is left for the bar of the system. */
+  .foot.alone {
+    padding-bottom: var(--edge-bottom);
+  }
+  .lifted {
+    position: relative;
+    z-index: 0;
+  }
+  .foot .kinds {
+    margin: 6px 12px 0;
+  }
+  /* Floating pill bottom navigation bar in APKUpdater Material 3 Expressive style */
+  footer {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
     margin: 4px 12px calc(10px + var(--edge-bottom));
     padding: 4px 6px;
     min-height: 64px;
@@ -2339,6 +2383,9 @@
     padding: 0 16px 0 12px;
     box-shadow: inset 1px 0 0 rgba(128, 128, 128, 0.35);
   }
+  .low .notice {
+    bottom: calc(var(--below) + 10px);
+  }
   .notice {
     padding: 12px 20px;
     border-radius: 16px;
@@ -2401,7 +2448,7 @@
     pointer-events: auto;
   }
   .bars,
-  footer,
+  .foot,
   .fade {
     transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
@@ -2436,11 +2483,23 @@
     bottom: 0;
     height: var(--below);
   }
+  /* No pieces of words between the field and what is around it. It ends behind the bar with the sections. */
+  .fade.veil {
+    top: -18px;
+    bottom: -34px;
+    z-index: -1;
+    height: auto;
+    background: linear-gradient(transparent, var(--bg) calc(0% + 28px));
+  }
+  :global(.reader) .fade.veil {
+    top: 0;
+    background: var(--bg);
+  }
   .away .bars {
     transform: translateY(-100%);
   }
-  .away footer {
-    transform: translateY(calc(100% + 28px + var(--edge-bottom)));
+  .away .foot {
+    transform: translateY(calc(100% + 28px));
   }
   /* What stays is for the clock. */
   .away .top .fade {

@@ -288,6 +288,8 @@
  "setWikiPicturesAbout": "Fremde Bilder aus dem Internet werden ohne Antippen geladen",
  "findWikiPictures": "bilder internet netzwerk wikipedia wiktionary",
  "picturesOffer": "Solche Bilder können sofort geladen werden",
+ "setSearchLow": "Suchfeld unten",
+ "setSearchLowAbout": "Über der unteren Leiste, näher an den Fingern. In Artikeln und auf breiten Bildschirmen bleibt es oben",
  "setHideBars": "Leisten beim Scrollen ausblenden",
  "setSearch": "Suche",
  "setMatches": "Vorgeschlagene Wörter",

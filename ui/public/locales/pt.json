@@ -288,6 +288,8 @@
  "setWikiPicturesAbout": "Imagens externas da internet serão carregadas sem tocar em nada",
  "findWikiPictures": "imagens fotos internet rede wikipédia wikcionário",
  "picturesOffer": "Essas imagens podem ser carregadas logo",
+ "setSearchLow": "Campo de pesquisa em baixo",
+ "setSearchLowAbout": "Acima da barra inferior, mais perto dos dedos. Nos artigos e em ecrãs largos fica em cima",
  "setHideBars": "Ocultar as barras ao rolar",
  "setSearch": "Busca",
  "setMatches": "Palavras sugeridas",

@@ -288,6 +288,8 @@
  "setWikiPicturesAbout": "인터넷의 외부 그림을 누르지 않아도 불러옵니다",
  "findWikiPictures": "그림 이미지 사진 인터넷 네트워크 위키백과",
  "picturesOffer": "이런 그림은 바로 불러올 수도 있습니다",
+ "setSearchLow": "검색창을 아래에 표시",
+ "setSearchLowAbout": "하단 바 위, 손가락에 더 가깝게. 본문과 넓은 화면에서는 위에 그대로 있습니다",
  "setHideBars": "스크롤할 때 막대 숨기기",
  "setSearch": "검색",
  "setMatches": "추천 단어 수",

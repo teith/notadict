@@ -58,9 +58,10 @@ interface Plan {
   top: number;
   under: Shape[];
   head: Shape[];
-  field: Field;
+  /** Missing when it stands at the bottom: the keyboard would cover it. A tap on it waits for the page then. */
+  field?: Field;
   /** What stands around the field while one types. */
-  ring: Box;
+  ring?: Box;
   /** Measured from the lower edge. */
   foot: Shape[];
   /** How far the bar down there reaches, and what is behind a row that a finger is on. */
@@ -89,7 +90,7 @@ function ink(css: string) {
 }
 /** Backgrounds that go from one colour to another, one of the two being clear. */
 function fades(css: string, x: number, y: number, w: number, h: number): Fade[] {
-  const part = '(rgba?\\([^)]*\\))((?: calc\\([^)]*\\)| [\\d.]+%)?)';
+  const part = '(rgba?\\([^)]*\\))((?: calc\\([^)]*\\)| [\\d.]+(?:%|px))?)';
   const all = css.match(new RegExp(`linear-gradient\\(${part}, ${part}\\)`, 'g'));
   if (!all) throw new Error(css);
   return all.map((one) => {
@@ -279,12 +280,12 @@ function tone(name: string) {
   return color;
 }
 /** What stands at the lower edge, wherever that is. */
-const feet = (edge: number, draw?: (el: Element) => Shape[]) => ['.up', '.down', '.fade', 'footer'].reduce<Shape[]>((shapes, what) => shapes.concat(shapesOf(what, edge, draw)), []);
+const feet = (edge: number, draw?: (el: Element) => Shape[]) => ['.up', '.down', '.fade', '.foot .veil', '.foot header', '.foot footer'].reduce<Shape[]>((shapes, what) => shapes.concat(shapesOf(what, edge, draw)), []);
 
 /** Takes the look from the screen. For lists that are empty now there may be something from before. */
 function look(of: string, place: string, before?: Plan): Plan {
   gauge();
-  const app = document.querySelector('.app')!, list = app.querySelector('.list')!, strip = app.querySelector('.strip');
+  const app = document.querySelector('.app')!, field = app.querySelector('.top form'), list = app.querySelector('.list')!, strip = app.querySelector('.strip');
   const box = (el: Element) => el.getBoundingClientRect();
   const sample = (el: Element, up: number): Sample => {
     const s = getComputedStyle(el), [label] = moved(write(el.lastChild as Text, s), 0, -up) as Label[];
@@ -304,9 +305,9 @@ function look(of: string, place: string, before?: Plan): Plan {
     top: 0,
     under: shapesOf('.top > .fade', 0),
     head: shapesOf('.top header', 0).concat(shapesOf('.top .kinds', 0)),
-    ...fieldOf(app.querySelector('.top form')!),
+    ...(field ? fieldOf(field) : { field: undefined, ring: undefined }),
     foot: prefs.keyboard ? [] : feet(innerHeight),
-    low: prefs.keyboard ? 0 : short(innerHeight - box(app.querySelector('footer')!).top),
+    low: prefs.keyboard ? 0 : short(innerHeight - box(app.querySelector('.foot form') ?? app.querySelector('footer')!).top),
     soft: tone('--soft'),
   };
   const idea = list.querySelector('.ideas:not(.first)'), hint = list.querySelector('.hint');
@@ -410,7 +411,7 @@ function put(name: CoverName, text: string) {
 export function cover(recent: string[], tabs: Tab[], bare: boolean, seen?: 'light' | 'dark') {
   const plans = load<Partial<Record<string, Plan>>>('cover', {}), { mark } = backend.first!.start, main = bar('main');
   const { keyboard } = prefs, strip = prefs.tabs === 'strip' && !keyboard ? tabs : [];
-  const of = (dark: boolean) => JSON.stringify([FORMAT, tint(dark), language.code, systemFont, main, prefs.reader, prefs.captions, prefs.arrows, prefs.groups.length > 0, group()?.name, prefs.tabs, keyboard,
+  const of = (dark: boolean) => JSON.stringify([FORMAT, tint(dark), language.code, systemFont, main, prefs.reader, prefs.captions, prefs.arrows, prefs.groups.length > 0, group()?.name, prefs.tabs, keyboard, prefs.searchLow,
     // Their number may be seen, the help is offered until somebody has read it, and the hint goes after the first words.
     (prefs.tabs !== 'strip' || main.includes('tabs')) && tabs.length, !recent.length && [load('helped', false), load('tried', 0)]]);
   // Another way round the app is rarely opened, and there is one cover only.

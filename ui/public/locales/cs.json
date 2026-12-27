@@ -288,6 +288,8 @@
  "setWikiPicturesAbout": "Cizí obrázky z internetu se budou načítat bez klepnutí",
  "findWikiPictures": "obrázky internet síť wikipedie wikislovník",
  "picturesOffer": "Takové obrázky lze načítat hned",
+ "setSearchLow": "Vyhledávací pole dole",
+ "setSearchLowAbout": "Nad dolní lištou, blíž k prstům. V článcích a na širokých obrazovkách zůstává nahoře",
  "setHideBars": "Skrývat lišty při posouvání",
  "setSearch": "Hledání",
  "setMatches": "Navrhovaných slov",

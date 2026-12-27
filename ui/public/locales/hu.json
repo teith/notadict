@@ -288,6 +288,8 @@
  "setWikiPicturesAbout": "A külső képek koppintás nélkül töltődnek be az internetről",
  "findWikiPictures": "képek internet hálózat wikipédia wikiszótár",
  "picturesOffer": "Az ilyen képek azonnal is betölthetők",
+ "setSearchLow": "Keresőmező alul",
+ "setSearchLowAbout": "Az alsó sáv fölött, közelebb az ujjakhoz. A szócikkekben és széles képernyőn felül marad",
  "setHideBars": "Sávok elrejtése görgetéskor",
  "setSearch": "Keresés",
  "setMatches": "Javasolt szavak",

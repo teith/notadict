@@ -288,6 +288,8 @@
  "setWikiPicturesAbout": "Hình ảnh bên ngoài từ internet sẽ tải mà không cần chạm",
  "findWikiPictures": "hình ảnh internet mạng wikipedia",
  "picturesOffer": "Có thể tải ngay những hình ảnh như vậy",
+ "setSearchLow": "Ô tìm kiếm ở dưới",
+ "setSearchLowAbout": "Phía trên thanh dưới cùng, gần ngón tay hơn. Trong bài viết và trên màn hình rộng, ô này vẫn ở trên",
  "setHideBars": "Ẩn các thanh khi cuộn",
  "setSearch": "Tìm kiếm",
  "setMatches": "Số từ gợi ý",

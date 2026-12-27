@@ -112,6 +112,8 @@ const defaults = {
   arrows: (eink ? 'pages' : '') as '' | 'dicts' | 'pages',
   /** For electronic ink: no animation, no swipes, plain black on white. */
   reader: eink,
+  /** The field for a word stands above the bar at the bottom, but not in articles. */
+  searchLow: false,
   /** The app opens ready for typing. */
   keyboard: false,
   /** Volume keys turn pages. */

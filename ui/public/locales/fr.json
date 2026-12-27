@@ -288,6 +288,8 @@
  "setWikiPicturesAbout": "Les images externes venant d’Internet se chargeront sans toucher l’écran",
  "findWikiPictures": "images photos internet réseau wikipédia wiktionnaire",
  "picturesOffer": "Ces images peuvent être chargées aussitôt",
+ "setSearchLow": "Champ de recherche en bas",
+ "setSearchLowAbout": "Au-dessus de la barre du bas, plus près des doigts. Dans les articles et sur les écrans larges, il reste en haut",
  "setHideBars": "Masquer les barres au défilement",
  "setSearch": "Recherche",
  "setMatches": "Mots suggérés",
