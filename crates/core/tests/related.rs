@@ -719,6 +719,38 @@ fn words_of_one_root() {
     assert_eq!((of(47).as_str(), of(127).as_str()), ("", "family: unfiphu, fiphuer"));
 }
 
+/// A list with all forms of all words, and a Hunspell dictionary that knows them.
+#[test]
+fn forms_are_no_words_of_one_root() {
+    let some = |n: usize, of: &str| of.split(' ').nth(n % of.split(' ').count()).unwrap().to_string();
+    let stem = |n: usize| some(n, "bar den gol kim lut mer nos pil rug sat tev") + &some(n / 11, "vod zan fip hul gor kas led mig");
+    let book = |forms: &[&str], spelled: bool| {
+        let mut words: Vec<(String, String)> = Vec::new();
+        for n in 0..88 {
+            words.push((stem(n), stem(n)));
+            words.extend(forms.iter().map(|f| (stem(n) + f, stem(n))));
+            words.extend((n % 2 == 0).then(|| (stem(n) + "ik", stem(n))));
+        }
+        words.sort();
+        let list = words.iter().map(|(w, of)| format!("{w}\n\t[m1]{of}[/m]\n")).collect::<String>();
+        let dic = (0..88).map(|n| format!("{}/A\n", stem(n))).collect::<String>();
+        let (dsl, dic) = (dsl("English", "German", &list), format!("88\n{dic}"));
+        // "Ik" is no form, but this dictionary makes it like one.
+        let aff = "SET UTF-8\nSFX A Y 5\nSFX A 0 om .\nSFX A 0 ami .\nSFX A 0 ov .\nSFX A 0 u .\nSFX A 0 ik .\n";
+        let files: &[(&str, &[u8])] = &[("a.dsl", dsl.as_bytes()), ("en.aff", aff.as_bytes()), ("en.dic", dic.as_bytes())];
+        Book::of_files(if spelled { files } else { &files[..1] }).ready()
+    };
+    let family = |b: &Book, w: &str| b.of(w).split("; ").find(|g| g.starts_with("family: ")).unwrap_or("").to_string();
+    let forms = ["om", "ami", "ov", "u"];
+    let (plain, spelled) = (book(&forms, false), book(&forms, true));
+    assert!(family(&plain, "barvod").contains("barvodami"), "{}", family(&plain, "barvod"));
+    // The forms are gone, and one that is read has the word itself.
+    assert!(!family(&spelled, "barvod").contains("barvodami"), "{}", family(&spelled, "barvod"));
+    assert_eq!(family(&spelled, "barvodami"), "family: barvod");
+    // A list without them loses nothing.
+    assert_eq!(family(&book(&[], true), "barvod"), "family: barvodik");
+}
+
 /// "Find" and "found": many words differ in a vowel only, so the articles decide.
 #[test]
 fn another_vowel_in_the_root() {

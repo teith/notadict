@@ -66,6 +66,8 @@ struct Open {
     large: Vec<u8>,
     /// Main headwords, as far as the dictionary tells them from others.
     count: usize,
+    /// The Hunspell files there were, and which of them knows the forms that the list is full of.
+    speller: Mutex<Option<(Vec<String>, Option<Arc<Speller>>)>>,
 }
 impl Open {
     /// Whether the list is full of forms of words.
@@ -409,7 +411,7 @@ impl Engine {
         };
         let count = if roots.mains.told() { roots.mains.count() } else { roots.entries as usize };
         let (ties, large) = parts().map_or((None, vec![]), |(ties, large)| (Some(ties), large));
-        Some(Arc::new(Open { roots, ties, large, count }))
+        Some(Arc::new(Open { roots, ties, large, count, speller: Mutex::default() }))
     }
 
     /// Whether all files of a dictionary are there. It costs little to ask that of many.
@@ -425,6 +427,86 @@ impl Engine {
 
     fn part(&self, info: &Info, i: usize) -> Option<ties::Part> {
         ties::Part::open(self.store.get(&Self::cache_name(info, &format!("ties{i}")))?).ok()
+    }
+
+    /// Some lists have "books", "book's" and all other forms as words of their own, and the words of
+    /// one root would be lost among them. A form goes when the word that it is of is there.
+    fn without_forms(&self, open: &Open, live: &Live, key: &str, list: &mut Vec<Group>) -> Result<()> {
+        let Some(group) = list.iter_mut().find(|g| g.kind == "family") else { return Ok(()) };
+        let Some(speller) = self.speller_of(open, live)? else { return Ok(()) };
+        let Some(morph) = self.morph(&speller) else { return Ok(()) };
+        let mut there: HashSet<String> = group.parts.iter().flat_map(|p| &p.1).map(|w| fold(w)).collect();
+        there.insert(key.to_string());
+        // Without the word itself one of its forms stands for it, and that may be the one being read.
+        let mut told: HashSet<String> = forms_of(morph, key).into_iter().filter(|of| !there.contains(of)).collect();
+        for (_, words) in &mut group.parts {
+            words.retain(|w| {
+                let of = forms_of(morph, w);
+                if of.iter().any(|of| there.contains(of) || told.contains(of)) {
+                    there.remove(&fold(w));
+                    return false;
+                }
+                told.extend(of);
+                true
+            });
+        }
+        group.parts.retain(|p| !p.1.is_empty());
+        list.retain(|g| !g.parts.is_empty());
+        Ok(())
+    }
+
+    /// The Hunspell dictionary for the words of a list that is full of their forms.
+    fn speller_of(&self, open: &Open, live: &Live) -> Result<Option<Arc<Speller>>> {
+        /// Forms stand beside their words, so a few pieces of the list are enough.
+        const PLACES: u32 = 12;
+        const PIECE: usize = 40;
+        /// One word of so many has to be a form. In a Russian list full of them it is every second,
+        /// in most others not one of ten. English ones reach a fourth, but the rules for English
+        /// make "manipulation" and "kindness" too, which must not go.
+        const PART: usize = 3;
+        let spellers = self.spellers.read().unwrap().clone();
+        let names: Vec<String> = spellers.iter().map(|s| s.saved()).collect();
+        let mut known = open.speller.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, speller)) = known.as_ref().filter(|k| k.0 == names) {
+            return Ok(speller.clone());
+        }
+        let mut pieces: Vec<Vec<String>> = Vec::new();
+        // Not in order: the first ones are from everywhere too.
+        for i in (0..if spellers.is_empty() { 0 } else { PLACES }).map(|i| i * 5 % PLACES) {
+            let mut piece = Vec::new();
+            let from = (live.words().count as u64 * (2 * i as u64 + 1) / (2 * PLACES as u64)) as u32;
+            let mut left = 4 * PIECE;
+            live.words().walk(from, |_, e| {
+                let word = e.own().word;
+                if letters(&fold(&word)).is_some() && !piece.contains(&word) {
+                    piece.push(word);
+                }
+                left -= 1;
+                left > 0 && piece.len() < PIECE
+            })?;
+            pieces.push(piece);
+        }
+        let all: usize = pieces.iter().map(Vec::len).sum();
+        let mut best = (0, None);
+        for s in &spellers {
+            let Some(morph) = self.morph(s) else { continue };
+            let (mut forms, mut seen) = (0, 0);
+            for piece in &pieces {
+                // Some languages have thousands of rules, and most lists are told apart soon.
+                if seen >= 3 * PIECE && forms * 2 * PART < seen {
+                    break;
+                }
+                seen += piece.len();
+                let there: HashSet<String> = piece.iter().map(|w| fold(w)).collect();
+                forms += piece.iter().filter(|w| forms_of(morph, w).iter().any(|of| there.contains(of))).count();
+            }
+            if forms > best.0 {
+                best = (forms, Some(s.clone()));
+            }
+        }
+        let speller = best.1.filter(|_| best.0 * PART >= all);
+        *known = Some((names, speller.clone()));
+        Ok(speller)
     }
 
     /// Forgets everything about a dictionary that changes or goes away.
@@ -700,6 +782,9 @@ impl Engine {
                 }
             }
             near.groups.list = list;
+        }
+        if let Some(open) = near.open {
+            self.without_forms(open, &live, &near.key, &mut near.groups.list)?;
         }
         let part = |(by, words): &(String, Vec<String>)| json!({ "by": by, "words": words });
         let groups: Vec<_> = near.groups.list.iter().map(|g| json!({ "kind": g.kind, "parts": g.parts.iter().map(part).collect::<Vec<_>>() })).collect();
@@ -1268,6 +1353,16 @@ impl Groups {
             None => parts.insert(if by.is_empty() { 0 } else { parts.len() }, (by.into(), vec![word])),
         }
     }
+}
+
+/// The words that this one is only a form of, folded. Rules of Hunspell make other words too:
+/// "unhappy", and "Gewöhnung" of "gewöhnen", which its capital letter tells.
+fn forms_of(morph: &Morph, word: &str) -> Vec<String> {
+    let large = |w: &str| w.starts_with(char::is_uppercase);
+    let key = fold(word);
+    let Some(own) = letters(&key) else { return vec![] };
+    let begins = |of: &str| letters(of).is_some_and(|of| family::common(&of, &own) >= SHORT.min(of.len()));
+    morph.stems(word).iter().filter(|s| large(s) || !large(word)).map(|s| fold(s)).filter(|of| *of != key && begins(of)).collect()
 }
 
 /// Looks for words near one word.
