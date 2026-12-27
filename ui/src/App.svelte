@@ -1177,6 +1177,10 @@
     lift = 0;
     rising?.cancel();
   }
+  /** At a touch. A field that has kept the focus while the keyboard was away only hears of a click. */
+  function guess() {
+    if (native && !first?.start.follows && keys[innerWidth]) rise(keys[innerWidth], 220, [0, 0.42, 0.72, 0.88, 0.96, 1]);
+  }
   Object.assign(window, { lift: (by: number, ms: number, way: number[]) => rise(by / devicePixelRatio, ms, way) });
   $effect(() => {
     const now = tallest - height;
@@ -1575,7 +1579,7 @@
     {#if overlay === 'find'}
       <form onsubmit={(e) => { e.preventDefault(); seek(1); }} role="search">
         <button type="button" class="icon" aria-label={t('back')} onclick={lower}><Icon name="back" /></button>
-        <input bind:this={finder} bind:value={wanted} oninput={() => (hit = 0)} type="text" enterkeyhint="next" placeholder={t('findOnPage')}
+        <input bind:this={finder} bind:value={wanted} onclick={guess} oninput={() => (hit = 0)} type="text" enterkeyhint="next" placeholder={t('findOnPage')}
           aria-label={t('findOnPage')} autocomplete="off" autocapitalize="off" spellcheck="false" />
         {#if finding}<output>{total ? `${hit + 1}/${total}` : '0'}</output>{/if}
         <button type="button" class="icon" aria-label={t('previous')} disabled={!total} onclick={() => seek(-1)}><Icon name="up" /></button>
@@ -1590,7 +1594,7 @@
       <form class={{ busy: focused }} {onsubmit} role="search">
         {#if popup || screen.at !== 'home'}{@render leave()}
         {:else}<i class="lens"><Icon name="search" /></i>{/if}
-        <input bind:this={input} bind:value={query} {oninput} {onfocus} onblur={() => (focused = false)} type="text" inputmode="search" enterkeyhint="search"
+        <input bind:this={input} bind:value={query} onclick={guess} {oninput} {onfocus} onblur={() => (focused = false)} type="text" inputmode="search" enterkeyhint="search"
           placeholder={t(screen.at === 'texts' ? 'texts' : 'search')} aria-label={t(screen.at === 'texts' ? 'texts' : 'search')} autocomplete="off" autocapitalize="off" spellcheck="false" />
         {#if screen.at === 'word'}
           {#each fitting('top') as id (id)}
@@ -1719,7 +1723,7 @@
   {#if prefs.reader && footed}<div class="fade paper"></div>{/if}
   <div class={['foot', { alone: !footed }]} {@attach tall((h) => footed && cover('below', h), at, edges.bottom)}>
     <div class={{ dock: low }} bind:this={dock} style:transform={shift ? `translateY(${-shift}px)` : null}
-      onfocusin={() => native && !first?.start.follows && keys[width] && rise(keys[width], 220, [0, 0.42, 0.72, 0.88, 0.96, 1])} onfocusout={fallBack}>
+      onfocusin={guess} onfocusout={fallBack}>
       {#if low}{@render kindsOf()}{@render field()}{/if}
       {#if footed}
         {#if screen.at === 'word'}
