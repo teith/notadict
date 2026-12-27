@@ -17,12 +17,12 @@ DSL, LSD, StarDict and the other formats have no CSS. Their markup is turned int
 
 Most dictionaries are drawn for white paper. In the dark theme the app keeps the hues of their colours and changes the lightness until the text can be read. This includes CSS variables, inline styles and SVG. PNG and GIF drawings in dark ink on a transparent background, such as signs and formulas, get light. Photos, pictures in several colours and animations stay as they are.
 
-"Adapt text colours" in the settings of articles chooses where this happens: nowhere, in the dark theme, or in both. "Lighten dark drawings" under it leaves drawings, SVG included, as they are when it is off.
+"Adapt text colours" in the settings of articles chooses where this happens: nowhere, in the dark theme, or in both. "Lighten dark images" under it leaves drawings, SVG included, as they are when it is off.
 
 ## Your own CSS
 
 - For all articles: Settings → Articles, separately for the light and the dark theme.
-- For one dictionary: the menu of an article → About the dictionary → Look of articles. The adaptation of colours, the lightening of drawings and the text size are chosen there too.
+- For one dictionary: the menu of an article → About this dictionary → Article appearance. You can also set the text size, adapt colours and lighten images there.
 
 Your CSS comes after the styles of the dictionary, and that for one dictionary comes last. Conditions work in it:
 
@@ -49,7 +49,7 @@ Attributes of the root element tell more: `data-theme` (`light` or `dark`) and `
 
 ## Your own JavaScript
 
-Off until you turn it on: Settings → Articles → Your own JavaScript for articles. There is one script for all articles, and one for each dictionary in its "Look of articles". Loading a backup turns scripts off again, because the file may come from someone else.
+Off until you turn it on: Settings → Articles → Custom JavaScript for articles. There is one script for all articles, and one for each dictionary under "Article appearance". Loading a backup turns scripts off again, because the file may come from someone else.
 
 Scripts run at the end of the page, the common one first, before `DOMContentLoaded`. A mistake is shown above the article with its line. For example, to open everything a dictionary has folded:
 
