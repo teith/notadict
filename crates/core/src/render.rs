@@ -806,7 +806,7 @@ fn address(s: &str) -> (&str, &str) {
 }
 
 /// Characters that an attribute cannot have as they are.
-fn entities(s: &str) -> String {
+pub(crate) fn entities(s: &str) -> String {
     if !s.contains('&') {
         return s.into();
     }

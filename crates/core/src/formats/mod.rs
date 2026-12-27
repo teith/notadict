@@ -1,13 +1,16 @@
 //! Dictionary file formats behind one interface.
 
+mod aard;
 mod bgl;
 mod bits;
 mod dictd;
 pub mod dsl;
 mod gls;
+mod ld2;
 mod lsa;
 mod lsd;
 mod mdx;
+mod sdict;
 mod slob;
 pub mod sounds;
 mod stardict;
@@ -138,7 +141,7 @@ pub fn is_main_file(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
     let name = name.strip_suffix(".dz").unwrap_or(&name);
     !name.starts_with('.')
-        && [".dsl", ".lsd", ".mdx", ".ifo", ".bgl", ".index", ".lsa", ".xdxf", ".gls", ".slob", ".zip", ".zips", ".zim", ".zimaa"].iter().any(|e| name.ends_with(e))
+        && [".dsl", ".lsd", ".mdx", ".ifo", ".bgl", ".index", ".lsa", ".xdxf", ".gls", ".slob", ".zip", ".zips", ".zim", ".zimaa", ".aar", ".dct", ".ld2", ".ldx"].iter().any(|e| name.ends_with(e))
         // Files of dictionaries, not archives of their own.
         && !name.ends_with(".files.zip") && name != "res.zip"
         && !["_abrv.dsl", "_abrv.lsd", "_abrv.ifo"].iter().any(|e| name.ends_with(e))
@@ -183,7 +186,7 @@ pub fn is_companion(main: &str, tail: &str) -> bool {
     } else if main.ends_with(".zimaa") {
         // Large ones come in parts: name.zimaa, name.zimab...
         return picture || plain.strip_prefix(".zim").is_some_and(|n| n.len() == 2 && n.bytes().all(|b| b.is_ascii_lowercase()));
-    } else if [".bgl", ".lsa", ".slob", ".zim", ".zip", ".zips"].iter().any(|e| main.ends_with(e)) {
+    } else if [".bgl", ".lsa", ".slob", ".zim", ".zip", ".zips", ".aar", ".dct", ".ld2", ".ldx"].iter().any(|e| main.ends_with(e)) {
         &[]
     } else if main.ends_with(".gls") || main.ends_with(".gls.dz") {
         &[".gls", ".gls.files.zip"]
@@ -205,6 +208,12 @@ pub fn open(vfs: &dyn Vfs, path: &str) -> Result<Box<dyn Dictionary>> {
         Box::new(sounds::Archive::open(vfs, path)?)
     } else if p.ends_with(".zim") || p.ends_with(".zimaa") {
         Box::new(zim::Zim::open(vfs, path)?)
+    } else if p.ends_with(".ld2") || p.ends_with(".ldx") {
+        Box::new(ld2::Ld2::open(vfs, path)?)
+    } else if p.ends_with(".aar") {
+        Box::new(aard::Aard::open(vfs, path)?)
+    } else if p.ends_with(".dct") {
+        Box::new(sdict::SDict::open(vfs, path)?)
     } else if p.ends_with(".slob") {
         Box::new(slob::Slob::open(vfs, path)?)
     } else if p.ends_with(".xdxf") || p.ends_with(".xdxf.dz") {
