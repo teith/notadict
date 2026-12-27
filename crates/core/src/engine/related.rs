@@ -1909,6 +1909,11 @@ impl Near<'_> {
         /// they can help. Fitted on lists of derived words of twelve languages.
         const ALONE: f32 = 2.0;
         const LEAST: f32 = -2.0;
+        /// How many words with another vowel are asked for, and how alike their translations have to
+        /// be: for words of three consonants, and for longer ones or with a form of the other in the article.
+        const VOWELS: usize = 24;
+        const ALIKE: f32 = 1.9;
+        const HELP: f32 = 1.4;
         // With their help it may be less, but a small dictionary has not taught much.
         let taught = (open.count as f32 / 10_000.0).ln() / 6f32.ln();
         let enough = ALONE - 0.8 * taught.clamp(0.0, 1.0);
@@ -1932,6 +1937,26 @@ impl Near<'_> {
             k.sure += if help > 0.0 { help.max(nothing(k)) } else { nothing(k) };
         }
         found.retain(|k| k.sure >= enough);
+        // "Befund" beside "befinden": here only the articles can tell.
+        let mut turned = family::vowels(self, &w);
+        turned.retain(|k| !found.iter().any(|f| f.word == k.word));
+        turned.dedup_by(|a, b| a.word == b.word);
+        turned.truncate(VOWELS);
+        let doubtful: Vec<String> = turned.iter().map(|k| String::from_utf16_lossy(&k.word)).collect();
+        for (mut k, other) in turned.into_iter().zip(self.speeches(&doubtful, habits)?) {
+            let said = mine.echoes(&other, family::common(&k.word, &w)) * if own_language { 0.6 } else { 1.0 };
+            let near = || other.names(&k.word, &w).max(mine.names(&w, &k.word)) > 0.0;
+            // "Hello" and "hell" are translations of "hallo" and "Hölle".
+            let alike = match family::consonants(&k.word) {
+                0..=2 => false,
+                3 => said >= ALIKE || said >= HELP && near(),
+                _ => said >= HELP,
+            };
+            if alike || other.has(&w, own_language) || mine.has(&k.word, own_language) {
+                k.sure = enough;
+                found.push(k);
+            }
+        }
         // Compounds come after the words made of this one alone: there can be hundreds.
         let compound = |k: &family::Kin| k.compound && k.word.len() > w.len();
         found.sort_by(|a, b| compound(a).cmp(&compound(b)).then(b.sure.total_cmp(&a.sure)));
@@ -1952,7 +1977,7 @@ impl Near<'_> {
                 continue;
             }
             // "Schonzeit" has nothing to do with "schön", but "häuslich" has with "Haus".
-            if same {
+            if same || k.way == family::Way::Vowel {
                 self.show("family", "", word);
             } else if !k.compound && k.sure >= ALONE {
                 // "Förderlich" belongs to "fördern", where "fordern" is a word too.
@@ -2116,12 +2141,15 @@ struct Speech {
     words: Vec<(Vec<u16>, usize)>,
     /// The longest words of translations.
     said: Vec<Vec<u16>>,
+    /// All words of short translations.
+    means: Vec<Vec<u16>>,
 }
 impl Speech {
     fn add(&mut self, html: &str, facts: &Facts, word: &str, habits: &Habits) {
         let usual = |w: &str| habits.usual.iter().any(|u| u == w);
         let words = rel::opening(html, word, WORDS).into_iter().enumerate().filter(|(_, w)| !usual(w));
         self.words.extend(words.filter_map(|(i, w)| Some((letters(&w)?, i))));
+        self.words.extend(facts.below.iter().filter_map(|w| Some((letters(&fold(w))?, WORDS))));
         // "Etc." and "signifie" stand in articles of all words, and "--Shak." or "Bossuet" only
         // tell whose words were before.
         let tells = |m: &rel::Meaning| !(habits.own && m.weak && m.text.starts_with(char::is_uppercase));
@@ -2129,7 +2157,10 @@ impl Speech {
             let (w, letters) = m.key.split(' ').filter_map(|w| Some((w, letters(w)?))).max_by_key(|w| w.1.len())?;
             (!usual(w)).then_some(letters)
         };
-        self.said.extend(facts.meanings(word, &Nothing).into_iter().filter(tells).take(8).filter_map(longest));
+        let meanings: Vec<rel::Meaning> = facts.meanings(word, &Nothing).into_iter().filter(tells).take(8).collect();
+        let short = meanings.iter().filter(|m| m.key.split(' ').count() < 3);
+        self.means.extend(short.flat_map(|m| m.key.split(' ')).filter_map(letters));
+        self.said.extend(meanings.into_iter().filter_map(longest));
     }
 
     /// How much it says for a word that a translation of it begins as one of this word does:
@@ -2145,6 +2176,12 @@ impl Speech {
             (6.0 * (part - 0.55) + if both > same { 0.8 } else { 0.0 }).min(2.0)
         };
         self.said.iter().flat_map(|x| other.said.iter().map(move |y| share(x, y))).fold(0.0, f32::max)
+    }
+
+    /// Whether the article begins with something about this word: "p. p. of sing". The "hell"
+    /// that "Hölle" is translated with is a word of the other language, and not "hell".
+    fn has(&self, other: &[u16], own_language: bool) -> bool {
+        self.words.iter().any(|(w, _)| w == other) && (own_language || !self.means.iter().any(|w| w == other))
     }
 
     /// How much it says for the other word that the article of `of` has it, or has
@@ -2198,6 +2235,17 @@ impl Headwords for Near<'_> {
             words
         });
         (0..list.len()).for_each(|i| f(list.get(i)));
+    }
+    fn under(&self, stem: &[u16], f: &mut dyn FnMut(&[u16])) {
+        const CROWD: usize = 4000;
+        let stem = String::from_utf16_lossy(stem);
+        if self.live.words().about(&stem).is_ok_and(|n| n <= CROWD) {
+            let _ = self.live.words().keys(&stem, |n, k| {
+                if let Some(w) = letters(bare(k)).filter(|_| self.main(n)) {
+                    f(&w);
+                }
+            });
+        }
     }
     fn ending(&self, with: &[u16], most: usize, f: &mut dyn FnMut(&[u16])) -> usize {
         self.open.map_or(0, |o| o.roots.ending(with, most, f).unwrap_or(0))

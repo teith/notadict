@@ -719,6 +719,38 @@ fn words_of_one_root() {
     assert_eq!((of(47).as_str(), of(127).as_str()), ("", "family: unfiphu, fiphuer"));
 }
 
+/// "Find" and "found": many words differ in a vowel only, so the articles decide.
+#[test]
+fn another_vowel_in_the_root() {
+    let article = |w: &str, lines: &[&str]| format!("{w}\n{}", lines.iter().map(|l| format!("\t[m1]{l}[/m]\n")).collect::<String>());
+    let german = Book::new("de.dsl", &dsl("German", "German", &[
+        article("befinden", &["für etwas halten, feststellen", "[b]Befund[/b], was jemand festgestellt hat"]),
+        article("Befund", &["Ergebnis einer Prüfung"]),
+        article("Befand", &["ein Fluss in Afrika"]),
+        article("Befundbuch", &["Heft für Ergebnisse"]),
+    ].concat())).ready();
+    let family = |book: &Book, w: &str| book.of(w).split("; ").find(|g| g.starts_with("family: ")).unwrap_or("").to_string();
+    // A line of the article begins with the word, and it goes both ways.
+    assert_eq!(family(&german, "befinden"), "family: Befund");
+    assert!(family(&german, "Befund").starts_with("family: befinden"), "{}", family(&german, "Befund"));
+
+    let english = Book::new("de-en.dsl", &dsl("German", "English", &[
+        article("Fund", &["discovery"]),
+        article("finden", &["discover"]),
+        article("Fonds", &["fund"]),
+        article("sang", &["past tense of [i]singen[/i]"]),
+        article("singen", &["chant"]),
+        article("sengen", &["scorch"]),
+        article("Hölle", &["hell"]),
+        article("Halle", &["hall"]),
+        article("hell", &["bright"]),
+    ].concat())).ready();
+    // Their translations are alike, or one names the other. "Fund" in English is another word.
+    assert_eq!(family(&english, "Fund"), "family: finden");
+    assert_eq!(family(&english, "singen"), "family: sang");
+    assert_eq!(family(&english, "Hölle"), "");
+}
+
 /// The lists of dictd leave out hyphens, and several of their words may have one article.
 #[test]
 fn headwords_of_dictd() {

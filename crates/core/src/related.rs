@@ -117,6 +117,9 @@ pub struct Facts {
     pub links: Vec<Link>,
     /// Phrases that have an entry inside the article.
     pub inside: Vec<Entry>,
+    /// Single words that lines below the first one begin with and tell of: "<b>Befund</b>, what was
+    /// found" under "befinden". They are made of the word, or have nothing to do with it.
+    pub below: Vec<String>,
     /// Other forms of the word, as its article begins with them: "Battle, v. i. [imp. & p. p.
     /// {Battled}]".
     pub forms: Vec<String>,
@@ -1435,6 +1438,9 @@ impl Reader<'_> {
                 let (names, line) = title.unwrap_or_else(|| (self.names(&text, atoms), indent));
                 if self.above && head != ABOVE {
                     self.first = names.first().filter(|name| name.contains(' ') && (self.known)(name)).map(|name| crate::fold(name));
+                }
+                if !titled && !self.above && self.facts.below.len() < 40 {
+                    self.facts.below.extend(names.first().filter(|name| !name.contains(' ')).cloned());
                 }
                 // An article that begins with its word is about that one.
                 let own = self.other && names.iter().any(|name| crate::fold(name) == self.own);

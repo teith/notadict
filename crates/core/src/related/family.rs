@@ -485,6 +485,8 @@ pub trait Headwords {
     /// Single words in their order that share the first letters with a word: [`SHORT`] of them,
     /// or more where too many words do.
     fn beginning(&self, word: &[u16], f: &mut dyn FnMut(&[u16]));
+    /// Single words that begin with all of these letters, or none where there are too many.
+    fn under(&self, stem: &[u16], f: &mut dyn FnMut(&[u16]));
     /// Single words that end with the given letters: how many, and themselves if there are not more than `most`.
     fn ending(&self, with: &[u16], most: usize, f: &mut dyn FnMut(&[u16])) -> usize;
     fn has(&self, word: &[u16]) -> bool;
@@ -501,6 +503,8 @@ pub enum Way {
     Turn,
     /// Another beginning before the same root.
     Front,
+    /// Another vowel in the root.
+    Vowel,
 }
 #[derive(Clone, Debug)]
 pub struct Kin {
@@ -668,6 +672,58 @@ pub fn direct(rules: &Rules, list: &dyn Headwords, w: &[u16], least: f32) -> Vec
     out
 }
 
+/// Letters of alphabets, not rules of languages. Folded words have no marks.
+fn is_vowel(c: u16) -> bool {
+    char::from_u32(c as u32).is_some_and(|c| "aeiouyаеиоуыэюяіїєαεηιουω".contains(c))
+}
+
+/// How many different consonants stand one after another in the word: "befund" has four, "ball" two.
+pub fn consonants(w: &[u16]) -> usize {
+    let mut all: Vec<u16> = w.iter().copied().filter(|c| !is_vowel(*c)).collect();
+    all.dedup();
+    all.len()
+}
+
+/// Words with another vowel in the root: "befund" beside "befinden", "song" beside "sing". There are
+/// far more of them by chance, so the articles have to say something for each.
+pub fn vowels(list: &dyn Headwords, w: &[u16]) -> Vec<Kin> {
+    /// Endings on both sides, "en" and "ung", and how long they are together: with two of three
+    /// letters a short root is too little, as in Finnish surnames.
+    const TAIL: usize = 3;
+    const BOTH: usize = 5;
+    let n = w.len();
+    let mut out: Vec<Kin> = Vec::new();
+    // The last vowels of which more than an ending is left behind them: "find" of "befinden".
+    let until = |i: usize, vowel: bool| (i..n).find(|i| is_vowel(w[*i]) != vowel).unwrap_or(n);
+    let solid = |end: usize| w[..end].iter().filter(|c| !is_vowel(**c)).count() >= 3;
+    let mut groups = (1..n).filter(|i| is_vowel(w[*i]) && !is_vowel(w[*i - 1]))
+        .map(|i| (i, until(i, true), until(until(i, true), false)));
+    let Some((from, to, end)) = groups.find(|(_, to, end)| to < end && n - end <= TAIL && solid(*end)) else { return out };
+    let long = consonants(&w[..end]) >= 4;
+    let mut others: Vec<u16> = Vec::new();
+    for c in "aeiouyаеиоуыэюяіїєαεηιουω".encode_utf16() {
+        // One alphabet.
+        if c >> 7 == w[from] >> 7 {
+            others.push(c);
+        }
+    }
+    let one = others.iter().map(|c| vec![*c]);
+    let two = others.iter().flat_map(|a| others.iter().map(|b| vec![*a, *b]));
+    for vowels in one.chain(two).filter(|v| v[..] != w[from..to]) {
+        let stem = [&w[..from], &vowels, &w[to..end]].concat();
+        list.under(&stem, &mut |c| {
+            let tail = &c[stem.len()..];
+            // "Sprachbit" and "Fundort" are more than another vowel.
+            let short = tail.len() <= TAIL && (long || tail.len() + n - end <= BOTH);
+            if short && (tail.len() <= 1 || is_vowel(tail[0])) {
+                out.push(Kin { word: c.to_vec(), sure: 0.0, way: Way::Vowel, compound: false });
+            }
+        });
+    }
+    out.sort_by_key(|k| k.word.len().abs_diff(n));
+    out
+}
+
 /// Words of one root with the given one, the surest first.
 pub fn family(rules: &Rules, list: &dyn Headwords, word: &[u16], least: f32) -> Vec<Kin> {
     let mut out: Vec<Kin> = direct(rules, list, word, least);
@@ -699,6 +755,9 @@ mod tests {
     impl Headwords for List {
         fn beginning(&self, word: &[u16], f: &mut dyn FnMut(&[u16])) {
             (0..self.0.len()).map(|i| self.0.get(i)).filter(|w| w.starts_with(&word[..SHORT])).for_each(f);
+        }
+        fn under(&self, stem: &[u16], f: &mut dyn FnMut(&[u16])) {
+            (0..self.0.len()).map(|i| self.0.get(i)).filter(|w| w.starts_with(stem)).for_each(f);
         }
         fn ending(&self, with: &[u16], most: usize, f: &mut dyn FnMut(&[u16])) -> usize {
             let found: Vec<&[u16]> = (0..self.0.len()).map(|i| self.0.get(i)).filter(|w| w.ends_with(with)).collect();
