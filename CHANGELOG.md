@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.1
 
 - Going to the search from an article no longer selects the word in the field: the cursor stands at its end. Settings → Search → “Select the word in the search field” brings the selection back, so that the first letter replaces the word. Selected words in fields have colours of the theme now and can be read in the dark one.
 - The search field can stand at the bottom, in one block with the buttons there: on the start screen, in the search and in articles alike, and above the keyboard while you type, going up together with it. An article gets a little more room by that. Settings → Tabs and bars → “Search field at the bottom”. Off by default. On wide screens and in the window over other apps it stays at the top.
