@@ -1,22 +1,26 @@
 <script lang="ts">
   // Words that belong together with the one being read, as one dictionary has them: what
   // its articles say, words of one root, phrases. See `related` in the core.
-  import { tick, untrack } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
   import { backend, type Related } from './backend';
   import { number, t } from './i18n';
   import Icon from './Icon.svelte';
-  import { failed, grown, leave, met, part, prepare, works } from './prepare.svelte.ts';
-  import { cut, cutParts, FEW, groupNames, grow, PARTS, type Shown } from './related.svelte.ts';
+  import { failed, grown, leave, met, metApart, part, prepare, works } from './prepare.svelte.ts';
+  import { cut, cutParts, FEW, groupNames, grow, PARTS, rootsFirst, type Shown } from './related.svelte.ts';
   import { prefs } from './settings.svelte.ts';
 
-  let { dict, word, along = $bindable(), sizing, onopen, onapart, onfail }: {
+  let { dict, word, along = $bindable(false), sizing = false, once = false, corner, onopen, onapart, onfail }: {
     dict: string;
     /** The one being read, as this dictionary writes it. */
     word: string;
     /** Another word of the list is read, not the one that it belongs to. */
-    along: boolean;
+    along?: boolean;
     /** A finger moves the edge of the panel. The list gets its new width after that. */
-    sizing: boolean;
+    sizing?: boolean;
+    /** In the popup: words of one root come first, and the list goes away with the word that is chosen. */
+    once?: boolean;
+    /** Something for the corner beside the first name. */
+    corner?: Snippet;
     onopen: (word: string) => void;
     /** In a tab of its own. */
     onapart: (word: string, e: Event) => void;
@@ -29,7 +33,9 @@
   /** The rest. It stands at the end of the list. */
   const REST = ['phrase', 'card', 'see', 'link'];
 
-  met();
+  // svelte-ignore state_referenced_locally
+  if (once) metApart();
+  else met();
 
   let box = $state<HTMLElement>()!;
   /** The word that the list belongs to. It stays while words of the list are read one by one. */
@@ -82,7 +88,8 @@
       // The list with those words has come, or another word was tapped.
       if (mine !== asked) return;
       const sure = r.groups.filter((g) => !REST.includes(g.kind));
-      if (sure.length) put(to, { ...r, groups: sure }, true);
+      // Where words of one root are what one looks for, others do not take their place.
+      if (sure.length && !once) put(to, { ...r, groups: sure }, true);
       await wait(HOLD_REST - HOLD);
       if (mine !== asked) return;
     }
@@ -99,9 +106,9 @@
       const seen = [...box.querySelectorAll<HTMLElement>('section')].filter((s) => s.offsetTop < edge).map((s) => s.dataset.kind);
       return void (list = grow(list.filter((g) => seen.includes(g.kind)), r.groups, whole));
     }
-    list = r.groups;
+    list = once ? rootsFirst(r.groups, r.word ?? to) : r.groups;
     centre = to;
-    whole = [];
+    whole = once ? ['family\n'] : [];
     turn++;
     void tick().then(() => box && (box.scrollTop = 0));
   }
@@ -138,6 +145,7 @@
   $effect(() => () => void asked++);
 
   function open(w: string) {
+    if (once) return onopen(w);
     // A second tap goes on from this word.
     if (w === read) return void (w !== centre && show(w, true));
     stands = target(w);
@@ -158,10 +166,15 @@
       top = undefined;
     });
   });
+  /** By most of a screen. */
+  export const flip = (by: number) => box.scrollBy({ top: by * Math.max(48, box.clientHeight * 0.6), behavior: prefs.reader ? 'auto' : 'smooth' });
+  /** To the end of the list, or to its start. */
+  export const edge = (by: number) => box.scrollTo({ top: by < 0 ? 0 : box.scrollHeight, behavior: prefs.reader ? 'auto' : 'smooth' });
   const minutes = (s: number) => t('relMinutes', number(Math.max(1, Math.round(s / 60))));
 </script>
 
-<div class={['box', { waits: work?.waits }]} bind:this={box}>
+<div class={['box', { waits: work?.waits, cornered: corner }]} bind:this={box}>
+  {@render corner?.()}
   {#key turn}
     <div class={['all', { still: prefs.reader }]}>
       {#if got && centre}
@@ -316,6 +329,9 @@
     color: var(--dim);
     font-size: 14px;
     line-height: 1.4;
+  }
+  .cornered .all p {
+    margin-top: 34px;
   }
   .reading {
     font-size: 13px;

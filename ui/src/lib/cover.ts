@@ -11,7 +11,7 @@ import { group } from './groups.svelte';
 import { grips, icons } from './icons';
 import { language } from './language.svelte';
 import { ahead } from './learn.svelte';
-import { cache, load, prefs, systemFont, tint } from './settings.svelte.ts';
+import { cache, load, prefs, systemFont, tint, tiedMay } from './settings.svelte.ts';
 import type { Tab } from './tabs';
 
 /**
@@ -491,7 +491,7 @@ const KEPT = 1000;
 export function coverWord(bare: boolean, idle: (id: ButtonId) => boolean, seen?: 'light' | 'dark') {
   const plans = load<Partial<Record<string, Rim>>>('coverWord', {}), { mark } = backend.first!.start;
   const of = (dark: boolean) => JSON.stringify([FORMAT, tint(dark), language.code, systemFont, bar('top'), bar('bottom'), prefs.reader, prefs.captions, prefs.arrows, prefs.groups.length > 0, prefs.group, group()?.name,
-    prefs.scale <= 50, prefs.scale >= 300]);
+    prefs.scale <= 50, prefs.scale >= 300, tiedMay()]);
   if (seen && !bare && screen.height > screen.width && document.fonts?.status !== 'loading') {
     const now = of(seen === 'dark'), place = JSON.stringify([innerWidth, free() || innerHeight, devicePixelRatio, edges, mark]);
     if (plans[seen]?.of !== now || plans[seen].place !== place) {

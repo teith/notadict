@@ -122,6 +122,8 @@ export function wish(kind: Kind, on: boolean) {
 export function met() {
   if (!prefs.tiedUsed) wish('related', true);
 }
+/** The same in the popup. Only the dictionary that is looked at gets ready there, the app sees to the others. */
+export const metApart = () => void (prefs.tiedUsed || setTied(true));
 /** The texts of single dictionaries. */
 export function ask(ids: string[], again = false) {
   asked = [...asked.filter((a) => !ids.includes(a.id)), ...ids.map((id) => ({ id, again }))];
