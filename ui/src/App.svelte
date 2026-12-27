@@ -205,7 +205,7 @@
   }
 
   /** Related words in the popup: the dictionary that they are from, the word that they belong to, and the one chosen among them. */
-  let tied = $state.raw<{ dict: string; word: string; chosen?: string }>();
+  let tied = $state.raw<{ dict: string; word: string; bases?: string[]; chosen?: string }>();
   /** They are on the screen. Otherwise the list waits for "back", as it was. */
   let listing = $state(false);
   let tiedList = $state<{ flip(by: number): void; edge(by: number): void }>();
@@ -802,7 +802,7 @@
     overlay = '';
     release();
     bars = true;
-    tied = { dict: id, word: wordIn(id) };
+    tied = { dict: id, word: wordIn(id), bases: found?.bases.map((b) => b.word) };
     listing = true;
   }
   function pickTied(word: string) {
@@ -1628,7 +1628,7 @@
       {#if tied && RelatedWords}
         <div class={['tied', { gone: !listing }]}>
           {#key tied.dict + tied.word}
-            <RelatedWords bind:this={tiedList} dict={tied.dict} word={tied.word} once corner={shown.length > 1 ? whose : undefined} onopen={pickTied} onapart={(word, e) => { e.preventDefault(); pickTied(word); }} onfail={fail} />
+            <RelatedWords bind:this={tiedList} dict={tied.dict} word={tied.word} once bases={tied.bases} corner={shown.length > 1 ? whose : undefined} onopen={pickTied} onapart={(word, e) => { e.preventDefault(); pickTied(word); }} onfail={fail} />
           {/key}
         </div>
       {/if}

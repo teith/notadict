@@ -747,6 +747,45 @@ pub fn family(rules: &Rules, list: &dyn Headwords, word: &[u16], least: f32) -> 
     out
 }
 
+/// "Ankommen" beside "kommen": so many words begin with "an" that it says little by itself. But where a word
+/// takes several beginnings for sure, others that are usual in this dictionary belong to it as well. Answers
+/// which ones came to `found` by that.
+pub fn usual(rules: &Rules, list: &dyn Headwords, w: &[u16], found: &mut Vec<Kin>, enough: f32) -> HashSet<Vec<u16>> {
+    /// So many beginnings, and the shortest word. Shorter ones end others by chance.
+    const SURELY: usize = 3;
+    const ROOT: usize = 4;
+    /// A beginning leaves a word so many times, and at least so often beside mere chance. Read by eye in
+    /// German, Dutch and English: below that are "cheroot" and "strijden" ("rijden"), above it hardly anything wrong.
+    const TIMES: f32 = 3.0;
+    const OFTEN: f32 = 0.19;
+    const MOST: usize = 600;
+    if w.len() < ROOT {
+        return HashSet::new();
+    }
+    let common = |start: &[u16]| {
+        let seen = rules.start(start, w.len());
+        start.len() > 1 && seen.times.exp() >= TIMES && (seen.times - seen.chance).exp() >= OFTEN
+    };
+    let before = |k: &&Kin| k.way == Way::Before && k.word.len() > w.len() && common(&k.word[..k.word.len() - w.len()]);
+    if found.iter().filter(before).count() < SURELY {
+        return HashSet::new();
+    }
+    let there: HashSet<&[u16]> = found.iter().map(|k| &k.word[..]).collect();
+    let mut out = HashSet::new();
+    list.ending(w, MOST, &mut |c| {
+        let start = &c[..c.len() - w.len()];
+        // "Ausgesehen" comes from "gesehen".
+        let nearer = || (2..start.len()).any(|i| common(&start[..i]) && list.has(&c[i..]));
+        if common(start) && !there.contains(c) && !nearer() {
+            out.insert(c.to_vec());
+        }
+    });
+    let mut all: Vec<_> = out.iter().cloned().collect();
+    all.sort_unstable();
+    found.extend(all.into_iter().map(|word| Kin { word, sure: enough, way: Way::Before, compound: false }));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -832,5 +871,32 @@ mod tests {
         let w = letters(&stem(13)).unwrap();
         let sure = |r: &Rules| family(r, &list, &w, 0.0).iter().map(|k| (k.word.clone(), (k.sure * 100.0) as i32)).collect::<Vec<_>>();
         assert_eq!(sure(&again), sure(&rules));
+    }
+
+    /// "An" stands before so many words by chance that it is not sure beside any. Where three others are, it is.
+    #[test]
+    fn usual_beginnings_of_a_word_that_has_several() {
+        let (first, last) = (["bar", "den", "gol", "kim", "lut", "mer", "nos", "pil"], ["vod", "zan", "fip", "hul", "gor"]);
+        let mut all: Vec<String> = Vec::new();
+        for s in first.iter().flat_map(|a| last.iter().map(move |b| format!("{a}{b}"))) {
+            all.extend(["", "an", "zer", "vor", "um"].iter().map(|start| format!("{start}{s}")));
+        }
+        // Another word stands nearer, one letter is too little, and nothing else begins like the last one.
+        all.extend(["umzerbarvod", "sbarvod", "xobarvod"].map(String::from));
+        all.sort();
+        let mut words = Words::default();
+        all.iter().for_each(|w| assert!(words.push(&letters(w).unwrap())));
+        let mut learner = Learner::new(words);
+        while learner.step() < 1.0 {}
+        let (words, rules, _) = learner.finish();
+        let (list, word) = (List(words), letters("barvod").unwrap());
+        let added = |sure: &[&str]| {
+            let mut found: Vec<Kin> = sure.iter().map(|w| Kin { word: letters(w).unwrap(), sure: 2.0, way: Way::Before, compound: false }).collect();
+            let out = usual(&rules, &list, &word, &mut found, 1.2);
+            assert_eq!(found.len(), sure.len() + out.len());
+            out.iter().map(|w| String::from_utf16_lossy(w)).collect::<Vec<_>>()
+        };
+        assert_eq!(added(&["zerbarvod", "vorbarvod", "umbarvod"]), ["anbarvod"]);
+        assert!(added(&["zerbarvod", "vorbarvod"]).is_empty());
     }
 }

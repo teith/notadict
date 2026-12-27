@@ -35,7 +35,7 @@ export function rootsFirst(groups: Related['groups'], word: string): Related['gr
   const longer = (w: string) => w.length > word.length && w.toLowerCase().endsWith(end);
   const sorted = groups.filter((g) => g.kind === 'family').map((g) => ({
     ...g,
-    parts: g.parts.map((p) => ({ ...p, words: [...p.words.filter(longer).sort((a, b) => a.localeCompare(b)), ...p.words.filter((w) => !longer(w))] })),
+    parts: g.parts.map((p) => ({ ...p, words: [...p.words.filter((w) => w === word), ...p.words.filter(longer).sort((a, b) => a.localeCompare(b)), ...p.words.filter((w) => w !== word && !longer(w))] })),
   }));
   return [...sorted, ...groups.filter((g) => g.kind !== 'family')];
 }

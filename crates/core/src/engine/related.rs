@@ -2084,6 +2084,7 @@ impl Near<'_> {
             k.sure += if help > 0.0 { help.max(nothing(k)) } else { nothing(k) };
         }
         found.retain(|k| k.sure >= enough);
+        let usual = family::usual(&open.roots.rules, self, &w, &mut found, enough);
         // "Befund" beside "befinden": here only the articles can tell.
         let mut turned = family::vowels(self, &w);
         turned.retain(|k| !found.iter().any(|f| f.word == k.word));
@@ -2121,6 +2122,10 @@ impl Near<'_> {
             let large = |w: &str| w.starts_with(char::is_uppercase);
             let (long, short) = if k.word.len() > w.len() { (word.as_str(), shown) } else { (shown, word.as_str()) };
             if k.compound && back && !large(long) && large(short) {
+                continue;
+            }
+            // "Rostand" and "stand", "Haltestellen" and "stellen".
+            if usual.contains(&k.word) && large(&word) != large(shown) {
                 continue;
             }
             // "Schonzeit" has nothing to do with "schön", but "häuslich" has with "Haus".

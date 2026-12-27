@@ -9,7 +9,7 @@
   import { cut, cutParts, FEW, groupNames, grow, PARTS, rootsFirst, type Shown } from './related.svelte.ts';
   import { prefs } from './settings.svelte.ts';
 
-  let { dict, word, along = $bindable(false), sizing = false, once = false, corner, onopen, onapart, onfail }: {
+  let { dict, word, along = $bindable(false), sizing = false, once = false, bases = [], corner, onopen, onapart, onfail }: {
     dict: string;
     /** The one being read, as this dictionary writes it. */
     word: string;
@@ -19,6 +19,8 @@
     sizing?: boolean;
     /** In the popup: words of one root come first, and the list goes away with the word that is chosen. */
     once?: boolean;
+    /** With that: what the word may be a form of, as the files with forms say. */
+    bases?: string[];
     /** Something for the corner beside the first name. */
     corner?: Snippet;
     onopen: (word: string) => void;
@@ -80,7 +82,8 @@
   async function show(to: string, anew: boolean) {
     const mine = ++asked;
     [wanted, coming] = [to, anew];
-    const r = await backend.call('related', { id: dict, word: to }).catch(onfail);
+    let r = await backend.call('related', { id: dict, word: to }).catch(onfail);
+    if (r && once) r = await mainOf(r, to);
     if (mine !== asked || !r) return;
     if (!r.roots || !r.ties) prepare(dict);
     if (anew && !r.roots && !failed.has(dict)) {
@@ -94,6 +97,23 @@
       if (mine !== asked) return;
     }
     put(to, r, coming);
+  }
+  /** "Ruft" with an article of its own: whoever reads "ruft … an" wants the words of "rufen". Files with forms
+      take "Montage" for a form of "Montag" as well, so the dictionary has to put the two together too: one names
+      the other, or both have some words in common. Where it has nothing for the form, its main word is all there is. */
+  async function mainOf(r: Related, word: string) {
+    const there = new Set(r.groups.flatMap((g) => g.parts.flatMap((p) => p.words)));
+    for (const base of bases.filter((b) => b !== (r.word ?? word)).slice(0, 2)) {
+      const main = await backend.call('related', { id: dict, word: base }).catch(() => undefined);
+      const own = main?.groups.find((g) => g.kind === 'family');
+      if (!main || !own) continue;
+      const common = own.parts.flatMap((p) => p.words).filter((w) => there.has(w));
+      if (there.size && !there.has(base) && common.length < 2) continue;
+      const [first, ...rest] = own.parts;
+      const parts = [{ ...first, words: [base, ...first.words.filter((w) => w !== base)] }, ...rest];
+      return { ...main, word: main.word ?? base, groups: main.groups.map((g) => (g === own ? { ...g, parts } : g)) };
+    }
+    return r;
   }
   const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
   /** Brings a list to the screen, or what was found since for the one that stands there. */
