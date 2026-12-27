@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Dictionaries of the open word as a row of their icons: a tap leads to the article.
+  // Dictionaries of the open word as a row of their icons, with names or without: a tap leads to the article.
   import type { Dict } from './backend';
   import DictIcon from './DictIcon.svelte';
   import { t } from './i18n';
@@ -21,12 +21,10 @@
   let last: typeof dicts = [];
   let list = $derived(coming ? last : (last = dicts));
 
-  /** As wide as in the styles. */
-  const STEP = 40;
   let strip: HTMLElement;
   /** So many icons are asked for. A word may be in two hundred dictionaries, and few look at them all. */
   let near = $state(20);
-  const look = () => (near = Math.max(near, Math.ceil((Math.abs(strip.scrollLeft) + strip.clientWidth) / STEP) + 10));
+  const look = () => (near = Math.max(near, Math.ceil(((Math.abs(strip.scrollLeft) + strip.clientWidth) / strip.scrollWidth) * list.length) + 10));
 
   let before: typeof dicts | undefined;
   $effect(() => {
@@ -37,11 +35,11 @@
   });
 </script>
 
-<nav class={{ low }} aria-label={t('dictsHere')}>
+<nav class={{ low, named: prefs.dictNames }} aria-label={t('dictsHere')}>
   <div class="icons" bind:this={strip} onscroll={look}>
     {#each list as d, i (d.id)}
       <button data-id={d.id} class={{ on: d.id === current }} aria-label={d.name} title={d.name} aria-current={d.id === current || undefined}
-        onclick={() => onopen(d.id)} oncontextmenu={(e) => { e.preventDefault(); if (!coming) onmenu(d.id); }}><DictIcon id={d.id} name={d.name} {dark} ready={i < near} size={22} /></button>
+        onclick={() => onopen(d.id)} oncontextmenu={(e) => { e.preventDefault(); if (!coming) onmenu(d.id); }}><DictIcon id={d.id} name={d.name} {dark} ready={i < near} size={22} />{#if prefs.dictNames}<span dir="auto">{d.name}</span>{/if}</button>
     {/each}
   </div>
 </nav>
@@ -82,6 +80,24 @@
   }
   .on {
     background: var(--m3-secondary-container);
+  }
+  .named button {
+    width: auto;
+    max-width: 220px;
+    padding: 0 12px 0 8px;
+    color: var(--m3-on-surface-variant);
+    font-size: 13px;
+    font-weight: 500;
+  }
+  span {
+    min-width: 0;
+    margin-left: 7px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .named .on {
+    color: var(--m3-on-secondary-container);
   }
   :global(.reader) .on {
     box-shadow: inset 0 0 0 2px var(--accent);

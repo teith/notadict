@@ -589,8 +589,7 @@ impl Engine {
             if self.outdated() { HashMap::new() } else { self.slots.read().unwrap().iter().map(|s| (s.info.id.clone(), s.clone())).collect() };
         let slots = each(paths, |(path, size)| {
             let id = hash(&path);
-            let stem = formats::stem(&path).to_lowercase();
-            let picture = formats::ICONS.iter().find_map(|e| files.real().get(&format!("{stem}{e}"))).cloned();
+            let picture = formats::icon_paths(&path).find_map(|p| files.real().get(&p)).cloned();
             let known = old.get(&id).filter(|s| {
                 s.info.size == size
                     && match s.info.state {
@@ -1313,6 +1312,7 @@ impl Engine {
             [0, 0, 1, 0, ..] => "image/x-icon",
             [0xff, 0xd8, ..] => "image/jpeg",
             [b'G', b'I', b'F', b'8', ..] => "image/gif",
+            [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
             _ => return Ok(Value::Null),
         };
         Ok(packed(mime, &data))

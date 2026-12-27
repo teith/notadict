@@ -199,7 +199,16 @@ pub fn stem(path: &str) -> &str {
 }
 
 /// Endings of a picture next to a dictionary that serves as its icon.
-pub const ICONS: [&str; 4] = [".png", ".bmp", ".ico", ".jpg"];
+pub const ICONS: [&str; 7] = [".png", ".bmp", ".ico", ".jpg", ".jpeg", ".webp", ".gif"];
+
+/// Where the icon of a dictionary may be, in lower case, the best first.
+pub fn icon_paths(path: &str) -> impl Iterator<Item = String> {
+    let stem = stem(path).to_lowercase();
+    // An XDXF dictionary has a folder of its own, and there the names of icons are fixed.
+    let own = stem.strip_suffix("dict").filter(|d| d.ends_with('/') && unpacked(path).to_lowercase().ends_with(".xdxf")).map(str::to_string);
+    let fixed = own.into_iter().flat_map(|dir| ["icon32.png", "icon16.png"].map(|name| format!("{dir}{name}")));
+    ICONS.iter().map(move |e| format!("{stem}{e}")).chain(fixed)
+}
 
 /// Whether [`Dictionary::icon`] can give anything for this file. To ask it the file has to be
 /// opened, which takes long on Android.

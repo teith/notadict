@@ -5,6 +5,7 @@
   import DictLook from './DictLook.svelte';
   import { arrow, date, formatName, number, problem, size, t } from './i18n';
   import Icon from './Icon.svelte';
+  import IconPick from './IconPick.svelte';
   import { languageName } from './lang';
   import { language } from './language.svelte';
   import { ask, isAsked, now, refuse } from './prepare.svelte.ts';
@@ -88,6 +89,7 @@
 {#if dict.own}
   <button class="item" onclick={() => set()}>{t('langOwn', `${languageName(dict.own[0])} ${arrow()} ${languageName(dict.own[1])}`)}</button>
 {/if}
+<IconPick {dict} {onsay} />
 {#if dict.state === 'ready'}
   <DictLook id={dict.id} />
   <button class="item" onclick={onwords}>{t('allWords')}</button>

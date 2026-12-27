@@ -7,6 +7,9 @@
 
 **Articles**
 - A thin strip can show the icons of all dictionaries that have the word, above the article or at the bottom. Tap an icon to go to that dictionary, long-press it for its menu, and swipe sideways if there are more. Turn it on in Settings → Tabs and toolbars → “Dictionary icons”. The pop-up window doesn't have it.
+- “Names next to the icons” adds the dictionaries' names to the strip, which stays just as thin.
+- You can choose your own icon for any dictionary: open the dictionary's page and tap “Choose an icon”. Your icons are included in backups.
+- Icons in more formats are picked up automatically: JPEG, WebP and GIF files named like the dictionary, and the icons that come with XDXF dictionaries.
 
 ## 0.8.1
 

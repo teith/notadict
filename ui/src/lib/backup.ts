@@ -1,5 +1,6 @@
 // Everything the reader has made, in one file: for a new phone or just in case.
 import { load } from './settings.svelte.ts';
+import { packIcons, unpackIcons } from './own-icons.svelte.ts';
 
 const KEYS = ['prefs', 'favorites', 'notes', 'learn', 'stats', 'recent', 'closed', 'tabs'];
 
@@ -9,6 +10,7 @@ export function pack() {
     const v = load<unknown>(k, null);
     if (v !== null) data[k] = v;
   }
+  Object.assign(data, packIcons());
   return JSON.stringify({ app: 'dict', made: new Date().toISOString(), data }, null, 1) + '\n';
 }
 /** Puts a saved state in place of the present one. False when the file is something else. */
@@ -26,5 +28,6 @@ export function unpack(text: string) {
     if (k === 'prefs' && v && typeof v === 'object') Object.assign(v, { scripts: false, wikiPictures: false });
     if (v && typeof v === 'object') localStorage.setItem(k, JSON.stringify(v));
   }
+  unpackIcons(file.data);
   return true;
 }
