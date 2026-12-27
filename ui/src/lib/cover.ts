@@ -90,7 +90,7 @@ function ink(css: string) {
 }
 /** Backgrounds that go from one colour to another, one of the two being clear. */
 function fades(css: string, x: number, y: number, w: number, h: number): Fade[] {
-  const part = '(rgba?\\([^)]*\\))((?: calc\\([^)]*\\)| [\\d.]+(?:%|px))?)';
+  const part = '(rgba?\\([^)]*\\))((?: calc\\([^)]*\\)| [\\d.]+%)?)';
   const all = css.match(new RegExp(`linear-gradient\\(${part}, ${part}\\)`, 'g'));
   if (!all) throw new Error(css);
   return all.map((one) => {
@@ -280,7 +280,7 @@ function tone(name: string) {
   return color;
 }
 /** What stands at the lower edge, wherever that is. */
-const feet = (edge: number, draw?: (el: Element) => Shape[]) => ['.up', '.down', '.fade', '.foot .veil', '.foot header', '.foot footer'].reduce<Shape[]>((shapes, what) => shapes.concat(shapesOf(what, edge, draw)), []);
+const feet = (edge: number, draw?: (el: Element) => Shape[]) => ['.up', '.down', '.fade', '.foot > .dock', '.foot > :not(.dock) > footer'].reduce<Shape[]>((shapes, what) => shapes.concat(shapesOf(what, edge, draw)), []);
 
 /** Takes the look from the screen. For lists that are empty now there may be something from before. */
 function look(of: string, place: string, before?: Plan): Plan {
@@ -307,7 +307,7 @@ function look(of: string, place: string, before?: Plan): Plan {
     head: shapesOf('.top header', 0).concat(shapesOf('.top .kinds', 0)),
     ...(field ? fieldOf(field) : { field: undefined, ring: undefined }),
     foot: prefs.keyboard ? [] : feet(innerHeight),
-    low: prefs.keyboard ? 0 : short(innerHeight - box(app.querySelector('.foot form') ?? app.querySelector('footer')!).top),
+    low: prefs.keyboard ? 0 : short(innerHeight - box(app.querySelector('.dock') ?? app.querySelector('footer')!).top),
     soft: tone('--soft'),
   };
   const idea = list.querySelector('.ideas:not(.first)'), hint = list.querySelector('.hint');

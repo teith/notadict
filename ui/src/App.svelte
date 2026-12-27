@@ -552,16 +552,8 @@
   function onfocus() {
     focused = true;
     if (screen.at === 'search' || screen.at === 'texts') return;
-    const field = input;
     go({ at: 'search' });
     input?.select();
-    // From an article it goes down to the keyboard, and that is another field.
-    void tick().then(() => {
-      if (!input || input === field) return;
-      input.focus();
-      input.select();
-      backend.keyboard?.();
-    });
     void suggest();
   }
   /** The keyboard, from the bottom of the screen. */
@@ -1186,10 +1178,10 @@
     : screen.at === 'setting' ? (wide ? '' : 'title')
     : ['tabs', 'review', 'reading', 'headwords', 'bars'].includes(screen.at) ? 'title' : 'search');
   /**
-   * The field for a word stands above the bar at the bottom, and above the keyboard. Not over an article: it has
-   * its tools there, and Material wants no two of such bars on a phone. The button for a search is among them.
+   * The field for a word is at the bottom, on every screen that has it: a field that changes sides would have to be
+   * looked for. It shares one block with the buttons there, for two bars one over the other are too many on a phone.
    */
-  let low = $derived(prefs.searchLow && !popup && !wide && head === 'search' && screen.at !== 'word');
+  let low = $derived(prefs.searchLow && !popup && !wide && (head === 'search' || overlay === 'find'));
   let title = $derived(screen.at === 'headwords' ? dicts.find((d) => screen.at === 'headwords' && d.id === screen.id)?.name ?? ''
     : screen.at === 'setting' ? t(parts.find((p) => screen.at === 'setting' && p.id === screen.part)!.name)
     : screen.at === 'tabs' || screen.at === 'review' || screen.at === 'reading' || screen.at === 'bars' ? t(screen.at) : '');
@@ -1673,16 +1665,18 @@
   {/if}
 
   {#if edges.buttons}<div class="fade buttons"></div>{/if}
-  {#if prefs.reader && (footed || low)}<div class="fade paper"></div>{/if}
+  {#if prefs.reader && footed}<div class="fade paper"></div>{/if}
   <div class={['foot', { alone: !footed }]} {@attach tall((h) => footed && cover('below', h), at, edges.bottom)}>
-    {#if low}<div class="lifted"><div class="fade veil"></div>{@render kindsOf()}{@render field()}</div>{/if}
-    {#if footed}
-      {#if screen.at === 'word'}
-        <footer {@attach fitted} {@attach sideways(swipe, () => (prefs.swipe === 'bar' ? swipes : undefined))} class={['tools', { bold: !prefs.captions }]}>{#each fitting('bottom') as id (id)}{@render button(id)}{/each}</footer>
-      {:else}
-        <footer {@attach fitted} class={['sections', { bold: !prefs.captions }]}>{#each bar('main') as id (id)}{@render button(id)}{/each}</footer>
+    <div class={{ dock: low }}>
+      {#if low}{@render kindsOf()}{@render field()}{/if}
+      {#if footed}
+        {#if screen.at === 'word'}
+          <footer {@attach fitted} {@attach sideways(swipe, () => (prefs.swipe === 'bar' ? swipes : undefined))} class={['tools', { bold: !prefs.captions }]}>{#each fitting('bottom') as id (id)}{@render button(id)}{/each}</footer>
+        {:else}
+          <footer {@attach fitted} class={['sections', { bold: !prefs.captions }]}>{#each bar('main') as id (id)}{@render button(id)}{/each}</footer>
+        {/if}
       {/if}
-    {/if}
+    </div>
   </div>
 
   {#if overlay === 'menu'}
@@ -2149,24 +2143,38 @@
     pointer-events: none;
   }
   footer,
-  .lifted > :global(*) > :global(*) {
+  .dock {
     pointer-events: auto;
   }
+  /* One block: what is searched in, the field, and the buttons in the place that they always have. */
+  .dock {
+    margin: 4px 12px calc(10px + var(--edge-bottom));
+    padding-top: 6px;
+    border-radius: 28px;
+    background: var(--m3-surface-high);
+    box-shadow: var(--bar-shadow);
+  }
   /* The keyboard covers what is left for the bar of the system. */
-  .foot.alone {
-    padding-bottom: var(--edge-bottom);
+  .alone .dock {
+    margin-bottom: calc(6px + var(--edge-bottom));
+    padding-bottom: 6px;
   }
-  .lifted {
-    position: relative;
-    z-index: 0;
+  .dock header {
+    padding: 0 6px;
   }
-  .foot .kinds {
-    margin: 6px 12px 0;
+  .dock form {
+    height: 48px;
+    background: var(--bg);
+    box-shadow: none;
+  }
+  .dock form.busy {
+    box-shadow: 0 0 0 2px var(--m3-primary);
+  }
+  .dock .kinds {
+    margin: 0 6px 6px;
   }
   /* Floating pill bottom navigation bar in APKUpdater Material 3 Expressive style */
   footer {
-    position: relative;
-    z-index: 1;
     display: flex;
     align-items: center;
     margin: 4px 12px calc(10px + var(--edge-bottom));
@@ -2235,6 +2243,11 @@
     font-weight: 500;
   }
   /* Every button is as wide as its caption needs, and what is left is shared. */
+  .dock footer {
+    margin: 0;
+    background: none;
+    box-shadow: none;
+  }
   .snug button {
     flex: 1 1 auto;
     padding: 0 3px;
@@ -2383,7 +2396,8 @@
     padding: 0 16px 0 12px;
     box-shadow: inset 1px 0 0 rgba(128, 128, 128, 0.35);
   }
-  .low .notice {
+  .app.low .pick,
+  .app.low .notice {
     bottom: calc(var(--below) + 10px);
   }
   .notice {
@@ -2482,18 +2496,6 @@
     top: auto;
     bottom: 0;
     height: var(--below);
-  }
-  /* No pieces of words between the field and what is around it. It ends behind the bar with the sections. */
-  .fade.veil {
-    top: -18px;
-    bottom: -34px;
-    z-index: -1;
-    height: auto;
-    background: linear-gradient(transparent, var(--bg) calc(0% + 28px));
-  }
-  :global(.reader) .fade.veil {
-    top: 0;
-    background: var(--bg);
   }
   .away .bars {
     transform: translateY(-100%);

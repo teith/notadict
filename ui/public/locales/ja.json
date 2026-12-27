@@ -289,7 +289,7 @@
  "findWikiPictures": "画像 写真 インターネット ネットワーク ウィキペディア",
  "picturesOffer": "このような画像はすぐに読み込むこともできます",
  "setSearchLow": "検索欄を下に表示",
- "setSearchLowAbout": "下のバーの上、指の届きやすい位置。記事と幅の広い画面では上のままです",
+ "setSearchLowAbout": "下のバーの上、指の届きやすい位置。幅の広い画面では上のままです",
  "setHideBars": "スクロール時にバーを隠す",
  "setSearch": "検索",
  "setMatches": "候補の語数",
