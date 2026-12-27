@@ -782,6 +782,24 @@ fn a_card_has_the_word_and_then_its_base_forms() {
 }
 
 #[test]
+fn a_word_without_the_marks_comes_after_the_base_form() {
+    let files = vec![
+        ("both.dsl", "#NAME \"Both\"\n\nFahrt\n\tride\nfahren\n\tdrive\nschon\n\talready\n"),
+        ("de.aff", "SET UTF-8\n"),
+        ("de.dic", "3\nFahrt\nfahren\nfährt st:fahren\n"),
+    ];
+    let e = Engine::new(Arc::new(Texts(files)), Arc::new(Mem::default()));
+    let call = |m: &str, a: Value| e.call(m, &a).unwrap();
+    for d in call("refresh", json!({})).as_array().unwrap() {
+        call("index", json!({ "id": d["id"] }));
+    }
+    // Whoever types no marks may mean either of them, and without a base form the other word is all there is.
+    for (asked, words) in [("fährt", json!(["fahren", "fährt"])), ("fahrt", json!(["fahrt", "fahren"])), ("Fahrt", json!(["Fahrt", "fahren"])), ("schön", json!(["schön"]))] {
+        assert_eq!(call("lookup", json!({ "word": asked }))["dicts"][0]["words"], words, "{asked}");
+    }
+}
+
+#[test]
 fn phrases_are_found_by_the_base_forms_of_their_words() {
     let files = vec![
         ("a.dsl", "#NAME \"A\"\n\ntake out\n\tвынимать\nlook out\n\tосторожно\nlet the cat out of the bag\n\tпроболтаться\ncat\n\tкошка\n"),
