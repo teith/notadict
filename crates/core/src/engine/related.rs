@@ -2117,15 +2117,19 @@ impl Near<'_> {
         let mut asked = false;
         for ((k, entries), _) in found.iter().zip(&entries).zip(forms).filter(|(_, form)| !form) {
             let back = back(k);
+            let large = |w: &str| w.starts_with(char::is_uppercase);
+            // "Rostand" and "stand", "Haltestellen" and "stellen". "Absehen" may have "absehen" beside it.
+            let alike: Vec<(u32, Entry)>;
+            let entries = if usual.contains(&k.word) {
+                alike = entries.iter().filter(|e| large(&e.1.word) == large(shown)).cloned().collect();
+                &alike
+            } else {
+                entries
+            };
             let Some((word, same)) = self.written(entries, shown, back) else { continue };
             // The last part of a compound says what it is: "spezifisch" is not a kind of "Fisch".
-            let large = |w: &str| w.starts_with(char::is_uppercase);
             let (long, short) = if k.word.len() > w.len() { (word.as_str(), shown) } else { (shown, word.as_str()) };
             if k.compound && back && !large(long) && large(short) {
-                continue;
-            }
-            // "Rostand" and "stand", "Haltestellen" and "stellen".
-            if usual.contains(&k.word) && large(&word) != large(shown) {
                 continue;
             }
             // "Schonzeit" has nothing to do with "schön", but "häuslich" has with "Haus".

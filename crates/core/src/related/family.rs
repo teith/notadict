@@ -758,25 +758,30 @@ pub fn usual(rules: &Rules, list: &dyn Headwords, w: &[u16], found: &mut Vec<Kin
     /// German, Dutch and English: below that are "cheroot" and "strijden" ("rijden"), above it hardly anything wrong.
     const TIMES: f32 = 3.0;
     const OFTEN: f32 = 0.19;
+    /// A longer word with so many beginnings takes nearly all there are: "angehen", "absehen".
+    const MANY: usize = 12;
+    const SELDOM: f32 = 0.1;
     const MOST: usize = 600;
     if w.len() < ROOT {
         return HashSet::new();
     }
-    let common = |start: &[u16]| {
+    let common = |start: &[u16], often: f32| {
         let seen = rules.start(start, w.len());
-        start.len() > 1 && seen.times.exp() >= TIMES && (seen.times - seen.chance).exp() >= OFTEN
+        start.len() > 1 && seen.times.exp() >= TIMES && (seen.times - seen.chance).exp() >= often
     };
-    let before = |k: &&Kin| k.way == Way::Before && k.word.len() > w.len() && common(&k.word[..k.word.len() - w.len()]);
-    if found.iter().filter(before).count() < SURELY {
+    let before = |k: &&Kin| k.way == Way::Before && k.word.len() > w.len() && common(&k.word[..k.word.len() - w.len()], OFTEN);
+    let sure = found.iter().filter(before).count();
+    if sure < SURELY {
         return HashSet::new();
     }
+    let often = if sure >= MANY && w.len() > ROOT { SELDOM } else { OFTEN };
     let there: HashSet<&[u16]> = found.iter().map(|k| &k.word[..]).collect();
     let mut out = HashSet::new();
     list.ending(w, MOST, &mut |c| {
         let start = &c[..c.len() - w.len()];
         // "Ausgesehen" comes from "gesehen".
-        let nearer = || (2..start.len()).any(|i| common(&start[..i]) && list.has(&c[i..]));
-        if common(start) && !there.contains(c) && !nearer() {
+        let nearer = || (2..start.len()).any(|i| common(&start[..i], often) && list.has(&c[i..]));
+        if common(start, often) && !there.contains(c) && !nearer() {
             out.insert(c.to_vec());
         }
     });
