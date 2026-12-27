@@ -269,6 +269,8 @@
  "swipeTold": "Deslize à esquerda para fechar",
  "swipeSet": "Ajustar",
  "setRelated": "Grupos de palavras relacionadas",
+ "panelWidth": "Largura do painel",
+ "panelWidthAbout": "Para alterá-la, arraste a borda do painel ao lado do artigo",
  "panelOpen": "Como abre",
  "panelLists": "O que contém",
  "panelWordsAbout": "Todas as palavras do dicionário em ordem alfabética",

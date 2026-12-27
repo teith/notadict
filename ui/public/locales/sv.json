@@ -269,6 +269,8 @@
  "swipeTold": "Svep åt vänster för att stänga panelen",
  "swipeSet": "Ställ in",
  "setRelated": "Grupper av besläktade ord",
+ "panelWidth": "Panelens bredd",
+ "panelWidthAbout": "Dra i panelens kant bredvid artikeln för att ändra den",
  "panelOpen": "Så öppnas den",
  "panelLists": "Vad den innehåller",
  "panelWordsAbout": "Alla ord i ordboken i bokstavsordning",

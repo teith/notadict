@@ -269,6 +269,8 @@
  "swipeTold": "左にスワイプするとパネルが閉じます",
  "swipeSet": "設定",
  "setRelated": "関連語のグループ",
+ "panelWidth": "パネルの幅",
+ "panelWidthAbout": "変更するには、記事の横にあるパネルの端をドラッグします",
  "panelOpen": "開き方",
  "panelLists": "表示するもの",
  "panelWordsAbout": "辞書のすべての見出し語を順番に表示",

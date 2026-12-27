@@ -17,6 +17,7 @@ import Js from './Js.svelte';
 import HelpLink from './HelpLink.svelte';
 import History from './History.svelte';
 import PanelButton from './PanelButton.svelte';
+import PanelWidth from './PanelWidth.svelte';
 import { parts, type PartId } from './parts.svelte.ts';
 import RelatedGroups from './RelatedGroups.svelte';
 import Reset from './Reset.svelte';
@@ -83,6 +84,7 @@ export const options: Option[] = [
   { part: 'article', name: 'customJs', about: 'customJsAbout', find: 'findJs', kind: 'view', view: Js, block: true },
 
   { part: 'panel', name: 'setPanel', about: 'partPanel', find: 'findSwipe', kind: 'toggle', key: 'panel', now: panelOn, set: setPanel },
+  { part: 'panel', name: 'panelWidth', about: 'panelWidthAbout', when: panelOn, kind: 'view', view: PanelWidth },
   { part: 'panel', head: 'panelOpen', name: 'setSwipe', about: () => ({ page: 'setSwipeAbout', edge: 'setSwipeEdge', bar: 'setSwipeBar', '': 'setSwipeOff' } as const)[prefs.swipe], find: 'findSwipe', when: () => panelOn() && !prefs.reader, kind: 'choose', key: 'swipe', choices: () => [['page', t('swipePage')], ['edge', t('swipeEdge')], ['bar', t('swipeBar')], ['', t('off')]] },
   { part: 'panel', head: 'panelOpen', name: 'setSwipeFar', about: 'setSwipeFarAbout', find: 'findSwipe', when: () => panelOn() && !!prefs.swipe && !prefs.reader, kind: 'choose', key: 'swipeFar', choices: () => [[0, t('swipeShort')], [1, t('swipeUsual')], [2, t('swipeLong')]] },
   { part: 'panel', head: 'panelOpen', name: 'panelButton', about: 'panelButtonAbout', find: 'findBars', when: panelOn, kind: 'view', view: PanelButton },

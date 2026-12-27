@@ -92,6 +92,8 @@ const defaults = {
   swipeTold: false,
   /** All words of the dictionary are one of the lists in the side panel. */
   panelWords: true,
+  /** How wide the reader has made it, in pixels; 0 for as wide as the app thinks best. */
+  panelWidth: 0,
   /** Which list it opens with when it has both; empty for the one that was seen last. */
   panelFirst: '' as '' | 'words' | 'related',
   /** The side panel shows related words, not all words of the dictionary. */
