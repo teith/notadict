@@ -1,6 +1,7 @@
 <script lang="ts">
   import { flushSync, setContext, tick, untrack } from 'svelte';
   import { backend, native, type Dict, type Found, type Start, type Suggestions, type TextHit } from './lib/backend';
+  import { over, turn as inTurn } from './lib/away';
   import { readable, textOf, type Article } from './lib/article';
   import type { FrameMessage } from './lib/Card.svelte';
   import { bar, buttons, places, type ButtonId, type Place } from './lib/bars.svelte';
@@ -8,7 +9,7 @@
   import { drop, favorites, keep, kept } from './lib/favorites.svelte.ts';
   import { fit } from './lib/fit';
   import Grip from './lib/Grip.svelte';
-  import { group, muted, within } from './lib/groups.svelte';
+  import { group, muted, unmute, within } from './lib/groups.svelte';
   import { count, t } from './lib/i18n';
   import { language } from './lib/language.svelte';
   import { WordList } from './lib/headwords.svelte.ts';
@@ -26,6 +27,7 @@
   import SideArrows from './lib/SideArrows.svelte';
   import { opened } from './lib/opened';
   import { cache, load, look, paint, painted, panelOn, prefs, setSystemDynamic, setSystemFont, store, tiedOn } from './lib/settings.svelte.ts';
+  import { film } from './lib/film.svelte.ts';
   import { play } from './lib/sound';
   import { countDict, countWord } from './lib/stats.svelte';
   import { reopen, step, turn, type Tab } from './lib/tabs';
@@ -49,7 +51,7 @@
    * quicker; until then nothing is where these belong.
    */
   let more = $state.raw<Partial<typeof import('./lib/more')>>({});
-  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, DictInfo, Dicts, Favorites, goOn, GroupPick, Headwords, Help, NoteEdit,
+  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, DictInfo, Dicts, Favorites, Film, goOn, GroupPick, Headwords, Help, NoteEdit,
     Progress, Reading, Review, Settings, Sheet, TabCards, Texts, wish, WordPanel } = $derived(more);
   const read = () => import('./lib/more').then((all) => void (more = all), () => {});
 
@@ -241,6 +243,7 @@
   const usual = (id: string) => !!dicts.find((d) => d.id === id)?.enabled && (within(dicts).dicts?.includes(id) ?? true);
   /** Where the word of a page is looked up: also in the dictionary whose list it comes from. */
   function scope({ from, listed }: WordPage) {
+    if (muted.only) return within(dicts);
     return { ...within(dicts), first: from && listed && !usual(from) && !muted.ids.includes(from) ? from : undefined };
   }
   /** The list of a dictionary that is not looked up otherwise has led here: what follows from its article stays in it. */
@@ -447,14 +450,15 @@
 
   function choose(id: string) {
     prefs.group = id;
+    if (muted.only) unmute();
     lower();
     again();
   }
   /** The set of dictionaries has changed. */
   function again() {
     forgetHidden();
-    if (page) void renew(page);
     if (query && screen.at !== 'word') void suggest();
+    return page && renew(page);
   }
   async function renew(p: WordPage) {
     const r = await backend.call('lookup', { word: p.word, ...scope(p) }).catch(fail);
@@ -596,6 +600,7 @@
       if (to) to.place = { name: m.place!, times: to.place.times + 1 };
     }
     else if (m.type === 'pictures') void illustrate(m.id, m.word, m.urls);
+    else if (m.type === 'twice') void (muted.only ? all(m.id) : only(m.id));
     else if (m.type === 'open') backend.open(m.url);
     else if (m.type === 'select') [selection, unselect] = [m.text, m.clear];
     else if (m.type === 'scale') prefs.scale = m.value;
@@ -619,7 +624,7 @@
   let leaves = $derived.by(() => {
     const first = found?.dicts.map((d) => d.id) ?? [];
     const { dicts: ids } = here;
-    const all = dicts.filter((d) => d.state === 'ready' && d.words && (d.id === panelDict || first.includes(d.id) || (ids ? ids.includes(d.id) : d.enabled)));
+    const all = dicts.filter((d) => d.state === 'ready' && d.words && (muted.only ? d.id === muted.only : d.id === panelDict || first.includes(d.id) || (ids ? ids.includes(d.id) : d.enabled)));
     const place = (d: Dict) => (first.indexOf(d.id) + 1 || first.length + 1);
     return all.sort((a, b) => place(a) - place(b));
   });
@@ -726,6 +731,13 @@
       prefs.swipeTold = true;
       say(t('swipeTold'), { label: t('swipeSet'), run: () => go({ at: 'setting', part: 'panel' }) }, 8000);
     }
+  }
+  /** The edge of the list was moved by so much; without a number it goes back. */
+  function resize(by?: number, end = false) {
+    if (by === undefined) return void (sizing = undefined);
+    const to = fitWidth(panelWidth + by);
+    sizing = end ? undefined : to;
+    if (end && to !== panelWidth) prefs.panelWidth = to;
   }
   /** A word from the list, in place of the one being read. */
   function leafTo(word: string) {
@@ -863,11 +875,33 @@
   }
 
   /** Silences a dictionary, or all the others, until the app is closed. */
-  function mute(id: string, others = false) {
-    muted.ids = others ? dicts.map((d) => d.id).filter((x) => x !== id) : [...muted.ids, id];
+  function mute(id: string) {
+    muted.ids = [...muted.ids, id];
     lower();
-    again();
+    void again();
   }
+  async function only(id: string) {
+    lower();
+    // There may be no others.
+    if (!dicts.some((d) => d.id !== id && usual(d.id))) return;
+    const back = page?.view?.hold(id);
+    Object.assign(muted, { ids: dicts.map((d) => d.id).filter((x) => x !== id), only: id });
+    say(t('onlyOne', nameOf(id)), { label: t('onlyAll'), run: () => all(id) }, 8000);
+    await again();
+    await tick();
+    back?.();
+  }
+  /** Brings back what was silenced. The article of this dictionary stays where it is. */
+  async function all(id = '') {
+    lower();
+    const back = id ? page?.view?.hold(id) : undefined;
+    unmute();
+    say(group()?.name ?? t('groupAll'));
+    await again();
+    await tick();
+    back?.();
+  }
+  const nameOf = (id: string) => dicts.find((d) => d.id === id)?.name ?? '';
 
   // ---- dictionaries
 
@@ -917,10 +951,14 @@
       return ids;
     };
     const now = new Set<string>();
+    let most = 1;
     const work = async () => {
       for (let ids; (ids = next()).length; ) {
         ids.forEach((id) => now.add(id));
         working = [...now].join();
+        const left = dicts.filter(isNew).length;
+        most = Math.max(most, left);
+        await inTurn('index', t('indexing'), dicts.find((d) => d.id === ids[0])?.name ?? '', most > 1 ? 1 - left / most : null);
         const done = await backend.call('index_all', { ids }).catch(fail);
         ids.forEach((id) => now.delete(id));
         for (const d of done ?? []) {
@@ -935,6 +973,7 @@
     // A look at the folders meanwhile may have answered later than some of them, though it knows less.
     await scan({ quick: true });
     working = '';
+    over('index');
     settled = true;
     again();
     void backend.call('warm', {}).catch(fail);
@@ -1000,8 +1039,10 @@
   async function reindex(d: Dict) {
     lower();
     working = d.id;
+    await inTurn('index', t('indexing'), d.name, null);
     const done = await backend.call('index', { id: d.id, again: true }).catch(fail);
     working = '';
+    over('index');
     if (!done) return;
     dicts[dicts.findIndex((x) => x.id === d.id)] = done;
     if (done.state === 'ready') say(count('words', done.words));
@@ -1035,11 +1076,24 @@
     if (!keyboard.told) keyboard.up = innerHeight < tallest * 0.8;
   }
   let wide = $derived(broad && !popup);
-  let panelWidth = $derived(Math.round(Math.min(280, Math.max(148, width * 0.44))));
+  /** As wide as the panel is until its edge is moved. */
+  let usualWidth = $derived(wide ? 300 : Math.round(Math.min(280, Math.max(148, width * 0.44))));
+  /** On a phone that lies on its side the name and the switch of the panel share a row. */
+  let least = $derived(tallest <= 480 && width >= 560 ? 200 : 120);
+  /** Room is left for the article. */
+  let most = $derived(Math.round(wide ? Math.min(480, width * 0.4) : Math.min(400, width * 0.6)));
+  const fitWidth = (w: number) => Math.round(Math.max(least, Math.min(most, w)));
+  let panelWidth = $derived(prefs.panelWidth ? fitWidth(prefs.panelWidth) : usualWidth);
+  /** How wide it is under a finger that moves its edge. */
+  let sizing = $state<number>();
+  /** Where the article would be laid out anew under the finger, or the screen is too slow, only a line goes along. */
+  let lined = $derived(wide || prefs.reader);
+  /** The article goes along with the edge. Like the list it gets its new width after that. */
+  let edging = $derived(sizing !== undefined && !lined && leafing);
   /** On a wide screen nothing moves: the list has a place of its own. */
-  let moving = $derived(pulled !== undefined && !wide);
+  let moving = $derived((pulled !== undefined || edging) && !wide);
   /** How much of the list is out, from 0 to 1. */
-  let out = $derived(moving ? pulled! / panelWidth : leafing ? 1 : 0);
+  let out = $derived(moving && !edging ? pulled! / panelWidth : leafing ? 1 : 0);
   const across = (by: number) => `translateX(${language.rtl ? -by : by}px)`;
   /** Without groups there is nothing to choose from. */
   let choosable = $derived(!!prefs.groups.length || !!muted.ids.length);
@@ -1359,7 +1413,7 @@
     aria-pressed={id === 'star' ? !!a.on : undefined} disabled={a.off} onclick={a.run}><i>{@render picture(id, a.on)}</i>{#if captions}<span data-cap={id === 'prev' || id === 'next' ? 'any' : ''}>{a.caption ?? t(buttons[id][2])}</span>{/if}</button>
 {/snippet}
 {#snippet groupName()}
-  <button type="button" class={['group', { on: act('groups').on }]} aria-label={t('groups')} onclick={() => raise('groups')}><Icon name="books" /><span>{group()?.name ?? t('groupEvery')}</span></button>
+  <button type="button" class={['group', { on: act('groups').on }]} aria-label={t('groups')} onclick={() => raise('groups')}><Icon name="books" /><span>{muted.only ? nameOf(muted.only) : group()?.name ?? t('groupEvery')}</span></button>
 {/snippet}
 {#snippet leave()}
   {#if popup && !under.length}
@@ -1442,17 +1496,17 @@
 
   <div class="panes" {@attach sideways(swipe, () => onPage)}>
     {#if leafing || moving}
-      <div class={['leaves', { still: !moving }]} style:width={wide ? null : `${panelWidth}px`} style:transition={gliding ? `transform ${pace}, opacity ${pace}` : null}
+      <div class={['leaves', { still: !moving }]} style:width={`${edging ? sizing : panelWidth}px`} style:transition={gliding ? `transform ${pace}, opacity ${pace}` : null}
         style:transform={moving ? across((out - 1) * 32) : null} style:opacity={moving ? 0.3 + 0.7 * out : null}>
-        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} {dark} {below} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict, stays(panelDict)); }} onfail={fail} />
+        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} width={panelWidth} {sizing} {most} {lined} {dark} {below} onsize={resize} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict, stays(panelDict)); }} onfail={fail} />
       </div>
     {/if}
     {#if showList && !leafing}<nav class="list" bind:this={list} {onscroll}>{@render words()}</nav>{/if}
-    <div class={['stage', { gone: showList && !wide, moving }]} bind:this={stage} style:transform={moving ? across(pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
+    <div class={['stage', { gone: showList && !wide, moving }]} bind:this={stage} style:transform={moving ? across(edging ? sizing! : pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
       {#each pages as p (p.key)}
         <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} tall={tallest} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
           onmessage={(m) => onmessage(p, m)} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) now.scroll = p.scroll; }} onwhole={seen || (found && !found.dicts.length && !suggestions) ? undefined : whole} onopen={open}
-          onall={() => { muted.ids = []; choose(''); }} onnote={() => note(found?.word ?? p.word)}
+          onall={() => { unmute(); choose(''); }} onnote={() => note(found?.word ?? p.word)}
           onmenu={(id) => { menuOf = id; raise('article'); }} similar={wide ? undefined : words} />
       {/each}
       {#if full || bare}
@@ -1538,7 +1592,7 @@
         oncopy={() => send([article!], false)} onshare={() => send([article!], true)}
         onplay={() => { const id = article!.id; lower(); void play(id, page!.voices[id]).catch(() => say(t('noSound'))); }}
         onpictures={(urls) => illustrate(article!.id, article!.words.join('\n'), urls)}
-        ononly={() => mute(article!.id, true)} onmute={() => mute(article!.id)}
+        ononly={() => only(article!.id)} onmute={() => mute(article!.id)}
         onabout={() => { about = article!.id; raise('dict'); }} />
     </Sheet>
   {:else if overlay === 'copy' || overlay === 'share'}
@@ -1567,15 +1621,18 @@
         <div class="jump">
           <button class={['item', { active: d.id === page?.current }]} onclick={() => { lower(); page?.view?.jump(d.id); }}><DictIcon id={d.id} name={d.name} {dark} size={24} /><span>{d.name}</span></button>
           {#if shown.length > 1}
-            <button class="icon" aria-label={t('muteOthers', d.name)} onclick={() => mute(d.id, true)}><Icon name="only" /></button>
+            <button class="icon" aria-label={t('muteOthers', d.name)} onclick={() => only(d.id)}><Icon name="only" /></button>
             <button class="icon" aria-label={t('mute', d.name)} onclick={() => mute(d.id)}><Icon name="hide" /></button>
           {/if}
         </div>
       {/each}
       {#if muted.ids.length}
-        <button class="item" onclick={() => { muted.ids = []; lower(); again(); }}><Icon name="show" />{t('unmute')}</button>
+        <button class="item" onclick={() => all(page?.current)}><Icon name="show" />{t('unmute')}</button>
       {/if}
     </Sheet>
+  {/if}
+  {#if film.data && Film}
+    {#key film.data}<Film data={film.data} onclose={() => (film.data = undefined)} onfail={() => say(t('noSound'))} />{/key}
   {/if}
 </div>
 
@@ -1799,7 +1856,7 @@
   }
   .wide .leaves {
     position: relative;
-    flex: 0 0 300px;
+    flex: none;
     border-right: 1px solid var(--line);
   }
   /* The list covers it: pages keep their size for the time they come back. */

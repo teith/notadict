@@ -23,16 +23,29 @@
 
   /** The path that file managers know. */
   let place = $derived(dict.path);
+  /** Whether it lies where a file manager can get. */
+  let near = $state(false);
   /** What the dictionary tells about itself: null for nothing, undefined while nobody knows yet. */
   let about = $state<string | null>();
   $effect(() => {
     let gone = false;
     const { id, path } = dict;
-    void backend.place(path).then((p) => p && !gone && (place = p), () => {});
+    void backend.place(path).then((p) => {
+      if (gone) return;
+      near = !!p;
+      if (p) place = p;
+    }, () => {});
     void backend.call('about', { id, lang: language.code }).catch(() => null).then((text) => !gone && (about = text));
     if (!backend.copies) void learnDates([dict]);
     return () => (gone = true);
   });
+  async function show() {
+    try {
+      if (!(await backend.openFolder(dict.path))) onsay(t('openFolderNobody'));
+    } catch (e) {
+      onsay(t('error', String(e)));
+    }
+  }
   let copied = $state(false);
   async function copy() {
     try {
@@ -53,7 +66,7 @@
 <dl>
   <dt>{t('infoFormat')}</dt><dd>{formatName(dict.format) || '?'}, {size(dict.size)}</dd>
   {#if dict.state === 'ready'}<dt>{t('infoWords')}</dt><dd>{number(dict.words)}</dd>{/if}
-  <dt>{t('infoFile')}</dt><dd class="file"><span dir="ltr">{place}</span><button class="icon" aria-label={t('copyPath')} title={t('copyPath')} onclick={copy}><Icon name={copied ? 'check' : 'copy'} /></button></dd>
+  <dt>{t('infoFile')}</dt><dd class="file"><span dir="ltr">{place}</span>{#if near}<button class="icon" aria-label={t('openFolder')} title={t('openFolder')} onclick={show}><Icon name="folder" /></button>{/if}<button class="icon" aria-label={t('copyPath')} title={t('copyPath')} onclick={copy}><Icon name={copied ? 'check' : 'copy'} /></button></dd>
   {#if !backend.copies}<dt>{t('infoDate')}</dt><dd>{changed(dict) ? date(new Date(changed(dict)!), { day: 'numeric', month: 'long', year: 'numeric' }) : '—'}</dd>{/if}
   {#if dict.error}<dt>{t('infoError')}</dt><dd class="bad">{dict.error}</dd>{/if}
 </dl>
@@ -113,6 +126,9 @@
     flex: none;
     margin: -8px -12px -8px 4px;
     color: var(--dim);
+  }
+  .file .icon:not(:last-child) {
+    margin-right: -4px;
   }
   summary,
   .none {

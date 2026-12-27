@@ -3,7 +3,9 @@
 // one queue for both, and one dictionary at a time: whatever the reader has asked for last goes
 // first. Nothing of it happens when the app starts.
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { over as ended, turn } from './away';
 import { backend, type Dict } from './backend';
+import { t } from './i18n';
 import { prefs, setTied, tiedOn } from './settings.svelte.ts';
 
 export type Kind = 'related' | 'texts';
@@ -89,19 +91,6 @@ const rest = (ms: number) =>
 let touched = -QUIET;
 const touch = () => (touched = performance.now());
 const hidden = () => document.visibilityState !== 'visible';
-/** While another app is on the screen no related words are read. */
-const seen = () =>
-  new Promise<void>((ok) => {
-    const back = () => {
-      if (hidden()) return;
-      document.removeEventListener('visibilitychange', back);
-      // Whoever comes back is about to do something.
-      touch();
-      ok();
-    };
-    document.addEventListener('visibilitychange', back);
-    wake = () => (document.removeEventListener('visibilitychange', back), ok());
-  });
 /** What the reader does, and articles that have come. */
 const SIGNS = ['pointerdown', 'touchstart', 'touchmove', 'wheel', 'keydown', 'scroll', 'message'];
 
@@ -166,47 +155,62 @@ function text() {
   return all.includes(begun) ? begun : all[0];
 }
 
-/** The app may be closed for good once it is out of sight: what was read is kept. */
+/** The app may be closed for good at any moment while it is out of sight: what was read is kept, then and now and again. */
+const KEEP = 60_000;
+let kept = 0;
 const keep = () => {
-  if (hidden()) backend.call('relate', { keep: true }).catch(() => {});
+  kept = performance.now();
+  backend.call('relate', { keep: true }).catch(() => {});
 };
+// Whoever comes back is about to do something.
+const look = () => (hidden() ? keep() : touch());
+
+/** A dictionary whose related words are not ready, if there is one. */
+async function unread() {
+  await learnRead();
+  return host?.dicts().find((d) => d.enabled && d.state === 'ready' && !read.has(d.id))?.id;
+}
 
 async function run() {
   running = true;
-  document.addEventListener('visibilitychange', keep);
+  document.addEventListener('visibilitychange', look);
   SIGNS.forEach((s) => addEventListener(s, touch, true));
   for (;;) {
     const mine = turns[0] as string | undefined;
     const may = { related: ahead && tiedOn(), texts: !!text() };
     if (!mine && !may.related && !may.texts) break;
-    let kind: Kind = mine || (may.related && (first === 'related' || !may.texts)) ? 'related' : 'texts';
-    if (kind === 'related' && hidden()) {
-      // Texts take long, and somebody may have put the phone aside for them.
-      if (!may.texts) {
-        now.kind = undefined;
-        await seen();
-        continue;
-      }
-      kind = 'texts';
+    const kind: Kind = mine || (may.related && (first === 'related' || !may.texts)) ? 'related' : 'texts';
+    const others = kind === 'texts' || !mine;
+    if (others && host && !host.free()) {
+      now.kind = undefined;
+      await rest(QUIET);
+      continue;
     }
-    if (kind === 'texts' || !mine) {
-      const free = host?.free() ?? true;
-      if (!free) now.kind = undefined;
-      const pause = !free ? QUIET : hidden() || host?.watched() ? 0 : touched + QUIET - performance.now();
-      if (pause > 0) {
-        await rest(pause);
-        continue;
-      }
+    // Before the first step and before any pause: the reader may turn the screen off right after the switch. Out of
+    // sight it goes on when the system lets it.
+    const id = now.kind ? now.id : kind === 'texts' ? text() : (mine ?? (await unread()));
+    if (id) {
+      const name = host?.dicts().find((d) => d.id === id)?.name ?? '';
+      await turn('prepare', t((now.kind ?? kind) === 'related' ? 'prepRelated' : 'prepTexts'), name, now.kind ? now.part : 0, keep);
+      if (hidden() && performance.now() - kept > KEEP) keep();
+    }
+    const pause = !others || hidden() || host?.watched() ? 0 : touched + QUIET - performance.now();
+    if (pause > 0) {
+      await rest(pause);
+      continue;
     }
     const from = performance.now();
-    if (kind === 'texts') await searchable(text()!);
+    // It may have changed while nobody looked.
+    const next = text();
+    if (kind === 'texts') next && (await searchable(next));
     else await relate(mine);
     // The rest of the app takes its turn too.
     if (!hidden()) await rest(Math.min(40, (performance.now() - from) / 6));
   }
   now.kind = undefined;
   SIGNS.forEach((s) => removeEventListener(s, touch, true));
-  document.removeEventListener('visibilitychange', keep);
+  document.removeEventListener('visibilitychange', look);
+  ended('prepare');
   running = false;
 }
 

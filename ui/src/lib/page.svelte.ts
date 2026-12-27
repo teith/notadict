@@ -9,6 +9,8 @@ export interface View {
   /** One screen down or up. */
   flip(by: number): void;
   free(): void;
+  /** Remembers how high the card of a dictionary stands; the answer puts it there again when others came or went. */
+  hold(id: string): () => void;
 }
 
 /** How many cards a page has before there is a word for it, as many as are loaded at once. */
