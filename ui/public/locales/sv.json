@@ -345,6 +345,8 @@
  "moveTop": "Överst",
  "moveUp": "Uppåt",
  "moveDown": "Nedåt",
+ "moveBottom": "Nederst",
+ "marked": "Valda: {0}",
  "progress": "Framsteg",
  "progressEmpty": "Här ser du hur många ord du slår upp per dag, vilka du återvänder till och vilka ordböcker du läser.",
  "progressOff": "Statistiken är avstängd i inställningarna.",

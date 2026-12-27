@@ -345,6 +345,8 @@
  "moveTop": "Na początek",
  "moveUp": "Wyżej",
  "moveDown": "Niżej",
+ "moveBottom": "Na koniec",
+ "marked": "Wybrano: {0}",
  "progress": "Postępy",
  "progressEmpty": "Tu zobaczysz, ile słów sprawdzasz każdego dnia, do których wracasz i które słowniki czytasz.",
  "progressOff": "Statystyki są wyłączone w ustawieniach.",

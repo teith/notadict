@@ -345,6 +345,8 @@
  "moveTop": "Ke paling atas",
  "moveUp": "Naik",
  "moveDown": "Turun",
+ "moveBottom": "Ke paling bawah",
+ "marked": "Dipilih: {0}",
  "progress": "Kemajuan",
  "progressEmpty": "Di sini Anda akan melihat berapa kata yang dicari setiap hari, kata mana yang Anda buka lagi, dan kamus mana yang Anda baca.",
  "progressOff": "Statistik dimatikan di setelan.",

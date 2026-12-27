@@ -345,6 +345,8 @@
  "moveTop": "移到最前",
  "moveUp": "上移",
  "moveDown": "下移",
+ "moveBottom": "移到最後",
+ "marked": "已選擇：{0}",
  "progress": "進度",
  "progressEmpty": "這裡會顯示你每天查了多少單字、經常回顧哪些單字，以及常看哪些辭典。",
  "progressOff": "統計已在設定中關閉。",
