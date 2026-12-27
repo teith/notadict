@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- New formats: ZIM (Wikipedia and others from Kiwix, also in parts), Lingoes (LD2, LDX) with pictures and sound inside, EPWING and Electronic Book with pictures, sound, films and letters of their own, Aard (AAR) and SDict (DCT).
+- The list of dictionaries shows a loudspeaker at those that have recordings: inside their own files, in an archive or a folder next to them, and banks of recordings. "Only with sound", beside the orders of the list, leaves only them. The first look goes through the names of files once; the start of the app does nothing for it.
+- The side panel can be made narrower or wider: drag its edge beside the article, or the handle on it, sideways. The width is kept. In a narrow panel the letters of the list are a little smaller. Every word of the list takes one line now, and what has no room ends with "…". Settings → Side panel brings the usual width back.
+- About a dictionary: a button beside the path opens its folder in the file manager.
+- A double tap on an empty place of an article leaves only its dictionary, in the search and in the side panel too, and another one brings back all of them. Off by default: Settings → Touch and buttons. "Only this dictionary" in the menu of an article does the same as before, and now also tells how to bring back the others; the button of groups shows the name of the dictionary meanwhile.
 - When Android takes the page away from the app to get memory, the app goes on with the article that was open, at the same place. Before, it came back with its first screen.
 - A word that is in a hundred dictionaries scrolls with less work for the processor, and the list of dictionaries asks only for pictures that there are.
 

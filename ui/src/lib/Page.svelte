@@ -106,7 +106,7 @@
   }
 
   $effect(() => {
-    page.view = { jump, turn, flip, free };
+    page.view = { jump, turn, flip, free, hold: stand };
     return () => (page.view = undefined);
   });
   $effect(() => {
@@ -350,6 +350,19 @@
     if (i < placed.length) return bring(id, how);
     deepen(i + 1, tall);
     void tick().then(() => main && bring(id, how));
+  }
+  function stand(id: string) {
+    const c = card(id);
+    const top = c ? from(c) : 0;
+    return () => {
+      const c = card(id);
+      // Among the others it may be too far down to be there yet.
+      if (!c) return jump(id);
+      free();
+      main.scrollTop += from(c) - top;
+      // Bars do not come and go because of this.
+      lastTop = main.scrollTop;
+    };
   }
   function turn(by: number) {
     const i = shown.findIndex((d) => d.id === page.current);

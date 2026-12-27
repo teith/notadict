@@ -1,6 +1,6 @@
 //! Folders come from the system picker, so the app needs no storage permission.
 
-use crate::folders::{real_path, Entry, Folders, System};
+use crate::folders::{folder_id, real_path, Entry, Folders, System};
 use jni::{
     objects::{GlobalRef, JClass, JString, JValue},
     JNIEnv, JavaVM,
@@ -254,6 +254,14 @@ impl<R: Runtime> Host<R> {
 
     pub fn open_url(&self, w: &WebviewWindow<R>, url: &str) -> Result<(), String> {
         self.run_in::<Value>(w, "openUrl", json!({ "url": url })).map(drop)
+    }
+
+    /// Shows the folder of a dictionary in the file manager. False when no app can do that.
+    pub fn open_folder(&self, w: &WebviewWindow<R>, path: &str) -> Result<bool, String> {
+        let place = self.files.place(path).ok_or("not a file of this device")?;
+        let folder = &place[..place.rfind('/').ok_or("no folder")?];
+        let id = folder_id(folder).ok_or("not a folder of this device")?;
+        Ok(self.run_in::<Picked>(w, "openFolder", json!({ "id": id }))?.picked)
     }
 
     /// A picture from a site, in base64.
