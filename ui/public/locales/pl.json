@@ -368,6 +368,7 @@
  "moveDown": "Niżej",
  "moveBottom": "Na koniec",
  "marked": "Wybrano: {0}",
+ "markAll": "Zaznacz wszystko",
  "progress": "Postępy",
  "progressEmpty": "Tu zobaczysz, ile słów sprawdzasz każdego dnia, do których wracasz i które słowniki czytasz.",
  "progressOff": "Statystyki są wyłączone w ustawieniach.",

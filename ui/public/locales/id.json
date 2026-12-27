@@ -368,6 +368,7 @@
  "moveDown": "Turun",
  "moveBottom": "Ke paling bawah",
  "marked": "Dipilih: {0}",
+ "markAll": "Pilih semua",
  "progress": "Kemajuan",
  "progressEmpty": "Di sini Anda akan melihat berapa kata yang dicari setiap hari, kata mana yang Anda buka lagi, dan kamus mana yang Anda baca.",
  "progressOff": "Statistik dimatikan di setelan.",

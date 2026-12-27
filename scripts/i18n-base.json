@@ -368,6 +368,7 @@
  "moveDown": "Move down",
  "moveBottom": "Move to bottom",
  "marked": "Selected: {0}",
+ "markAll": "Select all",
  "progress": "Progress",
  "progressEmpty": "Here you’ll see how many words you look up each day, which ones you come back to and which dictionaries you use.",
  "progressOff": "Statistics are turned off in Settings.",

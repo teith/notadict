@@ -368,6 +368,7 @@
  "moveDown": "Descendre",
  "moveBottom": "À la fin",
  "marked": "Sélection : {0}",
+ "markAll": "Tout sélectionner",
  "progress": "Progrès",
  "progressEmpty": "Vous verrez ici combien de mots vous cherchez chaque jour, auxquels vous revenez et quels dictionnaires vous lisez.",
  "progressOff": "Les statistiques sont désactivées dans les réglages.",

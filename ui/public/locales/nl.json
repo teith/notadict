@@ -368,6 +368,7 @@
  "moveDown": "Omlaag",
  "moveBottom": "Naar het einde",
  "marked": "Geselecteerd: {0}",
+ "markAll": "Alles selecteren",
  "progress": "Voortgang",
  "progressEmpty": "Hier zie je hoeveel woorden je per dag opzoekt, naar welke je terugkeert en welke woordenboeken je leest.",
  "progressOff": "Statistieken staan uit in de instellingen.",

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**Dictionaries**
+- Searching the list by languages, such as "ru-ru" or "fr-fr", now finds every dictionary with those languages, not just those with the pair in their name.
+- Selected dictionaries stay selected when you switch groups or search the list, so you can select a group and move it in "All". If some of them aren't in the current group, the bar shows how many are, for example "3 / 74".
+- A new button in the selection bar selects all dictionaries on the screen: a whole group or everything your search has found.
+
 ## 0.8.1
 
 **New formats**

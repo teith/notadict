@@ -368,6 +368,7 @@
  "moveDown": "Nach unten",
  "moveBottom": "Ans Ende",
  "marked": "Ausgewählt: {0}",
+ "markAll": "Alle auswählen",
  "progress": "Fortschritt",
  "progressEmpty": "Hier sehen Sie, wie viele Wörter Sie täglich nachschlagen, zu welchen Sie zurückkehren und welche Wörterbücher Sie lesen.",
  "progressOff": "Die Statistik ist in den Einstellungen ausgeschaltet.",

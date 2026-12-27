@@ -368,6 +368,7 @@
  "moveDown": "Níž",
  "moveBottom": "Na konec",
  "marked": "Vybráno: {0}",
+ "markAll": "Vybrat vše",
  "progress": "Pokrok",
  "progressEmpty": "Tady uvidíte, kolik slov denně hledáte, ke kterým se vracíte a které slovníky čtete.",
  "progressOff": "Statistika je vypnutá v nastavení.",

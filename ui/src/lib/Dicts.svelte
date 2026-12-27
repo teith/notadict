@@ -1,5 +1,6 @@
 <script lang="ts">
   // Dictionaries, their order and the groups they make up.
+  import { tick } from 'svelte';
   import { backend, type Dict, type Folder } from './backend';
   import { changed, learnDates } from './dates.svelte.ts';
   import DictIcon from './DictIcon.svelte';
@@ -7,7 +8,7 @@
   import { newId, sortOut } from './groups.svelte';
   import { count, date, formatName, number, problem, t } from './i18n';
   import Icon from './Icon.svelte';
-  import { pairName } from './lang';
+  import { pairCodes, pairName } from './lang';
   import { language } from './language.svelte';
   import { opened } from './opened';
   import { ask, isAsked } from './prepare.svelte.ts';
@@ -69,7 +70,11 @@
   }
   let someHeard = $derived(dicts.some((d) => hasSound(d.id)));
   const fits = (d: Dict) => (!heard || hasSound(d.id)) && named(d);
-  const named = (d: Dict) => !filter.trim() || `${d.name} ${d.format}`.toLowerCase().includes(filter.trim().toLowerCase());
+  /** "Ru–Ru", "ru → ru" and "ru-ru" are the same. */
+  const plain = (s: string) => s.toLowerCase().replace(/\s*[-\u2010-\u2015\u2212\u2190-\u2194]\s*/g, '-');
+  let wanted = $derived(plain(filter.trim()));
+  /** Languages count too: many names do not tell them. */
+  const named = (d: Dict) => !wanted || plain(`${d.name} ${d.format}\n${pairCodes(d.from, d.to)}`).includes(wanted);
   let members = $derived(group ? group.dicts.flatMap((id) => dicts.find((d) => d.id === id) ?? []) : dicts);
   /** A browser keeps copies, and those do not have the dates of the files. */
   let by = $derived(backend.copies && prefs.dictsBy === 'date' ? '' : prefs.dictsBy);
@@ -101,9 +106,14 @@
     group.dicts = [...order, ...group.dicts.filter((id) => !order.includes(id))];
   }
 
-  /** Dictionaries selected to be moved together. */
+  /** Dictionaries selected to be moved together. They stay so in other groups and under a filter. */
   let selected = $state.raw<string[]>([]);
-  let marked = $derived(by ? [] : selected.filter((id) => members.some((d) => d.id === id)));
+  let marked = $derived.by(() => {
+    if (by || !selected.length) return [];
+    const there = new Set(dicts.map((d) => d.id));
+    return selected.filter((id) => there.has(id));
+  });
+  let picked = $derived(new Set(marked));
   let sortable = $state<ReturnType<typeof Sortable>>();
   let choosing = $derived(marked.length > 0);
   $effect(() => {
@@ -116,7 +126,27 @@
     };
   });
   const steps = [['top', 'moveTop'], ['up', 'moveUp'], ['down', 'moveDown'], ['bottom', 'moveBottom']] as const;
-  let seen = $derived(shown.filter((d) => marked.includes(d.id)).length);
+  let seen = $derived(shown.filter((d) => picked.has(d.id)).length);
+  /** Those in the group on the screen, hidden by the filter or not. Only they can be moved here. */
+  let here = $derived(members.filter((d) => picked.has(d.id)).length);
+  /** "3 / 74": three of them are in this group. */
+  let tally = $derived(here === marked.length ? number(here) : `${number(here)} / ${number(marked.length)}`);
+  let everyone = $derived(shown.length > 0 && seen === shown.length);
+  function markAll() {
+    const them = new Set(shown.map((d) => d.id));
+    selected = everyone ? marked.filter((id) => !them.has(id)) : [...marked, ...shown.flatMap((d) => (picked.has(d.id) ? [] : d.id))];
+  }
+  /** One place up or down is counted among the rows on the screen; the ends are those of the whole list. */
+  const stuck = (where: string) => !here || here === members.length || ((where === 'up' || where === 'down') && (!seen || everyone));
+  async function go(where: (typeof steps)[number][0]) {
+    if (!seen || everyone) {
+      // Nothing on the screen would change: the whole list shows where they went.
+      filter = '';
+      heard = false;
+      await tick();
+    }
+    sortable?.go(where);
+  }
 
   function toggle(d: Dict, on: boolean) {
     if (!group) {
@@ -136,7 +166,6 @@
   }
   function choose(id: string) {
     tidy();
-    selected = [];
     chosen = id;
     naming = false;
   }
@@ -178,7 +207,7 @@
     if (confirm(again ? t('textsAgain') : `${count('textsMissing', them.length)}\n\n${t('textsWhy', size)}`)) ask(them.map((d) => d.id), again);
   }
 
-  const picked = (e: Event) => {
+  const taken = (e: Event) => {
     const input = e.currentTarget as HTMLInputElement;
     onadd([...(input.files ?? [])]);
     input.value = '';
@@ -276,8 +305,8 @@
   {#if backend.copies}
     <button class="primary" disabled={!!busy} onclick={() => fileInput?.click()}>{t('addFiles')}</button>
     <button class="plain" disabled={!!busy} onclick={() => folderInput?.click()}>{t('addFolder')}</button>
-    <input bind:this={fileInput} type="file" multiple hidden onchange={picked} />
-    <input bind:this={folderInput} type="file" webkitdirectory hidden onchange={picked} />
+    <input bind:this={fileInput} type="file" multiple hidden onchange={taken} />
+    <input bind:this={folderInput} type="file" webkitdirectory hidden onchange={taken} />
   {:else}
     <button class={dicts.length ? 'plain' : 'primary'} disabled={!!busy} onclick={() => onadd()}>{t(folders.length ? 'addMore' : 'addFolder')}</button>
   {/if}
@@ -302,9 +331,10 @@
 {#if choosing}
   <div class="chosen" role="toolbar">
     <button aria-label={t('close')} onclick={() => (selected = [])}><Icon name="close" /></button>
-    <span role="status">{t('marked', number(marked.length))}</span>
+    <span role="status" aria-label={t('marked', tally)} title={t('marked', tally)}>{tally}</span>
+    <button aria-label={t('markAll')} title={t('markAll')} aria-pressed={everyone} disabled={!shown.length} onclick={markAll}><Icon name="checkAll" /></button>
     {#each steps as [where, name] (where)}
-      <button aria-label={t(name)} title={t(name)} disabled={seen === shown.length || (!seen && (where === 'up' || where === 'down'))} onclick={() => sortable?.go(where)}><Icon name={where} /></button>
+      <button aria-label={t(name)} title={t(name)} disabled={stuck(where)} onclick={() => go(where)}><Icon name={where} /></button>
     {/each}
   </div>
 {/if}
@@ -556,8 +586,9 @@
     color: var(--m3-on-primary);
   }
   .chosen span {
-    flex: 1;
-    min-width: 0;
+    flex: 1 0 auto;
+    max-width: 40%;
+    padding: 0 4px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -565,8 +596,8 @@
     font-weight: 600;
   }
   .chosen button {
-    flex: none;
-    width: 46px;
+    flex: 0 1 46px;
+    min-width: 0;
     height: 48px;
     display: flex;
     align-items: center;
