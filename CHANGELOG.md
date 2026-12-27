@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- A double tap on an empty place of an article leaves only its dictionary, in the search and in the side panel too, and another one brings back all of them. Off by default: Settings → Touch and buttons. "Only this dictionary" in the menu of an article does the same as before, and now also tells how to bring back the others; the button of groups shows the name of the dictionary meanwhile.
+
 ## 0.8.0
 
 - The app opens faster, most of all on slow phones. Android draws the first screen itself, before the browser inside the app has started, and a word can be typed or tapped there at once. Dictionaries are made ready meanwhile, each opened only when it is needed, and the first search does not wait for them. After an update they are looked through anew, and that happens as soon as the update is there, not when the app is opened.

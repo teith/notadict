@@ -82,6 +82,8 @@ const defaults = {
   /** The reader was told once that there is such a setting. */
   picturesOffered: false,
   tapWord: true,
+  /** Two taps on an empty place of an article leave only its dictionary, two more bring back the others. */
+  doubleTap: false,
   /** Where a swipe that opens the words of a dictionary may begin: anywhere in an article, near the edge, on the bar at the bottom, or nowhere. */
   swipe: 'page' as 'page' | 'edge' | 'bar' | '',
   /** How far a finger has to go for it: 0, 1 or 2. */
