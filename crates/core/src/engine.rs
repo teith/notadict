@@ -2,7 +2,7 @@ use crate::{
     adapt::Adapt,
     bad,
     crew::each,
-    fold::{base_forms, fold},
+    fold::{base_forms, fold, marks},
     formats::{self, resource_key, zip::Zip, Article, Dictionary, Meta, Sink},
     fulltext,
     guess::{edits, near, readings},
@@ -1016,9 +1016,10 @@ impl Engine {
     }
 
     /// Which dictionaries have the word or its base forms. `words` of each are what its
-    /// card shows: the word itself first, then the forms that Hunspell dictionaries know.
+    /// card shows: the word itself first, then the forms that Hunspell dictionaries know. A word
+    /// that only looks like it without its marks comes after those.
     fn lookup(&self, word: &str, dicts: &Dicts) -> Result<Value> {
-        let key = fold(word);
+        let (key, its) = (fold(word), marks(word));
         let stems: Vec<_> = self.stems(word).into_iter().filter(|s| s.0 != key).collect();
         // The word itself, and after it the base forms.
         let forms: Vec<_> = std::iter::once(key).chain(stems.iter().map(|s| s.0.clone())).collect();
@@ -1027,9 +1028,11 @@ impl Engine {
         let mut bases: Vec<Option<String>> = vec![None; stems.len()];
         for ((info, _), mine) in dicts.iter().zip(written(dicts, &forms)) {
             let mut mine = mine?;
+            // "Fahrt" has the letters of "fährt", but is another word than the one that was asked for.
+            let other = its != 0 && !mine.iter().any(|w| w.0 == 0 && marks(&w.1) == its);
             // Of several entries with the same letters the first one.
             mine.dedup_by_key(|w| w.0);
-            mine.sort_by_key(|w| w.0);
+            mine.sort_by_key(|w| (other && w.0 == 0, w.0));
             let mut words: Vec<String> = Vec::new();
             for (i, form) in mine {
                 let Some(i) = i.checked_sub(1) else { words.push(word.into()); continue };

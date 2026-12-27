@@ -637,10 +637,10 @@
     const place = (d: Dict) => (first.indexOf(d.id) + 1 || first.length + 1);
     return all.sort((a, b) => place(a) - place(b));
   });
-  /** The word as the dictionary of the list writes it. */
+  /** The word as the dictionary of the list writes it, or the one that its article begins with. */
   let leafWord = $derived.by(() => {
     const own = found?.dicts.find((d) => d.id === panelDict)?.words;
-    return !own || own.includes(page!.word) ? now?.word ?? '' : own[0];
+    return !own || own[0] === page!.word ? now?.word ?? '' : own[0];
   });
 
   function unfold(id?: string) {

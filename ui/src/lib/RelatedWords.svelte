@@ -64,7 +64,8 @@
   });
   $effect(() => void (along = list.length > 0 && read !== centre));
   let stands = '';
-  const target = (w: string) => `${dict}\n${w.toLowerCase()}`;
+  /** "Essen" and "essen" are two words, each with a list of its own. */
+  const target = (w: string) => `${dict}\n${w}`;
   let asked = 0;
   /** The word that was asked for last, and whether its list is still to come to the screen. */
   let wanted = '';
