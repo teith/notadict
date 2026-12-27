@@ -223,6 +223,11 @@ impl Roots {
         Ok(Roots { rules, habits, mains, entries, filter, table, firsts, blocks, src })
     }
 
+    /// How much of the file is kept in memory.
+    pub fn memory(&self) -> usize {
+        self.blocks.0 as usize
+    }
+
     fn first(&self, block: usize) -> &[u8] {
         let to = self.table.get(block + 1).map_or(self.firsts.len(), |t| t.0 as usize);
         self.firsts.get(self.table[block].0 as usize..to).unwrap_or(&[])

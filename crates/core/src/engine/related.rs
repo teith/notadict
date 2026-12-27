@@ -44,6 +44,9 @@ const NEAR: u8 = 12;
 /// The note of an article that only leads to another one.
 const FORM: u8 = 31;
 
+/// So many bytes of open dictionaries are kept for the next question, and always the last one.
+const KEPT: usize = 24 << 20;
+
 /// Longest article that is read, in bytes: some encyclopedias have books in them.
 const LONG: usize = 400_000;
 
@@ -52,8 +55,8 @@ pub(super) struct State {
     /// Work that is under way, the one asked for last at the end. Two at most: each takes
     /// some memory, but going to another dictionary and back should not begin it anew.
     jobs: Mutex<Vec<Job>>,
-    /// The dictionary that was asked last.
-    open: Mutex<Option<(String, Arc<Open>)>>,
+    /// Dictionaries that were asked, the last one at the end, and how many times any was closed.
+    open: Mutex<(Vec<(String, Arc<Open>)>, usize)>,
     /// Those that could not be read while nobody looked. After the next start they get another try.
     failed: Mutex<HashSet<String>>,
 }
@@ -77,6 +80,10 @@ struct Open {
     speller: Mutex<Option<(Vec<String>, Option<Spelled>)>>,
 }
 impl Open {
+    /// In bytes, about.
+    fn memory(&self) -> usize {
+        self.roots.memory() + self.large.len()
+    }
     /// Whether the list is full of forms of words.
     fn forms(&self) -> bool {
         self.count * 3 <= self.roots.entries as usize * 2
@@ -398,11 +405,29 @@ impl Engine {
     fn open_related(&self, info: &Info, live: &Live) -> Option<Arc<Open>> {
         let name = Self::cache_name(info, "kin");
         let mut open = self.related.open.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, kept)) = open.as_ref().filter(|o| o.0 == name) {
-            return Some(kept.clone());
+        if let Some(i) = open.0.iter().position(|o| o.0 == name) {
+            let kept = open.0.remove(i);
+            open.0.push(kept.clone());
+            return Some(kept.1);
         }
+        // Several are opened at a time.
+        let closed = open.1;
+        drop(open);
         let now = self.open_files(info, live)?;
-        *open = Some((name, now.clone()));
+        let mut open = self.related.open.lock().unwrap_or_else(|e| e.into_inner());
+        // Its files may have been made anew meanwhile.
+        if open.1 == closed && open.0.iter().all(|o| o.0 != name) {
+            open.0.push((name, now.clone()));
+            let mut left = KEPT;
+            let fits = |o: &&(String, Arc<Open>)| {
+                let room = left > 0;
+                left = left.saturating_sub(o.1.memory());
+                room
+            };
+            let fit = open.0.iter().rev().take_while(fits).count();
+            let gone = open.0.len() - fit;
+            open.0.drain(..gone);
+        }
         Some(now)
     }
 
@@ -570,7 +595,9 @@ impl Engine {
     /// The next question opens its files anew.
     fn close_related(&self, info: &Info) {
         let name = Self::cache_name(info, "kin");
-        self.related.open.lock().unwrap_or_else(|e| e.into_inner()).take_if(|o| o.0 == name);
+        let mut open = self.related.open.lock().unwrap_or_else(|e| e.into_inner());
+        open.0.retain(|o| o.0 != name);
+        open.1 += 1;
     }
 
     /// Goes on with the files of a dictionary: first the one that needs only its headwords,
@@ -809,16 +836,47 @@ impl Engine {
         let (info, live) = self.live(id)?;
         let open = self.open_related(&info, &live);
         let ready = live.words().count >= MOST;
+        let (shown, list) = self.near(&info, &live, open.as_deref(), word)?;
+        let part = |(by, words): &(String, Vec<String>)| json!({ "by": by, "words": words });
+        let groups: Vec<_> = list.iter().map(|g| json!({ "kind": g.kind, "parts": g.parts.iter().map(part).collect::<Vec<_>>() })).collect();
+        Ok(json!({
+            "word": shown,
+            "groups": groups,
+            "roots": ready || open.is_some(),
+            "ties": ready || open.as_ref().is_some_and(|o| o.ties.is_some()),
+        }))
+    }
+
+    /// The same for several dictionaries: how the first of them writes the word, all groups as one list, and
+    /// how many dictionaries have files that are still to be made. `of` has pairs of an id and the word as that
+    /// dictionary writes it.
+    pub(super) fn related_all(&self, of: &Value) -> Result<Value> {
+        let of: Vec<_> = of.as_array().into_iter().flatten().filter_map(|d| Some((self.live(d["id"].as_str()?).ok()?, d["word"].as_str()?))).collect();
+        let answers = each(of, |((info, live), word)| {
+            let open = self.open_related(&info, &live);
+            let ready = live.words().count >= MOST || is_bank(&info) || open.as_ref().is_some_and(|o| o.ties.is_some());
+            // One damaged dictionary is no reason to show nothing of the others.
+            (self.near(&info, &live, open.as_deref(), word).unwrap_or_default(), ready)
+        });
+        let left = answers.iter().filter(|a| !a.1).count();
+        let word = answers.iter().find_map(|a| a.0 .0.clone());
+        let part = |(by, words): (String, Vec<String>)| json!({ "by": by, "words": words });
+        let groups: Vec<_> = joined(answers.into_iter().map(|a| a.0 .1).collect()).into_iter().map(|g| json!({ "kind": g.kind, "parts": g.parts.into_iter().map(part).collect::<Vec<_>>() })).collect();
+        Ok(json!({ "word": word, "groups": groups, "left": left }))
+    }
+
+    /// Groups of words near a word, and how the dictionary writes it, if it has it.
+    fn near(&self, info: &Info, live: &Live, open: Option<&Open>, word: &str) -> Result<(Option<String>, Vec<Group>)> {
         let key = fold(word);
-        let near_to = |key: String| Near { live: &live, open: open.as_deref(), writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), hints: HashMap::new(), forms: HashSet::new(), root: None, groups: Groups::default() };
+        let near_to = |key: String| Near { live, open, writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), hints: HashMap::new(), forms: HashSet::new(), root: None, groups: Groups::default() };
         let mut near = near_to(key);
-        let shown = near.find(&info, word)?;
+        let shown = near.find(info, word)?;
         // "Fand" has an article, and says nothing of "finden". "Befinden" stands apart from "erfinden" without it.
-        let mut bases = if shown.is_some() { self.bases(&live, &near)? } else { vec![] };
+        let mut bases = if shown.is_some() { self.bases(live, &near)? } else { vec![] };
         bases.extend(near.root.take().filter(|r| !bases.contains(r)));
         for base in bases {
             let mut of = near_to(fold(&base));
-            of.find(&info, &base)?;
+            of.find(info, &base)?;
             let family = of.groups.list.into_iter().filter(|g| g.kind == "family").flat_map(|g| g.parts).flat_map(|p| p.1);
             for w in std::iter::once(base.clone()).chain(family) {
                 let key = fold(&w);
@@ -838,17 +896,73 @@ impl Engine {
             near.groups.list = list;
         }
         if let Some(open) = near.open {
-            self.without_forms(open, &live, &near.key, &mut near.groups.list)?;
+            self.without_forms(open, live, &near.key, &mut near.groups.list)?;
         }
-        let part = |(by, words): &(String, Vec<String>)| json!({ "by": by, "words": words });
-        let groups: Vec<_> = near.groups.list.iter().map(|g| json!({ "kind": g.kind, "parts": g.parts.iter().map(part).collect::<Vec<_>>() })).collect();
-        Ok(json!({
-            "word": shown,
-            "groups": groups,
-            "roots": ready || open.is_some(),
-            "ties": ready || open.as_ref().is_some_and(|o| o.ties.is_some()),
-        }))
+        Ok((shown, near.groups.list))
     }
+}
+
+/// Groups of several dictionaries as one list. A word stands in it once among those that are close by their meaning,
+/// and once among those of one root, whatever case it has. First come words that more dictionaries name.
+fn joined(all: Vec<Vec<Group>>) -> Vec<Group> {
+    /// A word with everything that was said of it.
+    struct Word {
+        /// How many dictionaries write it so.
+        written: Vec<(String, usize)>,
+        /// How many dictionaries put it there, by the place in [`ORDER`], and the first part it stood in.
+        kinds: Vec<(usize, usize, String)>,
+    }
+    let mut words: Vec<Word> = Vec::new();
+    let mut known: HashMap<(usize, String), usize> = HashMap::new();
+    for list in all {
+        // One dictionary counts once.
+        let mut told = HashSet::new();
+        for g in list {
+            let Some(kind) = ORDER.iter().position(|k| *k == g.kind) else { continue };
+            for (by, w) in g.parts.into_iter().flat_map(|(by, words)| words.into_iter().map(move |w| (by.clone(), w))) {
+                let i = *known.entry((set_of(g.kind), w.to_lowercase())).or_insert_with(|| {
+                    words.push(Word { written: vec![], kinds: vec![] });
+                    words.len() - 1
+                });
+                if !told.insert((i, kind)) {
+                    continue;
+                }
+                match words[i].written.iter_mut().find(|x| x.0 == w) {
+                    Some(x) => x.1 += 1,
+                    None => words[i].written.push((w, 1)),
+                }
+                match words[i].kinds.iter_mut().find(|x| x.0 == kind) {
+                    Some(x) => x.1 += 1,
+                    None => words[i].kinds.push((kind, 1, by)),
+                }
+            }
+        }
+    }
+    let weak = |kind: usize| matches!(ORDER[kind], "see" | "link" | "card");
+    let mut out: Vec<Vec<(usize, String, String)>> = ORDER.iter().map(|_| vec![]).collect();
+    let elsewhere = |w: &str| (1..3).any(|set| known.contains_key(&(set, w.to_lowercase())));
+    for w in words {
+        // The kind that most name; that it is only mentioned counts when nobody says more.
+        let Some((kind, times, by)) = w.kinds.into_iter().min_by_key(|(kind, times, _)| (weak(*kind), std::cmp::Reverse(*times), *kind)) else { continue };
+        let Some((word, _)) = w.written.into_iter().rev().max_by_key(|x| x.1) else { continue };
+        if !(weak(kind) && elsewhere(&word)) {
+            out[kind].push((times, by, word));
+        }
+    }
+    let mut list = Vec::new();
+    for (kind, mut words) in ORDER.into_iter().zip(out).filter(|g| !g.1.is_empty()) {
+        words.sort_by_key(|w| std::cmp::Reverse(w.0));
+        words.truncate(SHOWN);
+        let mut parts: Vec<(String, Vec<String>)> = Vec::new();
+        for (_, by, word) in words {
+            match parts.iter_mut().find(|p| p.0 == by) {
+                Some(p) => p.1.push(word),
+                None => parts.insert(if by.is_empty() { 0 } else { parts.len() }, (by, vec![word])),
+            }
+        }
+        list.push(Group { kind, parts });
+    }
+    list
 }
 
 /// Looks at some articles all over the dictionary.
@@ -1370,6 +1484,14 @@ struct Group {
     /// Words by what they have in common, when that can be told.
     parts: Vec<(String, Vec<String>)>,
 }
+/// Which of the sets in [`Groups::seen`] a kind belongs to.
+fn set_of(kind: &str) -> usize {
+    match kind {
+        "family" | "phrase" => 1,
+        "topic" => 2,
+        _ => 0,
+    }
+}
 #[derive(Default)]
 struct Groups {
     list: Vec<Group>,
@@ -1379,18 +1501,11 @@ struct Groups {
 }
 impl Groups {
     fn add(&mut self, kind: &'static str, by: &str, word: String, key: String) {
-        let set = match kind {
-            // The weakest groups have only what no other has.
-            "see" | "link" | "card" => {
-                if self.seen.iter().any(|s| s.contains(&key)) {
-                    return;
-                }
-                0
-            }
-            "family" | "phrase" => 1,
-            "topic" => 2,
-            _ => 0,
-        };
+        let set = set_of(kind);
+        // The weakest groups have only what no other has.
+        if matches!(kind, "see" | "link" | "card") && self.seen.iter().any(|s| s.contains(&key)) {
+            return;
+        }
         if !self.seen[set].insert(key) {
             return;
         }

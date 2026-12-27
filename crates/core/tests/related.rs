@@ -886,3 +886,59 @@ fn words_with_numbers() {
     // A day of March is not that verb.
     assert_eq!(book.of("march 17"), "");
 }
+
+#[test]
+fn several_dictionaries_as_one() {
+    let files = Mem::default();
+    let text = |body: &str| dsl("English", "English", body);
+    files.put("one.dsl", text("happy\n\t[p]Syn.[/p] <<glad>>, <<cheerful>>\nglad\n\tpleased\ncheerful\n\tmerry\nPolish\n\tof Poland\npolish\n\tto rub\n").as_bytes()).unwrap();
+    files.put("two.dsl", text("Happy\n\t[p]Syn.[/p] <<Merry>>, <<Glad>>\nGlad\n\tpleased\nMerry\n\tcheerful\nZebra\n\tan animal\n").as_bytes()).unwrap();
+    let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+    let call = |method: &str, args: Value| engine.call(method, &args).unwrap();
+    let ids: Vec<Value> = call("refresh", Value::Null).as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+    ids.iter().for_each(|id| assert_eq!(call("index", json!({ "id": id }))["state"], "ready"));
+    let of = json!([{ "id": ids[0], "word": "happy" }, { "id": ids[1], "word": "Happy" }, { "id": "gone", "word": "happy" }]);
+    let syn = |r: &Value| r["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "syn").unwrap()["parts"][0]["words"].clone();
+    let r = call("related_all", json!({ "of": of }));
+    // Both name "glad": it comes first, and once.
+    assert_eq!((syn(&r), &r["left"], &r["word"]), (json!(["glad", "cheerful", "Merry"]), &json!(2), &json!("happy")));
+    for id in &ids {
+        while call("relate", json!({ "id": id }))["stage"] != "ready" {}
+    }
+    // What was opened before the files were there is not asked again.
+    assert_eq!(call("related_all", json!({ "of": of }))["left"], 0);
+
+    let leaf = |args: Value| {
+        let mut args = args;
+        args["ids"] = json!(ids);
+        call("leaf", args)
+    };
+    let all = leaf(json!({ "from": 0, "limit": 50 }));
+    assert_eq!(all, json!({ "words": [[0, "cheerful"], [1, "glad"], [3, "happy"], [5, "Merry"], [6, "polish"], [7, "Polish"], [8, "Zebra"]], "next": null, "at": null, "found": false, "count": 9 }));
+    // Piece by piece it is the same list, in both directions and from any number.
+    let rows = |r: &Value| r["words"].as_array().unwrap().clone();
+    for limit in 1..5 {
+        let (mut down, mut next) = (vec![], json!(0));
+        while !next.is_null() {
+            let r = leaf(json!({ "from": next, "limit": limit }));
+            down.extend(rows(&r));
+            next = r["next"].clone();
+        }
+        assert_eq!(json!(down), all["words"]);
+        let mut up = rows(&leaf(json!({ "from": 8, "limit": limit })));
+        while up[0][0] != 0 {
+            let mut r = rows(&leaf(json!({ "to": up[0][0], "limit": limit })));
+            r.extend(up);
+            up = r;
+        }
+        assert_eq!(json!(up), all["words"]);
+    }
+    let r = leaf(json!({ "word": "polish", "limit": 4 }));
+    assert_eq!((&r["at"], &r["found"], rows(&r).len()), (&json!(6), &json!(true), 4));
+    let r = leaf(json!({ "word": "dog", "limit": 4 }));
+    assert_eq!((&r["at"], &r["found"]), (&json!(1), &json!(false)));
+    assert_eq!(leaf(json!({ "word": "zoo", "limit": 4 }))["at"], 8);
+    for n in 0..9 {
+        assert!(rows(&leaf(json!({ "middle": n, "limit": 2 }))).iter().any(|w| w[0].as_u64().unwrap() <= n && w[0].as_u64().unwrap() + 2 > n), "{n}");
+    }
+}
