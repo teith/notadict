@@ -134,6 +134,7 @@
  "prepReady": "Klara ordböcker: {0}",
  "prepAll": "Klart för alla ordböcker",
  "prepWaits": "Väntar på sin tur",
+ "stop": "Stoppa",
  "prepFailed": "De övriga kunde inte läsas",
  "textsHow": "Hittar ett ord eller en fras inne i artiklarna: i exempel, förklaringar och översättningar.",
  "textsAny": "orden var som helst i artikeln",

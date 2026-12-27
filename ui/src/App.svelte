@@ -1,6 +1,7 @@
 <script lang="ts">
   import { flushSync, setContext, tick, untrack } from 'svelte';
   import { backend, native, type Dict, type Found, type Start, type Suggestions, type TextHit } from './lib/backend';
+  import { over, turn as inTurn } from './lib/away';
   import { readable, textOf, type Article } from './lib/article';
   import type { FrameMessage } from './lib/Card.svelte';
   import { bar, buttons, places, type ButtonId, type Place } from './lib/bars.svelte';
@@ -950,10 +951,14 @@
       return ids;
     };
     const now = new Set<string>();
+    let most = 1;
     const work = async () => {
       for (let ids; (ids = next()).length; ) {
         ids.forEach((id) => now.add(id));
         working = [...now].join();
+        const left = dicts.filter(isNew).length;
+        most = Math.max(most, left);
+        await inTurn('index', t('indexing'), dicts.find((d) => d.id === ids[0])?.name ?? '', most > 1 ? 1 - left / most : null);
         const done = await backend.call('index_all', { ids }).catch(fail);
         ids.forEach((id) => now.delete(id));
         for (const d of done ?? []) {
@@ -968,6 +973,7 @@
     // A look at the folders meanwhile may have answered later than some of them, though it knows less.
     await scan({ quick: true });
     working = '';
+    over('index');
     settled = true;
     again();
     void backend.call('warm', {}).catch(fail);
@@ -1033,8 +1039,10 @@
   async function reindex(d: Dict) {
     lower();
     working = d.id;
+    await inTurn('index', t('indexing'), d.name, null);
     const done = await backend.call('index', { id: d.id, again: true }).catch(fail);
     working = '';
+    over('index');
     if (!done) return;
     dicts[dicts.findIndex((x) => x.id === d.id)] = done;
     if (done.state === 'ready') say(count('words', done.words));

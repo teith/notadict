@@ -326,6 +326,15 @@ impl<R: Runtime> Host<R> {
         self.run::<Value>("volumeKeys", json!({ "full": on })).map(drop)
     }
 
+    /// What the app is busy with, or null. Answers whether that may go on out of sight.
+    pub fn busy(&self, w: &WebviewWindow<R>, work: Value) -> Result<bool, String> {
+        Ok(self.run_in::<Picked>(w, "busy", json!({ "work": work }))?.picked)
+    }
+
+    pub fn ask_to_tell(&self, w: &WebviewWindow<R>) -> Result<(), String> {
+        self.run_in::<Value>(w, "askToTell", json!({})).map(drop)
+    }
+
     /// Leaves the popup for the app itself.
     pub fn open_main(&self, w: &WebviewWindow<R>, word: &str) -> Result<(), String> {
         self.run_in::<Value>(w, "openMain", json!({ "word": word })).map(drop)
