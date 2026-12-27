@@ -12,7 +12,7 @@
  "welcomeApp": "Choose the folder with your dictionaries. They stay where they are, nothing is copied.",
  "welcomeWeb": "Choose or drop dictionary files. They are kept in this browser and never sent anywhere.",
  "formatSounds": "Sounds",
- "formats": "DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, GLS, LSA archives, folders and archives of sounds are supported",
+ "formats": "DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, ZIM, Aard, SDict, LD2, EPWING, GLS, LSA archives, folders and archives of sounds are supported",
  "similar": "No exact match. Similar words:",
  "nothing": "Nothing found",
  "notIn": "Not in any of the enabled dictionaries",

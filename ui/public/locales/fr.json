@@ -12,7 +12,7 @@
  "welcomeApp": "Choisissez le dossier de vos dictionnaires. Ils restent à leur place, rien n’est copié.",
  "welcomeWeb": "Choisissez ou déposez des fichiers de dictionnaires. Ils sont conservés dans ce navigateur et ne sont envoyés nulle part.",
  "formatSounds": "Sons",
- "formats": "Formats pris en charge : DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, GLS, archives LSA, dossiers et archives de sons",
+ "formats": "Formats pris en charge : DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, ZIM, Aard, SDict, LD2, EPWING, GLS, archives LSA, dossiers et archives de sons",
  "similar": "Aucune correspondance exacte. Mots proches :",
  "nothing": "Aucun résultat",
  "notIn": "Absent de tous les dictionnaires activés",

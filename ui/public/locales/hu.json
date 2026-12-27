@@ -12,7 +12,7 @@
  "welcomeApp": "Válassza ki a szótárakat tartalmazó mappát. A helyükön maradnak, semmi sem másolódik.",
  "welcomeWeb": "Válasszon vagy húzzon ide szótárfájlokat. Ebben a böngészőben maradnak, és sehová sem küldjük el őket.",
  "formatSounds": "Hangok",
- "formats": "Támogatott: DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, GLS, LSA-archívumok, valamint hangokat tartalmazó mappák és archívumok",
+ "formats": "Támogatott: DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, ZIM, Aard, SDict, LD2, EPWING, GLS, LSA-archívumok, valamint hangokat tartalmazó mappák és archívumok",
  "similar": "Nincs pontos találat. Hasonló szavak:",
  "nothing": "Nincs találat",
  "notIn": "Egyik bekapcsolt szótárban sincs",

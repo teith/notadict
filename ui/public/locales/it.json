@@ -12,7 +12,7 @@
  "welcomeApp": "Scegli la cartella con i tuoi dizionari. Restano dove sono, non viene copiato nulla.",
  "welcomeWeb": "Scegli o trascina i file dei dizionari. Restano in questo browser e non vengono inviati da nessuna parte.",
  "formatSounds": "Suoni",
- "formats": "Sono supportati DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, GLS, archivi LSA, cartelle e archivi di suoni",
+ "formats": "Sono supportati DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, ZIM, Aard, SDict, LD2, EPWING, GLS, archivi LSA, cartelle e archivi di suoni",
  "similar": "Nessuna corrispondenza esatta. Parole simili:",
  "nothing": "Nessun risultato",
  "notIn": "Non è in nessun dizionario attivo",

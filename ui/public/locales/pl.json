@@ -12,7 +12,7 @@
  "welcomeApp": "Wybierz folder ze słownikami. Zostaną na miejscu, nic nie jest kopiowane.",
  "welcomeWeb": "Wybierz lub przeciągnij pliki słowników. Zostaną w tej przeglądarce i nie będą nigdzie wysyłane.",
  "formatSounds": "Dźwięk",
- "formats": "Obsługiwane są DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, GLS, archiwa LSA oraz foldery i archiwa z dźwiękami",
+ "formats": "Obsługiwane są DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, ZIM, Aard, SDict, LD2, EPWING, GLS, archiwa LSA oraz foldery i archiwa z dźwiękami",
  "similar": "Brak dokładnego dopasowania. Podobne słowa:",
  "nothing": "Nic nie znaleziono",
  "notIn": "Nie ma w żadnym włączonym słowniku",

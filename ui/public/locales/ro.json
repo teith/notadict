@@ -12,7 +12,7 @@
  "welcomeApp": "Alegeți dosarul cu dicționare. Ele rămân la locul lor, nimic nu se copiază.",
  "welcomeWeb": "Alegeți sau trageți aici fișiere de dicționare. Ele rămân în acest browser și nu sunt trimise nicăieri.",
  "formatSounds": "Sunete",
- "formats": "Sunt acceptate DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, GLS, arhive LSA, dosare și arhive cu sunete",
+ "formats": "Sunt acceptate DSL, LSD, MDX, StarDict, BGL, dictd, XDXF, Slob, ZIM, Aard, SDict, LD2, EPWING, GLS, arhive LSA, dosare și arhive cu sunete",
  "similar": "Nu există potrivire exactă. Cuvinte asemănătoare:",
  "nothing": "Nu s-a găsit nimic",
  "notIn": "Nu este în niciun dicționar activat",
