@@ -10,7 +10,7 @@ A fast, open-source dictionary app for Android that opens MDict, Lingvo, StarDic
 
 [![Release](https://img.shields.io/github/v/release/teith/notadict?color=12655f&label=release)](https://github.com/teith/notadict/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/teith/notadict/total?color=12655f)](https://github.com/teith/notadict/releases)
-![Android 7+](https://img.shields.io/badge/Android-7%2B-12655f)
+![Android 5+](https://img.shields.io/badge/Android-5%2B-12655f)
 [![Licence: GPL v3 or later](https://img.shields.io/badge/licence-GPL--3.0--or--later-12655f)](LICENSE)
 
 **[Download](https://github.com/teith/notadict/releases/latest)** · [Features](#features) · [Formats](#supported-formats) · [Privacy](#privacy) · [Changelog](CHANGELOG.md)
@@ -39,7 +39,7 @@ A fast, open-source dictionary app for Android that opens MDict, Lingvo, StarDic
 
 2. Open the app and choose the folder with your dictionaries. No dictionaries come with the app.
 
-Android 7 and newer work out of the box. Android 5 and 6 need an updated Android System WebView and have not been tested.
+Runs on Android 5 and newer. Android 5 and 6 need an updated Android System WebView, because the one they came with is too old; the app has not been tested on them yet. From Android 7 on nothing else is needed.
 
 ## Features
 
