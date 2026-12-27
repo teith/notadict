@@ -226,6 +226,34 @@ fn dictionaries_with_recordings() {
 }
 
 #[test]
+fn recordings_next_to_a_dictionary() {
+    let dsl = || b"#NAME \"x\"\n\nword\n [s]one.wav[/s]\n".to_vec();
+    let files = vec![
+        ("a.dsl.dz", dsl()),
+        ("a.dsl.files.zip", archive("One.wav")),
+        // GoldenDict takes these names too.
+        ("b.dsl.dz", dsl()),
+        ("b.dsl.dz.files.zip", archive("One.wav")),
+        ("c.dsl", dsl()),
+        ("c.dsl.dz.files/one.wav", b"x".to_vec()),
+        ("none.dsl", dsl()),
+        ("cut.dsl", dsl()),
+        ("cut.dsl.files.zip", b"PK\x03\x04 the rest was not copied".to_vec()),
+    ];
+    let e = Engine::new(Arc::new(Dated(files.into_iter().map(|f| (f.0, f.1, None)).collect())), Arc::new(Mem::default()));
+    let all = e.call("refresh", &Value::Null).unwrap();
+    assert_eq!(all.as_array().unwrap().len(), 5);
+    for d in all.as_array().unwrap() {
+        let m = e.call("media", &json!({ "id": d["id"], "name": "one.wav" }));
+        match d["path"].as_str().unwrap() {
+            "none.dsl" => assert_eq!(m.unwrap(), json!({ "lost": "one.wav" })),
+            "cut.dsl" => assert!(m.unwrap_err().to_string().contains("ZIP")),
+            path => assert_eq!(m.unwrap()["mime"], "audio/wav", "{path}"),
+        }
+    }
+}
+
+#[test]
 fn search_order_and_settings() {
     let store = Arc::new(Mem::default());
     let (e, ids) = engine(store.clone());

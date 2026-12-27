@@ -130,7 +130,7 @@ fn main() {
                         found.push("missing picture".into());
                     }
                     if let Some(s) = values(body, "href=\"").find(|s| s.starts_with("sound:")) {
-                        if call("media", &json!({ "id": id, "name": s })).is_err() {
+                        if call("media", &json!({ "id": id, "name": s })).map_or(true, |m| m["mime"].is_null()) {
                             found.push("missing sound".into());
                         }
                     }

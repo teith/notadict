@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recordings and pictures of a DSL or XDXF dictionary are also found in an archive or a folder whose name has the ".dz" of the dictionary: `name.dsl.dz.files.zip`, `name.dsl.dz.files`. Before, such an archive was taken for a part of the dictionary, but never opened, and its loudspeakers were silent.
+- When a recording cannot be heard, the message tells why: it is missing, its archive is damaged, or the device cannot play it.
 - Related words in the popup over other apps. The button “Related” shows them in place of the article, words of one root first: on "ruft" in "Er ruft seine Mutter an" it is one tap to the list and one more to "anrufen". For a form such as "ruft" the list is that of "rufen", if there are Hunspell files for the language. “Back” returns to the list. Another dictionary can be chosen at the top of the list. The button goes away with “Related” in Settings → Side panel.
 - Related words: words with a short beginning were often missing among those of one root, such as "ankommen" and "bekommen" at "kommen" or "aanvallen" at "vallen". Now a word that has several beginnings gets the others that are usual in its dictionary too.
 - The small window over a book has the same height each time, a little less than half of the screen. Before, book readers that tell where the word is (Moon+ Reader) got a window as high as the room beside the word, now large, now tiny. When that room is too small, the window opens on the other side of the word.

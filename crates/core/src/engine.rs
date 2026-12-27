@@ -274,8 +274,8 @@ struct Live {
     inner: OnceLock<Option<Index>>,
     resources: OnceLock<Option<Index>>,
     texts: OnceLock<Option<Vec<fulltext::Part>>>,
-    /// `name.dsl.files.zip` next to `name.dsl` or `name.dsl.dz`.
-    zip: OnceLock<Option<Zip>>,
+    /// `name.dsl.files.zip` or `name.dsl.dz.files.zip` next to the dictionary, those that there are.
+    zips: OnceLock<Vec<Result<Zip>>>,
     /// Folders to look for loose files in, most specific first.
     dirs: Vec<String>,
 }
@@ -724,7 +724,8 @@ impl Engine {
     /// Everything about it can wait.
     fn live_as(&self, info: &Info, outlines: Option<Arc<start::Outlines>>) -> Live {
         let dir = info.path.rsplit_once('/').map_or(String::new(), |d| format!("{}/", d.0));
-        let stem = formats::unpacked(&info.path);
+        let mut dirs = formats::beside(&info.path).map(|b| format!("{b}.files/")).to_vec();
+        dirs.extend([format!("{dir}res/"), dir]);
         Live {
             path: info.path.clone(),
             own: Self::cache_name(info, ""),
@@ -737,8 +738,8 @@ impl Engine {
             inner: OnceLock::new(),
             resources: OnceLock::new(),
             texts: OnceLock::new(),
-            zip: OnceLock::new(),
-            dirs: vec![format!("{stem}.files/"), format!("{dir}res/"), dir],
+            zips: OnceLock::new(),
+            dirs,
         }
     }
 
@@ -1253,16 +1254,24 @@ impl Engine {
         Arc::new(html.into_bytes())
     }
 
+    /// A recording or a film, or `lost` with its name when there is none.
     fn media(&self, id: &str, name: &str) -> Result<Value> {
         let (_, live) = self.live(id)?;
         let name = render::local_name(name).unwrap_or_default();
         let files = self.files.read().unwrap().clone();
         // Lingvo keeps recordings for all of its dictionaries in separate archives.
-        let data = live.resource(&files, &name).or_else(|| {
-            let sounds = self.active().into_iter().filter(|(i, l)| is_bank(i) && !Arc::ptr_eq(l, &live));
-            sounds.into_iter().find_map(|(_, l)| l.resource(&files, &name))
-        });
-        let Some(data) = data else { return bad(format!("{name} is not in the dictionary")) };
+        let own = live.look_for(&files, &name);
+        let data = match own {
+            Ok(Some(data)) => data,
+            own => {
+                let mut sounds = self.active().into_iter().filter(|(i, l)| is_bank(i) && !Arc::ptr_eq(l, &live));
+                match (sounds.find_map(|(_, l)| l.resource(&files, &name)), own) {
+                    (Some(data), _) => data,
+                    (None, Err(e)) => return Err(e),
+                    (None, Ok(_)) => return Ok(json!({ "lost": name })),
+                }
+            }
+        };
         let (mime, data) = match sound::speex_to_wav(&data) {
             Some(wav) => ("audio/wav", wav),
             // An archive cuts its recordings out as .wav, whatever their names say.
@@ -1542,28 +1551,46 @@ impl Live {
     }
 
     fn resource(&self, files: &Files, name: &str) -> Option<Vec<u8>> {
+        self.look_for(files, name).ok().flatten()
+    }
+
+    /// An error when the file is nowhere, but might be in what could not be read.
+    fn look_for(&self, files: &Files, name: &str) -> Result<Option<Vec<u8>>> {
         let key = resource_key(name);
         if key.is_empty() {
-            return None;
+            return Ok(None);
         }
         // Loose files win, so that users can override styles.
         for dir in &self.dirs {
             if let Ok(f) = files.open(&format!("{dir}{key}")) {
-                return io::read_all(&*f).ok();
+                return io::read_all(&*f).map(Some);
             }
         }
-        let zip = || Zip::open(files.open(&format!("{}.files.zip", formats::unpacked(&self.path))).ok()?).ok();
-        if let Some(Ok(Some(data))) = self.zip.get_or_init(zip).as_ref().map(|z| z.read(&key)) {
-            return Some(data);
+        let zips = || {
+            let names = formats::beside(&self.path).map(|b| format!("{b}.files.zip"));
+            names.iter().filter(|n| files.real_path(n).is_ok()).map(|n| Zip::open(files.open(n)?)).collect()
+        };
+        let mut trouble = None;
+        for zip in self.zips.get_or_init(zips) {
+            match zip.as_ref().map(|z| z.read(&key)) {
+                Ok(Ok(Some(data))) => return Ok(Some(data)),
+                Ok(Ok(None)) => {}
+                Ok(Err(e)) => trouble = Some(e.to_string()),
+                Err(e) => trouble = Some(e.to_string()),
+            }
         }
-        let dict = self.dict().ok()?;
-        if let Ok(Some(data)) = dict.resource(name) {
-            return Some(data);
+        let dict = self.dict()?;
+        match dict.resource(name) {
+            Ok(Some(data)) => return Ok(Some(data)),
+            Ok(None) => {}
+            Err(e) => trouble = Some(e.to_string()),
         }
-        let e = self.resources()?.exact(&key).ok()?.into_iter().next()?;
+        let Some(e) = self.resources().and_then(|r| r.exact(&key).ok()?.into_iter().next()) else {
+            return trouble.map_or(Ok(None), bad);
+        };
         match (dict.path_of(e.loc), self.dirs.last()) {
-            (Some(path), Some(dir)) => io::read_all(&*files.open(&format!("{dir}{path}")).ok()?).ok(),
-            _ => dict.resource_at(e.loc).ok(),
+            (Some(path), Some(dir)) => io::read_all(&*files.open(&format!("{dir}{path}"))?).map(Some),
+            _ => dict.resource_at(e.loc).map(Some),
         }
     }
 }

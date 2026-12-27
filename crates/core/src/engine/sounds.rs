@@ -24,12 +24,12 @@ impl Loose<'_> {
     /// `path` is that of a dictionary, in lower case.
     fn belong_to(&self, path: &str) -> bool {
         let dir = folder(path);
-        let own = format!("{}.files/", formats::unpacked(path));
+        let own = formats::beside(path).map(|b| format!("{b}.files/"));
         let res = format!("{dir}res/");
         let alone = self.dicts.get(dir) == Some(&1);
         self.folders.iter().any(|f| {
             // StarDict has one folder for all dictionaries that lie together.
-            f.starts_with(&own) || path.ends_with(".ifo") && f.starts_with(&res)
+            own.iter().any(|o| f.starts_with(o)) || path.ends_with(".ifo") && f.starts_with(&res)
                 // Of several dictionaries nobody can tell whose they are, and those further down may be of another one.
                 || alone && f.starts_with(dir) && !self.closer(f, dir)
         })
@@ -80,8 +80,8 @@ impl Engine {
                     has
                 })
             };
-            let beside = archives.get(&format!("{}.files.zip", formats::unpacked(path)));
-            let has = beside.is_some_and(|(path, size)| ask(format!("{path} {size}"), &|| in_archive(&*files.open(path)?)))
+            let mut beside = formats::beside(path).into_iter().filter_map(|b| archives.get(&format!("{b}.files.zip")));
+            let has = beside.any(|(path, size)| ask(format!("{path} {size}"), &|| in_archive(&*files.open(path)?)))
                 || slot.live.as_ref().filter(|_| info.state == State::Ready).is_some_and(|live| ask(Self::cache_name(info, ""), &|| inside(live)));
             (has, new)
         });

@@ -33,6 +33,8 @@
  "removeAsk": "Eltávolítja ebből a böngészőből: „{0}”?",
  "noSpeech": "Az eszközön nincs beszédhang ehhez a nyelvhez",
  "noSound": "A hangot nem sikerült lejátszani",
+ "soundLost": "A(z) „{0}” felvétel sem a szótárban, sem mellette nincs. A hangjai talán külön fájlban vannak.",
+ "soundBad": "Ez az eszköz nem tudja lejátszani a felvételt: {0}",
  "busy": "A szótár egy másik lapon van megnyitva. Zárja be, és töltse újra ezt az oldalt.",
  "empty": "Ebben a mappában nincs támogatott szótár",
  "error": "Hiba: {0}",
