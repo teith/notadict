@@ -329,6 +329,8 @@
  "sortOwn": "Benim sıram",
  "sortName": "Ada göre",
  "sortDate": "Tarihe göre",
+ "hasSound": "Ses var",
+ "onlySound": "Yalnızca sesli olanlar",
  "groupsManage": "Grupları ve sözlükleri yönet",
  "moveTop": "Başa",
  "moveUp": "Yukarı",

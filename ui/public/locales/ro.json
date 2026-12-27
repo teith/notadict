@@ -329,6 +329,8 @@
  "sortOwn": "Ordinea mea",
  "sortName": "După nume",
  "sortDate": "După dată",
+ "hasSound": "Are sunet",
+ "onlySound": "Doar cu sunet",
  "groupsManage": "Gestionează grupurile și dicționarele",
  "moveTop": "La început",
  "moveUp": "Mai sus",

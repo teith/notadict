@@ -329,6 +329,8 @@
  "sortOwn": "Thứ tự của tôi",
  "sortName": "Theo tên",
  "sortDate": "Theo ngày",
+ "hasSound": "Có âm thanh",
+ "onlySound": "Chỉ có âm thanh",
  "groupsManage": "Quản lý nhóm và từ điển",
  "moveTop": "Lên đầu",
  "moveUp": "Lên",

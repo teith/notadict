@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The list of dictionaries shows a loudspeaker at those that have recordings: inside their own files, in an archive or a folder next to them, and banks of recordings. The button with the same loudspeaker leaves only them in the list. The first look goes through the names of files once; the start of the app does nothing for it.
+
 ## 0.8.0
 
 - The app opens faster, most of all on slow phones. Android draws the first screen itself, before the browser inside the app has started, and a word can be typed or tapped there at once. Dictionaries are made ready meanwhile, each opened only when it is needed, and the first search does not wait for them. After an update they are looked through anew, and that happens as soon as the update is there, not when the app is opened.

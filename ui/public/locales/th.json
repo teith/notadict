@@ -329,6 +329,8 @@
  "sortOwn": "ลำดับของฉัน",
  "sortName": "ตามชื่อ",
  "sortDate": "ตามวันที่",
+ "hasSound": "มีเสียง",
+ "onlySound": "เฉพาะที่มีเสียง",
  "groupsManage": "จัดการกลุ่มและพจนานุกรม",
  "moveTop": "ไปบนสุด",
  "moveUp": "ขึ้น",

@@ -329,6 +329,8 @@
  "sortOwn": "আমার ক্রম",
  "sortName": "নাম অনুসারে",
  "sortDate": "তারিখ অনুসারে",
+ "hasSound": "শব্দ আছে",
+ "onlySound": "শুধু শব্দসহ",
  "groupsManage": "দল ও অভিধান সাজান",
  "moveTop": "সবার উপরে",
  "moveUp": "উপরে",

@@ -329,6 +329,8 @@
  "sortOwn": "Moja kolejność",
  "sortName": "Według nazwy",
  "sortDate": "Według daty",
+ "hasSound": "Ma dźwięk",
+ "onlySound": "Tylko z dźwiękiem",
  "groupsManage": "Zarządzaj grupami i słownikami",
  "moveTop": "Na początek",
  "moveUp": "Wyżej",

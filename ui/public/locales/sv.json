@@ -329,6 +329,8 @@
  "sortOwn": "Min ordning",
  "sortName": "Efter namn",
  "sortDate": "Efter datum",
+ "hasSound": "Har ljud",
+ "onlySound": "Endast med ljud",
  "groupsManage": "Hantera grupper och ordböcker",
  "moveTop": "Överst",
  "moveUp": "Uppåt",

@@ -329,6 +329,8 @@
  "sortOwn": "Моят ред",
  "sortName": "По име",
  "sortDate": "По дата",
+ "hasSound": "Има звук",
+ "onlySound": "Само със звук",
  "groupsManage": "Управление на групи и речници",
  "moveTop": "В началото",
  "moveUp": "Нагоре",

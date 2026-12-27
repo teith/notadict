@@ -13,6 +13,7 @@
   import Prepared from './Prepared.svelte';
   import { prefs, type Group } from './settings.svelte.ts';
   import Pull from './Pull.svelte';
+  import { hasSound, learnSounds } from './recordings.svelte.ts';
   import Rows from './Rows.svelte';
   import Sortable from './Sortable.svelte';
 
@@ -53,7 +54,16 @@
 
   let group = $derived(prefs.groups.find((g) => g.id === chosen));
   let filter = $state('');
-  const fits = (d: Dict) => !filter.trim() || `${d.name} ${d.format}`.toLowerCase().includes(filter.trim().toLowerCase());
+  /** Only those with recordings. */
+  let heard = $state(false);
+  $effect(() => {
+    // Whenever one was added, removed or indexed.
+    void dicts.map((d) => d.state);
+    void learnSounds();
+  });
+  let someHeard = $derived(dicts.some((d) => hasSound(d.id)));
+  const fits = (d: Dict) => (!heard || hasSound(d.id)) && named(d);
+  const named = (d: Dict) => !filter.trim() || `${d.name} ${d.format}`.toLowerCase().includes(filter.trim().toLowerCase());
   let members = $derived(group ? group.dicts.flatMap((id) => dicts.find((d) => d.id === id) ?? []) : dicts);
   /** A browser keeps copies, and those do not have the dates of the files. */
   let by = $derived(backend.copies && prefs.dictsBy === 'date' ? '' : prefs.dictsBy);
@@ -159,6 +169,7 @@
     <DictIcon id={d.id} name={d.name} {dark} ready={d.state === 'ready'} size={26} />
     <span><b dir="auto">{d.name}</b><small class={{ bad: d.state === 'error' }}>{#if by === 'date' && changed(d)}{date(new Date(changed(d)!), { day: 'numeric', month: 'short', year: 'numeric' })}&ensp;{/if}{formatName(d.format)}{#if d.from || d.to}&ensp;{pairName(d.from, d.to, '?')}{/if}&ensp;{status(d)}</small></span>
   </button>
+  {#if hasSound(d.id)}<span class={['sound', { off: !d.enabled }]} role="img" aria-label={t('hasSound')} title={t('hasSound')}><Icon name="speak" /></span>{/if}
   {#if atWork.has(d.id)}<span class="bar"></span>{/if}
   <input type="checkbox" role="switch" aria-label={d.name} checked={on} onchange={(e) => toggle(d, e.currentTarget.checked)} />
 {/snippet}
@@ -211,6 +222,7 @@
   {#if dicts.length > 1}
     <div class="find">
       {#if dicts.length > 9}<input class="filter" bind:value={filter} type="text" placeholder={t('dictsFilter')} aria-label={t('dictsFilter')} autocomplete="off" autocapitalize="off" spellcheck="false" />{/if}
+      {#if someHeard || heard}<button class="only" aria-label={t('onlySound')} title={t('onlySound')} aria-pressed={heard} onclick={() => (heard = !heard)}><Icon name="speak" /></button>{/if}
       <select aria-label={t('sort')} title={t('sort')} value={by} onchange={(e) => (prefs.dictsBy = e.currentTarget.value as typeof by)}>
         <option value="">{t('sortOwn')}</option>
         <option value="name">{t('sortName')}</option>
@@ -387,6 +399,36 @@
     flex: none;
     max-width: 50%;
     height: 44px;
+  }
+  .only {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+    background: var(--m3-surface-high);
+    color: var(--m3-on-surface-variant);
+    transition: background-color 0.18s ease, color 0.18s ease;
+  }
+  .only[aria-pressed='true'] {
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
+  }
+  .only :global(svg) {
+    width: 22px;
+    height: 22px;
+  }
+  .sound {
+    flex: none;
+    display: flex;
+    margin: 0 8px 0 2px;
+    color: var(--dim);
+  }
+  .sound :global(svg) {
+    width: 18px;
+    height: 18px;
   }
   .rest {
     margin: 18px 24px 6px;

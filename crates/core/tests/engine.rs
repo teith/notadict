@@ -142,6 +142,81 @@ fn what_dictionaries_tell_about_themselves() {
     assert_eq!(dates, json!({ id("d/a.dsl").as_str().unwrap(): 5, id("d/c.lsd").as_str().unwrap(): 7 }));
 }
 
+/// An archive with one empty file.
+fn archive(name: &str) -> Vec<u8> {
+    let short = |n: usize| (n as u16).to_le_bytes();
+    let long = |n: usize| (n as u32).to_le_bytes();
+    let first = [&b"PK\x03\x04"[..], &[0; 22], &short(name.len()), &[0; 2], name.as_bytes()].concat();
+    let list = [&b"PK\x01\x02"[..], &[0; 24], &short(name.len()), &[0; 16], name.as_bytes()].concat();
+    let end = [&b"PK\x05\x06"[..], &[0; 8], &long(list.len()), &long(first.len()), &[0; 2]].concat();
+    [first, list, end].concat()
+}
+
+#[test]
+fn dictionaries_with_recordings() {
+    let mdx = |name: &str| std::fs::read(root().join("mdx").join(name)).unwrap();
+    let dsl = || b"#NAME \"x\"\n\nword\n text\n".to_vec();
+    let mut files: Vec<(&str, Vec<u8>)> = vec![
+        // Inside of its own file, once it is indexed, and one without such a file.
+        ("m/plain.mdx", mdx("plain.mdx")),
+        ("m/plain.mdd", mdx("plain.mdd")),
+        ("m/none.mdx", mdx("plain.mdx")),
+        // In a folder and in an archive of its own.
+        ("d/a.dsl", dsl()),
+        ("d/A.dsl.files/x/one.WAV", vec![]),
+        ("d/b.dsl", dsl()),
+        ("d/b.dsl.files.zip", archive("One.mp3")),
+        ("d/c.dsl", dsl()),
+        ("d/c.dsl.files.zip", archive("one.png")),
+        // Nobody can tell whose it is.
+        ("d/stray.mp3", vec![]),
+        // The only one in its folder, but not what lies next to the one below it.
+        ("one/e.dsl", dsl()),
+        ("one/below/f.dsl", dsl()),
+        ("one/below/sounds/x.ogg", vec![]),
+        ("one/picture.png", vec![]),
+    ];
+    let bank: Vec<_> = (0..10).map(|i| format!("bank/{i}.mp3")).collect();
+    files.extend(bank.iter().map(|p| (&*p.clone().leak(), vec![])));
+    let reads = Arc::new(AtomicUsize::new(0));
+    struct Counted(Dated, Arc<AtomicUsize>);
+    impl Vfs for Counted {
+        fn list(&self, how: Look) -> Vec<(String, u64)> {
+            self.0.list(how)
+        }
+        fn open(&self, path: &str) -> Result<Source> {
+            self.1.fetch_add(1, SeqCst);
+            self.0.open(path)
+        }
+    }
+    let store = Arc::new(Mem::default());
+    let start = || Engine::new(Arc::new(Counted(Dated(files.iter().map(|f| (f.0, f.1.clone(), None)).collect()), reads.clone())), store.clone());
+    let e = start();
+    let all = e.call("refresh", &Value::Null).unwrap();
+    let with_sounds = |e: &Engine| {
+        let ids = e.call("with_sounds", &Value::Null).unwrap();
+        let path = |id: &Value| all.as_array().unwrap().iter().find(|d| d["id"] == *id).unwrap()["path"].as_str().unwrap().to_string();
+        let mut out: Vec<_> = ids.as_array().unwrap().iter().map(path).collect();
+        out.sort();
+        out
+    };
+    // What is inside of files is not known yet.
+    let beside = ["bank/", "d/a.dsl", "d/b.dsl", "one/below/f.dsl"];
+    assert_eq!(with_sounds(&e).iter().filter(|p| *p != "bank/").collect::<Vec<_>>(), beside[1..].iter().collect::<Vec<_>>());
+    for d in all.as_array().unwrap() {
+        assert_eq!(e.call("index", &json!({ "id": d["id"] })).unwrap()["state"], "ready");
+    }
+    let every = [&beside[..3], &["m/plain.mdx"], &beside[3..]].concat();
+    assert_eq!(with_sounds(&e), every);
+
+    // Another start does not look into files again.
+    let e = start();
+    e.call("refresh", &Value::Null).unwrap();
+    let before = reads.load(SeqCst);
+    assert_eq!(with_sounds(&e), every);
+    assert_eq!(reads.load(SeqCst), before);
+}
+
 #[test]
 fn search_order_and_settings() {
     let store = Arc::new(Mem::default());

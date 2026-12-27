@@ -329,6 +329,8 @@
  "sortOwn": "My order",
  "sortName": "By name",
  "sortDate": "By date",
+ "hasSound": "Has sound",
+ "onlySound": "Only with sound",
  "groupsManage": "Manage groups and dictionaries",
  "moveTop": "To the top",
  "moveUp": "Up",
