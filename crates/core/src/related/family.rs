@@ -422,6 +422,12 @@ impl Rules {
     pub fn end(&self, stem: usize, a: &[u16], b: &[u16]) -> Seen {
         Self::seen(find(&self.ends, turn(stem, mix(sum(a)), mix(sum(b)))))
     }
+    /// How often two words took turns as these do, and among how many words.
+    pub fn turns(&self, a: &[u16], b: &[u16]) -> (f32, f32) {
+        let stem = common(a, b);
+        let times = if stem < SHORT { 0.0 } else { (self.end(stem, &a[stem..], &b[stem..]).times.exp() - 0.3).max(0.0) };
+        (times, self.size.min((STRETCH * STRETCHES) as u32) as f32)
+    }
     /// `start` before words of some length.
     pub fn start(&self, start: &[u16], rest: usize) -> Seen {
         Self::seen(find(&self.starts, key(level(rest) as u64 + 1, mix(sum(start)), 0)))

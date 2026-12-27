@@ -836,7 +836,7 @@ impl Engine {
         let (info, live) = self.live(id)?;
         let open = self.open_related(&info, &live);
         let ready = live.words().count >= MOST;
-        let (shown, list) = self.near(&info, &live, open.as_deref(), word)?;
+        let (shown, _, list) = self.near(&info, &live, open.as_deref(), word)?;
         let part = |(by, words): &(String, Vec<String>)| json!({ "by": by, "words": words });
         let groups: Vec<_> = list.iter().map(|g| json!({ "kind": g.kind, "parts": g.parts.iter().map(part).collect::<Vec<_>>() })).collect();
         Ok(json!({
@@ -856,17 +856,21 @@ impl Engine {
             let open = self.open_related(&info, &live);
             let ready = live.words().count >= MOST || is_bank(&info) || open.as_ref().is_some_and(|o| o.ties.is_some());
             // One damaged dictionary is no reason to show nothing of the others.
-            (self.near(&info, &live, open.as_deref(), word).unwrap_or_default(), ready)
+            let (shown, about, groups) = self.near(&info, &live, open.as_deref(), word).unwrap_or_default();
+            (Asked { keys: [fold(word), about], shown, open, groups }, ready)
         });
         let left = answers.iter().filter(|a| !a.1).count();
-        let word = answers.iter().find_map(|a| a.0 .0.clone());
+        let mut answers: Vec<Asked> = answers.into_iter().map(|a| a.0).collect();
+        let word = answers.iter().find_map(|a| a.shown.clone());
+        alike::without_forms(&mut answers);
         let part = |(by, words): (String, Vec<String>)| json!({ "by": by, "words": words });
-        let groups: Vec<_> = joined(answers.into_iter().map(|a| a.0 .1).collect()).into_iter().map(|g| json!({ "kind": g.kind, "parts": g.parts.into_iter().map(part).collect::<Vec<_>>() })).collect();
+        let groups: Vec<_> = joined(answers.into_iter().map(|a| a.groups).collect()).into_iter().map(|g| json!({ "kind": g.kind, "parts": g.parts.into_iter().map(part).collect::<Vec<_>>() })).collect();
         Ok(json!({ "word": word, "groups": groups, "left": left }))
     }
 
-    /// Groups of words near a word, and how the dictionary writes it, if it has it.
-    fn near(&self, info: &Info, live: &Live, open: Option<&Open>, word: &str) -> Result<(Option<String>, Vec<Group>)> {
+    /// How the dictionary writes a word, if it has it, the folded word that its article is about, and groups of
+    /// words near that one.
+    fn near(&self, info: &Info, live: &Live, open: Option<&Open>, word: &str) -> Result<(Option<String>, String, Vec<Group>)> {
         let key = fold(word);
         let near_to = |key: String| Near { live, open, writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), hints: HashMap::new(), forms: HashSet::new(), root: None, groups: Groups::default() };
         let mut near = near_to(key);
@@ -898,7 +902,35 @@ impl Engine {
         if let Some(open) = near.open {
             self.without_forms(open, live, &near.key, &mut near.groups.list)?;
         }
-        Ok((shown, near.groups.list))
+        Ok((shown, near.key, near.groups.list))
+    }
+}
+
+/// What one of several dictionaries answers.
+pub(super) struct Asked {
+    /// The folded word, and the one that its article is about: "befinden" for "befindet".
+    keys: [String; 2],
+    shown: Option<String>,
+    open: Option<Arc<Open>>,
+    groups: Vec<Group>,
+}
+impl Asked {
+    pub(super) fn keys(&self) -> &[String] {
+        &self.keys
+    }
+    pub(super) fn rules(&self) -> Option<&family::Rules> {
+        self.open.as_ref().map(|o| &o.roots.rules)
+    }
+    /// Words of one root.
+    pub(super) fn family(&self) -> impl Iterator<Item = &String> {
+        self.groups.iter().filter(|g| g.kind == "family").flat_map(|g| &g.parts).flat_map(|p| &p.1)
+    }
+    pub(super) fn keep_in_family(&mut self, f: impl Fn(&str) -> bool) {
+        for g in self.groups.iter_mut().filter(|g| g.kind == "family") {
+            g.parts.iter_mut().for_each(|p| p.1.retain(|w| f(w)));
+            g.parts.retain(|p| !p.1.is_empty());
+        }
+        self.groups.retain(|g| !g.parts.is_empty());
     }
 }
 

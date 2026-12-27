@@ -1013,3 +1013,36 @@ fn stress_makes_no_other_word() {
     let syn = r["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "syn").unwrap();
     assert_eq!(syn["parts"][0]["words"].as_array().unwrap().len(), 1, "{r}");
 }
+
+#[test]
+fn forms_that_only_lists_of_forms_have() {
+    // "Bald", "band" and so on up to "wust".
+    let stems: Vec<String> = "bdfghklmnprsw".chars().flat_map(|a| "aeiou".chars().flat_map(move |b| ["ld", "nd", "rk", "st"].map(|c| format!("{a}{b}{c}")))).collect();
+    let list = |endings: &[&str]| dsl("German", "German", &stems.iter().flat_map(|s| endings.iter().map(move |e| format!("{s}{e}\n\t{s}{e}\n"))).collect::<String>());
+    let files = Mem::default();
+    files.put("one.dsl", list(&["en", "ung"]).as_bytes()).unwrap();
+    files.put("two.dsl", list(&["en", "ung", "bar"]).as_bytes()).unwrap();
+    // This one lacks a derived word, and below a list with forms lacks one of them.
+    files.put("three.dsl", list(&["en", "ung"]).replace("wendung\n\twendung\n", "").as_bytes()).unwrap();
+    files.put("forms.dsl", list(&["en", "est", "et", "end", "endem", "ung"]).as_bytes()).unwrap();
+    files.put("more.dsl", list(&["en", "est", "et", "end", "endem", "ung"]).replace("wendest\n\twendest\n", "").as_bytes()).unwrap();
+    let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+    let call = |method: &str, args: Value| engine.call(method, &args).unwrap();
+    let dicts = call("refresh", Value::Null);
+    let family = |names: &[&str]| {
+        let of: Vec<Value> = dicts.as_array().unwrap().iter().filter(|d| names.iter().any(|n| d["path"].as_str().unwrap().contains(n))).map(|d| json!({ "id": d["id"], "word": "wenden" })).collect();
+        assert_eq!(of.len(), names.len());
+        for d in &of {
+            call("index", json!({ "id": d["id"] }));
+            while call("relate", json!({ "id": d["id"] }))["stage"] != "ready" {}
+        }
+        let r = call("related_all", json!({ "of": of }));
+        let group = r["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "family").cloned().unwrap_or_default();
+        let mut words: Vec<String> = group["parts"].as_array().into_iter().flatten().flat_map(|p| p["words"].as_array().unwrap()).map(|w| w.as_str().unwrap().to_string()).collect();
+        words.sort();
+        words.join(" ")
+    };
+    assert_eq!(family(&["one", "two", "three", "forms", "more"]), "wendbar wendung");
+    // Nothing to compare with.
+    assert_eq!(family(&["forms", "more"]), "wendend wendendem wendest wendet wendung");
+}
