@@ -920,7 +920,7 @@ fn joined(all: Vec<Vec<Group>>) -> Vec<Group> {
         for g in list {
             let Some(kind) = ORDER.iter().position(|k| *k == g.kind) else { continue };
             for (by, w) in g.parts.into_iter().flat_map(|(by, words)| words.into_iter().map(move |w| (by.clone(), w))) {
-                let i = *known.entry((set_of(g.kind), w.to_lowercase())).or_insert_with(|| {
+                let i = *known.entry((set_of(g.kind), leaf::unstressed(&w).to_lowercase())).or_insert_with(|| {
                     words.push(Word { written: vec![], kinds: vec![] });
                     words.len() - 1
                 });
@@ -940,7 +940,7 @@ fn joined(all: Vec<Vec<Group>>) -> Vec<Group> {
     }
     let weak = |kind: usize| matches!(ORDER[kind], "see" | "link" | "card");
     let mut out: Vec<Vec<(usize, String, String)>> = ORDER.iter().map(|_| vec![]).collect();
-    let elsewhere = |w: &str| (1..3).any(|set| known.contains_key(&(set, w.to_lowercase())));
+    let elsewhere = |w: &str| (1..3).any(|set| known.contains_key(&(set, leaf::unstressed(w).to_lowercase())));
     for w in words {
         // The kind that most name; that it is only mentioned counts when nobody says more.
         let Some((kind, times, by)) = w.kinds.into_iter().min_by_key(|(kind, times, _)| (weak(*kind), std::cmp::Reverse(*times), *kind)) else { continue };

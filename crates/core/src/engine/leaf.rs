@@ -15,27 +15,42 @@ struct Row {
     written: Vec<(String, usize)>,
 }
 impl Row {
-    /// Every word once, whatever case the dictionaries prefer. But "Polish" and "polish" are two words where one
-    /// dictionary has both.
+    /// Every word once, whatever case the dictionaries prefer and whether they mark the stress. But "Polish" and
+    /// "polish" are two words where one dictionary has both.
     fn words(self) -> Vec<String> {
-        let mut alike: Vec<(String, Vec<(String, usize)>)> = Vec::new();
+        // By the word without signs that some dictionaries leave out: how it is written, and where.
+        let mut plain: Vec<(String, Vec<(String, usize)>)> = Vec::new();
         for (word, dict) in self.written {
-            let small = word.to_lowercase();
-            match alike.iter_mut().find(|a| a.0 == small) {
-                Some(a) => a.1.push((word, dict)),
-                None => alike.push((small, vec![(word, dict)])),
+            let bare = unstressed(&word);
+            match plain.iter_mut().find(|p| p.0 == bare) {
+                Some(p) => p.1.push((word, dict)),
+                None => plain.push((bare, vec![(word, dict)])),
             }
         }
-        alike.into_iter().flat_map(|(_, all)| {
-            let of = |dict: usize| all.iter().filter(move |w| w.1 == dict);
-            let times = |word: &str| all.iter().filter(|w| w.0 == word).count();
-            // The first of those that have most.
-            match all.iter().map(|w| w.1).rev().max_by_key(|d| of(*d).count()) {
-                Some(d) if of(d).count() > 1 => of(d).map(|w| w.0.clone()).collect(),
-                _ => all.iter().rev().max_by_key(|w| times(&w.0)).map(|w| w.0.clone()).into_iter().collect::<Vec<_>>(),
+        let has = |p: &(String, Vec<(String, usize)>), dict: usize| p.1.iter().any(|w| w.1 == dict);
+        let mut out = Vec::new();
+        while !plain.is_empty() {
+            let small = plain[0].0.to_lowercase();
+            let (alike, others): (Vec<_>, Vec<_>) = plain.into_iter().partition(|p| p.0.to_lowercase() == small);
+            plain = others;
+            let many = |dict: usize| alike.iter().filter(|p| has(p, dict)).count();
+            let both = alike.iter().flat_map(|p| &p.1).map(|w| w.1).rev().max_by_key(|d| many(*d)).filter(|d| many(*d) > 1);
+            let kept: Vec<_> = match both {
+                Some(d) => alike.iter().filter(|p| has(p, d)).collect(),
+                // The first of those that most dictionaries have.
+                None => alike.iter().rev().max_by_key(|p| p.1.len()).into_iter().collect(),
+            };
+            for (_, all) in kept {
+                let times = |word: &str| all.iter().filter(|w| w.0 == word).count();
+                out.extend(all.iter().rev().max_by_key(|w| times(&w.0)).map(|w| w.0.clone()));
             }
-        }).collect()
+        }
+        out
     }
+}
+/// "вода́" is "вода", and "еще" is "ещё".
+pub(super) fn unstressed(word: &str) -> String {
+    word.chars().filter(|c| !matches!(c, '\u{300}' | '\u{301}')).map(|c| match c { 'ё' => 'е', 'Ё' => 'Е', c => c }).collect()
 }
 type Rows = BTreeMap<String, Row>;
 
@@ -164,8 +179,8 @@ impl Engine {
             let here: Vec<_> = after.iter().take_while(|w| fold(&w.1) == key).collect();
             if let Some(word) = word {
                 found = !here.is_empty();
-                let small = word.to_lowercase();
-                let same = here.iter().find(|w| w.1 == word).or_else(|| here.iter().find(|w| w.1.to_lowercase() == small));
+                let small = |word: &str| unstressed(word).to_lowercase();
+                let same = here.iter().find(|w| w.1 == word).or_else(|| here.iter().find(|w| small(&w.1) == small(word)));
                 at = same.copied().or(after.first()).or(words.last()).map(|w| w.0);
             }
             words.extend(after);

@@ -942,3 +942,20 @@ fn several_dictionaries_as_one() {
         assert!(rows(&leaf(json!({ "middle": n, "limit": 2 }))).iter().any(|w| w[0].as_u64().unwrap() <= n && w[0].as_u64().unwrap() + 2 > n), "{n}");
     }
 }
+
+#[test]
+fn stress_makes_no_other_word() {
+    let files = Mem::default();
+    let text = |body: &str| dsl("Russian", "Russian", body);
+    files.put("one.dsl", text("вода\n\t[p]син.[/p] <<влага>>\nвлага\n\tвода\nещё\n\tснова\n").as_bytes()).unwrap();
+    files.put("two.dsl", text("вода\u{301}\n\t[p]син.[/p] <<вла\u{301}га>>\nвла\u{301}га\n\tвода\nеще\n\tснова\n").as_bytes()).unwrap();
+    let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+    let call = |method: &str, args: Value| engine.call(method, &args).unwrap();
+    let ids: Vec<Value> = call("refresh", Value::Null).as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+    ids.iter().for_each(|id| assert_eq!(call("index", json!({ "id": id }))["state"], "ready"));
+    let list = call("leaf", json!({ "ids": ids, "word": "вода", "limit": 9 }));
+    assert_eq!(list["words"].as_array().unwrap().len(), 3, "{list}");
+    let r = call("related_all", json!({ "of": [{ "id": ids[0], "word": "вода" }, { "id": ids[1], "word": "вода" }] }));
+    let syn = r["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "syn").unwrap();
+    assert_eq!(syn["parts"][0]["words"].as_array().unwrap().len(), 1, "{r}");
+}
