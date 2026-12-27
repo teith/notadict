@@ -86,10 +86,23 @@
   function sorted(list: Dict[]) {
     if (!by) return list;
     const byName = (a: Dict, b: Dict) => names.compare(a.name, b.name) || names.compare(a.format, b.format);
-    return [...list].sort((a, b) => (by === 'date' ? (changed(b) ?? 0) - (changed(a) ?? 0) : 0) || byName(a, b));
+    return [...list].sort((a, b) => (by === 'date' ? (changed(b) ?? 0) - (changed(a) ?? 0) : by === 'words' ? b.words - a.words : 0) || byName(a, b));
   }
   let shown = $derived(sorted(members.filter(fits)));
   let others = $derived(sorted(group ? dicts.filter((d) => !group.dicts.includes(d.id) && fits(d)) : []));
+
+  /** Of all dictionaries or of the group on the screen. Being turned off means nothing in a group. Those not indexed yet have a line of their own. */
+  let numbers = $derived.by(() => {
+    const on = members.filter((d) => group || d.enabled);
+    const failed = on.filter((d) => d.state === 'error').length;
+    const off = members.length - on.length;
+    return [
+      t('dictsAll', number(members.length)),
+      t('dictsReady', number(on.filter((d) => d.state === 'ready').length)),
+      ...(off ? [t('dictsOff', number(off))] : []),
+      ...(failed ? [t('dictsFailed', number(failed))] : []),
+    ];
+  });
 
   const save = () =>
     backend.call('arrange', { order: dicts.map((d) => d.id), off: dicts.filter((d) => !d.enabled).map((d) => d.id) });
@@ -250,6 +263,7 @@
     {#if prefs.groups.length}<button class="plus" aria-label={t('groupNew')} onclick={create}><Icon name="plus" /></button>
     {:else}<button class="first" onclick={create}><Icon name="plus" />{t('groupNew')}</button>{/if}
   </div>
+  {#if members.length}<p class="numbers">{#each numbers as n (n)}<span>{n}</span>{/each}</p>{/if}
   {#if group}
     <div class="about">
       {#if naming}
@@ -281,6 +295,7 @@
         <option value="">{t('sortOwn')}</option>
         <option value="name">{t('sortName')}</option>
         {#if !backend.copies}<option value="date">{t('sortDate')}</option>{/if}
+        <option value="words">{t('sortWords')}</option>
         {#if someHeard || heard}<option value="sound">{t('onlySound')}</option>{/if}
       </select>
     </div>
@@ -409,6 +424,15 @@
   .groups .plus :global(svg) {
     width: 20px;
     height: 20px;
+  }
+  .numbers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 14px;
+    margin: 0 24px 12px;
+    color: var(--dim);
+    font-size: 13px;
+    line-height: 18px;
   }
   .about {
     display: flex;

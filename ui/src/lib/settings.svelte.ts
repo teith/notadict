@@ -138,7 +138,7 @@ const defaults = {
   /** Id of the group in use; empty for all dictionaries. */
   group: '',
   /** How the list of dictionaries is shown. The order of search is the reader's own in any case. */
-  dictsBy: '' as '' | 'name' | 'date',
+  dictsBy: '' as '' | 'name' | 'date' | 'words',
   /** How open tabs are shown on a phone: a strip, or a number that leads to cards. */
   tabs: 'strip' as 'cards' | 'strip',
   /** Every word opens in a tab of its own, not in place of the one being read. */
