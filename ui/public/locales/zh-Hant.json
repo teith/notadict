@@ -243,6 +243,7 @@
  "setColored": "彩色標題",
  "setColoredAbout": "每部辭典有自己的顏色",
  "setCollapse": "展開的辭典數",
+ "setCollapseAbout": "長按「目錄」按鈕可收合或展開頁面上的所有辭典。",
  "setStop": "每頁辭典數",
  "setLink": "點按文章中的連結後",
  "setLinkAbout": "連結所在詞典的位置。如果其中沒有該單字，則開啟其他詞典。",

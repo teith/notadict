@@ -243,6 +243,7 @@
  "setColored": "Tiêu đề có màu",
  "setColoredAbout": "Mỗi từ điển có màu riêng",
  "setCollapse": "Số từ điển mở sẵn",
+ "setCollapseAbout": "Nhấn giữ nút “Mục lục” để thu gọn hoặc mở tất cả từ điển trên trang.",
  "setStop": "Số từ điển mỗi trang",
  "setLink": "Sau liên kết trong bài",
  "setLinkAbout": "Vị trí của từ điển chứa liên kết. Nếu từ điển đó không có từ này, các từ điển khác sẽ mở.",

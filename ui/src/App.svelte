@@ -1176,7 +1176,7 @@
     const then = (run: () => unknown) => () => void (reading && run());
     switch (id) {
       case 'search': return { run: type };
-      case 'toc': return { run: () => (coming ? undefined : raise('toc')), off: off && !muted.ids.length };
+      case 'toc': return { run: () => (coming ? undefined : raise('toc')), hold: then(() => page?.view?.sweep()), off: off && !muted.ids.length };
       case 'words': return { run: () => (leafing ? settle(false) : reading && unfoldAnew() && settle(true)), off: off && !leafing, on: leafing };
       case 'speak': return { run: then(speak), off };
       case 'prev': case 'next': {
@@ -1471,7 +1471,7 @@
             {#if id === 'groups'}{@render groupName()}
             {:else if reading || coming || id !== 'star'}
               {const a = $derived(act(id))}
-              <button type="button" data-id={id} class={['icon', id, { on: a.on }]} aria-label={a.label ?? t(buttons[id][1])} aria-pressed={id === 'star' ? !!a.on : undefined} disabled={a.off} onclick={a.run}>{@render picture(id, a.on)}</button>
+              <button type="button" data-id={id} class={['icon', id, { on: a.on }]} aria-label={a.label ?? t(buttons[id][1])} aria-pressed={id === 'star' ? !!a.on : undefined} disabled={a.off} onclick={a.run} oncontextmenu={a.hold && ((e) => (e.preventDefault(), a.hold!()))}>{@render picture(id, a.on)}</button>
             {/if}
           {/each}
         {:else if choosable}{@render groupName()}{/if}

@@ -50,7 +50,7 @@
   let main: HTMLElement;
   let found = $derived(page.found);
   let shown = $derived(page.shown);
-  const isOpen = (id: string, i: number) => page.opened[id] ?? (!closed[id] && (!prefs.collapseAfter || i < prefs.collapseAfter));
+  const isOpen = (id: string, i: number) => page.opened[id] ?? page.all ?? (!closed[id] && (!prefs.collapseAfter || i < prefs.collapseAfter));
   let open = $derived(shown.filter((d, i) => isOpen(d.id, i)));
   /** How high a card is before its article comes. */
   const height = (d: { id: string }, i: number) => (isOpen(d.id, i) ? 152 : 56);
@@ -110,7 +110,7 @@
   }
 
   $effect(() => {
-    page.view = { jump, turn, flip, edge, far, free, hold: stand };
+    page.view = { jump, turn, flip, edge, far, sweep, free, hold: stand };
     return () => (page.view = undefined);
   });
   $effect(() => {
@@ -395,8 +395,43 @@
   function far(by: number) {
     jump(shown[by < 0 ? 0 : shown.length - 1]?.id);
   }
+  /** Folds every article, so that the page becomes a list of its dictionaries, or unfolds them all. */
+  function sweep() {
+    if (!main || !shown.length) return;
+    const on = !open.length;
+    free();
+    held = undefined;
+    // Nothing was scrolled or opened since they were folded: back into the article, to the same line.
+    const back = on && page.folded && Math.abs(main.scrollTop - page.folded.at) < 2 ? page.folded : undefined;
+    const top = [...main.querySelectorAll<HTMLElement>('[data-dict]')].find((c) => from(c) + c.clientHeight > 0)?.dataset.dict;
+    const id = back?.id ?? ((!on && page.current) || top || shown[0].id);
+    const c = card(id);
+    const was = back?.top ?? (c ? from(c) : 8);
+    page.folded = undefined;
+    // While they were folded, many were near the screen. Now only those that will be there may load.
+    if (on) for (const d of placed) cards[seat(d.id)]?.rest();
+    page.opened = {};
+    page.all = on;
+    deepen(placed.length, tall);
+    void tick().then(() => {
+      const c = main && card(id);
+      if (!c) return;
+      // The heading of what was read stays on the screen, though its article began above it.
+      const to = on ? was : Math.min(Math.max(8, was), seen() - c.clientHeight);
+      main.scrollTop += from(c) - to;
+      // Bars do not come and go because of this.
+      lastTop = main.scrollTop;
+      if (on) return;
+      page.folded = { id, top: was, at: lastTop };
+      // It is still the one being read, and not the next heading below it.
+      page.current = id;
+      if (was < 24) pinned = id;
+    });
+  }
   function toggle(id: string, i: number, on: boolean) {
     page.opened[id] = on;
+    // In the list of dictionaries they are opened and closed only to look into them.
+    if (page.all === false) return;
     // Remembered, unless the card was folded only for its place on the page.
     if (on) delete closed[id];
     else if (!prefs.collapseAfter || i < prefs.collapseAfter) closed[id] = true;

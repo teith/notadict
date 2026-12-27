@@ -243,6 +243,7 @@
  "setColored": "Judul berwarna",
  "setColoredAbout": "Setiap kamus punya warna sendiri",
  "setCollapse": "Kamus yang terbuka",
+ "setCollapseAbout": "Tekan lama tombol “Daftar isi” untuk menutup atau membuka semua kamus di halaman.",
  "setStop": "Kamus per halaman",
  "setLink": "Setelah tautan di artikel",
  "setLinkAbout": "Letak kamus tempat tautan itu berada. Jika kata tidak ada di sana, kamus lain dibuka.",

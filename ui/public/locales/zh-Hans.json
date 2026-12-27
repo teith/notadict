@@ -243,6 +243,7 @@
  "setColored": "彩色标题",
  "setColoredAbout": "每部词典有自己的颜色",
  "setCollapse": "展开的词典数",
+ "setCollapseAbout": "长按“目录”按钮可收起或展开页面上的所有词典。",
  "setStop": "每页词典数",
  "setLink": "点按文章中的链接后",
  "setLinkAbout": "链接所在词典的位置。如果其中没有该单词，则打开其他词典。",

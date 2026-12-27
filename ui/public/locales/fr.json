@@ -243,6 +243,7 @@
  "setColored": "Titres colorés",
  "setColoredAbout": "Chaque dictionnaire a sa couleur",
  "setCollapse": "Dictionnaires dépliés",
+ "setCollapseAbout": "Un appui long sur le bouton « Sommaire » replie ou déplie tous les dictionnaires de la page.",
  "setStop": "Dictionnaires par page",
  "setLink": "Après un lien dans un article",
  "setLinkAbout": "La place du dictionnaire où se trouve le lien. S’il n’a pas le mot, les autres s’ouvrent.",

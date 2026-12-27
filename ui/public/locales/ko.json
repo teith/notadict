@@ -243,6 +243,7 @@
  "setColored": "색깔 있는 제목",
  "setColoredAbout": "사전마다 고유한 색이 있습니다",
  "setCollapse": "펼쳐 둘 사전 수",
+ "setCollapseAbout": "‘목차’ 버튼을 길게 누르면 페이지의 모든 사전을 접거나 펼칩니다.",
  "setStop": "한 페이지의 사전 수",
  "setLink": "문서의 링크를 누른 뒤",
  "setLinkAbout": "링크가 있는 사전의 위치입니다. 그 사전에 단어가 없으면 다른 사전이 열립니다.",

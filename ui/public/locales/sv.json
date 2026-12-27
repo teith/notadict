@@ -243,6 +243,7 @@
  "setColored": "Färgade rubriker",
  "setColoredAbout": "Varje ordbok har sin egen färg",
  "setCollapse": "Utfällda ordböcker",
+ "setCollapseAbout": "Ett långt tryck på knappen ”Innehåll” fäller ihop eller ut alla ordböcker på sidan.",
  "setStop": "Ordböcker per sida",
  "setLink": "Efter en länk i en artikel",
  "setLinkAbout": "Var ordboken med länken hamnar. Finns ordet inte i den öppnas de andra.",
