@@ -1,6 +1,7 @@
 package dict.host
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -180,6 +181,21 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
         } catch (e: Exception) {
             invoke.reject(e.message ?: e.toString())
         }
+    }
+
+    /** Shows a folder of the phone or of its card in the file manager. */
+    @Command
+    fun openFolder(invoke: Invoke) {
+        val folder = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", invoke.getArgs().getString("id"))
+        // On its own: whoever comes back to this app wants the app and not the folder.
+        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(folder, DocumentsContract.Document.MIME_TYPE_DIR).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val picked = try {
+            window(invoke).startActivity(intent)
+            true
+        } catch (e: ActivityNotFoundException) {
+            false
+        }
+        invoke.resolve(JSObject().put("picked", picked))
     }
 
     @Command

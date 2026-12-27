@@ -797,6 +797,11 @@ impl Dictionary for Epwing {
         Ok(Article::Html(self.html(loc.1 as usize, loc.0, word)?))
     }
 
+    /// Those that lie among the texts are known by the part that tells what they are.
+    fn has_sound(&self) -> bool {
+        self.books.iter().any(|b| b.sounds.is_some() || b.contents().is_ok_and(|all| all.iter().any(|p| p.kind == 0xd8)))
+    }
+
     fn resource(&self, name: &str) -> Result<Option<Vec<u8>>> {
         let Some(name) = name.strip_prefix("epwing/") else { return Ok(None) };
         let Some((book, name)) = name.split_once('/').and_then(|n| Some((self.books.get(n.0.parse::<usize>().ok()?)?, n.1))) else { return Ok(None) };
@@ -965,6 +970,7 @@ mod tests {
         let get = |word: &str| html(&d, found.0.iter().find(|w| w.0 == word).unwrap_or_else(|| panic!("{word}")));
         // "コーヒー" is there twice: as it is said and as it is written.
         assert_eq!(found.0.len(), 306);
+        assert!(d.has_sound());
         let coffee = get("コーヒー");
         assert_eq!(coffee, get("珈琲"));
         assert!(coffee.starts_with("<div class=\"heads\"><h3>コーヒー【珈琲】</h3></div><div style=\"margin-left:0.8em\">飲み物 H<sub>2</sub>O x<sup>3</sup> 外字<i "));

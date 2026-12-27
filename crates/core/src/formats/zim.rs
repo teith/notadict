@@ -447,6 +447,11 @@ impl Dictionary for Zim {
         self.file(space, path)
     }
 
+    /// The list of types names those that are there.
+    fn has_sound(&self) -> bool {
+        self.types.iter().any(|t| t.starts_with("audio/") || t.starts_with("application/ogg"))
+    }
+
     fn icon(&self) -> Option<Vec<u8>> {
         let old = || self.file(b'-', "favicon").ok()?;
         self.file(b'M', "Illustration_48x48@1").ok().flatten().or_else(old)
@@ -489,6 +494,7 @@ mod tests {
             let mut mains = 0;
             assert!(d.mains(&mut |_, _| mains += 1).unwrap());
             assert_eq!(mains, 66);
+            assert!(!d.has_sound());
             assert!(d.icon().unwrap().starts_with(b"\x89PNG"));
         }
     }
