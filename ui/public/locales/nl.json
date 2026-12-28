@@ -592,5 +592,7 @@
  "speakFrom": "Opname uit ‘{0}’",
  "noteAddTo": "Notitie bij ‘{0}’ toevoegen",
  "noteEditTo": "Notitie bij ‘{0}’ bewerken",
- "saveAnkiAbout": "Op Anki-kaarten komt het artikel uit het eerste woordenboek met het woord, in de volgorde van het zoeken."
+ "saveAnkiAbout": "Op Anki-kaarten komt het artikel uit het eerste woordenboek met het woord, in de volgorde van het zoeken.",
+ "setSwipeTab": "Vegen vanaf een woord opent het in een nieuw tabblad",
+ "setSwipeTabAbout": "Zet uw vinger op het woord en veeg naar links"
 }

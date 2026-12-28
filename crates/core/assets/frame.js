@@ -337,6 +337,14 @@
     }
   });
 
+  /** The word under a finger, or the one that a link there leads to, as the app is told about it. */
+  function apart(el, x, y) {
+    const a = el.closest && el.closest('a[href]');
+    const to = a && target(a.getAttribute('href').trim());
+    const word = a ? to && to.word : wordAt(x, y);
+    return word ? { type: 'lookup', word, place: a ? to.place : undefined, apart: true } : null;
+  }
+
   // ---- Holding a word opens it in a new tab, a moment before the system would select it.
   {
     let wait, from, act, since;
@@ -352,13 +360,11 @@
       const el = e.target;
       act = () => {
         cancel();
-        const a = el.closest && el.closest('a[href]');
-        const to = a && target(a.getAttribute('href').trim());
-        const word = a ? to && to.word : wordAt(from.clientX, from.clientY);
-        if (!word) return;
+        const found = apart(el, from.clientX, from.clientY);
+        if (!found) return;
         select('none');
         held = true;
-        post({ type: 'lookup', word, place: a ? to.place : undefined, apart: true });
+        post(found);
       };
       wait = setTimeout(act, 400);
     }, { passive: true });
@@ -588,6 +594,44 @@
     post({ type: 'swipe', x: (to[1] - rules.start) * rules.dir, speed: speed * rules.dir, end: true });
     side = null;
   });
+
+  // ---- A finger that goes sideways from a word opens it in a new tab, and holding is free to select it.
+  {
+    /** Where the finger must go: 1 to the right, -1 to the left, 0 for nowhere. */
+    let way = 0;
+    let off = null;
+    addEventListener('message', (e) => { if (e.source === parent && e.data.type === 'wordSwipe') way = e.data.way; });
+    const drop = () => (off = null);
+    addEventListener('touchstart', (e) => {
+      drop();
+      const t = e.touches[0];
+      const own = e.target.closest && e.target.closest('input,select,textarea,audio,video');
+      if (!way || e.touches.length > 1 || own || !getSelection().isCollapsed) return;
+      off = { x: t.screenX, y: t.screenY, at: [e.target, t.clientX, t.clientY], far: 0, word: null };
+    }, { passive: true });
+    addEventListener('touchmove', (e) => {
+      if (!off) return;
+      if (!way || e.touches.length > 1) return drop();
+      const t = e.touches[0];
+      const x = (t.screenX - off.x) * way, y = Math.abs(t.screenY - off.y);
+      if (!off.word) {
+        if (Math.abs(x) < 6 && y < 6) return;
+        if (e.defaultPrevented || held || !getSelection().isCollapsed || x < y * 1.2 || scrolls(e.target, way)) return drop();
+        off.word = apart(...off.at);
+        if (!off.word) return drop();
+      }
+      // It turns up or down after all: from here on the page scrolls.
+      if (y > 8 && y * 2 > x) return drop();
+      if (e.cancelable) e.preventDefault();
+      off.far = x;
+    }, { passive: false });
+    addEventListener('touchcancel', drop);
+    // Not before the finger is lifted: one that has gone back by then has thought better of it.
+    addEventListener('touchend', () => {
+      if (off && off.word && off.far >= 48) post(off.word);
+      drop();
+    });
+  }
 
   // ---- The line being read stays in its place while the article gets another width.
   /** Inside a zoomed body older browsers count in units of its own. */

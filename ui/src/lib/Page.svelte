@@ -12,7 +12,7 @@
   import Sites from './Sites.svelte';
   import type { Rules } from './swipe';
 
-  let { page, active, dark, looks, tall, above, below, aside, dim, led, swipes, finding, mark, onmessage, ontwice, onmove, onwhole, onopen, onall, onnote, onmenu, similar }: {
+  let { page, active, dark, looks, tall, above, below, aside, dim, led, swipes, wordSwipe, finding, mark, onmessage, ontwice, onmove, onwhole, onopen, onall, onnote, onmenu, similar }: {
     page: WordPage;
     active: boolean;
     dark: boolean;
@@ -28,6 +28,7 @@
     dim: number;
     led: boolean;
     swipes?: Rules;
+    wordSwipe: 1 | -1 | 0;
     finding: string;
     mark?: { id: string; index: number };
     onmessage: (m: FrameMessage) => void;
@@ -524,7 +525,7 @@
       {/if}
       {#each placed as d, i (seat(d.id))}
         <Card bind:this={() => cards[seat(d.id)], (card) => (cards[seat(d.id)] = card)} id={d.id} name={d.name} word={d.words.join('\n')} place={() => placeIn(d.id)} look={lookOf(d.id, looks)} scale={prefs.scale} zoom={prefs.views[d.id]?.scale} colored={prefs.colored} {dark} wait={open.indexOf(d) >= turns} eager={i < 3 || !!finding}
-          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} {active} unseen={!!onwhole} {swipes} onmessage={receive} width={late[d.id]} onsize={(line) => onsize(d.id, line)} onready={() => ready(d.id)} onmenu={() => onmenu(d.id)} />
+          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} {active} unseen={!!onwhole} {swipes} {wordSwipe} onmessage={receive} width={late[d.id]} onsize={(line) => onsize(d.id, line)} onready={() => ready(d.id)} onmenu={() => onmenu(d.id)} />
       {/each}
       {#if placed.length < shown.length}
         <div class="end" bind:this={end}></div>

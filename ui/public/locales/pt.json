@@ -592,5 +592,7 @@
  "speakFrom": "Gravação de “{0}”",
  "noteAddTo": "Adicionar nota a “{0}”",
  "noteEditTo": "Editar a nota de “{0}”",
- "saveAnkiAbout": "Os cartões do Anki recebem o verbete do primeiro dicionário que tem a palavra, na ordem da busca."
+ "saveAnkiAbout": "Os cartões do Anki recebem o verbete do primeiro dicionário que tem a palavra, na ordem da busca.",
+ "setSwipeTab": "Deslizar a partir de uma palavra a abre em nova aba",
+ "setSwipeTabAbout": "Coloque o dedo na palavra e deslize à esquerda"
 }

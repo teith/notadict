@@ -592,5 +592,7 @@
  "speakFrom": "Inspelning från ”{0}”",
  "noteAddTo": "Lägg till anteckning till ”{0}”",
  "noteEditTo": "Ändra anteckningen till ”{0}”",
- "saveAnkiAbout": "Anki-korten får artikeln från den första ordboken som har ordet, i sökordningen."
+ "saveAnkiAbout": "Anki-korten får artikeln från den första ordboken som har ordet, i sökordningen.",
+ "setSwipeTab": "Svep från ett ord öppnar det i en ny flik",
+ "setSwipeTabAbout": "Sätt fingret på ordet och svep åt vänster"
 }

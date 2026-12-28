@@ -592,5 +592,7 @@
  "speakFrom": "Înregistrare din „{0}”",
  "noteAddTo": "Adaugă o notă la „{0}”",
  "noteEditTo": "Modifică nota la „{0}”",
- "saveAnkiAbout": "Pe cardurile Anki ajunge articolul din primul dicționar care conține cuvântul, în ordinea căutării."
+ "saveAnkiAbout": "Pe cardurile Anki ajunge articolul din primul dicționar care conține cuvântul, în ordinea căutării.",
+ "setSwipeTab": "Glisarea de pe un cuvânt îl deschide într-o filă nouă",
+ "setSwipeTabAbout": "Puneți degetul pe cuvânt și glisați spre stânga"
 }

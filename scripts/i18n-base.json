@@ -592,5 +592,7 @@
  "speakFrom": "Recording from “{0}”",
  "noteAddTo": "Add a note to “{0}”",
  "noteEditTo": "Edit the note for “{0}”",
- "saveAnkiAbout": "Each Anki card uses the article from the first dictionary in your search order that has the word."
+ "saveAnkiAbout": "Each Anki card uses the article from the first dictionary in your search order that has the word.",
+ "setSwipeTab": "Swipe from a word to open it in a new tab",
+ "setSwipeTabAbout": "Put your finger on the word and swipe left"
 }

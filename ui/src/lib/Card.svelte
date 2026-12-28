@@ -44,7 +44,7 @@
     | { type: 'found'; id: string; count: number }
     | { type: 'voice'; id: string; name: string };
 
-  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, wait, eager, finding, mark, active, unseen, swipes, width, open = $bindable(), onmessage, onsize, onready, onmenu }: {
+  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, wait, eager, finding, mark, active, unseen, swipes, wordSwipe, width, open = $bindable(), onmessage, onsize, onready, onmenu }: {
     id: string;
     name: string;
     /** Several are on lines of their own. */
@@ -71,6 +71,8 @@
     unseen: boolean;
     /** Which swipes over the article mean something to the app. */
     swipes?: Rules;
+    /** Which way a finger goes from a word to open it in a new tab; 0 for no such swipe. */
+    wordSwipe: 1 | -1 | 0;
     /** In pixels, while it must not take that of the page. */
     width?: number;
     open: boolean;
@@ -172,6 +174,9 @@
   });
   $effect(() => {
     if (ready) send({ type: 'twice', on: prefs.doubleTap });
+  });
+  $effect(() => {
+    if (ready) send({ type: 'wordSwipe', way: wordSwipe });
   });
   let searched = '';
   $effect(() => {

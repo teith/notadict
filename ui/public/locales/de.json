@@ -592,5 +592,7 @@
  "speakFrom": "Aufnahme aus „{0}“",
  "noteAddTo": "Notiz zu „{0}“ hinzufügen",
  "noteEditTo": "Notiz zu „{0}“ bearbeiten",
- "saveAnkiAbout": "Auf die Anki-Karten kommt der Artikel aus dem ersten Wörterbuch, das das Wort enthält, in der Reihenfolge der Suche."
+ "saveAnkiAbout": "Auf die Anki-Karten kommt der Artikel aus dem ersten Wörterbuch, das das Wort enthält, in der Reihenfolge der Suche.",
+ "setSwipeTab": "Wischen ab einem Wort öffnet es in neuem Tab",
+ "setSwipeTabAbout": "Finger auf das Wort legen und nach links wischen"
 }

@@ -592,5 +592,7 @@
  "speakFrom": "「{0}」的錄音",
  "noteAddTo": "為「{0}」加入筆記",
  "noteEditTo": "編輯「{0}」的筆記",
- "saveAnkiAbout": "Anki 卡片採用第一部收錄該字的辭典中的詞條，辭典順序與搜尋時相同。"
+ "saveAnkiAbout": "Anki 卡片採用第一部收錄該字的辭典中的詞條，辭典順序與搜尋時相同。",
+ "setSwipeTab": "從單字處滑動可在新分頁中開啟",
+ "setSwipeTabAbout": "將手指放在單字上並向左滑動"
 }

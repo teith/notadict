@@ -592,5 +592,7 @@
  "speakFrom": "Hangfelvétel innen: „{0}”",
  "noteAddTo": "Jegyzet hozzáadása: „{0}”",
  "noteEditTo": "Jegyzet szerkesztése: „{0}”",
- "saveAnkiAbout": "Az Anki-kártyákra az első olyan szótár szócikke kerül, amelyben megvan a szó, a keresés sorrendjében."
+ "saveAnkiAbout": "Az Anki-kártyákra az első olyan szótár szócikke kerül, amelyben megvan a szó, a keresés sorrendjében.",
+ "setSwipeTab": "A szóról induló húzás új lapon nyitja meg",
+ "setSwipeTabAbout": "Tegye az ujját a szóra, és húzza balra"
 }

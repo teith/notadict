@@ -592,5 +592,7 @@
  "speakFrom": "Bản ghi âm của “{0}”",
  "noteAddTo": "Thêm ghi chú cho “{0}”",
  "noteEditTo": "Sửa ghi chú của “{0}”",
- "saveAnkiAbout": "Thẻ Anki lấy mục từ của từ điển đầu tiên có từ đó, theo thứ tự tìm kiếm."
+ "saveAnkiAbout": "Thẻ Anki lấy mục từ của từ điển đầu tiên có từ đó, theo thứ tự tìm kiếm.",
+ "setSwipeTab": "Vuốt từ một từ để mở trong thẻ mới",
+ "setSwipeTabAbout": "Đặt ngón tay lên từ rồi vuốt sang trái"
 }

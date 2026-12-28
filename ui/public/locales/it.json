@@ -592,5 +592,7 @@
  "speakFrom": "Registrazione da «{0}»",
  "noteAddTo": "Aggiungi una nota a «{0}»",
  "noteEditTo": "Modifica la nota di «{0}»",
- "saveAnkiAbout": "Le schede di Anki ricevono la voce dal primo dizionario che contiene la parola, nell’ordine di ricerca."
+ "saveAnkiAbout": "Le schede di Anki ricevono la voce dal primo dizionario che contiene la parola, nell’ordine di ricerca.",
+ "setSwipeTab": "Scorrendo da una parola si apre in una nuova scheda",
+ "setSwipeTabAbout": "Metti il dito sulla parola e scorri a sinistra"
 }

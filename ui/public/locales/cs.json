@@ -592,5 +592,7 @@
  "speakFrom": "Nahrávka z „{0}“",
  "noteAddTo": "Přidat poznámku k „{0}“",
  "noteEditTo": "Upravit poznámku k „{0}“",
- "saveAnkiAbout": "Na kartičky pro Anki se dostane heslo z prvního slovníku, který slovo obsahuje, v pořadí hledání."
+ "saveAnkiAbout": "Na kartičky pro Anki se dostane heslo z prvního slovníku, který slovo obsahuje, v pořadí hledání.",
+ "setSwipeTab": "Přejetí od slova ho otevře na nové kartě",
+ "setSwipeTabAbout": "Položte prst na slovo a přejeďte doleva"
 }

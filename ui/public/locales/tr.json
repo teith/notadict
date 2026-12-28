@@ -592,5 +592,7 @@
  "speakFrom": "“{0}” sözlüğünden kayıt",
  "noteAddTo": "“{0}” için not ekle",
  "noteEditTo": "“{0}” notunu düzenle",
- "saveAnkiAbout": "Anki kartlarına, arama sırasına göre sözcüğün bulunduğu ilk sözlüğün maddesi girer."
+ "saveAnkiAbout": "Anki kartlarına, arama sırasına göre sözcüğün bulunduğu ilk sözlüğün maddesi girer.",
+ "setSwipeTab": "Sözcükten kaydırınca yeni sekmede açılsın",
+ "setSwipeTabAbout": "Parmağınızı sözcüğe koyup sola kaydırın"
 }

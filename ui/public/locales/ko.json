@@ -592,5 +592,7 @@
  "speakFrom": "“{0}”의 녹음",
  "noteAddTo": "“{0}”에 메모 추가",
  "noteEditTo": "“{0}” 메모 편집",
- "saveAnkiAbout": "Anki 카드에는 검색 순서대로 그 단어가 있는 첫 번째 사전의 항목이 들어갑니다."
+ "saveAnkiAbout": "Anki 카드에는 검색 순서대로 그 단어가 있는 첫 번째 사전의 항목이 들어갑니다.",
+ "setSwipeTab": "단어에서 밀면 새 탭에서 열기",
+ "setSwipeTabAbout": "단어에 손가락을 대고 왼쪽으로 미세요"
 }

@@ -592,5 +592,7 @@
  "speakFrom": "Nagranie z „{0}”",
  "noteAddTo": "Dodaj notatkę do „{0}”",
  "noteEditTo": "Edytuj notatkę do „{0}”",
- "saveAnkiAbout": "Na karty Anki trafia hasło z pierwszego słownika, który ma dane słowo, w kolejności wyszukiwania."
+ "saveAnkiAbout": "Na karty Anki trafia hasło z pierwszego słownika, który ma dane słowo, w kolejności wyszukiwania.",
+ "setSwipeTab": "Przesunięcie od słowa otwiera je w nowej karcie",
+ "setSwipeTabAbout": "Połóż palec na słowie i przesuń w lewo"
 }

@@ -592,5 +592,7 @@
  "speakFrom": "Rekaman dari “{0}”",
  "noteAddTo": "Tambah catatan untuk “{0}”",
  "noteEditTo": "Ubah catatan untuk “{0}”",
- "saveAnkiAbout": "Kartu Anki berisi artikel dari kamus pertama yang memuat kata itu, sesuai urutan pencarian."
+ "saveAnkiAbout": "Kartu Anki berisi artikel dari kamus pertama yang memuat kata itu, sesuai urutan pencarian.",
+ "setSwipeTab": "Geser dari kata untuk membukanya di tab baru",
+ "setSwipeTabAbout": "Letakkan jari pada kata, lalu geser ke kiri"
 }

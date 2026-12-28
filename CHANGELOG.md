@@ -43,6 +43,9 @@
 **Audio**
 - Pronunciations in dictionaries made from DWDS play again. The site moved its recordings, and the old links in the dictionaries stopped working.
 
+**Reading**
+- You can open a word in a new tab with a swipe: put your finger on it and swipe left. A long press can still select text at the same time. This is off by default: Settings → Touch and buttons → “Swipe from a word to open it in a new tab”.
+
 ## 0.8.1
 
 **New formats**

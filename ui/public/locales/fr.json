@@ -592,5 +592,7 @@
  "speakFrom": "Enregistrement de « {0} »",
  "noteAddTo": "Ajouter une note à « {0} »",
  "noteEditTo": "Modifier la note de « {0} »",
- "saveAnkiAbout": "Les cartes Anki reçoivent l’article du premier dictionnaire qui contient le mot, dans l’ordre de la recherche."
+ "saveAnkiAbout": "Les cartes Anki reçoivent l’article du premier dictionnaire qui contient le mot, dans l’ordre de la recherche.",
+ "setSwipeTab": "Balayer depuis un mot l’ouvre dans un nouvel onglet",
+ "setSwipeTabAbout": "Posez le doigt sur le mot et balayez à gauche"
 }
