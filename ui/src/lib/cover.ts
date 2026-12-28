@@ -71,7 +71,8 @@ interface Plan {
   idea?: Piece & Sample;
   hint?: Piece;
   row?: Sample & { height: number; pad: number; room: number };
-  strip?: Sample & { top: number; height: number; chip: Box; side: number; gap: number; most: number; plus: Shape[] };
+  /** At the bottom it is measured from the lower edge, and tabs end where the block does. */
+  strip?: Sample & { low: boolean; top: number; height: number; chip: Box; side: number; gap: number; most: number; plus: Shape[] };
   /** In place of recent words when there are none. */
   empty?: Shape[];
 }
@@ -306,7 +307,7 @@ function look(of: string, place: string, before?: Plan): Plan {
     under: shapesOf('.top > .fade', 0),
     head: shapesOf('.top header', 0).concat(shapesOf('.top .kinds', 0)),
     ...(field ? fieldOf(field) : { field: undefined, ring: undefined }),
-    foot: prefs.keyboard ? [] : feet(innerHeight),
+    foot: prefs.keyboard ? [] : feet(innerHeight, (el) => trace(el, strip ? [strip] : [])),
     low: prefs.keyboard ? 0 : short(innerHeight - box(app.querySelector('.dock') ?? app.querySelector('footer')!).top),
     soft: tone('--soft'),
   };
@@ -326,17 +327,19 @@ function look(of: string, place: string, before?: Plan): Plan {
   }
   if (strip) {
     const [tab, next] = Array.from(strip.children).map(box), corner = strip.scrollLeft, plus = strip.querySelector('.new')!;
-    const text = strip.querySelector('.open')!, s = getComputedStyle(strip.children[0]), { top: from, height } = box(strip);
+    const text = strip.querySelector('.open')!, s = getComputedStyle(strip.children[0]), { top: from, height } = box(strip), low = !!strip.closest('.foot');
     const [chip] = moved(trace(strip.children[0]), corner, -from) as [Box];
     plan.strip = {
-      ...sample(text, from), chip, top: short(from), height,
+      ...sample(text, from), chip, low, top: short(low ? from - innerHeight : from), height,
       side: px(s.borderLeftWidth) + px(getComputedStyle(text).paddingLeft),
       gap: short(language.rtl ? tab.left - next.right : next.left - tab.right),
       most: px(s.maxWidth),
       plus: moved(trace(plus), -box(plus).left, -from),
     };
-    top -= height;
-    plan.under = plan.under.map((s) => lower(s, -height));
+    if (!low) {
+      top -= height;
+      plan.under = plan.under.map((s) => lower(s, -height));
+    }
   }
   plan.top = short(top);
   return plan;
@@ -345,22 +348,28 @@ function look(of: string, place: string, before?: Plan): Plan {
 const lower = (s: Shape, by: number) => (s[0] === 'fade' ? [...s.slice(0, 4), s[4] + by, s[5] + by, s[6], s[7] + by, s[8]] : [...s.slice(0, 4), (s as Box)[4] + by, ...s.slice(5)]) as unknown as Shape;
 
 /** The strip of tabs as far as it is seen, from its own top. */
-function stripOf(tabs: Tab[], { chip, side, gap, most, plus, top, ...sample }: NonNullable<Plan['strip']>, width: number, choices: Choice[]) {
+function stripOf(tabs: Tab[], { chip, side, gap, most, plus, low, top, ...sample }: NonNullable<Plan['strip']>, width: number, choices: Choice[]) {
   const shapes: Shape[] = [], { rtl } = language, { label } = sample;
   // From the side where people begin to read.
   let at = rtl ? width - chip[1] - chip[3] : chip[1];
-  const put = (w: number, what: (x: number) => Shape[]) => {
-    if (at < width) shapes.push(...what(rtl ? width - at - w : at));
+  const end = low ? width - at : Infinity;
+  /** `seen` is what the end of the strip leaves of it. */
+  const put = (w: number, what: (x: number, seen: number) => Shape[]) => {
+    const seen = Math.min(w, end - at);
+    if (at < width && seen > 0) shapes.push(...what(rtl ? width - at - seen : at, seen));
     at += w + gap;
   };
   lay(tabs.slice(0, Math.ceil(width / (2 * side + gap))).map((t) => t.word), sample).forEach(({ lines: [text] }, i) => {
     const w = Math.min(most, text[7] + 2 * side), room = w - 2 * side;
-    put(w, (x) => {
-      choices.push([short(x), short(top + chip[2]), short(w), chip[4], tabs[i].word, tabs[i].id]);
-      return [[...chip.slice(0, 1), short(x), chip[2], short(w), ...chip.slice(4)] as unknown as Box, [...text.slice(0, 1), short(x + side), label[2], ...text.slice(3, 8), text[7] > room + 0.5 ? room : 0] as unknown as Label];
+    put(w, (x, seen) => {
+      choices.push([short(x), short(top + chip[2]), short(seen), chip[4], tabs[i].word, tabs[i].id]);
+      const box = [...chip.slice(0, 1), short(x), chip[2], short(seen), ...chip.slice(4)] as unknown as Box, left = seen - side;
+      if (left < Math.min(room, text[7])) return left > 0 && !rtl ? [box, ['text', short(x + side), label[2], ...text.slice(3, 8), -short(left)] as unknown as Label] : [box];
+      return [box, [...text.slice(0, 1), short(x + side), label[2], ...text.slice(3, 8), text[7] > room + 0.5 ? room : 0] as unknown as Label];
     });
   });
-  put((plus[0] as Box)[3], (x) => moved(plus, x, 0));
+  const whole = (plus[0] as Box)[3];
+  put(whole, (x, seen) => moved(seen < whole ? [[...plus[0].slice(0, 3), seen, ...plus[0].slice(4)] as unknown as Box] : plus, x, 0));
   return shapes;
 }
 /** The button with another number on it. */
@@ -375,7 +384,7 @@ const DAYS = 12;
 function drawing(plan: Plan, recent: string[], tabs: Tab[], signs: object) {
   // It counts in such parts of them.
   const unit = plan.step / 64, whole = (n: number) => Math.floor(n / unit + 0.01) * unit;
-  const { row, hint, idea, empty, strip } = plan, extra = tabs.length ? strip?.height : 0;
+  const { row, hint, idea, empty, strip } = plan, extra = !tabs.length || strip?.low ? 0 : strip?.height;
   if (extra === undefined || !(recent.length ? hint : empty)) return '';
   const from = plan.top + extra, list = moved(recent.length ? hint!.shapes : empty!, 0, from), choices: Choice[] = [];
   if (recent.length) {
@@ -388,10 +397,12 @@ function drawing(plan: Plan, recent: string[], tabs: Tab[], signs: object) {
       y += all;
     });
   }
+  const stripFrom = (top: number) => moved(stripOf(tabs, { ...strip!, top }, plan.width, choices), 0, top);
   const bars = [
     ...plan.under.map((s) => lower(s, extra)), ...plan.head,
-    ...(extra ? moved(stripOf(tabs, strip!, plan.width, choices), 0, strip!.top) : []),
+    ...(extra ? stripFrom(strip!.top) : []),
     ...moved(plan.foot, 0, plan.height),
+    ...(tabs.length && strip!.low ? stripFrom(plan.height + strip!.top) : []),
   ];
   // The number of words to repeat grows with every day that nobody repeats them. The list stands lower when there are any.
   const days = ahead().slice(0, DAYS + 1).map(([day, count], i) => (i === DAYS || (count && !idea) ? [day] : count ? [day, idea!.height, moved(ideaOf(count, idea!), 0, from)] : [day, 0, []]));
@@ -410,10 +421,12 @@ function put(name: CoverName, text: string) {
  */
 export function cover(recent: string[], tabs: Tab[], bare: boolean, seen?: 'light' | 'dark') {
   const plans = load<Partial<Record<string, Plan>>>('cover', {}), { mark } = backend.first!.start, main = bar('main');
-  const { keyboard } = prefs, strip = prefs.tabs === 'strip' && !keyboard ? tabs : [];
+  const { keyboard } = prefs, strip = prefs.tabs !== 'cards' && !keyboard ? tabs : [];
   const of = (dark: boolean) => JSON.stringify([FORMAT, tint(dark), language.code, systemFont, main, prefs.reader, prefs.captions, prefs.arrows, prefs.groups.length > 0, group()?.name, prefs.tabs, keyboard, prefs.searchLow,
     // Their number may be seen, the help is offered until somebody has read it, and the hint goes after the first words.
-    (prefs.tabs !== 'strip' || main.includes('tabs')) && tabs.length, !recent.length && [load('helped', false), load('tried', 0)]]);
+    (prefs.tabs === 'cards' || main.includes('tabs')) && tabs.length,
+    // The block at the bottom is higher with them.
+    prefs.tabs === 'low' && !!strip.length, !recent.length && [load('helped', false), load('tried', 0)]]);
   // Another way round the app is rarely opened, and there is one cover only.
   if (seen && !bare && (keyboard ? screen.height : innerHeight) > innerWidth && document.fonts?.status !== 'loading') {
     const plan = plans[seen], now = of(seen === 'dark'), place = JSON.stringify([innerWidth, keyboard || innerHeight, devicePixelRatio, edges, mark]);

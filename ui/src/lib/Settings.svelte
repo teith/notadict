@@ -43,7 +43,7 @@
     {#if seeking && (wide || !part)}
       {#each found as f (f.part.id)}
         <h2><button onclick={() => choose(f.part.id)}>{t(f.part.name)}<Icon name="forward" /></button></h2>
-        <Options options={f.options} {host} />
+        <Options options={f.options} {host} found />
       {:else}
         <p role="status">{t('setNothing')}</p>
       {/each}

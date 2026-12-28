@@ -242,7 +242,8 @@
 
   // ---- A tap on a word looks it up.
   const letter = known("[\\p{L}\\p{M}\\p{N}'’-]", 'u', /[^\s\u0000-\u0026\u0028-\u002c\u002e\u002f\u003a-\u0040\u005b-\u0060\u007b-\u00bf\u2000-\u2018\u201a-\u206f\u3000-\u3003]/);
-  function wordAt(x, y) {
+  /** `found` gets the range where the word is. */
+  function wordAt(x, y, found) {
     const r = document.caretRangeFromPoint && document.caretRangeFromPoint(x, y);
     const p = !r && document.caretPositionFromPoint && document.caretPositionFromPoint(x, y);
     const node = r ? r.startContainer : p && p.offsetNode;
@@ -272,7 +273,9 @@
     };
     range.setStart(...edge(-1));
     range.setEnd(...edge(1));
-    if (![].some.call(range.getClientRects(), (b) => x >= b.left - 3 && x <= b.right + 3 && y >= b.top - 3 && y <= b.bottom + 3)) return '';
+    // With another text size older browsers tell where the word is in other units than the finger.
+    const k = unit();
+    if (![].some.call(range.getClientRects(), (b) => x >= b.left * k - 3 && x <= b.right * k + 3 && y >= b.top * k - 3 && y <= b.bottom * k + 3)) return '';
     let word = String(range);
     // Languages without spaces need a dictionary of the browser to find words.
     if (window.Intl && Intl.Segmenter && /[\u0e00-\u0eff\u3040-\u30ff\u3400-\u9fff]/.test(word)) {
@@ -281,9 +284,24 @@
       before.setEnd(node, at);
       const n = Math.min(String(before).length, word.length - 1);
       const part = new Intl.Segmenter(undefined, { granularity: 'word' }).segment(word).containing(n);
-      if (part) word = part.segment;
+      if (part) {
+        word = part.segment;
+        if (range.startContainer === range.endContainer) {
+          const from = range.startOffset + part.index;
+          range.setStart(range.startContainer, from);
+          range.setEnd(range.startContainer, from + word.length);
+        }
+      }
     }
+    if (found) found.range = range;
     return word.replace(/\u0301/g, '').replace(/^[-'’]+|[-'’]+$/g, '');
+  }
+  /** Positions inside a zoomed body are in its own units: what those on the screen are divided by, and where the body is. */
+  function inBody() {
+    const k = (parseFloat(document.body.style.zoom) || 100) / 100;
+    const page = document.body.getBoundingClientRect();
+    const real = page.width / (document.body.offsetWidth || 1);
+    return { k, page, scale: Math.abs(real - k) < 0.02 ? k : 1 };
   }
   // What an abbreviation means. There is no mouse to hover with on a phone.
   function tip(el) {
@@ -291,12 +309,8 @@
     b.className = 'notadict-tip';
     b.textContent = el.title;
     document.body.appendChild(b);
-    // Positions inside a zoomed body are in its own units.
-    const k = (parseFloat(document.body.style.zoom) || 100) / 100;
+    const { k, page, scale } = inBody();
     const r = el.getBoundingClientRect();
-    const page = document.body.getBoundingClientRect();
-    const real = page.width / (document.body.offsetWidth || 1);
-    const scale = Math.abs(real - k) < 0.02 ? k : 1;
     const left = Math.max(8, Math.min(r.left / scale, root.clientWidth / k - b.offsetWidth - 8));
     b.style.left = `${left - page.left / scale}px`;
     const below = r.bottom / scale + 6;
@@ -337,6 +351,15 @@
     }
   });
 
+  /** The word under a finger, or the one that a link there leads to, as the app is told about it. */
+  function apart(el, x, y, found) {
+    const a = el.closest && el.closest('a[href]');
+    const to = a && target(a.getAttribute('href').trim());
+    const word = a ? to && to.word : wordAt(x, y, found);
+    if (a && found) found.range = a;
+    return word ? { type: 'lookup', word, place: a ? to.place : undefined, apart: true } : null;
+  }
+
   // ---- Holding a word opens it in a new tab, a moment before the system would select it.
   {
     let wait, from, act, since;
@@ -352,13 +375,11 @@
       const el = e.target;
       act = () => {
         cancel();
-        const a = el.closest && el.closest('a[href]');
-        const to = a && target(a.getAttribute('href').trim());
-        const word = a ? to && to.word : wordAt(from.clientX, from.clientY);
-        if (!word) return;
+        const found = apart(el, from.clientX, from.clientY);
+        if (!found) return;
         select('none');
         held = true;
-        post({ type: 'lookup', word, place: a ? to.place : undefined, apart: true });
+        post(found);
       };
       wait = setTimeout(act, 400);
     }, { passive: true });
@@ -387,8 +408,30 @@
   // ---- Find on page. The app drives it, since a page is made of many frames.
   let marks = [];
   const signs = known('\\p{M}', 'gu', /[\u0300-\u036f\u0483-\u0489\u0591-\u05c7\u064b-\u065f]/g);
-  const plain = (c) => c.normalize('NFD').replace(signs, '').toLowerCase();
-  function find(query) {
+  // Soft hyphens, joiners, and the dots between syllables: "be·fin·den".
+  const unseen = /[\u00ad\u00b7\u200b-\u200d\u2027\u2060]/;
+  // Signs that make another letter: "schön" is not "schon", but "за́мок" is "замок" and "ёж" is "еж".
+  // From \u0900 on they are the vowels of Indian and other scripts.
+  const another = (sign, base) => (sign === '\u0306' ? /и/i.test(base) : /[\u0303\u0308\u030a\u030c\u0327\u0328]/.test(sign) ? !/е/i.test(base) : /[\u0900-\u1aaf\u3099\u309a]/.test(sign));
+  /** What a character is compared by. `before` ends with the letter that a sign belongs to. */
+  function plain(c, before, exact, cased) {
+    if (c < '\u0080') return cased ? c : c.toLowerCase();
+    if (unseen.test(c)) return '';
+    let out = '';
+    for (const x of c.normalize('NFD')) {
+      if (!x.replace(signs, '') && !(exact && another(x, (before + out).slice(-1)))) continue;
+      out += cased ? x : x.toLowerCase();
+    }
+    return out;
+  }
+  const inWord = known('[\\p{L}\\p{M}]', 'u', /[^\u0000-\u0040\u005b-\u0060\u007b-\u00a9\u00ab-\u00b4\u00b6-\u00b9\u00bb-\u00bf\u2000-\u2bff\u3000-\u3003]/);
+  // Thai, Lao, Burmese, Khmer, Japanese and Chinese have no spaces that would tell where a word ends.
+  const unspaced = /[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/;
+  const kind = (c) => (!c || unspaced.test(c) ? 0 : /\d/.test(c) ? 2 : inWord.test(c) ? 1 : 0);
+  /** One word goes on from `a` to `b`. The number of a homonym, "Bank1", is not a part of it. */
+  const joined = (a, b) => kind(a) > 0 && kind(a) === kind(b);
+  /** As in the other searches, quotes stand for the exact words, and a star for any beginning or end of a word. */
+  function find(query, exact, cased) {
     for (const m of [].concat(...marks)) {
       const parent = m.parentNode;
       while (m.firstChild) m.parentNode.insertBefore(m.firstChild, m);
@@ -396,18 +439,29 @@
       parent.normalize();
     }
     marks = [];
-    const want = [...query].map(plain).join('');
+    const quoted = /^["“”„«](.+)["“”»]$/.exec(query);
+    if (quoted) [exact, query] = [true, quoted[1].trim()];
+    let [starts, ends] = [exact, exact];
+    const starred = /^(\*?)([^*]+)(\*?)$/.exec(query);
+    if (starred && (starred[1] || starred[3])) [starts, query, ends] = [!starred[1], starred[2], !starred[3]];
+    let want = '';
+    for (const c of query) want += /\s/.test(c) ? ' ' : plain(c, want, exact, cased);
     if (!want) return;
     let hay = '';
     const from = []; // where each character of `hay` came from
     for (const node of texts(document.body)) {
       if (!node) { hay += '\n'; from.push(null); continue; }
       for (let i = 0; i < node.length; i++) {
-        for (const c of /\s/.test(node.data[i]) ? ' ' : plain(node.data[i])) { hay += c; from.push([node, i]); }
+        for (const c of /\s/.test(node.data[i]) ? ' ' : plain(node.data[i], hay.slice(-1), exact, cased)) { hay += c; from.push([node, i]); }
       }
     }
     const hits = [];
-    for (let at = hay.indexOf(want); at >= 0 && hits.length < 2000; at = hay.indexOf(want, at + want.length)) hits.push(at);
+    for (let at = hay.indexOf(want), next; at >= 0 && hits.length < 2000; at = hay.indexOf(want, next)) {
+      const end = at + want.length;
+      const whole = !(starts && joined(hay[at - 1], want[0])) && !(ends && joined(want[want.length - 1], hay[end]));
+      if (whole) hits.push(at);
+      next = whole ? end : at + 1;
+    }
     // From the end, so that splitting a node does not move what is before.
     for (const at of hits.reverse()) {
       const parts = new Map();
@@ -462,7 +516,7 @@
       document.body.style.zoom = `${m.value}%`;
       pinching = m.pinch !== false;
     } else if (m.type === 'find') {
-      find(m.text);
+      find(m.text, m.exact, m.cased);
       post({ type: 'found', text: m.text, count: marks.length });
     } else if (m.type === 'mark') {
       document.querySelectorAll('mark.on').forEach((x) => x.classList.remove('on'));
@@ -505,7 +559,7 @@
       const more = el.scrollWidth - el.clientWidth;
       // The whole article scrolls with its table, but text beside the table that fits has nothing to show.
       if (el.localName === 'article' && !wide) return false;
-      const { left, right } = el.getBoundingClientRect();
+      const box = el.getBoundingClientRect(), left = box.left * unit(), right = box.right * unit();
       wide = wide || (by > 0 ? left < -1 : right > innerWidth + 1) || (el.clientWidth > 0 && more > 1);
       if (more < 2 || !/auto|scroll/.test(getComputedStyle(el).overflowX)) continue;
       const at = getComputedStyle(el).direction === 'rtl' ? el.scrollLeft + more : el.scrollLeft;
@@ -525,7 +579,7 @@
     const own = e.target.closest && e.target.closest('input,select,textarea,audio,video');
     if (!rules || e.touches.length > 1 || own || !getSelection().isCollapsed) return;
     if (rules.zone && (rules.dir > 0 ? t.clientX : innerWidth - t.clientX) > rules.zone) return;
-    side = { x: t.screenX, y: t.screenY, held: false, told: false, on: false, trail: [] };
+    side = { x: t.screenX, y: t.screenY, from: t.clientX, held: false, told: false, on: false, trail: [] };
   }, { passive: true });
   addEventListener('touchmove', (e) => {
     if (!side) return;
@@ -544,7 +598,7 @@
     while (side.trail.length > 2 && e.timeStamp - side.trail[0][0] > 100) side.trail.shift();
     side.on = side.on || x >= rules.start;
     // Half-way there the app gets the list ready.
-    if (side.on || (!side.told && x >= rules.start / 2)) post({ type: 'swipe', x: side.on ? (x - rules.start) * rules.dir : 0, speed: 0 });
+    if (side.on || (!side.told && x >= rules.start / 2)) post({ type: 'swipe', from: side.from, x: side.on ? (x - rules.start) * rules.dir : 0, speed: 0 });
     side.told = side.told || x >= rules.start / 2;
   }, { passive: false });
   addEventListener('touchcancel', back);
@@ -555,6 +609,66 @@
     post({ type: 'swipe', x: (to[1] - rules.start) * rules.dir, speed: speed * rules.dir, end: true });
     side = null;
   });
+
+  // ---- A finger that goes sideways from a word opens it in a new tab, and holding is free to select it.
+  {
+    /** Where the finger must go: 1 to the right, -1 to the left, 0 for nowhere. */
+    let way = 0;
+    const FAR = 48;
+    let off = null;
+    /** Shows which word it is, darker once lifting the finger opens it. */
+    let shown = [];
+    const show = (range) => {
+      const { page, scale } = inBody();
+      shown = [].map.call(range.getClientRects(), (r) => {
+        const b = document.createElement('div');
+        b.className = 'notadict-word';
+        b.style.left = `${(r.left - page.left) / scale - 3}px`;
+        b.style.top = `${(r.top - page.top) / scale - 1}px`;
+        b.style.width = `${r.width / scale + 6}px`;
+        b.style.height = `${r.height / scale + 2}px`;
+        return document.body.appendChild(b);
+      });
+    };
+    addEventListener('message', (e) => { if (e.source === parent && e.data.type === 'wordSwipe') way = e.data.way; });
+    const drop = () => {
+      off = null;
+      for (const b of shown) b.remove();
+      shown = [];
+    };
+    addEventListener('touchstart', (e) => {
+      drop();
+      const t = e.touches[0];
+      const own = e.target.closest && e.target.closest('input,select,textarea,audio,video');
+      if (!way || e.touches.length > 1 || own || !getSelection().isCollapsed) return;
+      off = { x: t.screenX, y: t.screenY, at: [e.target, t.clientX, t.clientY], far: 0, word: null };
+    }, { passive: true });
+    addEventListener('touchmove', (e) => {
+      if (!off) return;
+      if (!way || e.touches.length > 1) return drop();
+      const t = e.touches[0];
+      const x = (t.screenX - off.x) * way, y = Math.abs(t.screenY - off.y);
+      if (!off.word) {
+        if (Math.abs(x) < 6 && y < 6) return;
+        if (e.defaultPrevented || held || !getSelection().isCollapsed || x < y * 1.2 || scrolls(e.target, way)) return drop();
+        const found = {};
+        off.word = apart(...off.at, found);
+        if (!off.word) return drop();
+        show(found.range);
+      }
+      // It turns up or down after all: from here on the page scrolls.
+      if (y > 8 && y * 2 > x) return drop();
+      if (e.cancelable) e.preventDefault();
+      off.far = x;
+      for (const b of shown) b.classList.toggle('ready', x >= FAR);
+    }, { passive: false });
+    addEventListener('touchcancel', drop);
+    // Not before the finger is lifted: one that has gone back by then has thought better of it.
+    addEventListener('touchend', () => {
+      if (off && off.word && off.far >= FAR) post(off.word);
+      drop();
+    });
+  }
 
   // ---- The line being read stays in its place while the article gets another width.
   /** Inside a zoomed body older browsers count in units of its own. */

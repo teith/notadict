@@ -44,6 +44,9 @@ const NEAR: u8 = 12;
 /// The note of an article that only leads to another one.
 const FORM: u8 = 31;
 
+/// So many bytes of open dictionaries are kept for the next question, and always the last one.
+const KEPT: usize = 24 << 20;
+
 /// Longest article that is read, in bytes: some encyclopedias have books in them.
 const LONG: usize = 400_000;
 
@@ -52,8 +55,8 @@ pub(super) struct State {
     /// Work that is under way, the one asked for last at the end. Two at most: each takes
     /// some memory, but going to another dictionary and back should not begin it anew.
     jobs: Mutex<Vec<Job>>,
-    /// The dictionary that was asked last.
-    open: Mutex<Option<(String, Arc<Open>)>>,
+    /// Dictionaries that were asked, the last one at the end, and how many times any was closed.
+    open: Mutex<(Vec<(String, Arc<Open>)>, usize)>,
     /// Those that could not be read while nobody looked. After the next start they get another try.
     failed: Mutex<HashSet<String>>,
 }
@@ -77,6 +80,10 @@ struct Open {
     speller: Mutex<Option<(Vec<String>, Option<Spelled>)>>,
 }
 impl Open {
+    /// In bytes, about.
+    fn memory(&self) -> usize {
+        self.roots.memory() + self.large.len()
+    }
     /// Whether the list is full of forms of words.
     fn forms(&self) -> bool {
         self.count * 3 <= self.roots.entries as usize * 2
@@ -398,11 +405,29 @@ impl Engine {
     fn open_related(&self, info: &Info, live: &Live) -> Option<Arc<Open>> {
         let name = Self::cache_name(info, "kin");
         let mut open = self.related.open.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, kept)) = open.as_ref().filter(|o| o.0 == name) {
-            return Some(kept.clone());
+        if let Some(i) = open.0.iter().position(|o| o.0 == name) {
+            let kept = open.0.remove(i);
+            open.0.push(kept.clone());
+            return Some(kept.1);
         }
+        // Several are opened at a time.
+        let closed = open.1;
+        drop(open);
         let now = self.open_files(info, live)?;
-        *open = Some((name, now.clone()));
+        let mut open = self.related.open.lock().unwrap_or_else(|e| e.into_inner());
+        // Its files may have been made anew meanwhile.
+        if open.1 == closed && open.0.iter().all(|o| o.0 != name) {
+            open.0.push((name, now.clone()));
+            let mut left = KEPT;
+            let fits = |o: &&(String, Arc<Open>)| {
+                let room = left > 0;
+                left = left.saturating_sub(o.1.memory());
+                room
+            };
+            let fit = open.0.iter().rev().take_while(fits).count();
+            let gone = open.0.len() - fit;
+            open.0.drain(..gone);
+        }
         Some(now)
     }
 
@@ -570,7 +595,9 @@ impl Engine {
     /// The next question opens its files anew.
     fn close_related(&self, info: &Info) {
         let name = Self::cache_name(info, "kin");
-        self.related.open.lock().unwrap_or_else(|e| e.into_inner()).take_if(|o| o.0 == name);
+        let mut open = self.related.open.lock().unwrap_or_else(|e| e.into_inner());
+        open.0.retain(|o| o.0 != name);
+        open.1 += 1;
     }
 
     /// Goes on with the files of a dictionary: first the one that needs only its headwords,
@@ -809,14 +836,52 @@ impl Engine {
         let (info, live) = self.live(id)?;
         let open = self.open_related(&info, &live);
         let ready = live.words().count >= MOST;
+        let (shown, _, list) = self.near(&info, &live, open.as_deref(), word)?;
+        let part = |(by, words): &(String, Vec<String>)| json!({ "by": by, "words": words });
+        let groups: Vec<_> = list.iter().map(|g| json!({ "kind": g.kind, "parts": g.parts.iter().map(part).collect::<Vec<_>>() })).collect();
+        Ok(json!({
+            "word": shown,
+            "groups": groups,
+            "roots": ready || open.is_some(),
+            "ties": ready || open.as_ref().is_some_and(|o| o.ties.is_some()),
+        }))
+    }
+
+    /// The same for several dictionaries: how the first of them writes the word, all groups as one list, and
+    /// how many dictionaries have files that are still to be made. `of` has pairs of an id and the word as that
+    /// dictionary writes it.
+    pub(super) fn related_all(&self, of: &Value) -> Result<Value> {
+        let of: Vec<_> = of.as_array().into_iter().flatten().filter_map(|d| Some((self.live(d["id"].as_str()?).ok()?, d["word"].as_str()?))).collect();
+        let answers = each(of, |((info, live), word)| {
+            let open = self.open_related(&info, &live);
+            let ready = live.words().count >= MOST || is_bank(&info) || open.as_ref().is_some_and(|o| o.ties.is_some());
+            // One damaged dictionary is no reason to show nothing of the others.
+            let (shown, about, groups) = self.near(&info, &live, open.as_deref(), word).unwrap_or_default();
+            (Asked { keys: [fold(word), about], shown, live, open, groups }, ready)
+        });
+        let left = answers.iter().filter(|a| !a.1).count();
+        let mut answers: Vec<Asked> = answers.into_iter().map(|a| a.0).collect();
+        let word = answers.iter().find_map(|a| a.shown.clone());
+        alike::without_forms(&mut answers);
+        alike::without_outvoted(&mut answers);
+        let part = |(by, words): (String, Vec<String>)| json!({ "by": by, "words": words });
+        let groups: Vec<_> = joined(answers.into_iter().map(|a| a.groups).collect()).into_iter().map(|g| json!({ "kind": g.kind, "parts": g.parts.into_iter().map(part).collect::<Vec<_>>() })).collect();
+        Ok(json!({ "word": word, "groups": groups, "left": left }))
+    }
+
+    /// How the dictionary writes a word, if it has it, the folded word that its article is about, and groups of
+    /// words near that one.
+    fn near(&self, info: &Info, live: &Live, open: Option<&Open>, word: &str) -> Result<(Option<String>, String, Vec<Group>)> {
         let key = fold(word);
-        let near_to = |key: String| Near { live: &live, open: open.as_deref(), writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), hints: HashMap::new(), forms: HashSet::new(), groups: Groups::default() };
+        let near_to = |key: String| Near { live, open, writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), hints: HashMap::new(), forms: HashSet::new(), root: None, groups: Groups::default() };
         let mut near = near_to(key);
-        let shown = near.find(&info, word)?;
-        // "Fand" has an article, and says nothing of "finden".
-        for base in if shown.is_some() { self.bases(&live, &near)? } else { vec![] } {
+        let shown = near.find(info, word)?.map(|w| near.large(&w).unwrap_or(w));
+        // "Fand" has an article, and says nothing of "finden". "Befinden" stands apart from "erfinden" without it.
+        let mut bases = if shown.is_some() { self.bases(live, &near)? } else { vec![] };
+        bases.extend(near.root.take().filter(|r| !bases.contains(r)));
+        for base in bases {
             let mut of = near_to(fold(&base));
-            of.find(&info, &base)?;
+            of.find(info, &base)?;
             let family = of.groups.list.into_iter().filter(|g| g.kind == "family").flat_map(|g| g.parts).flat_map(|p| p.1);
             for w in std::iter::once(base.clone()).chain(family) {
                 let key = fold(&w);
@@ -836,17 +901,114 @@ impl Engine {
             near.groups.list = list;
         }
         if let Some(open) = near.open {
-            self.without_forms(open, &live, &near.key, &mut near.groups.list)?;
+            self.without_forms(open, live, &near.key, &mut near.groups.list)?;
         }
-        let part = |(by, words): &(String, Vec<String>)| json!({ "by": by, "words": words });
-        let groups: Vec<_> = near.groups.list.iter().map(|g| json!({ "kind": g.kind, "parts": g.parts.iter().map(part).collect::<Vec<_>>() })).collect();
-        Ok(json!({
-            "word": shown,
-            "groups": groups,
-            "roots": ready || open.is_some(),
-            "ties": ready || open.as_ref().is_some_and(|o| o.ties.is_some()),
-        }))
+        Ok((shown, near.key, near.groups.list))
     }
+}
+
+/// What one of several dictionaries answers.
+pub(super) struct Asked {
+    /// The folded word, and the one that its article is about: "befinden" for "befindet".
+    keys: [String; 2],
+    shown: Option<String>,
+    live: Arc<Live>,
+    open: Option<Arc<Open>>,
+    groups: Vec<Group>,
+}
+impl Asked {
+    pub(super) fn keys(&self) -> &[String] {
+        &self.keys
+    }
+    pub(super) fn rules(&self) -> Option<&family::Rules> {
+        self.open.as_ref().map(|o| &o.roots.rules)
+    }
+    /// Words of one root.
+    pub(super) fn family(&self) -> impl Iterator<Item = &String> {
+        self.groups.iter().filter(|g| g.kind == "family").flat_map(|g| &g.parts).flat_map(|p| &p.1)
+    }
+    /// Whether a folded word is one of its main words.
+    pub(super) fn has(&self, key: &str) -> bool {
+        let Some(open) = self.open.as_deref().filter(|o| o.roots.filter.maybe(key)) else { return false };
+        self.live.words().some(key, SAME).is_ok_and(|found| found.iter().any(|e| open.roots.mains.has(e.0)))
+    }
+    pub(super) fn keep_in_family(&mut self, f: impl Fn(&str) -> bool) {
+        for g in self.groups.iter_mut().filter(|g| g.kind == "family") {
+            g.parts.iter_mut().for_each(|p| p.1.retain(|w| f(w)));
+            g.parts.retain(|p| !p.1.is_empty());
+        }
+        self.groups.retain(|g| !g.parts.is_empty());
+    }
+}
+
+/// Groups of several dictionaries as one list. A word stands in it once among those that are close by their meaning,
+/// and once among those of one root, whatever case it has. First come words that more dictionaries name, or name early:
+/// "brechen" stands at the head of the family of "Bruch" even if only one dictionary knows that, and "Knochenbruch" far down
+/// in the lists of two.
+fn joined(all: Vec<Vec<Group>>) -> Vec<Group> {
+    /// How little the place in one dictionary counts beside the number of dictionaries.
+    const PLACE: f32 = 10.0;
+    /// A word with everything that was said of it.
+    struct Word {
+        /// How many dictionaries write it so.
+        written: Vec<(String, usize)>,
+        /// How many dictionaries put it there, by the place in [`ORDER`], and the first part it stood in.
+        kinds: Vec<(usize, usize, String)>,
+        /// The sum over dictionaries, more for a place near the beginning.
+        weight: f32,
+    }
+    let mut words: Vec<Word> = Vec::new();
+    let mut known: HashMap<(usize, String), usize> = HashMap::new();
+    for list in all {
+        // One dictionary counts once.
+        let mut told = HashSet::new();
+        for g in list {
+            let Some(kind) = ORDER.iter().position(|k| *k == g.kind) else { continue };
+            for (by, at, w) in g.parts.into_iter().flat_map(|(by, words)| words.into_iter().enumerate().map(move |(at, w)| (by.clone(), at, w))) {
+                let i = *known.entry((set_of(g.kind), leaf::unstressed(&w).to_lowercase())).or_insert_with(|| {
+                    words.push(Word { written: vec![], kinds: vec![], weight: 0.0 });
+                    words.len() - 1
+                });
+                if !told.insert((i, kind)) {
+                    continue;
+                }
+                words[i].weight += 1.0 / (PLACE + at as f32);
+                match words[i].written.iter_mut().find(|x| x.0 == w) {
+                    Some(x) => x.1 += 1,
+                    None => words[i].written.push((w, 1)),
+                }
+                match words[i].kinds.iter_mut().find(|x| x.0 == kind) {
+                    Some(x) => x.1 += 1,
+                    None => words[i].kinds.push((kind, 1, by)),
+                }
+            }
+        }
+    }
+    let weak = |kind: usize| matches!(ORDER[kind], "see" | "link" | "card");
+    let mut out: Vec<Vec<(f32, String, String)>> = ORDER.iter().map(|_| vec![]).collect();
+    let elsewhere = |w: &str| (1..3).any(|set| known.contains_key(&(set, leaf::unstressed(w).to_lowercase())));
+    for w in words {
+        // The kind that most name; that it is only mentioned counts when nobody says more.
+        let Some((kind, times, by)) = w.kinds.into_iter().min_by_key(|(kind, times, _)| (weak(*kind), std::cmp::Reverse(*times), *kind)) else { continue };
+        let Some((word, _)) = w.written.into_iter().rev().max_by_key(|x| x.1) else { continue };
+        if !(weak(kind) && elsewhere(&word)) {
+            out[kind].push((if ORDER[kind] == "family" { w.weight } else { times as f32 }, by, word));
+        }
+    }
+    let mut list = Vec::new();
+    for (kind, mut words) in ORDER.into_iter().zip(out).filter(|g| !g.1.is_empty()) {
+        words.sort_by(|a, b| b.0.total_cmp(&a.0));
+        words.truncate(SHOWN);
+        let mut parts: Vec<(String, Vec<String>)> = Vec::new();
+        for (_, by, word) in words {
+            match parts.iter_mut().find(|p| p.0 == by) {
+                Some(p) => p.1.push(word),
+                None => parts.insert(if by.is_empty() { 0 } else { parts.len() }, (by, vec![word])),
+            }
+        }
+        list.push(Group { kind, parts });
+    }
+    list
 }
 
 /// Looks at some articles all over the dictionary.
@@ -1368,6 +1530,14 @@ struct Group {
     /// Words by what they have in common, when that can be told.
     parts: Vec<(String, Vec<String>)>,
 }
+/// Which of the sets in [`Groups::seen`] a kind belongs to.
+fn set_of(kind: &str) -> usize {
+    match kind {
+        "family" | "phrase" => 1,
+        "topic" => 2,
+        _ => 0,
+    }
+}
 #[derive(Default)]
 struct Groups {
     list: Vec<Group>,
@@ -1377,18 +1547,11 @@ struct Groups {
 }
 impl Groups {
     fn add(&mut self, kind: &'static str, by: &str, word: String, key: String) {
-        let set = match kind {
-            // The weakest groups have only what no other has.
-            "see" | "link" | "card" => {
-                if self.seen.iter().any(|s| s.contains(&key)) {
-                    return;
-                }
-                0
-            }
-            "family" | "phrase" => 1,
-            "topic" => 2,
-            _ => 0,
-        };
+        let set = set_of(kind);
+        // The weakest groups have only what no other has.
+        if matches!(kind, "see" | "link" | "card") && self.seen.iter().any(|s| s.contains(&key)) {
+            return;
+        }
         if !self.seen[set].insert(key) {
             return;
         }
@@ -1433,6 +1596,8 @@ struct Near<'a> {
     hints: HashMap<String, Hint>,
     /// Other forms of the word: they lead to the article that is open.
     forms: HashSet<String>,
+    /// The word that this one has another beginning before: "finden" for "befinden".
+    root: Option<String>,
     groups: Groups,
 }
 enum Hint {
@@ -1562,6 +1727,16 @@ impl Near<'_> {
         })
     }
 
+    /// The word that was asked for as its articles write it, where the list has small letters only and all
+    /// of them begin with a large one: "macht" is a noun there, and "essen" may be both.
+    fn large(&self, word: &str) -> Option<String> {
+        let large = &self.open?.large;
+        let own = self.live.words().some(&fold(word), SAME).ok()?;
+        let mut bits = own.iter().filter(|e| e.1.word == word).map(|e| large.get(e.0 as usize).copied());
+        let first = bits.next()?.filter(|b| ![0, OTHERWISE].contains(b))?;
+        bits.all(|b| b == Some(first)).then(|| with_capitals(word, first))
+    }
+
     /// Remembers what tells which of two words that differ by a capital letter is meant.
     fn hint(&mut self, word: &str, hint: impl FnOnce() -> Hint) {
         if self.open.is_some_and(|o| o.roots.habits.small) && !self.hints.contains_key(word) {
@@ -1671,6 +1846,14 @@ impl Near<'_> {
         Ok(out)
     }
 
+    /// "S132" where "S001" is there too: pages of a source or an appendix. "Z8000" is a name.
+    fn numbered(&self, word: &str) -> bool {
+        let letters = word.len() - word.trim_start_matches(|c: char| c.is_ascii_uppercase()).len();
+        let (code, number) = word.split_at(letters);
+        (1..=3).contains(&letters) && (3..=5).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit())
+            && (1..=3).any(|n| self.look(&fold(&format!("{code}{n:0len$}", len = number.len())), None).is_some())
+    }
+
     /// Puts a word on the screen, unless it is the word itself, a sentence or not in the
     /// same writing: those are translations, abbreviations, marks of grammar.
     fn show(&mut self, kind: &'static str, by: &str, mut word: String) {
@@ -1678,9 +1861,22 @@ impl Near<'_> {
         if word.starts_with(['@', '↑']) || word.contains('=') || word.contains("&amp;") {
             return;
         }
+        // "Infinitiv, substantivierter" is a page of a grammar that has a list of such words. "Kleene, Stephen" is a name.
+        let turned = |w: &str| w.split_once(", ").is_some_and(|w| w.1.starts_with(char::is_lowercase)) && rel::without_end(w).is_none();
+        if kind == "near" && turned(&word) && !turned(&self.shown) {
+            return;
+        }
+        if kind != "topic" && self.numbered(&word) && !self.numbered(&self.shown) {
+            return;
+        }
         // "bank_2" is the second page of "bank".
         if let Some(bare) = word.trim_end_matches(|c: char| c.is_ascii_digit()).strip_suffix('_').filter(|b| b.len() + 1 < word.len()) {
             word = self.word(bare).unwrap_or(word);
+        }
+        // "ENCARTA_0973", "INDEX | HELP": how a dictionary calls its own pages.
+        let page = |w: &str| w.contains('|') || w.rsplit_once('_').is_some_and(|w| w.1.len() > 1 && w.1.bytes().all(|b| b.is_ascii_digit()));
+        if page(&word) && !page(&self.shown) {
+            return;
         }
         let mut key = fold(&word);
         let bare = bare(&key);
@@ -2061,6 +2257,11 @@ impl Near<'_> {
         const VOWELS: usize = 24;
         const ALIKE: f32 = 1.9;
         const HELP: f32 = 1.4;
+        const SHORTER: usize = 12;
+        /// So many words with another vowel stand first in the list.
+        const FIRST: usize = 3;
+        /// Shorter words end others by chance.
+        const ROOT: usize = 4;
         // With their help it may be less, but a small dictionary has not taught much.
         let taught = (open.count as f32 / 10_000.0).ln() / 6f32.ln();
         let enough = ALONE - 0.8 * taught.clamp(0.0, 1.0);
@@ -2084,30 +2285,68 @@ impl Near<'_> {
             k.sure += if help > 0.0 { help.max(nothing(k)) } else { nothing(k) };
         }
         found.retain(|k| k.sure >= enough);
-        let usual = family::usual(&open.roots.rules, self, &w, &mut found, enough);
+        let rules = &open.roots.rules;
+        let mut usual = family::usual(rules, self, &w, &mut found, enough);
+        let beginning = |k: &family::Kin| w.len() > k.word.len() && w.ends_with(&k.word) && family::is_usual(rules, &w[..w.len() - k.word.len()], k.word.len(), 0.0);
+        if !found.iter().any(|k| beginning(k)) {
+            if let Some(word) = family::root(rules, self, &w, enough) {
+                found.retain(|k| k.word != word);
+                usual.insert(word.clone());
+                found.push(family::Kin { word, sure: enough, way: family::Way::Before, compound: false });
+            }
+        }
         // "Befund" beside "befinden": here only the articles can tell.
-        let mut turned = family::vowels(self, &w);
+        let mut turned = family::vowels(rules, self, &w);
         turned.retain(|k| !found.iter().any(|f| f.word == k.word));
         turned.dedup_by(|a, b| a.word == b.word);
         turned.truncate(VOWELS);
         let doubtful: Vec<String> = turned.iter().map(|k| String::from_utf16_lossy(&k.word)).collect();
-        for (mut k, other) in turned.into_iter().zip(self.speeches(&doubtful, habits)?) {
-            let said = mine.echoes(&other, family::common(&k.word, &w)) * if own_language { 0.6 } else { 1.0 };
-            let near = || other.names(&k.word, &w).max(mine.names(&w, &k.word)) > 0.0;
+        let one_root = |w: &[u16], mine: &Speech, k: &[u16], other: &Speech, short: f32| {
+            let said = mine.echoes(other, family::common(k, w)) * if own_language { 0.6 } else { 1.0 };
+            let near = || other.names(k, w).max(mine.names(w, k)) > 0.0;
             // "Hello" and "hell" are translations of "hallo" and "Hölle".
-            let alike = match family::consonants(&k.word) {
+            let alike = match family::consonants(k).min(family::consonants(w)) {
                 0..=2 => false,
-                3 => said >= ALIKE || said >= HELP && near(),
+                3 => said >= short || said >= HELP && near(),
                 _ => said >= HELP,
             };
-            if alike || other.has(&w, own_language) || mine.has(&k.word, own_language) {
-                k.sure = enough;
-                found.push(k);
+            // "Sich in Feindschaft befinden" explains "befeinden", and does not say where it comes from.
+            alike || (other.has(w, own_language) || mine.has(k, own_language)) && !family::parted(rules, self, w, k)
+        };
+        let mut unsaid = Vec::new();
+        for (mut k, other) in turned.into_iter().zip(self.speeches(&doubtful, habits)?) {
+            k.sure = enough;
+            if one_root(&w, &mine, &k.word, &other, ALIKE) { &mut found } else { &mut unsaid }.push(k);
+        }
+        // "Состояние" and "данные осмотра" do not tell that they are of one root, but "finden" and "Fund" do.
+        let shorter: Vec<(usize, [Vec<u16>; 2])> = unsaid.iter().enumerate()
+            .flat_map(|(i, k)| family::without_beginning(rules, self, &w, &k.word).into_iter().map(move |p| (i, p))).take(SHORTER).collect();
+        if !shorter.is_empty() {
+            // Or "Befund" stands further down in the article, in a table or a remark at its end.
+            let there: HashSet<Vec<u16>> = own.html.iter()
+                .flat_map(|html| fulltext::words(&text::plain(short(html))).filter_map(|w| letters(&w.0)).collect::<Vec<_>>()).collect();
+            let words: Vec<String> = shorter.iter().flat_map(|p| &p.1).map(|w| String::from_utf16_lossy(w)).collect();
+            for ((i, [a, b]), said) in shorter.iter().zip(self.speeches(&words, habits)?.chunks(2)) {
+                let k = &unsaid[*i];
+                let inside = there.contains(&k.word) && (own_language || !mine.means.contains(&k.word)) && !family::parted(rules, self, &w, &k.word);
+                // That both take the same beginning speaks for them too.
+                if (inside || one_root(a, &said[0], b, &said[1], HELP)) && !found.iter().any(|f| f.word == k.word) {
+                    found.push(k.clone());
+                }
             }
         }
-        // Compounds come after the words made of this one alone: there can be hundreds.
-        let compound = |k: &family::Kin| k.compound && k.word.len() > w.len();
-        found.sort_by(|a, b| compound(a).cmp(&compound(b)).then(b.sure.total_cmp(&a.sure)));
+        // "Befingern" beside "befinden": nothing but letters speaks for it. That its explanation has "befindet" says nothing.
+        let doubtful: Vec<Vec<u16>> = found.iter().filter(|k| matches!(k.way, family::Way::Turn | family::Way::Front) && (family::apart(rules, self, &w, &k.word) || family::parted(rules, self, &w, &k.word)))
+            .map(|k| k.word.clone()).collect();
+        let words: Vec<String> = doubtful.iter().map(|w| String::from_utf16_lossy(w)).collect();
+        let apart: Vec<&Vec<u16>> = doubtful.iter().zip(self.speeches(&words, habits)?)
+            .filter(|(k, other)| mine.echoes(other, family::common(k, &w)) <= 0.0).map(|(k, _)| k).collect();
+        found.retain(|k| !apart.contains(&&k.word));
+        // Compounds come after the words made of this one alone: there can be hundreds. "Brechen" stands before
+        // "Abbruch" and "Ausbruch", and not where nobody looks.
+        let first: Vec<Vec<u16>> = found.iter().filter(|k| k.way == family::Way::Vowel).take(FIRST).map(|k| k.word.clone()).collect();
+        let place = |k: &family::Kin| (k.compound && k.word.len() > w.len(), first.iter().position(|f| *f == k.word).unwrap_or(FIRST));
+        found.sort_by(|a, b| place(a).cmp(&place(b)).then(b.sure.total_cmp(&a.sure)));
         found.truncate(SHOWN);
         let keys: Vec<String> = found.iter().map(|k| String::from_utf16_lossy(&k.word)).collect();
         let entries: Vec<Vec<(u32, Entry)>> = keys.iter().map(|k| self.entries_of(k).unwrap_or_default()).collect();
@@ -2119,9 +2358,18 @@ impl Near<'_> {
             let back = back(k);
             let large = |w: &str| w.starts_with(char::is_uppercase);
             // "Rostand" and "stand", "Haltestellen" and "stellen". "Absehen" may have "absehen" beside it.
-            let alike: Vec<(u32, Entry)>;
+            let mut alike: Vec<(u32, Entry)>;
             let entries = if usual.contains(&k.word) {
                 alike = entries.iter().filter(|e| large(&e.1.word) == large(shown)).cloned().collect();
+                &alike
+            } else if k.compound && back {
+                // "Grün" may stand before "grün", which is in "tiefgrün".
+                alike = entries.clone();
+                alike.sort_by_key(|e| large(&e.1.word) != large(shown));
+                &alike
+            } else if k.way == family::Way::Vowel && entries.iter().any(|e| marks(&e.1.word) != marks(&entries[0].1.word)) {
+                // "Gebären" beside "Geburt", and not "Gebaren".
+                alike = self.nearest(entries, &mine, &w, k, habits);
                 &alike
             } else {
                 entries
@@ -2132,6 +2380,7 @@ impl Near<'_> {
             if k.compound && back && !large(long) && large(short) {
                 continue;
             }
+            let name = word.clone();
             // "Schonzeit" has nothing to do with "schön", but "häuslich" has with "Haus".
             if same || k.way == family::Way::Vowel {
                 self.show("family", "", word);
@@ -2150,23 +2399,43 @@ impl Near<'_> {
                     self.show("family", "", word);
                 }
             }
+            // "Finden" in "befinden", and in "wiederfinden" too.
+            let inside = !k.compound && k.word.len() >= ROOT && beginning(k);
+            if inside && self.groups.seen[1].contains(&fold(&name)) && self.root.as_ref().is_none_or(|r| r.chars().count() > name.chars().count()) {
+                self.root = Some(name);
+            }
         }
         Ok(())
+    }
+
+    /// The entry of a folded word whose article has most in common with that of `w`.
+    fn nearest(&self, entries: &[(u32, Entry)], mine: &Speech, w: &[u16], k: &family::Kin, habits: &Habits) -> Vec<(u32, Entry)> {
+        const READ: usize = 4;
+        let near = |e: &Entry| {
+            let Ok(Article::Html(html)) = self.live.dict().and_then(|d| d.article(&e.word, e.loc)) else { return 0.0 };
+            let mut other = Speech::default();
+            other.add(&html, &rel::read(short(&html), &e.fold, Custom::default(), &mut |_| false), &e.fold, habits);
+            mine.echoes(&other, family::common(&k.word, w)) + other.names(&k.word, w)
+        };
+        let best = entries.iter().filter(|e| self.main(e.0)).take(READ).map(|e| (near(&e.1), e)).reduce(|a, b| if b.0 > a.0 { b } else { a });
+        best.map(|b| b.1.clone()).into_iter().collect()
     }
 
     /// What articles of folded words say, those of the first ones: reading is the slowest part
     /// of an answer.
     fn speeches(&self, words: &[String], habits: &Habits) -> Result<Vec<Speech>> {
-        const ASKED: usize = 32;
+        const ASKED: usize = 64;
         const PIECES: usize = 5;
         const BYTES: usize = 800_000;
+        /// Words that are read before those that come after them, if unpacking is quick.
+        const FIRST: usize = 24;
         let mut all: Vec<Speech> = words.iter().map(|_| Speech::default()).collect();
         let (mut places, mut pieces) = (Vec::new(), HashSet::new());
         let heavy = self.live.dict()?.heavy();
-        for (i, w) in words.iter().enumerate().take(if heavy { ASKED * 2 } else { ASKED }) {
+        for (i, w) in words.iter().enumerate().take(ASKED) {
             let mut entries = self.entries_of(w)?;
             entries.retain(|e| self.main(e.0));
-            for (_, e) in entries.into_iter().take(4) {
+            for (_, e) in entries.into_iter().take(ARTICLES) {
                 // Where unpacking takes long, only words in the pieces that the first ones need.
                 if !heavy || pieces.len() < PIECES || pieces.contains(&e.loc.0) {
                     pieces.insert(e.loc.0);
@@ -2175,7 +2444,7 @@ impl Near<'_> {
             }
         }
         // Neighbours in the file are unpacked together.
-        places.sort_by_key(|p| (p.0, p.1));
+        places.sort_by_key(|p| (if heavy { 0 } else { p.1 / FIRST }, p.0, p.1));
         let mut read = 0;
         for (_, i, e) in places {
             if read > BYTES {
@@ -2408,5 +2677,24 @@ impl Headwords for Near<'_> {
     }
     fn has(&self, word: &[u16]) -> bool {
         self.look(&String::from_utf16_lossy(word), None).is_some_and(|w| w.1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two dictionaries know the compounds of "Bruch", and only one of them says that "brechen" is of the same root.
+    #[test]
+    fn what_one_dictionary_names_early_stays_near_the_top() {
+        let list = |kind: &'static str, words: &[&str]| vec![Group { kind, parts: vec![(String::new(), words.iter().map(|w| w.to_string()).collect())] }];
+        let compounds = ["Abbruch", "Aufbruch", "Ausbruch", "Einbruch", "Umbruch", "Steinbruch", "Schiffbruch", "Ehebruch", "Wortbruch", "Rohrbruch", "Dammbruch", "Beinbruch"];
+        let first = [&["brechen"], &compounds[..], &["Kniebruch"]].concat();
+        let order = |kind: &'static str| joined(vec![list(kind, &first), list(kind, &compounds)]).remove(0).parts.remove(0).1;
+        let family = order("family");
+        assert!(family.iter().position(|w| w == "brechen").unwrap() < 12, "{family:?}");
+        assert_eq!((&family[0][..], &family[13][..]), ("Abbruch", "Kniebruch"));
+        // Among words of a like meaning only the number of dictionaries counts.
+        assert_eq!(order("syn")[12], "brechen");
     }
 }

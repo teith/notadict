@@ -37,7 +37,9 @@ internal object Direct {
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(tree))
         val columns = arrayOf(Document.COLUMN_DISPLAY_NAME, Document.COLUMN_DOCUMENT_ID, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
         val out = StringBuilder()
-        context.contentResolver.query(children, columns, null, null, null)?.use { c ->
+        // Without an answer the folder may be out of reach, which is not the same as empty.
+        val found = context.contentResolver.query(children, columns, null, null, null) ?: throw Exception("the folder cannot be read")
+        found.use { c ->
             while (c.moveToNext()) {
                 val size = if (c.getString(2) == Document.MIME_TYPE_DIR) "" else c.getLong(3)
                 for (part in listOf(c.getString(0), DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(1)), size, c.getLong(4))) out.append(part).append('\u0000')

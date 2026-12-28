@@ -6,10 +6,11 @@
   import type { FrameMessage } from './lib/Card.svelte';
   import { bar, buttons, places, type ButtonId, type Place } from './lib/bars.svelte';
   import DictIcon, { learn } from './lib/DictIcon.svelte';
+  import DictStrip from './lib/DictStrip.svelte';
   import { drop, favorites, keep, kept } from './lib/favorites.svelte.ts';
   import { fit } from './lib/fit';
   import Grip from './lib/Grip.svelte';
-  import { group, muted, unmute, within } from './lib/groups.svelte';
+  import { group, joinGroups, muted, unmute, within } from './lib/groups.svelte';
   import { count, problem, t } from './lib/i18n';
   import { language } from './lib/language.svelte';
   import { WordList } from './lib/headwords.svelte.ts';
@@ -22,12 +23,12 @@
   import Page from './lib/Page.svelte';
   import { SEATS, WordPage } from './lib/page.svelte.ts';
   import { lookedThrough } from './lib/recordings.svelte.ts';
-  import { onscroll } from './lib/lists.svelte';
+  import { onscroll, whole as wholeList } from './lib/lists.svelte';
   import Rows from './lib/Rows.svelte';
   import { dueCount } from './lib/learn.svelte';
   import SideArrows from './lib/SideArrows.svelte';
   import { opened } from './lib/opened';
-  import { cache, load, look, paint, painted, panelOn, prefs, setSystemDynamic, setSystemFont, store, tiedMay, tiedOn } from './lib/settings.svelte.ts';
+  import { cache, load, look, paint, painted, panelOn, prefs, setSystemDynamic, setSystemFont, setView, sizeNear, sizeOf, store, tiedMay, tiedOn } from './lib/settings.svelte.ts';
   import { film } from './lib/film.svelte.ts';
   import { play, whySilent } from './lib/sound';
   import { countDict, countWord, stats } from './lib/stats.svelte';
@@ -52,7 +53,7 @@
    * quicker; until then nothing is where these belong.
    */
   let more = $state.raw<Partial<typeof import('./lib/more')>>({});
-  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, DictInfo, Dicts, Favorites, Film, goOn, GroupPick, Headwords, Help, NoteEdit,
+  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, DictInfo, Dicts, Ends, Favorites, Film, goOn, GroupPick, Headwords, Help, NoteEdit,
     Progress, Reading, RelatedWords, Review, Settings, Sheet, TabCards, Texts, wish, WordPanel } = $derived(more);
   const read = () => import('./lib/more').then((all) => void (more = all), () => {});
 
@@ -410,6 +411,7 @@
       return true;
     }
     if (listing) {
+      still();
       listing = false;
       return true;
     }
@@ -465,12 +467,52 @@
       });
     },
     /** Two fingers: 0 when they come down, then how much farther apart they are. */
-    pinch(ratio: number) {
-      if (!ratio) pinchFrom = prefs.scale;
-      else if (reading) prefs.scale = Math.round(Math.min(300, Math.max(50, pinchFrom * ratio)) / 5) * 5;
+    pinch(ratio: number, y = 0) {
+      if (!ratio) return void squeeze(y);
+      if (!pinched) return;
+      pinched.ratio = ratio;
+      pinched.go?.();
     },
   });
-  let pinchFrom = 100;
+  /** What two fingers are changing; `go` is there once the line between them is known. */
+  let pinched: { ratio: number; go?: () => void } | undefined;
+  async function squeeze(y: number) {
+    pinched = undefined;
+    const view = reading && prefs.pinch && !overlay && page?.view;
+    const id = view && view.at(y);
+    if (!id) return;
+    const mine: { ratio: number; go?: () => void } = { ratio: 1 };
+    pinched = mine;
+    const from = prefs.pinch === 'all' ? prefs.scale : sizeOf(id);
+    const stay = await view.steady(y);
+    let last = from;
+    mine.go = () => {
+      const to = sizeNear(from * mine.ratio);
+      if (to === last) return;
+      last = to;
+      stay();
+      sized(id, to);
+    };
+    mine.go();
+  }
+  /** Two fingers on this article have chosen a size: its own in percent of the common one, or the common one. */
+  function sized(id: string, to: number) {
+    if (prefs.pinch === 'all') {
+      prefs.scale = to;
+      return say(`${t('fontSize')}: ${to}%`);
+    }
+    setView(id, { scale: to });
+    // Whoever wanted larger letters everywhere finds the way here.
+    say(`${dicts.find((d) => d.id === id)?.name ?? ''}: ${to}%`, to === 100 ? undefined : { label: t('sizeForAll'), run: () => void sizeAll(() => (prefs.scale * to) / 100, id) });
+  }
+  /** The common size. Sizes of dictionaries are counted from it, so they go along; the one that it comes from has none any more. */
+  async function sizeAll(to: () => number, like?: string) {
+    const stay = await page?.view?.steady();
+    stay?.();
+    const size = to();
+    if (like) setView(like, { scale: undefined });
+    prefs.scale = sizeNear(size);
+  }
   /** One screen on, whatever is on it. */
   function leaf(by: number) {
     if (listing) return tiedList?.flip(by);
@@ -480,10 +522,14 @@
   }
 
   /** To the very end of it, or to the start. */
-  function leafFar(by: number) {
+  async function leafFar(by: number) {
     if (listing) return tiedList?.edge(by);
     if (screen.at === 'word') return page?.view?.edge(by);
     const box = main ?? list;
+    if (by > 0) {
+      wholeList();
+      await tick();
+    }
     box?.scrollTo({ top: by < 0 ? 0 : box.scrollHeight, behavior: prefs.reader ? 'auto' : 'smooth' });
   }
 
@@ -646,7 +692,7 @@
     else if (m.type === 'twice') void (muted.only ? all(m.id) : only(m.id));
     else if (m.type === 'open') backend.open(m.url);
     else if (m.type === 'select') [selection, unselect] = [m.text, m.clear];
-    else if (m.type === 'scale') prefs.scale = m.value;
+    else if (m.type === 'scale') sized(m.id, sizeNear(prefs.pinch === 'all' ? (m.value * 100) / sizeOf(m.id) : (m.value * 100) / prefs.scale));
     else if (m.type === 'voice' && prefs.autoplay) void pronounce(p);
   }
   function pronounce(p: WordPage) {
@@ -671,8 +717,21 @@
     const place = (d: Dict) => (first.indexOf(d.id) + 1 || first.length + 1);
     return all.sort((a, b) => place(a) - place(b));
   });
+  /** What the word may be there: a noun or a verb, a form of this one or of that one. Missing while it is looked up. */
+  let leafNames = $derived.by(() => {
+    if (!found) return;
+    const own = found.dicts.find((d) => d.id === panelDict);
+    return own ? (own.names ?? own.words) : [];
+  });
+  /** The one that the reader has chosen for a word, in other dictionaries too. */
+  let leaning = $state.raw<{ of: string; name: string }>();
+  let leaningTo = $derived.by(() => {
+    if (!leafNames || !leaning || leaning.of !== now?.word) return;
+    const { name } = leaning, low = name.toLowerCase();
+    return leafNames.find((n) => n === name) ?? leafNames.find((n) => n.toLowerCase() === low);
+  });
   /** The word as the dictionary of the list writes it, or the one that its article begins with. */
-  let leafWord = $derived(wordIn(panelDict));
+  let leafWord = $derived(leaningTo ?? leafNames?.[0] ?? now?.word ?? '');
   function wordIn(id: string) {
     const own = found?.dicts.find((d) => d.id === id)?.words;
     return !own || own[0] === page!.word ? now?.word ?? '' : own[0];
@@ -695,6 +754,10 @@
     untrack(() => has.length && !has.some((d) => d.id === panelDict) && unfold());
   });
   let stage = $state<HTMLElement>()!;
+  /** The popup has related words instead, over the whole article: how far a list goes, and whether it is out. */
+  let reach = $derived.by(() => (popup ? width : panelWidth));
+  let unrolled = $derived(popup ? listing : leafing);
+  let tiedBox = $state<HTMLElement>();
   /** A finger moves the article now. */
   let led = $state(false);
   let glide = 0;
@@ -705,19 +768,21 @@
     clearTimeout(glide);
     gliding = led = false;
     pulled = undefined;
+    if (undo) [tied, undo] = [undo, undefined];
   }
   /**
    * Opens or closes the list, from where a finger has left it. Articles get their new width
    * on the way, out of sight, see Page.svelte.
    */
   function settle(open: boolean, speed?: number) {
-    const to = open ? panelWidth : 0;
-    if (wide || prefs.reader || (pulled ?? (leafing ? panelWidth : 0)) === to) {
-      unfolded = open;
+    const to = open ? reach : 0;
+    const set = () => (popup ? (listing = open) : (unfolded = open));
+    if (wide || prefs.reader || (pulled ?? (unrolled ? reach : 0)) === to) {
+      set();
       return still();
     }
     if (pulled === undefined) {
-      pulled = leafing ? panelWidth : 0;
+      pulled = unrolled ? reach : 0;
       flushSync();
       // Drawn where it is, or there would be nothing to start from.
       void stage.offsetWidth;
@@ -727,7 +792,7 @@
     const time = Math.round(speed === undefined ? 280 : Math.max(160, Math.min(280, (2 * way) / Math.max(speed, 0.01))));
     const first = speed === undefined ? 2 : (speed * time) / way;
     pace = `${time}ms cubic-bezier(0.3, ${Math.min(1, 0.3 * first).toFixed(2)}, 0.2, 1)`;
-    unfolded = open;
+    set();
     led = false;
     gliding = true;
     pulled = to;
@@ -746,36 +811,72 @@
   let sure = $derived(SURE[prefs.swipeFar] ?? SURE[1]);
   /** Screens of electronic ink cannot keep up with a finger. */
   let swipes = $derived.by((): Rules | undefined => {
-    if (!panelOn() || !prefs.swipe || prefs.reader || popup || overlay || !(leafing || reading)) return;
-    const zone = prefs.swipe === 'edge' && !leafing ? Math.round(width / 3) : 0;
-    return { dir: leafing === language.rtl ? 1 : -1, start: sure.start, lean: sure.lean, zone };
+    if (!paired || !prefs.swipe || prefs.reader || overlay || !(unrolled || reading)) return;
+    const zone = prefs.swipe === 'edge' && !unrolled ? Math.round(width / 3) : 0;
+    return { dir: unrolled === language.rtl ? 1 : -1, start: sure.start, lean: sure.lean, zone };
   });
   /** Where articles are the wrong place to begin, the bar at the bottom is the right one. */
-  let onPage = $derived(prefs.swipe === 'bar' && !leafing ? undefined : swipes);
+  let onPage = $derived(prefs.swipe === 'bar' && !unrolled ? undefined : swipes);
+  /** From a word the other way, for a new tab. While that way closes the list, it does nothing else. */
+  let wordSwipe = $derived.by((): 1 | -1 | 0 => {
+    const way = language.rtl ? 1 : -1;
+    return prefs.swipeTab && !popup && !overlay && screen.at === 'word' && onPage?.dir !== way ? way : 0;
+  });
   /** Where the article was when a finger took it. */
   let base = 0;
+  /** What was in the popup's list before the finger came, for when it thinks better of it. */
+  let before: typeof tied, undo: typeof tied;
+  /** How much of the list is out at this moment. */
+  function reached() {
+    if (pulled === undefined) return unrolled ? reach : 0;
+    const from = stage.parentElement!.getBoundingClientRect().left;
+    if (popup) return tiedBox ? reach - Math.abs(tiedBox.getBoundingClientRect().left - from) : pulled;
+    return Math.abs(stage.getBoundingClientRect().left - from);
+  }
   function swipe(s: Swipe, id?: string) {
     const turned = language.rtl ? -1 : 1;
     const x = s.x * turned, speed = s.speed * turned;
+    if (edged || (leafing && !led && !s.end && pulled === undefined && s.from !== undefined && byEdge(s.from))) {
+      edged = !s.end;
+      return resize(x, s.end);
+    }
     if (!led) {
-      if (s.end || !swipes || (!leafing && !unfoldAnew(id))) return;
+      if (s.end || !swipes) return;
       // It may be caught on its way.
-      base = pulled === undefined ? (leafing ? panelWidth : 0) : Math.abs(stage.getBoundingClientRect().left - stage.parentElement!.getBoundingClientRect().left);
+      base = reached();
+      before = tied;
+      if (!unrolled && !(popup ? tie(id) : unfoldAnew(id))) return;
       still();
       led = true;
       pulled = base;
     }
-    if (!s.end) return void (pulled = Math.max(0, Math.min(panelWidth, base + x)));
-    const far = leafing ? -x : x, fast = leafing ? -speed : speed;
+    if (!s.end) return void (pulled = Math.max(0, Math.min(reach, base + x)));
+    const far = unrolled ? -x : x, fast = unrolled ? -speed : speed;
     // A finger that goes back at the end has thought better of it. A short jerk is not a swipe.
-    const enough = fast > -0.2 && (far > panelWidth * sure.part || (fast > sure.fast && far > 40));
-    const opens = enough && !leafing;
-    settle(leafing !== enough, Math.max(0, enough ? fast : -fast));
-    if (opens && !prefs.swipeTold) {
+    const enough = fast > -0.2 && (far > Math.min(reach, panelWidth) * sure.part || (fast > sure.fast && far > 40));
+    const opens = enough && !unrolled;
+    if (popup) {
+      if (opens) bars = true;
+      else if (!unrolled) undo = before;
+    }
+    settle(unrolled !== enough, Math.max(0, enough ? fast : -fast));
+    if (opens && !popup && !prefs.swipeTold) {
       prefs.swipeTold = true;
       say(t('swipeTold'), { label: t('swipeSet'), run: () => go({ at: 'setting', part: 'panel' }) }, 8000);
     }
   }
+  /**
+   * Whether a finger that came down there means the edge of the list and not the list: a fingertip
+   * does not hit a thin line. A panel that was made wide is more likely to be made narrower.
+   */
+  function byEdge(from: number) {
+    const box = stage.parentElement!.getBoundingClientRect();
+    const off = (language.rtl ? box.right - from : from - box.left) - panelWidth;
+    const inside = Math.min((box.width - panelWidth) / 2, 48 + Math.max(0, panelWidth - usualWidth) / 2);
+    return off > -48 && off < inside;
+  }
+  /** The finger that swipes has the edge. */
+  let edged = false;
   /** The edge of the list was moved by so much; without a number it goes back. */
   function resize(by?: number, end = false) {
     if (by === undefined) return void (sizing = undefined);
@@ -784,32 +885,40 @@
     if (end && to !== panelWidth) prefs.panelWidth = to;
   }
   /** A word from the list, in place of the one being read. */
-  function leafTo(word: string) {
+  function leafTo(word: string, id?: string) {
     if (!now) return;
     overlay = '';
     release();
     bars = true;
-    const id = panelDict;
+    // From one dictionary to another with the same word.
+    if (id && word === now.word && shown.some((d) => d.id === id)) return page?.view?.jump(id, true);
     turn(now, word, id, true, stays(id));
     void arrive(true, true).then(tick).then(() => {
       // With the usual order of dictionaries this one may be far below.
-      if (!prefs.linkDict && page?.word === word) page.view?.jump(id);
+      if (id && !prefs.linkDict && page?.word === word) page.view?.jump(id);
     });
   }
 
   // ---- related words in the popup: there is no room beside the article, so they take its place
 
-  function unroll(id = page?.reached || page?.current || shown[0]?.id) {
-    if (!id) return;
+  function unroll(id?: string) {
+    if (!tie(id)) return;
+    still();
     overlay = '';
-    release();
     bars = true;
-    tied = { dict: id, word: wordIn(id), bases: found?.bases.map((b) => b.word) };
     listing = true;
+  }
+  /** What the list is to show, before it is seen. */
+  function tie(id = page?.reached || page?.current || shown[0]?.id) {
+    if (!id) return false;
+    release();
+    tied = { dict: id, word: wordIn(id), bases: found?.bases.map((b) => b.word) };
+    return true;
   }
   function pickTied(word: string) {
     if (!now || !tied) return;
     const { dict } = tied;
+    still();
     listing = false;
     if (word === now.word) return;
     tied = { ...tied, chosen: word };
@@ -986,6 +1095,8 @@
     loaded = true;
     // The same list must not disturb the reader.
     if (next && JSON.stringify(next) !== JSON.stringify(dicts)) dicts = next;
+    // The popup would write settings that the app may be changing.
+    if (next && !popup) joinGroups(next);
     if (!how.quick) lookedThrough();
     return next;
   }
@@ -1208,12 +1319,12 @@
   /** On a wide screen nothing moves: the list has a place of its own. */
   let moving = $derived((pulled !== undefined || edging) && !wide);
   /** How much of the list is out, from 0 to 1. */
-  let out = $derived(moving && !edging ? pulled! / panelWidth : leafing ? 1 : 0);
+  let out = $derived(moving && !edging ? pulled! / reach : unrolled ? 1 : 0);
   const across = (by: number) => `translateX(${language.rtl ? -by : by}px)`;
   /** Without groups there is nothing to choose from. */
   let choosable = $derived(!!prefs.groups.length || !!muted.ids.length);
   /** From the first word on: otherwise nothing shows that there are tabs, nor how to add one. */
-  let strip = $derived((wide || prefs.tabs === 'strip') && !popup && tabs.length > 0);
+  let strip = $derived((wide || prefs.tabs !== 'cards') && !popup && tabs.length > 0);
   let at = $derived(screen.at);
   let full = $derived(!['home', 'search', 'word'].includes(at));
   /** Nothing to search in yet. */
@@ -1251,6 +1362,12 @@
   ({ above, below } = load('covered', around));
   /** The bar at the bottom is there. */
   let footed = $derived(!typing && !lift && overlay !== 'find' && (screen.at === 'word' || !popup));
+  /** Where the strip of tabs is now. At the bottom it shares one block with the buttons, and goes away with them. */
+  let stripAt = $derived(!strip || full || (screen.at === 'search' && !wide) ? '' : wide || prefs.tabs !== 'low' ? 'top' : footed ? 'bottom' : '');
+  /** The same for the icons of dictionaries. They are next to the article, also while it is on its way: nothing moves when it comes. */
+  let iconsAt = $derived(!prefs.dictIcons || popup || bare || screen.at !== 'word' || (found && !shown.length) ? '' : wide || prefs.dictIcons !== 'low' ? 'top' : footed ? 'bottom' : '');
+  /** There is more in the block at the bottom than the buttons. */
+  let docked = $derived(low || stripAt === 'bottom' || iconsAt === 'bottom');
   function cover(at: 'above' | 'below', height: number) {
     if (at === 'above') above = height; else below = height;
     if (screen.at === 'word') around[at] = height;
@@ -1298,7 +1415,7 @@
     switch (id) {
       case 'search': return { run: type };
       case 'toc': return { run: () => (coming ? undefined : raise('toc')), hold: then(() => page?.view?.sweep()), off: off && !muted.ids.length };
-      case 'words': if (popup) return { run: then(() => (listing ? (listing = false) : unroll())), off, on: listing, label: t('related'), caption: t('related') };
+      case 'words': if (popup) return { run: then(() => { if (!listing) return unroll(); still(); listing = false; }), off, on: listing, label: t('related'), caption: t('related') };
       return { run: () => (leafing ? settle(false) : reading && unfoldAnew() && settle(true)), off: off && !leafing, on: leafing };
       case 'speak': return { run: then(speak), off };
       case 'prev': case 'next': {
@@ -1318,8 +1435,8 @@
       case 'pageUp': return { run: () => leaf(-1), hold: () => leafFar(-1) };
       case 'nextDict': return { run: () => page?.view?.turn(1), hold: () => page?.view?.far(1), off: off || listing };
       case 'prevDict': return { run: () => page?.view?.turn(-1), hold: () => page?.view?.far(-1), off: off || listing };
-      case 'smaller': return { run: () => (prefs.scale -= 10), off: prefs.scale <= 50 };
-      case 'bigger': return { run: () => (prefs.scale += 10), off: prefs.scale >= 300 };
+      case 'smaller': return { run: () => sizeAll(() => prefs.scale - 10), off: prefs.scale <= 50 };
+      case 'bigger': return { run: () => sizeAll(() => prefs.scale + 10), off: prefs.scale >= 300 };
       case 'theme': return { run: flip };
       case 'paste': return { run: () => void paste() };
       case 'random': return { run: () => void random(), off: !dicts.length };
@@ -1361,6 +1478,7 @@
     if (!start.popup) return;
     popup = true;
     side = start.side;
+    still();
     [tied, listing] = [undefined, false];
     tabs = [];
     tab = 0;
@@ -1621,6 +1739,22 @@
     {/if}
   </header>{/if}
 {/snippet}
+{#snippet exactness()}
+  {#if overlay === 'find'}
+    <!-- The keyboard stays as it is. -->
+    <div class="exactness">
+      {#each ['findExact', 'findCase'] as const as key (key)}
+        <button type="button" aria-pressed={prefs[key]} onmousedown={(e) => e.preventDefault()} onclick={() => { prefs[key] = !prefs[key]; hit = 0; }}>{t(key)}</button>
+      {/each}
+    </div>
+  {/if}
+{/snippet}
+{#snippet tabStrip()}
+  <TabStrip {tabs} tab={screen.at === 'word' ? tab : 0} {wide} low={stripAt === 'bottom'} onopen={(x) => openTab(x.id)} onclose={closeTab} onnew={newTab} />
+{/snippet}
+{#snippet dictIcons()}
+  <DictStrip dicts={shown} current={page?.current ?? ''} {coming} {dark} low={iconsAt === 'bottom'} onopen={(id) => page?.view?.jump(id, true)} onmenu={(id) => { menuOf = id; raise('article'); }} />
+{/snippet}
 {#snippet kindsOf()}
   <!-- A choice for those who are searching; at home there is nothing to choose yet. -->
   {#if ['search', 'texts'].includes(screen.at) && !bare && !popup}
@@ -1637,30 +1771,29 @@
   {/if}
 {/snippet}
 
-<div class={['app', { wide, away: screen.at === 'word' && !bare && prefs.hideBars && !bars && !overlay, split: leafing && !wide, low }]} style:--words={leafing && !wide ? `${panelWidth}px` : null}
+<div class={['app', { wide, away: screen.at === 'word' && !bare && prefs.hideBars && !bars && !overlay, split: leafing && !wide, docked }]} style:--words={leafing && !wide ? `${panelWidth}px` : null}
   style:--above={`${above}px`} style:--below={`${below}px`}>
   {#if side}<Grip bind:side />{/if}
   <div class="top">
   <div class="fade"></div>
   <div class="bars" {@attach tall((h) => cover('above', h), at, strip, edges.top)}>
   {#if !low}{@render field()}{@render kindsOf()}{/if}
-  {#if strip && !full && (screen.at !== 'search' || wide)}
-    <TabStrip {tabs} tab={screen.at === 'word' ? tab : 0} {wide} onopen={(x) => openTab(x.id)} onclose={closeTab} onnew={newTab} />
-  {/if}
+  {#if stripAt === 'top'}{@render tabStrip()}{/if}
+  {#if iconsAt === 'top'}{@render dictIcons()}{/if}
   </div>
   </div>
 
   <div class="panes" {@attach sideways(swipe, () => onPage)}>
-    {#if leafing || moving}
+    {#if leafing || (moving && !popup)}
       <div class={['leaves', { still: !moving }]} style:width={`${edging ? sizing : panelWidth}px`} style:transition={gliding ? `transform ${pace}, opacity ${pace}` : null}
         style:transform={moving ? across((out - 1) * 32) : null} style:opacity={moving ? 0.3 + 0.7 * out : null}>
-        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} reached={page?.reached ?? ''} width={panelWidth} {sizing} {most} {lined} {dark} {below} onsize={resize} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict, stays(panelDict)); }} onfail={fail} />
+        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} names={leafNames} meant={!!leaningTo || !!now && now.word !== now.word.toLowerCase()} onname={(name) => (leaning = { of: now!.word, name })} {found} reached={page?.reached ?? ''} width={panelWidth} {sizing} {most} {lined} {dark} {below} onsize={resize} onopen={leafTo} onapart={(word, e, id) => { e.preventDefault(); aside(word, undefined, id, stays(id)); }} onfail={fail} />
       </div>
     {/if}
     {#if showList && !leafing}<nav class="list" bind:this={list} {onscroll}>{@render words()}</nav>{/if}
-    <div class={['stage', { gone: showList && !wide, moving }]} bind:this={stage} style:transform={moving ? across(edging ? sizing! : pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
+    <div class={['stage', { gone: showList && !wide, moving: moving && !popup }]} bind:this={stage} style:transform={moving && !popup ? across(edging ? sizing! : pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
       {#each pages as p (p.key)}
-        <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} tall={tallest} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
+        <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} tall={tallest} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (unrolled ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} wordSwipe={p === page ? wordSwipe : 0} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
           onmessage={(m) => onmessage(p, m)} ontwice={() => { if (prefs.doubleTap && muted.only && p === page) void all(p.current); }} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) [now.scroll, now.spot] = [p.scroll, p.spot]; }} onwhole={seen || (found && !found.dicts.length && !suggestions) ? undefined : whole} onopen={open}
           onall={() => { unmute(); choose(''); }} onnote={() => note(found?.word ?? p.word)}
           onmenu={(id) => { menuOf = id; raise('article'); }} similar={wide ? undefined : words} />
@@ -1691,11 +1824,14 @@
             <Dicts bind:dicts bind:chosen={managed} {dark} {working} {busy} onadd={add} onrefresh={update} onfolders={() => refresh()} onindex={() => index(true)} onsay={say} oninfo={(d) => { about = d.id; raise('dict'); }} />
           {/if}
         </main>
+        {#if screen.at === 'favorites' && main && Ends}
+          {#key favorites.active}<Ends box={main} raised={!!notice || !!working} onfar={leafFar} />{/key}
+        {/if}
       {/if}
       {#if tied && RelatedWords}
-        <div class={['tied', { gone: !listing }]}>
+        <div class={['tied', { gone: !listing && !moving, moving }]} bind:this={tiedBox} style:transform={moving ? across(pulled! - reach) : null} style:transition={gliding ? `transform ${pace}` : null}>
           {#key tied.dict + tied.word}
-            <RelatedWords bind:this={tiedList} dict={tied.dict} word={tied.word} once bases={tied.bases} corner={shown.length > 1 ? whose : undefined} onopen={pickTied} onapart={(word, e) => { e.preventDefault(); pickTied(word); }} onfail={fail} />
+            <RelatedWords bind:this={tiedList} dict={tied.dict} word={tied.word} once half={!listing} bases={tied.bases} corner={shown.length > 1 ? whose : undefined} onopen={pickTied} onapart={(word, e) => { e.preventDefault(); pickTied(word); }} onfail={fail} />
           {/key}
         </div>
       {/if}
@@ -1721,10 +1857,12 @@
 
   {#if edges.buttons}<div class="fade buttons"></div>{/if}
   {#if prefs.reader && footed}<div class="fade paper"></div>{/if}
-  <div class={['foot', { alone: !footed }]} {@attach tall((h) => footed && cover('below', h), at, edges.bottom)}>
-    <div class={{ dock: low }} bind:this={dock} style:transform={shift ? `translateY(${-shift}px)` : null}
+  <div class={['foot', { alone: !footed }]} {@attach tall((h) => footed && cover('below', h), at, stripAt, iconsAt, edges.bottom)}>
+    <div class={{ dock: docked }} bind:this={dock} style:transform={shift ? `translateY(${-shift}px)` : null}
       onfocusin={guess} onfocusout={fallBack}>
-      {#if low}{@render kindsOf()}{@render field()}{/if}
+      {#if iconsAt === 'bottom'}{@render dictIcons()}{/if}
+      {#if stripAt === 'bottom'}{@render tabStrip()}{/if}
+      {#if low}{@render exactness()}{@render kindsOf()}{@render field()}{/if}
       {#if footed}
         {#if screen.at === 'word'}
           <footer {@attach fitted} {@attach sideways(swipe, () => (prefs.swipe === 'bar' ? swipes : undefined))} class={['tools', { bold: !prefs.captions }]}>{#each fitting('bottom') as id (id)}{@render button(id)}{/each}</footer>
@@ -1739,9 +1877,9 @@
     <Sheet onclose={lower}>
       {#if screen.at === 'word'}<div class="quick">
         <button class="icon" aria-label={t('theme')} onclick={flip}><Icon name="theme" /></button>
-        <button class="icon" aria-label={t('smaller')} disabled={prefs.scale <= 50} onclick={() => (prefs.scale -= 10)}><Icon name="smaller" /></button>
+        <button class="icon" aria-label={t('smaller')} disabled={prefs.scale <= 50} onclick={() => sizeAll(() => prefs.scale - 10)}><Icon name="smaller" /></button>
         <output>{prefs.scale}%</output>
-        <button class="icon" aria-label={t('bigger')} disabled={prefs.scale >= 300} onclick={() => (prefs.scale += 10)}><Icon name="bigger" /></button>
+        <button class="icon" aria-label={t('bigger')} disabled={prefs.scale >= 300} onclick={() => sizeAll(() => prefs.scale + 10)}><Icon name="bigger" /></button>
       </div>{/if}
       {#each spare as id (id)}
         {const a = $derived(act(id))}
@@ -1780,7 +1918,7 @@
     </Sheet>
   {:else if overlay === 'dict' && chosen}
     <Sheet title={chosen.name} onclose={lower}>
-      <DictInfo dict={chosen} onchange={(all) => (dicts = all)} onreindex={() => reindex(chosen!)} onremove={() => remove(chosen!)}
+      <DictInfo dict={chosen} onchange={(all) => joinGroups((dicts = all))} onreindex={() => reindex(chosen!)} onremove={() => remove(chosen!)}
         onwords={() => go({ at: 'headwords', id: chosen!.id, list: new WordList() })}
         onsay={say} />
     </Sheet>
@@ -1878,6 +2016,43 @@
   }
   .wide .kinds {
     width: 420px;
+  }
+  .exactness {
+    display: flex;
+    height: 44px;
+    padding: 4px 8px;
+  }
+  .exactness button {
+    min-width: 0;
+    height: 36px;
+    margin: 0 4px;
+    padding: 0 14px;
+    border: 1px solid var(--m3-outline-variant);
+    border-radius: 12px;
+    background: var(--m3-surface-high);
+    color: var(--m3-on-surface-variant);
+    font-size: 14px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .exactness [aria-pressed='true'] {
+    border-color: transparent;
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
+  }
+  :global(.reader) .exactness [aria-pressed='true'] {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .dock .exactness {
+    padding: 0 2px 8px;
+  }
+  /* It takes the place of the tabs, where they are, so that nothing moves when it comes. */
+  .exactness + :global(.strip) {
+    margin-top: -44px;
+    visibility: hidden;
   }
   .lens {
     padding: 0 0 0 16px;
@@ -2003,7 +2178,8 @@
   /* Where the system shows no movement the list is there at once, and only text fades. */
   @media (prefers-reduced-motion) {
     .stage,
-    .leaves {
+    .leaves,
+    .tied {
       transition: none !important;
     }
   }
@@ -2060,6 +2236,10 @@
   }
   .tied.gone {
     visibility: hidden;
+  }
+  .tied.moving {
+    will-change: transform;
+    box-shadow: 0 0 18px rgba(0, 0, 0, 0.2);
   }
   /* In the line of the first name, so that it takes no room from the words. */
   .whose {
@@ -2202,7 +2382,7 @@
   .dock {
     pointer-events: auto;
   }
-  /* One block: what is searched in, the field, and the buttons in the place that they always have. */
+  /* One block: the dictionaries, the tabs or what is searched in, the field, and the buttons in the place that they always have. */
   .dock {
     margin: 4px 12px calc(10px + var(--edge-bottom));
     padding-top: 6px;
@@ -2452,8 +2632,8 @@
     padding: 0 16px 0 12px;
     box-shadow: inset 1px 0 0 rgba(128, 128, 128, 0.35);
   }
-  .app.low .pick,
-  .app.low .notice {
+  .app.docked .pick,
+  .app.docked .notice {
     bottom: calc(var(--below) + 10px);
   }
   .notice {

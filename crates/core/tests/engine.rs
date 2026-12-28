@@ -48,6 +48,78 @@ impl Store for Mem {
     fn remove(&self, name: &str) {
         self.0.lock().unwrap().remove(name);
     }
+    fn names(&self) -> Vec<String> {
+        self.0.lock().unwrap().keys().cloned().collect()
+    }
+}
+
+/// Files that can be deleted, and whether all folders can be read.
+struct Shelf(Mutex<Vec<(String, u64)>>, std::sync::atomic::AtomicBool);
+impl Vfs for Shelf {
+    fn list(&self, _: Look) -> Vec<(String, u64)> {
+        self.0.lock().unwrap().clone()
+    }
+    fn open(&self, path: &str) -> Result<Source> {
+        Fixtures.open(path)
+    }
+    fn whole(&self) -> bool {
+        self.1.load(SeqCst)
+    }
+}
+
+#[test]
+fn what_was_made_for_deleted_files_is_cleared_away() {
+    let store = Arc::new(Mem::default());
+    let mut files = Fixtures.list(Look::All);
+    files.retain(|f| f.0.starts_with("mdx/plain.") || f.0.starts_with("mdx/utf16."));
+    let shelf = Arc::new(Shelf(Mutex::new(files), true.into()));
+    let e = Engine::new(shelf.clone(), store.clone());
+    let look = |e: &Engine| e.call("refresh", &json!({})).unwrap();
+    let mut ids = HashMap::new();
+    for d in look(&e).as_array().unwrap() {
+        assert_eq!(e.call("index", &json!({ "id": d["id"] })).unwrap()["state"], "ready");
+        e.call("index_text", &json!({ "id": d["id"] })).unwrap();
+        ids.insert(d["path"].as_str().unwrap().to_string(), d["id"].as_str().unwrap().to_string());
+    }
+    let (stays, goes) = (&ids["mdx/plain.mdx"], &ids["mdx/utf16.mdx"]);
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    for (id, url) in [(stays, "https://a"), (goes, "https://b")] {
+        e.call("keep_picture", &json!({ "id": id, "url": url, "data": png })).unwrap();
+    }
+    // Of a dictionary that an older version has left behind, and of the one that stays before it was replaced.
+    let old = ["0123456789abcdef-1f.words".to_string(), "0123456789abcdef-1f-2.morph".into(), "0123456789abcdef-1f.inner.tmp".into(), format!("{stays}-1.words")];
+    let others = ["cover-day", "files.json", "sort0.tmp", "0123456789abcdef.other", "abc-1.words"];
+    old.iter().map(|n| &**n).chain(others).for_each(|n| store.put(n, b"x").unwrap());
+    let of = |id: &str| store.names().iter().filter(|n| n.starts_with(id)).count();
+    let pictures = || store.names().iter().filter(|n| n.ends_with(".picture")).count();
+    let before = of(stays);
+    assert!(of(goes) >= 4 && pictures() == 2);
+
+    let made = || store.names().iter().filter(|n| n.contains('-')).count();
+
+    // A card is out.
+    shelf.0.lock().unwrap().retain(|f| f.0.contains("plain"));
+    shelf.1.store(false, SeqCst);
+    let (all, gone) = (made(), of(goes));
+    assert_eq!(look(&e).as_array().unwrap().len(), 1);
+    assert_eq!((made(), pictures()), (all, 2));
+
+    // Now everything is read, but that dictionary may come back within a month.
+    shelf.1.store(true, SeqCst);
+    look(&e);
+    assert_eq!((made(), of(goes), pictures()), (all - old.len(), gone, 2));
+    store.put("away.json", json!({ goes: 1 }).to_string().as_bytes()).unwrap();
+    old.iter().for_each(|n| store.put(n, b"x").unwrap());
+
+    // After another start nobody remembers the dictionary, only its files are there.
+    let e = Engine::new(shelf.clone(), store.clone());
+    e.call("refresh", &json!({ "quick": true })).unwrap();
+    assert_eq!(made(), all);
+    look(&e);
+    assert_eq!((of(goes), of(stays), pictures()), (0, before - 1, 1));
+    assert!(old.iter().all(|n| store.get(n).is_none()) && others.iter().all(|n| store.get(n).is_some()));
+    assert_eq!(e.call("dicts", &Value::Null).unwrap()[0]["state"], "ready");
+    assert!(html(&e, stays, "WORD0001").contains("article 1"));
 }
 
 fn engine(store: Arc<Mem>) -> (Engine, HashMap<String, String>) {
@@ -286,6 +358,36 @@ fn search_order_and_settings() {
     assert_eq!(found.len(), 3);
     assert_eq!(found[0], last);
     assert!(!found.contains(&off.as_str()));
+}
+
+/// A backup may be loaded into an empty app, and its dictionaries are found only then.
+#[test]
+fn the_arrangement_from_a_backup_waits_for_its_dictionaries() {
+    let (e, ids) = engine(Default::default());
+    let (first, off) = (&ids["mdx/utf16.mdx"], &ids["mdx/plain.mdx"]);
+    let list = |v: &Value| v.as_array().unwrap().iter().map(|d| (d["id"].as_str().unwrap().to_string(), d["enabled"].as_bool().unwrap())).collect::<Vec<_>>();
+    let mut order: Vec<_> = list(&e.call("dicts", &Value::Null).unwrap()).into_iter().map(|d| d.0).filter(|id| id != first).collect();
+    order.reverse();
+    order.insert(0, first.clone());
+    e.call("arrange", &json!({ "order": order, "off": [off] })).unwrap();
+    e.call("languages", &json!({ "id": first, "from": "de", "to": "fr" })).unwrap();
+    let saved = e.call("settings", &Value::Null).unwrap();
+    let wanted: Vec<_> = order.iter().map(|id| (id.clone(), id != off)).collect();
+
+    let e = Engine::new(Arc::new(Fixtures), Arc::new(Mem::default()));
+    assert!(e.call("restore", &json!({ "order": 1 })).is_err());
+    assert_eq!(e.call("restore", &saved).unwrap(), json!([]));
+    // Nothing is lost when the reader arranges what is there meanwhile.
+    e.call("arrange", &json!({ "order": [], "off": [] })).unwrap();
+    let all = e.call("refresh", &Value::Null).unwrap();
+    assert_eq!(list(&all), wanted);
+    assert_eq!((&all[0]["from"], &all[0]["to"]), (&json!("de"), &json!("fr")));
+
+    // And into an app that has them already.
+    let (e, _) = engine(Default::default());
+    let all = e.call("restore", &saved).unwrap();
+    assert_eq!(list(&all), wanted);
+    assert_eq!(all[0]["from"], "de");
 }
 
 #[test]
@@ -834,6 +936,35 @@ fn a_word_without_the_marks_comes_after_the_base_form() {
 }
 
 #[test]
+fn a_dictionary_tells_what_a_word_may_be() {
+    let files = vec![
+        ("de.dsl", "#NAME \"De\"\n\nMacht\n\tpower\nMachen\n\tmaking\nmachen\n\tto make\nEssen\n\tmeal\nessen\n\tto eat\nset\n\ta\nSET\n\tb\nFahrt\n\tride\nfahren\n\tdrive\nMacht…\n\tan ending\nacht\n\teight\nachten\n\tto respect\nächten\n\tto ban\n"),
+        ("de.aff", "SET UTF-8\n"),
+        ("de.dic", "5\nMacht\nmachen\nmacht st:machen\nfährt st:fahren\nacht st:achten\n"),
+    ];
+    let e = Engine::new(Arc::new(Texts(files)), Arc::new(Mem::default()));
+    let call = |m: &str, a: Value| e.call(m, &a).unwrap();
+    for d in call("refresh", json!({})).as_array().unwrap() {
+        call("index", json!({ "id": d["id"] }));
+    }
+    for (asked, names) in [
+        ("macht", json!(["machen", "Macht"])),
+        // The start of a sentence, or a noun, and then "Essens" is of "Essen" before "essen".
+        ("Macht", json!(["Macht", "machen", "Machen"])),
+        ("Essen", json!(["Essen", "essen"])),
+        ("essen", json!(["essen", "Essen"])),
+        ("fährt", json!(["fahren", "Fahrt"])),
+        ("acht", Value::Null),
+        ("machen", json!(["machen", "Machen"])),
+        // `words` say it all.
+        ("set", Value::Null),
+        ("SET", json!(["SET", "set"])),
+    ] {
+        assert_eq!(call("lookup", json!({ "word": asked }))["dicts"][0]["names"], names, "{asked}");
+    }
+}
+
+#[test]
 fn phrases_are_found_by_the_base_forms_of_their_words() {
     let files = vec![
         ("a.dsl", "#NAME \"A\"\n\ntake out\n\tвынимать\nlook out\n\tосторожно\nlet the cat out of the bag\n\tпроболтаться\ncat\n\tкошка\n"),
@@ -915,6 +1046,9 @@ fn icons_sounds_and_stray_indexes() {
             (".git/x.index", b"DIRC".to_vec()),
             ("c.index", b"cat\tA\tD\n".to_vec()),
             ("c.dict", b"cat".to_vec()),
+            ("b.webp", b"RIFF1234WEBPVP8 ".to_vec()),
+            ("D/dict.xdxf", "<xdxf lang_from=\"ENG\" lang_to=\"ENG\" format=\"visual\"><full_name>D</full_name><ar><k>cat</k>d</ar></xdxf>".into()),
+            ("D/icon16.png", b"\x89PNG picture".to_vec()),
         ]))),
         Arc::new(Mem::default()),
     );
@@ -925,9 +1059,11 @@ fn icons_sounds_and_stray_indexes() {
         assert_eq!(d["state"], "ready", "{d}");
         ids.insert(d["path"].as_str().unwrap().to_string(), d["id"].clone());
     }
-    assert_eq!(ids.len(), 3);
+    assert_eq!(ids.len(), 4);
     assert_eq!(call("icon", json!({ "id": ids["a.dsl"] }))["mime"], "image/bmp");
-    assert_eq!(call("icon", json!({ "id": ids["b.dsl"] })), Value::Null);
+    assert_eq!(call("icon", json!({ "id": ids["b.dsl"] }))["mime"], "image/webp");
+    assert_eq!(call("icon", json!({ "id": ids["D/dict.xdxf"] }))["mime"], "image/png");
+    assert_eq!(call("icon", json!({ "id": ids["c.index"] })), Value::Null);
     assert_eq!(call("media", json!({ "id": ids["a.dsl"], "name": "cat.spx" }))["mime"], "audio/wav");
 }
 

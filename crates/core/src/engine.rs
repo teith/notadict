@@ -22,6 +22,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod alike;
+mod leaf;
+mod card;
 mod packed;
 mod pictures;
 mod related;
@@ -56,6 +59,11 @@ pub trait Vfs: Send + Sync {
     fn changed(&self, _path: &str) -> Option<i64> {
         None
     }
+    /// Whether the last look saw everything there is, so that what is not in the list was deleted. False when a card is
+    /// out, a folder could not be read, or one is no longer among the chosen ones.
+    fn whole(&self) -> bool {
+        false
+    }
 }
 
 /// Our own files: indexes and settings.
@@ -63,6 +71,10 @@ pub trait Store: Send + Sync {
     fn get(&self, name: &str) -> Option<Source>;
     fn put(&self, name: &str, data: &[u8]) -> Result<()>;
     fn remove(&self, name: &str);
+    /// The names of all files. Nothing is cleared away where nobody can tell them.
+    fn names(&self) -> Vec<String> {
+        vec![]
+    }
 
     /// `put` for a file that is too large to be made in the memory first.
     fn write(&self, name: &str, fill: &mut dyn FnMut(&mut dyn Draft) -> Result<()>) -> Result<()> {
@@ -454,6 +466,17 @@ fn hash(s: &str) -> String {
     format!("{h:016x}")
 }
 
+/// Dictionaries that are out of reach, and since when, in seconds.
+const AWAY: &str = "away.json";
+const AWAY_FOR: u64 = 30 * 24 * 60 * 60;
+
+/// Whether a name begins as those of `cache_name` and `Speller::saved` do, up to the dot.
+fn is_own(name: &str) -> bool {
+    let mut parts = name.trim_end_matches('.').split('-');
+    let hex = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_hexdigit());
+    parts.next().is_some_and(|id| id.len() == 16 && hex(id)) && (1..=2).contains(&parts.clone().count()) && parts.all(hex)
+}
+
 impl Engine {
     pub fn new(vfs: Arc<dyn Vfs>, store: Arc<dyn Store>) -> Self {
         let settings = store
@@ -491,6 +514,8 @@ impl Engine {
             // Those that have gone meanwhile are left out.
             "index_all" => Ok(args["ids"].as_array().into_iter().flatten().filter_map(|id| self.index(id.as_str()?, false).ok()).collect()),
             "arrange" => self.arrange(args),
+            "settings" => Ok(json!(*self.settings.lock().unwrap())),
+            "restore" => self.restore(args),
             "codes" => Ok(json!(lang::codes().collect::<Vec<_>>())),
             "morphology" => Ok(self.morphology()),
             // Loads what the first search would otherwise wait for.
@@ -522,8 +547,11 @@ impl Engine {
             "forget_text" => self.forget_text(s("id")),
             "text" => self.text(s("id"), s("word")),
             "gist" => self.gist(s("word"), &self.chosen(args), args["whole"].as_bool().unwrap_or(false)),
+            "card" => self.card(s("word"), &self.chosen(args)),
             "headwords" => self.headwords(s("id"), s("filter"), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
             "neighbours" => self.neighbours(s("id"), args["word"].as_str(), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
+            "leaf" => self.leaf(args),
+            "related_all" => self.related_all(&args["of"]),
             "related" => self.related(s("id"), s("word")),
             "related_ready" => Ok(self.related_ready()),
             "relate" if args["keep"] == true => self.relate_later(),
@@ -589,8 +617,7 @@ impl Engine {
             if self.outdated() { HashMap::new() } else { self.slots.read().unwrap().iter().map(|s| (s.info.id.clone(), s.clone())).collect() };
         let slots = each(paths, |(path, size)| {
             let id = hash(&path);
-            let stem = formats::stem(&path).to_lowercase();
-            let picture = formats::ICONS.iter().find_map(|e| files.real().get(&format!("{stem}{e}"))).cloned();
+            let picture = formats::icon_paths(&path).find_map(|p| files.real().get(&p)).cloned();
             let known = old.get(&id).filter(|s| {
                 s.info.size == size
                     && match s.info.state {
@@ -626,13 +653,49 @@ impl Engine {
             };
             Slot { info, live }
         });
-        *self.slots.write().unwrap() = slots;
+        let before = std::mem::replace(&mut *self.slots.write().unwrap(), slots);
         self.served.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.start.forget();
         self.apply_settings();
         self.save_catalogue();
         self.save_outlines();
+        // A browser has neither names nor a clock.
+        if !quick && !cfg!(target_family = "wasm") {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs());
+            self.sweep(before.into_iter().map(|s| s.info.id), now);
+        }
         Ok(self.dicts())
+    }
+
+    /// Clears away what was made for files that are no longer there, or that are others now. `before` are the
+    /// dictionaries of the last time.
+    fn sweep(&self, before: impl Iterator<Item = String>, now: u64) {
+        let whole = self.vfs.whole();
+        let (mut ids, mut used) = (HashSet::new(), HashSet::new());
+        for s in self.slots.read().unwrap().iter() {
+            ids.insert(s.info.id.clone());
+            used.insert(Self::cache_name(&s.info, ""));
+        }
+        // Those that are only out of reach may come back, and to index them again takes long.
+        let known: BTreeMap<String, u64> = self.store.get(AWAY).and_then(|s| serde_json::from_slice(&io::read_all(&*s).ok()?).ok()).unwrap_or_default();
+        let mut away = known.clone();
+        if !whole {
+            before.for_each(|id| _ = away.entry(id).or_insert(now));
+        }
+        // With a clock that was wrong they are kept too long rather than too short.
+        away.retain(|id, since| !ids.contains(id) && now.saturating_sub(*since) < AWAY_FOR);
+        if away != known && self.store.put(AWAY, &serde_json::to_vec(&away).unwrap()).is_err() || !whole {
+            return;
+        }
+        used.extend(self.spellers.read().unwrap().iter().map(|s| s.saved().replace("morph", "")));
+        for name in self.store.names() {
+            let Some(own) = name.find('.').map(|n| &name[..=n]) else { continue };
+            if is_own(own) && !used.contains(own) && !away.contains_key(&own[..16]) {
+                self.store.remove(&name);
+            }
+        }
+        ids.extend(away.into_keys());
+        self.keep_pictures_of(&ids);
     }
 
     /// Hunspell dictionaries among the files. Those that are the same stay open.
@@ -857,13 +920,30 @@ impl Engine {
         Ok(self.dicts())
     }
 
+    /// Dictionaries that are missing now, say from a backup that was loaded before their folder was chosen,
+    /// keep their places after the others.
     fn arrange(&self, args: &Value) -> Result<Value> {
+        let mut order: Vec<String> = serde_json::from_value(args["order"].clone()).or_else(|_| bad("order"))?;
+        let mut off: HashSet<String> = serde_json::from_value(args["off"].clone()).or_else(|_| bad("off"))?;
+        let mut known: HashSet<String> = self.slots.read().unwrap().iter().map(|s| s.info.id.clone()).collect();
+        known.extend(order.iter().cloned());
         {
             let mut s = self.settings.lock().unwrap();
-            s.order = serde_json::from_value(args["order"].clone()).or_else(|_| bad("order"))?;
-            s.off = serde_json::from_value(args["off"].clone()).or_else(|_| bad("off"))?;
+            order.extend(s.order.iter().filter(|id| !known.contains(*id)).cloned());
+            off.extend(s.off.iter().filter(|id| !known.contains(*id)).cloned());
+            (s.order, s.off) = (order, off);
             self.store.put("settings.json", &serde_json::to_vec(&*s).unwrap())?;
         }
+        self.start.forget();
+        self.apply_settings();
+        Ok(self.dicts())
+    }
+
+    /// Puts what `settings` has told in place of the present ones. The dictionaries may come later.
+    fn restore(&self, args: &Value) -> Result<Value> {
+        let new: Settings = serde_json::from_value(args.clone()).or_else(|_| bad("settings"))?;
+        self.store.put("settings.json", &serde_json::to_vec(&new).unwrap())?;
+        *self.settings.lock().unwrap() = new;
         self.start.forget();
         self.apply_settings();
         Ok(self.dicts())
@@ -1018,7 +1098,8 @@ impl Engine {
 
     /// Which dictionaries have the word or its base forms. `words` of each are what its
     /// card shows: the word itself first, then the forms that Hunspell dictionaries know. A word
-    /// that only looks like it without its marks comes after those.
+    /// that only looks like it without its marks comes after those. `names`, where they differ from
+    /// that, are its entries as the dictionary writes them, see [`names`].
     fn lookup(&self, word: &str, dicts: &Dicts) -> Result<Value> {
         let (key, its) = (fold(word), marks(word));
         let stems: Vec<_> = self.stems(word).into_iter().filter(|s| s.0 != key).collect();
@@ -1031,6 +1112,7 @@ impl Engine {
             let mut mine = mine?;
             // "Fahrt" has the letters of "fährt", but is another word than the one that was asked for.
             let other = its != 0 && !mine.iter().any(|w| w.0 == 0 && marks(&w.1) == its);
+            let names = names(word, other, &mine);
             // Of several entries with the same letters the first one.
             mine.dedup_by_key(|w| w.0);
             mine.sort_by_key(|w| (other && w.0 == 0, w.0));
@@ -1041,7 +1123,11 @@ impl Engine {
                 words.push(form);
             }
             if let Some(first) = words.first() {
-                found.push(json!({ "id": info.id, "name": info.meta.name, "format": info.meta.format, "word": first, "words": words }));
+                let mut one = json!({ "id": info.id, "name": info.meta.name, "format": info.meta.format, "word": first, "words": words });
+                if names != words {
+                    one["names"] = json!(names);
+                }
+                found.push(one);
             }
         }
         // The word itself when any dictionary has it.
@@ -1313,6 +1399,7 @@ impl Engine {
             [0, 0, 1, 0, ..] => "image/x-icon",
             [0xff, 0xd8, ..] => "image/jpeg",
             [b'G', b'I', b'F', b'8', ..] => "image/gif",
+            [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
             _ => return Ok(Value::Null),
         };
         Ok(packed(mime, &data))
@@ -1359,6 +1446,48 @@ fn written(dicts: &Dicts, forms: &[String]) -> Vec<Result<Vec<(usize, String)>>>
         })?;
         Ok(mine)
     })
+}
+
+/// The entries among which a reader of `word` may choose, the likeliest first: "Essen" and "essen",
+/// "machen" and "Macht" for "macht". `mine` as [`written`] has them, with the word itself at 0,
+/// which with `other` only looks like it.
+fn names(word: &str, other: bool, mine: &[(usize, String)]) -> Vec<String> {
+    let large = |w: &str| w.chars().any(char::is_uppercase);
+    let exact = mine.iter().any(|w| w.1 == word);
+    let small = !large(word);
+    let place = |(form, name): &(usize, String)| match form {
+        0 if name == word => 0,
+        // Who reads "macht" does not read "Macht", if there is a verb. Where all words begin with a
+        // capital that says nothing.
+        0 if !exact && (other || (small && large(name))) => 2,
+        0 => 1,
+        _ if small && large(name) => 3,
+        _ => 1,
+    };
+    // Only capital letters may differ: "ächten" is not "achten", nor is "Macht…" another "Macht".
+    let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+    let fits = |w: &&(usize, String)| {
+        let own = || mine.iter().filter(|m| m.0 == w.0).map(|m| m.1.as_str());
+        let as_asked = w.0 == 0 && own().any(|m| same(m, word));
+        let like = if as_asked { word } else { own().next().unwrap_or(word) };
+        // "Macht" may be "machen", but not "das Machen".
+        let noun = w.0 > 0 && small && large(&w.1) && own().any(|m| same(m, like) && !large(m));
+        w.1 == word || same(&w.1, like) && !shouted(&w.1) && !noun
+    };
+    let mut all: Vec<_> = mine.iter().filter(fits).collect();
+    all.sort_by_key(|w| (place(w), w.0));
+    let mut out: Vec<String> = Vec::new();
+    for (_, name) in if all.is_empty() { mine.iter().collect() } else { all } {
+        if !out.contains(name) {
+            out.push(name.clone());
+        }
+    }
+    out
+}
+
+/// "SET" beside "set": an abbreviation, not another word for the one that is read.
+fn shouted(word: &str) -> bool {
+    word.chars().filter(|c| c.is_alphabetic()).count() > 1 && !word.chars().any(char::is_lowercase) && word.chars().any(char::is_uppercase)
 }
 
 /// Words starting with `key` that fit and how many dictionaries have them. The map is

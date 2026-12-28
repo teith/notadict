@@ -34,6 +34,10 @@ export interface Group {
   dicts: string[];
   /** Where new favourites go while the group is in use. */
   folder?: string;
+  /** Made by itself, of all dictionaries of these languages or of this folder: new ones join it, whatever its name is now. */
+  auto?: { by: 'folders' | 'languages'; of: string };
+  /** Ids that the reader took out of such a group. They do not come back with the next look at the folders. */
+  out?: string[];
 }
 /** A bar arranged by the reader. */
 export interface Bar {
@@ -98,6 +102,13 @@ const defaults = {
   panelFirst: '' as '' | 'words' | 'related',
   /** The side panel shows related words, not all words of the dictionary. */
   panelRelated: false,
+  /** Each of the two lists is that of all dictionaries that have the word, not of one. */
+  panelAllWords: true,
+  panelAllTied: true,
+  /** A word of such a list first shows the dictionaries that have it. */
+  panelAsk: false,
+  /** Groups of related words that are open in it. */
+  panelOpened: [] as string[],
   /** Kinds of related words that are not shown. */
   relatedOff: [] as string[],
   /** There is a side panel, and it has a list of related words. */
@@ -116,6 +127,10 @@ const defaults = {
   searchLow: false,
   /** The word in the field is selected when somebody goes there from an article: the first letter takes its place. */
   selectWord: false,
+  /** The search in open articles finds only the word itself, not a part of another one. */
+  findExact: false,
+  /** It tells capital letters from small ones. */
+  findCase: false,
   /** The app opens ready for typing. */
   keyboard: false,
   /** Volume keys turn pages. */
@@ -138,13 +153,21 @@ const defaults = {
   /** Id of the group in use; empty for all dictionaries. */
   group: '',
   /** How the list of dictionaries is shown. The order of search is the reader's own in any case. */
-  dictsBy: '' as '' | 'name' | 'date',
-  /** How open tabs are shown on a phone: a strip, or a number that leads to cards. */
-  tabs: 'strip' as 'cards' | 'strip',
+  dictsBy: '' as '' | 'name' | 'date' | 'words',
+  /** How open tabs are shown on a phone: a strip above the article or at the bottom, or a number that leads to cards. */
+  tabs: 'strip' as 'cards' | 'strip' | 'low',
+  /** Icons of the dictionaries that have the word, in a row above the article or at the bottom. */
+  dictIcons: '' as '' | 'top' | 'low',
+  /** Their names stand beside the icons. */
+  dictNames: false,
   /** Every word opens in a tab of its own, not in place of the one being read. */
   eachTab: false,
   /** Holding a word in an article opens it in a new tab instead of selecting it. */
   holdTab: false,
+  /** Whose text two fingers make larger or smaller: of the article under them, or of all; empty for nobody's. */
+  pinch: 'one' as 'one' | 'all' | '',
+  /** A swipe from a word, the way that closes the side panel, opens it in a new tab. Holding can select meanwhile. */
+  swipeTab: false,
   /** New tabs wait until they are chosen. */
   tabsBehind: true,
   /** Web pages about a word; its place in the address is %GDWORD%, as in GoldenDict. */
@@ -210,6 +233,8 @@ export function setList(name: 'panelWords' | 'panelTied', on: boolean) {
 }
 /** Which of the lists is on the screen. */
 export const tiedSeen = () => prefs.panelTied && (prefs.panelRelated || !prefs.panelWords);
+/** Whether that is the list of all dictionaries together. */
+export const allSeen = () => (tiedSeen() ? prefs.panelAllTied : prefs.panelAllWords);
 /** Everything as it comes with the app, but for what belongs to the dictionaries and to the history. */
 export function resetPrefs() {
   const { groups, group, picturesOffered, swipeTold, historySize } = prefs;
@@ -329,6 +354,21 @@ export function look(dark: boolean) {
     js: prefs.scripts && prefs.js.trim() ? [prefs.js] : [],
   };
 }
+/** Changes how articles of one dictionary look. Only what differs from the others is kept. */
+export function setView(id: string, part: View) {
+  const next: View = { ...prefs.views[id], ...part };
+  if (next.colors === undefined) delete next.colors;
+  if (next.pictures === undefined) delete next.pictures;
+  if (!next.scale || next.scale === 100) delete next.scale;
+  if (!next.css?.trim()) delete next.css;
+  if (!next.js?.trim()) delete next.js;
+  if (Object.keys(next).length) prefs.views[id] = next;
+  else delete prefs.views[id];
+}
+/** The size of its text in percent of the common one. */
+export const sizeOf = (id: string) => prefs.views[id]?.scale ?? 100;
+/** A size of text that can be chosen. */
+export const sizeNear = (percent: number) => Math.min(300, Math.max(50, Math.round(percent / 5) * 5));
 /** The common look with what was chosen for one dictionary. */
 export function lookOf<T extends Omit<Look, 'scale'>>(id: string, all: T): T {
   const v = prefs.views[id];

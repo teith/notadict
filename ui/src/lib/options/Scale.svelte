@@ -4,7 +4,7 @@
 </script>
 
 <label class="option">
-  <span>{t('fontSize')}</span><output>{prefs.scale}%</output>
+  <span>{t('fontSize')}<small>{t('fontSizeAbout')}</small></span><output>{prefs.scale}%</output>
   <input type="range" min="50" max="300" step="5" bind:value={prefs.scale} />
 </label>
 

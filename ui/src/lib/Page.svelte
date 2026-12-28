@@ -12,7 +12,7 @@
   import Sites from './Sites.svelte';
   import type { Rules } from './swipe';
 
-  let { page, active, dark, looks, tall, above, below, aside, dim, led, swipes, finding, mark, onmessage, ontwice, onmove, onwhole, onopen, onall, onnote, onmenu, similar }: {
+  let { page, active, dark, looks, tall, above, below, aside, dim, led, swipes, wordSwipe, finding, mark, onmessage, ontwice, onmove, onwhole, onopen, onall, onnote, onmenu, similar }: {
     page: WordPage;
     active: boolean;
     dark: boolean;
@@ -28,6 +28,7 @@
     dim: number;
     led: boolean;
     swipes?: Rules;
+    wordSwipe: 1 | -1 | 0;
     finding: string;
     mark?: { id: string; index: number };
     onmessage: (m: FrameMessage) => void;
@@ -110,7 +111,7 @@
   }
 
   $effect(() => {
-    page.view = { jump, turn, flip, edge, far, sweep, free, hold: stand };
+    page.view = { jump, turn, flip, edge, far, sweep, free, hold: stand, at, steady };
     return () => (page.view = undefined);
   });
   $effect(() => {
@@ -197,6 +198,30 @@
     const line = top < 0 ? await cards[seat(id)]?.hold(8 - top) : undefined;
     // The page may be gone by now.
     if (main) held = { id, top: line === undefined ? from(c) : top + line, line, at: 0, until: 0 };
+  }
+  function at(y: number) {
+    let [best, gap] = ['', Infinity];
+    for (const { id } of open) {
+      const c = card(id)?.getBoundingClientRect();
+      const far = c ? Math.max(c.top - y, y - c.bottom, 0) : Infinity;
+      if (far < gap) [best, gap] = [id, far];
+    }
+    return best;
+  }
+  async function steady(y?: number) {
+    if (y === undefined) await hold();
+    else {
+      free();
+      held = undefined;
+      const id = at(y), c = card(id);
+      const frame = c?.querySelector('iframe');
+      const line = frame ? await cards[seat(id)]?.hold(y - frame.getBoundingClientRect().top) : undefined;
+      if (main && c && frame) held = { id, top: line === undefined ? from(c) : from(frame) + line, line, at: main.scrollTop, until: 0 };
+    }
+    const mine = held;
+    return () => {
+      if (mine && held === mine) mine.until = Date.now() + 1200;
+    };
   }
   /** Goes back to where the reader was, as far as that is known before the article at that place has come. */
   function seek() {
@@ -341,6 +366,17 @@
     page.current = id;
   }
   const card = (id: string) => main.querySelector(`[data-dict="${id}"]`);
+  // A row more or less in the bars does not move what is being read. The very top moves with them, or it would be behind them.
+  // svelte-ignore state_referenced_locally
+  let covered = above;
+  $effect(() => {
+    const by = above - covered;
+    covered = above;
+    if (!by || !main || main.scrollTop < 1 || page.want || pinned || bound || (held && Date.now() < held.until)) return;
+    main.scrollTop += by;
+    lastTop = main.scrollTop;
+    if (held) held.at += by;
+  });
   /** How far below the bar at the top something is. */
   const from = (el: Element) => el.getBoundingClientRect().top - main.getBoundingClientRect().top - above;
   /** The height that is not behind the bars. */
@@ -489,7 +525,7 @@
       {/if}
       {#each placed as d, i (seat(d.id))}
         <Card bind:this={() => cards[seat(d.id)], (card) => (cards[seat(d.id)] = card)} id={d.id} name={d.name} word={d.words.join('\n')} place={() => placeIn(d.id)} look={lookOf(d.id, looks)} scale={prefs.scale} zoom={prefs.views[d.id]?.scale} colored={prefs.colored} {dark} wait={open.indexOf(d) >= turns} eager={i < 3 || !!finding}
-          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} {active} unseen={!!onwhole} {swipes} onmessage={receive} width={late[d.id]} onsize={(line) => onsize(d.id, line)} onready={() => ready(d.id)} onmenu={() => onmenu(d.id)} />
+          {finding} mark={mark?.id === d.id ? mark.index : -1} bind:open={() => isOpen(d.id, i), (v) => toggle(d.id, i, v)} {active} unseen={!!onwhole} {swipes} {wordSwipe} onmessage={receive} width={late[d.id]} onsize={(line) => onsize(d.id, line)} onready={() => ready(d.id)} onmenu={() => onmenu(d.id)} />
       {/each}
       {#if placed.length < shown.length}
         <div class="end" bind:this={end}></div>

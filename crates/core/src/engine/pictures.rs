@@ -74,10 +74,18 @@ impl Engine {
 
     /// The dictionary is no longer used.
     pub(super) fn drop_pictures(&self, id: &str) -> Result<Value> {
+        self.retain_pictures(|dict| dict != id)
+    }
+    /// All other dictionaries are gone.
+    pub(super) fn keep_pictures_of(&self, ids: &HashSet<String>) {
+        // The next look tries again.
+        let _ = self.retain_pictures(|dict| ids.contains(dict));
+    }
+    fn retain_pictures(&self, stays: impl Fn(&str) -> bool) -> Result<Value> {
         let mut kept = self.kept();
         let before = kept.len();
         kept.retain(|k| {
-            let stays = k.dict != id;
+            let stays = stays(&k.dict);
             if !stays {
                 self.store.remove(&file(&k.name));
             }

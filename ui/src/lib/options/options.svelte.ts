@@ -47,7 +47,7 @@ interface Common {
   find?: Key;
   /** Not everywhere there is something to set. */
   when?: () => boolean;
-  /** The name above its card. Options in a row with the same one share the card. */
+  /** The name above its card. Options in a row with the same one share the card, those without any too. */
   head?: Key;
 }
 export type Option = Common &
@@ -64,60 +64,67 @@ const few = () => [[0, t('all')] as const, ...numbers(1, 2, 3, 5, 7, 10, 15, 20)
 
 export const options: Option[] = [
   { part: 'look', name: 'setPalette', find: 'findPalette', kind: 'view', view: Colors, block: true },
-  { part: 'look', name: 'setLanguage', find: 'findLanguage', kind: 'choose', key: 'lang', choices: () => [['', t('languageSystem')], ...languages.map((l) => [l.code, l.name] as const)] },
-  { part: 'look', name: 'setReader', about: 'setReaderAbout', find: 'findReader', kind: 'toggle', key: 'reader' },
-  { part: 'look', name: 'setArrows', about: 'setArrowsAbout', find: 'findArrows', kind: 'choose', key: 'arrows', choices: () => [['', t('off')], ['pages', t('arrowsPages')], ['dicts', t('arrowsDicts')]] },
+  { part: 'look', head: 'headApp', name: 'setLanguage', about: 'setLanguageAbout', find: 'findLanguage', kind: 'choose', key: 'lang', choices: () => [['', t('languageSystem')], ...languages.map((l) => [l.code, l.name] as const)] },
+  { part: 'look', head: 'headRead', name: 'setReader', about: 'setReaderAbout', find: 'findReader', kind: 'toggle', key: 'reader' },
+  { part: 'look', head: 'headRead', name: 'setArrows', about: 'setArrowsAbout', find: 'findArrows', kind: 'choose', key: 'arrows', choices: () => [['', t('off')], ['pages', t('arrowsPages')], ['dicts', t('arrowsDicts')]] },
 
-  { part: 'article', name: 'fontSize', find: 'findScale', kind: 'view', view: Scale },
-  { part: 'article', name: 'setCondensed', about: 'setCondensedAbout', kind: 'toggle', key: 'condensed' },
-  { part: 'article', name: 'setExtra', about: 'setExtraAbout', kind: 'toggle', key: 'extra' },
-  { part: 'article', name: 'setCollapse', about: 'setCollapseAbout', find: 'findCollapse', kind: 'choose', key: 'collapseAfter', choices: few },
-  { part: 'article', name: 'setStop', kind: 'choose', key: 'stopAfter', choices: few },
-  { part: 'article', name: 'setLink', about: 'setLinkAbout', kind: 'choose', key: 'linkDict', choices: () => [['first', t('linkFirst')], ['only', t('linkOnly')], ['', t('linkUsual')]] },
-  { part: 'article', name: 'setAutoplay', about: 'setAutoplayAbout', find: 'findAutoplay', kind: 'toggle', key: 'autoplay' },
-  { part: 'article', name: 'setWikiPictures', about: 'setWikiPicturesAbout', find: 'findWikiPictures', kind: 'toggle', key: 'wikiPictures' },
-  { part: 'article', name: 'setColors', find: 'findTheme', kind: 'choose', key: 'colors', choices: () => [[0, t('colorsOwn')], [1, t('colorsDark')], [2, t('colorsAll')]] },
-  { part: 'article', name: 'setPictures', about: 'setPicturesAbout', find: 'findPictures', when: () => prefs.colors > 0, kind: 'toggle', key: 'pictures' },
-  { part: 'article', name: 'setColored', about: 'setColoredAbout', kind: 'toggle', key: 'colored' },
-  { part: 'article', name: 'setStress', about: 'setStressAbout', kind: 'toggle', key: 'stress' },
+  { part: 'article', head: 'headText', name: 'fontSize', about: 'fontSizeAbout', find: 'findScale', kind: 'view', view: Scale },
+  { part: 'article', head: 'headText', name: 'setCondensed', about: 'setCondensedAbout', kind: 'toggle', key: 'condensed' },
+  { part: 'article', head: 'headText', name: 'setExtra', about: 'setExtraAbout', kind: 'toggle', key: 'extra' },
+  { part: 'article', head: 'headPage', name: 'setStop', about: 'setStopAbout', kind: 'choose', key: 'stopAfter', choices: few },
+  { part: 'article', head: 'headPage', name: 'setCollapse', about: 'setCollapseAbout', find: 'findCollapse', kind: 'choose', key: 'collapseAfter', choices: few },
+  { part: 'article', head: 'headPage', name: 'setLink', about: 'setLinkAbout', kind: 'choose', key: 'linkDict', choices: () => [['first', t('linkFirst')], ['only', t('linkOnly')], ['', t('linkUsual')]] },
+  { part: 'article', head: 'headColors', name: 'setColors', about: 'setColorsAbout', find: 'findTheme', kind: 'choose', key: 'colors', choices: () => [[0, t('colorsOwn')], [1, t('colorsDark')], [2, t('colorsAll')]] },
+  { part: 'article', head: 'headColors', name: 'setPictures', about: 'setPicturesAbout', find: 'findPictures', when: () => prefs.colors > 0, kind: 'toggle', key: 'pictures' },
+  { part: 'article', head: 'headColors', name: 'setColored', about: 'setColoredAbout', kind: 'toggle', key: 'colored' },
+  { part: 'article', head: 'headColors', name: 'setStress', about: 'setStressAbout', kind: 'toggle', key: 'stress' },
+  { part: 'article', head: 'headMedia', name: 'setAutoplay', about: 'setAutoplayAbout', find: 'findAutoplay', kind: 'toggle', key: 'autoplay' },
+  { part: 'article', head: 'headMedia', name: 'setWikiPictures', about: 'setWikiPicturesAbout', find: 'findWikiPictures', kind: 'toggle', key: 'wikiPictures' },
   { part: 'article', name: 'customCss', about: 'customCssAbout', find: 'findCss', kind: 'view', view: Css, block: true },
   { part: 'article', name: 'customJs', about: 'customJsAbout', find: 'findJs', kind: 'view', view: Js, block: true },
 
-  { part: 'panel', name: 'setPanel', about: 'partPanel', find: 'findSwipe', kind: 'toggle', key: 'panel', now: panelOn, set: setPanel },
+  { part: 'panel', name: 'setPanel', about: 'setPanelAbout', find: 'findSwipe', kind: 'toggle', key: 'panel', now: panelOn, set: setPanel },
   { part: 'panel', name: 'panelWidth', about: 'panelWidthAbout', when: panelOn, kind: 'view', view: PanelWidth },
   { part: 'panel', head: 'panelOpen', name: 'setSwipe', about: () => ({ page: 'setSwipeAbout', edge: 'setSwipeEdge', bar: 'setSwipeBar', '': 'setSwipeOff' } as const)[prefs.swipe], find: 'findSwipe', when: () => panelOn() && !prefs.reader, kind: 'choose', key: 'swipe', choices: () => [['page', t('swipePage')], ['edge', t('swipeEdge')], ['bar', t('swipeBar')], ['', t('off')]] },
   { part: 'panel', head: 'panelOpen', name: 'setSwipeFar', about: 'setSwipeFarAbout', find: 'findSwipe', when: () => panelOn() && !!prefs.swipe && !prefs.reader, kind: 'choose', key: 'swipeFar', choices: () => [[0, t('swipeShort')], [1, t('swipeUsual')], [2, t('swipeLong')]] },
   { part: 'panel', head: 'panelOpen', name: 'panelButton', about: 'panelButtonAbout', find: 'findBars', when: panelOn, kind: 'view', view: PanelButton },
   { part: 'panel', head: 'panelLists', name: 'kindWords', about: 'panelWordsAbout', when: panelOn, kind: 'toggle', key: 'panelWords', set: (on) => setList('panelWords', on) },
   { part: 'panel', head: 'panelLists', name: 'related', about: 'panelTiedAbout', find: 'findRelated', when: panelOn, kind: 'toggle', key: 'panelTied', set: (on) => setList('panelTied', on) },
-  { part: 'panel', head: 'panelLists', name: 'panelFirst', when: () => panelOn() && prefs.panelWords && prefs.panelTied, kind: 'choose', key: 'panelFirst', choices: () => [['words', t('kindWords')], ['related', t('related')], ['', t('panelLast')]] },
-  { part: 'panel', name: 'setRelated', find: 'findRelated', when: () => panelOn() && prefs.panelTied, kind: 'view', view: RelatedGroups, block: true },
+  { part: 'panel', head: 'panelLists', name: 'panelFirst', about: 'panelFirstAbout', when: () => panelOn() && prefs.panelWords && prefs.panelTied, kind: 'choose', key: 'panelFirst', choices: () => [['words', t('kindWords')], ['related', t('related')], ['', t('panelLast')]] },
+  { part: 'panel', head: 'panelAll', name: 'panelAllWords', about: 'panelAllWordsAbout', find: 'findPanelAll', when: () => panelOn() && prefs.panelWords, kind: 'toggle', key: 'panelAllWords' },
+  { part: 'panel', head: 'panelAll', name: 'panelAllTied', about: 'panelAllTiedAbout', find: 'findPanelAll', when: () => panelOn() && prefs.panelTied, kind: 'toggle', key: 'panelAllTied' },
+  { part: 'panel', head: 'panelAll', name: 'panelAsk', about: 'panelAskAbout', find: 'findPanelAll', when: () => panelOn() && ((prefs.panelWords && prefs.panelAllWords) || (prefs.panelTied && prefs.panelAllTied)), kind: 'toggle', key: 'panelAsk' },
+  { part: 'panel', name: 'setRelated', about: 'setRelatedAbout', find: 'findRelated', when: () => panelOn() && prefs.panelTied, kind: 'view', view: RelatedGroups, block: true },
 
-  { part: 'touch', name: 'setTap', about: 'setTapAbout', find: 'findTap', kind: 'toggle', key: 'tapWord' },
-  { part: 'touch', name: 'setHoldTab', about: () => (prefs.holdTab ? 'setHoldTabOn' : 'setHoldTabOff'), find: 'findHold', kind: 'toggle', key: 'holdTab' },
-  { part: 'touch', name: 'setDouble', about: 'setDoubleAbout', find: 'findDouble', kind: 'toggle', key: 'doubleTap' },
+  { part: 'touch', head: 'headWord', name: 'setTap', about: 'setTapAbout', find: 'findTap', kind: 'toggle', key: 'tapWord' },
+  { part: 'touch', head: 'headWord', name: 'setHoldTab', about: () => (prefs.holdTab ? 'setHoldTabOn' : 'setHoldTabOff'), find: 'findHold', kind: 'toggle', key: 'holdTab' },
+  { part: 'touch', head: 'headWord', name: 'setSwipeTab', about: 'setSwipeTabAbout', find: 'findSwipe', kind: 'toggle', key: 'swipeTab' },
+  { part: 'touch', head: 'headGestures', name: 'setDouble', about: 'setDoubleAbout', find: 'findDouble', kind: 'toggle', key: 'doubleTap' },
+  { part: 'touch', head: 'headGestures', name: 'setPinch', about: 'setPinchAbout', find: 'findScale', kind: 'choose', key: 'pinch', choices: () => [['one', t('pinchOne')], ['all', t('pinchAll')], ['', t('off')]] },
+  { part: 'touch', head: 'headKeys', name: 'setVolume', about: 'setVolumeAbout', when: android, kind: 'toggle', key: 'volumeKeys' },
   { part: 'touch', name: 'help', find: 'findHelp', kind: 'view', view: HelpLink },
-  { part: 'touch', name: 'setVolume', when: android, kind: 'toggle', key: 'volumeKeys' },
 
-  { part: 'bars', name: 'bars', about: 'barsAbout', find: 'findBars', kind: 'view', view: BarsLink },
-  { part: 'bars', name: 'setSearchLow', about: 'setSearchLowAbout', kind: 'toggle', key: 'searchLow' },
-  { part: 'bars', name: 'setTabs', about: 'setTabsAbout', kind: 'choose', key: 'tabs', choices: () => [['strip', t('tabsStrip')], ['cards', t('tabsCards')]] },
-  { part: 'bars', name: 'setEachTab', about: 'setEachTabAbout', kind: 'toggle', key: 'eachTab' },
-  { part: 'bars', name: 'setBehind', about: 'setBehindAbout', kind: 'toggle', key: 'tabsBehind' },
-  { part: 'bars', name: 'setHideBars', find: 'findHideBars', kind: 'toggle', key: 'hideBars' },
+  { part: 'bars', head: 'headBars', name: 'bars', about: 'barsAbout', find: 'findBars', kind: 'view', view: BarsLink },
+  { part: 'bars', head: 'headBars', name: 'setSearchLow', about: 'setSearchLowAbout', kind: 'toggle', key: 'searchLow' },
+  { part: 'bars', head: 'headBars', name: 'setHideBars', about: 'setHideBarsAbout', find: 'findHideBars', kind: 'toggle', key: 'hideBars' },
+  { part: 'bars', head: 'tabs', name: 'setTabs', about: 'setTabsAbout', kind: 'choose', key: 'tabs', choices: () => [['strip', t('tabsStrip')], ['low', t('tabsLow')], ['cards', t('tabsCards')]] },
+  { part: 'bars', head: 'tabs', name: 'setEachTab', about: 'setEachTabAbout', kind: 'toggle', key: 'eachTab' },
+  { part: 'bars', head: 'tabs', name: 'setBehind', about: 'setBehindAbout', kind: 'toggle', key: 'tabsBehind' },
+  { part: 'bars', head: 'headStrip', name: 'setDictIcons', about: 'setDictIconsAbout', kind: 'choose', key: 'dictIcons', choices: () => [['', t('off')], ['top', t('tabsStrip')], ['low', t('tabsLow')]] },
+  { part: 'bars', head: 'headStrip', name: 'setDictNames', about: 'setDictNamesAbout', when: () => !!prefs.dictIcons, kind: 'toggle', key: 'dictNames' },
 
-  { part: 'search', name: 'groupsManage', find: 'findDicts', kind: 'view', view: DictsLink },
-  { part: 'search', name: 'texts', about: 'textsHow', find: 'findTexts', kind: 'view', view: TextsLink },
-  { part: 'search', name: 'setKeyboard', find: 'findKeyboard', when: android, kind: 'toggle', key: 'keyboard' },
-  { part: 'search', name: 'setSelectWord', about: 'setSelectWordAbout', kind: 'toggle', key: 'selectWord' },
-  { part: 'search', name: 'setDeep', about: 'setDeepAbout', kind: 'choose', key: 'deep', choices: () => [[0, t('no')], ...numbers(1, 2, 3, 4, 5, 6, 7, 8, 9)] },
-  { part: 'search', name: 'setMatches', find: 'findMatches', kind: 'choose', key: 'matches', choices: () => numbers(20, 50, 100, 200, 500) },
+  { part: 'search', head: 'headWhere', name: 'groupsManage', about: 'groupsManageAbout', find: 'findDicts', kind: 'view', view: DictsLink },
+  { part: 'search', head: 'headWhere', name: 'texts', about: 'textsHow', find: 'findTexts', kind: 'view', view: TextsLink },
+  { part: 'search', head: 'headResults', name: 'setDeep', about: 'setDeepAbout', kind: 'choose', key: 'deep', choices: () => [[0, t('no')], ...numbers(1, 2, 3, 4, 5, 6, 7, 8, 9)] },
+  { part: 'search', head: 'headResults', name: 'setMatches', about: 'setMatchesAbout', find: 'findMatches', kind: 'choose', key: 'matches', choices: () => numbers(20, 50, 100, 200, 500) },
+  { part: 'search', head: 'headField', name: 'setKeyboard', about: 'setKeyboardAbout', find: 'findKeyboard', when: android, kind: 'toggle', key: 'keyboard' },
+  { part: 'search', head: 'headField', name: 'setSelectWord', about: 'setSelectWordAbout', kind: 'toggle', key: 'selectWord' },
   { part: 'search', name: 'setPopupFull', about: 'setPopupFullAbout', find: 'findPopup', when: android, kind: 'toggle', key: 'popupFull' },
   { part: 'search', name: 'sites', about: 'siteAbout', find: 'findSites', kind: 'view', view: SiteList, block: true },
 
-  { part: 'data', name: 'setHistory', kind: 'choose', key: 'historySize', choices: () => [[0, t('off')], ...numbers(50, 100, 250, 500, 1000)] },
-  { part: 'data', name: 'history', find: 'findHistory', kind: 'view', view: History },
-  { part: 'data', name: 'setStats', about: 'setStatsAbout', kind: 'toggle', key: 'stats' },
+  { part: 'data', head: 'history', name: 'setHistory', about: 'setHistoryAbout', kind: 'choose', key: 'historySize', choices: () => [[0, t('off')], ...numbers(50, 100, 250, 500, 1000)] },
+  { part: 'data', head: 'history', name: 'history', find: 'findHistory', kind: 'view', view: History },
+  { part: 'data', head: 'headStats', name: 'setStats', about: 'setStatsAbout', kind: 'toggle', key: 'stats' },
   { part: 'data', name: 'backup', about: 'backupAbout', find: 'findBackup', kind: 'view', view: Backup, block: true },
   { part: 'data', name: 'resetAll', about: 'resetAllAbout', find: 'findReset', kind: 'view', view: Reset },
   { part: 'data', name: 'aboutApp', find: 'findAbout', kind: 'view', view: About, block: true },
@@ -139,7 +146,7 @@ export function findOptions(query: string) {
     shownIn(id).map((option) => {
       const about = aboutOf(option);
       // The closer to the name, the better.
-      const fields = [t(option.name), `${option.find ? t(option.find) : ''} ${option.kind === 'choose' ? option.choices().map((c) => c[1]).join(' ') : ''}`, t(name), about ? t(about) : ''];
+      const fields = [t(option.name), `${option.head ? t(option.head) : ''} ${option.find ? t(option.find) : ''} ${option.kind === 'choose' ? option.choices().map((c) => c[1]).join(' ') : ''}`, t(name), about ? t(about) : ''];
       return { option, words: fields.map(cut) };
     }));
   const look = (fits: (word: string, token: string) => boolean) =>

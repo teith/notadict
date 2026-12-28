@@ -1,5 +1,7 @@
 //! Related words of real dictionaries, to look at and to measure:
 //! `related <folder> <cache folder> [--new] [--raw=<characters>] [--only=<group>,<group>] <words | number>`.
+//! `--all` asks all dictionaries that have the word at once, as "All dictionaries" in the side panel does, and goes
+//! through their common list of words. The dictionaries have to be ready.
 //! A number stands for so many words at random. `--new` makes the index and the files with
 //! relations again and tells how long each takes, `--raw` shows the beginning of the article too.
 
@@ -55,7 +57,11 @@ fn main() {
     };
     let e = Engine::new(Arc::new(Dir(dir.into())), Arc::new(Dir(cache.into())));
     let call = |method: &str, args: Value| e.call(method, &args).unwrap_or_else(|e| json!({ "error": e.to_string() }));
-    for d in call("refresh", Value::Null).as_array().unwrap() {
+    let dicts = call("refresh", Value::Null);
+    if flag("--all").is_some() {
+        return all(&call, &dicts, what);
+    }
+    for d in dicts.as_array().unwrap() {
         let id = d["id"].as_str().unwrap();
         let t = Instant::now();
         let d = if d["state"] == "new" || flag("--new").is_some() { call("index", json!({ "id": id, "again": true })) } else { d.clone() };
@@ -134,5 +140,56 @@ fn main() {
         if let Some((worst, w)) = times.last() {
             println!("   answers: half within {:.1?}, nine of ten within {:.1?}, the longest {worst:.1?} ({w}); {some} of {} have any, {} words each", times[times.len() / 2].0, times[times.len() * 9 / 10].0, words.len(), total / words.len());
         }
+    }
+}
+
+/// Times of the common lists of all dictionaries.
+fn all(call: &dyn Fn(&str, Value) -> Value, dicts: &Value, what: &[String]) {
+    let timed = |method: &str, args: Value| {
+        let t = Instant::now();
+        (call(method, args), t.elapsed())
+    };
+    let ids: Vec<&str> = dicts.as_array().unwrap().iter().filter_map(|d| d["id"].as_str()).collect();
+    println!("{} dictionaries", ids.len());
+    let words: Vec<String> = match what.first().and_then(|n| n.parse::<u64>().ok()) {
+        Some(n) => {
+            let count = call("leaf", json!({ "ids": ids, "from": 0, "limit": 1 }))["count"].as_u64().unwrap();
+            (0..n).filter_map(|i| Some(call("leaf", json!({ "ids": ids, "from": count / n * i + 7, "limit": 1 }))["words"][0][1].as_str()?.to_string())).collect()
+        }
+        None => what.to_vec(),
+    };
+    let show = |mut times: Vec<Duration>, name: &str| {
+        times.sort();
+        if let Some(last) = times.last() {
+            println!("{name}: half {:.1?}, nine of ten {:.1?}, longest {last:.1?}", times[times.len() / 2], times[times.len() * 9 / 10]);
+        }
+    };
+    let mut times: [Vec<Duration>; 5] = Default::default();
+    let mut many = 0;
+    for w in &words {
+        let found = call("lookup", json!({ "word": w }));
+        let of: Vec<Value> = found["dicts"].as_array().unwrap().iter().map(|d| json!({ "id": d["id"], "word": d["word"] })).collect();
+        let its: Vec<&Value> = of.iter().map(|d| &d["id"]).collect();
+        many += of.len();
+        let (r, first) = timed("related_all", json!({ "of": of }));
+        let (_, again) = timed("related_all", json!({ "of": of }));
+        let (l, list) = timed("leaf", json!({ "ids": its, "word": w, "limit": 120 }));
+        let (up, before) = timed("leaf", json!({ "ids": its, "to": l["words"][0][0], "limit": 120 }));
+        let (_, middle) = timed("leaf", json!({ "ids": its, "middle": l["count"].as_u64().unwrap_or(0) / 3, "limit": 120 }));
+        [first, again, list, before, middle].into_iter().zip(&mut times).for_each(|(t, all)| all.push(t));
+        if words.len() <= 12 {
+            println!("# {w}: {} dictionaries, {} to be made, {first:.1?}, then {again:.1?}", of.len(), r["left"]);
+            for g in r["groups"].as_array().unwrap() {
+                let part = |p: &Value| format!("[{}] {}", p["by"].as_str().unwrap(), p["words"].as_array().unwrap().iter().take(25).filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
+                let count: usize = g["parts"].as_array().unwrap().iter().map(|p| p["words"].as_array().unwrap().len()).sum();
+                println!("  {} {count}: {}", g["kind"].as_str().unwrap(), g["parts"].as_array().unwrap().iter().take(6).map(part).collect::<Vec<_>>().join(" "));
+            }
+            let row = |v: &Value| v["words"].as_array().unwrap().iter().filter_map(|w| w[1].as_str()).collect::<Vec<_>>().join(" | ");
+            println!("  list of {}, at {}: … {} ‖ {}", l["count"], l["at"], row(&up).chars().rev().take(80).collect::<Vec<_>>().into_iter().rev().collect::<String>(), row(&l).chars().take(200).collect::<String>());
+        }
+    }
+    println!("{} words, {:.1} dictionaries each", words.len(), many as f64 / words.len().max(1) as f64);
+    for (times, name) in times.into_iter().zip(["related, first time", "related again", "list at the word", "list before", "list at a third"]) {
+        show(times, name);
     }
 }

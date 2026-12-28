@@ -12,7 +12,7 @@ use std::{
     io,
     os::fd::FromRawFd,
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, MutexGuard, OnceLock, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{plugin::{PluginApi, PluginHandle}, AppHandle, Runtime, WebviewWindow};
@@ -74,6 +74,10 @@ impl System for Direct {
         // The memory of the phone itself. A memory card may have been in a computer.
         folder.starts_with("content://com.android.externalstorage.documents/tree/primary%3A")
     }
+    fn is_told_whole(&self, folder: &str) -> bool {
+        // Other apps may show a cloud, and tell of its files as they come.
+        folder.starts_with("content://com.android.")
+    }
 }
 
 /// The files of the user. They are there before the window and the plugin.
@@ -83,6 +87,8 @@ pub struct Files {
     saved: PathBuf,
     /// As they were seen last.
     folders: Mutex<Option<Arc<Folders>>>,
+    /// Whether the last look saw everything.
+    whole: AtomicBool,
 }
 static FILES: OnceLock<Arc<Files>> = OnceLock::new();
 
@@ -90,7 +96,7 @@ impl Files {
     /// To be called from Java, with the class dict.host.Direct and the folder for caches.
     pub fn begin(env: &JNIEnv, direct: &JClass, cache: PathBuf) -> jni::errors::Result<Arc<Files>> {
         let java = Direct { vm: env.get_java_vm()?, class: env.new_global_ref(direct)? };
-        Ok(FILES.get_or_init(|| Arc::new(Files { java, saved: cache.join("files.json"), folders: Mutex::default() })).clone())
+        Ok(FILES.get_or_init(|| Arc::new(Files { java, saved: cache.join("files.json"), folders: Mutex::default(), whole: AtomicBool::new(false) })).clone())
     }
 
     fn seen(&self) -> MutexGuard<'_, Option<Arc<Folders>>> {
@@ -105,7 +111,11 @@ impl Files {
     /// As they are now.
     fn visit(&self, known: &Folders, all: bool) -> Folders {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_millis() as i64);
-        let Ok(found) = known.look(&self.java, all, now) else { return known.clone() };
+        let Ok((found, whole)) = known.look(&self.java, all, now) else {
+            self.whole.store(false, Ordering::Relaxed);
+            return known.clone();
+        };
+        self.whole.store(whole, Ordering::Relaxed);
         if found != *known {
             // Through a temporary file: the app may be killed at any moment.
             let tmp = self.saved.with_extension("tmp");
@@ -123,6 +133,10 @@ impl Files {
         let found = Arc::new(self.visit(&self.folders(), all));
         *self.seen() = Some(found.clone());
         found.list()
+    }
+    /// See `Vfs` in the core.
+    pub fn whole(&self) -> bool {
+        self.whole.load(Ordering::Relaxed)
     }
     /// See `Vfs` in the core.
     pub fn find(&self, path: &str) -> Option<Option<(String, u64)>> {

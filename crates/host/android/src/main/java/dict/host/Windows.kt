@@ -8,10 +8,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.Point
+import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.view.Gravity
 import android.view.KeyEvent
@@ -42,6 +48,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 internal fun settings(context: Context) = context.getSharedPreferences("host", Context.MODE_PRIVATE)
 
@@ -498,7 +505,9 @@ private fun touches(activity: Activity, webView: WebView) {
                     start = span
                     // The page must not scroll meanwhile.
                     cancel(view, e)
-                    webView.evaluateJavascript("window.pinch && pinch(0)", null)
+                    // Between the fingers is the article that they mean.
+                    val y = (e.getY(0) + e.getY(1)) / 2 / view.resources.displayMetrics.density
+                    webView.evaluateJavascript("window.pinch && pinch(0, $y)", null)
                 }
                 if (taken) webView.evaluateJavascript("window.pinch && pinch(${span / start})", null)
             }
@@ -550,8 +559,26 @@ private fun asked(activity: Activity): Boolean? {
 /** What a popup leaves free beside it. */
 private fun margin(activity: Activity) = (8 * activity.resources.displayMetrics.density).toInt()
 
-/** The height of every popup, wherever the word is: a bit less than half of the screen, whichever side it stands at. */
+/** The usual height of a popup: a bit less than half of the screen, whichever side it stands at. */
 private fun half(activity: Activity) = screen(activity).run { height / 2 - maxOf(top, bottom) } - margin(activity)
+
+/** The height that the user has pulled the popup to, as a part of the screen. Missing for the usual one. */
+private const val HEIGHT = "popupHeight"
+
+/** The height of every popup, wherever the word is. */
+private fun chosen(activity: Activity): Int {
+    val part = settings(activity).getFloat(HEIGHT, 0f)
+    return if (part > 0) (screen(activity).height * part).roundToInt() else half(activity)
+}
+
+/** All that a popup may take between the bars. */
+private fun room(activity: Activity) = screen(activity).run { height - top - bottom } - 2 * margin(activity)
+
+/** The page counts in larger pixels, and the first screen is drawn from the lower edge up, see Sketch.kt. */
+private fun fit(activity: Activity, height: Int): Int {
+    val dp = activity.resources.displayMetrics.density
+    return floor(floor(height.coerceAtLeast((220 * dp).toInt()).coerceAtMost(room(activity)) / dp) * dp).toInt()
+}
 
 /** How far from its edge of the screen a popup stands, `edge` being what the reader wants. */
 private fun away(activity: Activity, top: Boolean, edge: Int) =
@@ -564,7 +591,7 @@ private fun edge(activity: Activity, top: Boolean) = activity.intent.getIntExtra
 /**
  * The side that a reader asked for, or the other one when the word would be covered there. Only a reader that
  * names margins tells where the word is: its height ends at the word. Less than half of the screen on one side
- * of the word means more than half on the other. The height of the others may be just a size they like, and the
+ * of the word means more than half on the other, and with half of it on this side the other has no more. The height of the others may be just a size they like, and the
  * side is then the right one.
  */
 private fun clear(activity: Activity): Boolean? {
@@ -573,7 +600,7 @@ private fun clear(activity: Activity): Boolean? {
     val height = intent.getIntExtra("EXTRA_HEIGHT", 0)
     if (height <= 0 || !(intent.hasExtra("EXTRA_MARGIN_TOP") || intent.hasExtra("EXTRA_MARGIN_BOTTOM"))) return top
     val edge = edge(activity, top)
-    return if (height + edge - away(activity, top, edge) < half(activity)) !top else top
+    return if (height + edge - away(activity, top, edge) < minOf(half(activity), chosen(activity))) !top else top
 }
 
 private fun moved(activity: Activity) = activity.intent.run { if (hasExtra(SIDE)) getBooleanExtra(SIDE, false) else null }
@@ -619,8 +646,9 @@ private fun measure(activity: Activity): Screen {
 
 /**
  * Size and place of the popup. It must not cover the word it is about, and it
- * has the same size each time. So it takes no more than half of the screen: a
- * word in the other half stays visible. Readers with the ColorDict interface
+ * has the same size each time. So it takes no more than half of the screen,
+ * unless the user has pulled it higher by a corner: a word in the other half
+ * stays visible. Readers with the ColorDict interface
  * say where the word is, and the popup goes to the side with more room. For the
  * others one touch moves it from one half to the other.
  */
@@ -644,10 +672,7 @@ fun shape(activity: Activity) {
     val reader = asked(activity)
     // The margin is about the side that the reader chose, the width about both.
     val away = away(activity, top, if (moved(activity) == null && reader == top) edge(activity, top) else 0)
-    val room = screen.height - screen.top - screen.bottom - 2 * margin
-    val height = if (typing[activity] == true) room else half(activity)
-    // The page counts in larger pixels, and the first screen is drawn from the lower edge up, see Sketch.kt.
-    val whole = floor(floor(height.coerceAtLeast((220 * dp).toInt()).coerceAtMost(room) / dp) * dp).toInt()
+    val whole = fit(activity, if (typing[activity] == true) room(activity) else chosen(activity))
     val width = intent.getIntExtra("EXTRA_WIDTH", 0).takeIf { reader != null && it > 0 } ?: minOf(screen.width - 2 * margin, (560 * dp).toInt())
     val across = (intent.getIntExtra("EXTRA_GRAVITY", 0) and Gravity.HORIZONTAL_GRAVITY_MASK).takeIf { reader != null && it != 0 } ?: Gravity.CENTER_HORIZONTAL
     window.setLayout(minOf(width, screen.width), whole)
@@ -672,6 +697,49 @@ fun shape(activity: Activity) {
         override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, 24 * dp)
     }
     window.decorView.clipToOutline = true
+    corners.getOrPut(activity) { Corners(window.decorView) }.show(!top, ColorUtils.calculateLuminance(paper(activity)) < 0.4)
+}
+
+private val corners = WeakHashMap<Activity, Corners>()
+
+/** Marks the corners by which a popup is pulled higher or lower: those towards the middle of the screen. */
+private class Corners(view: View) : Drawable() {
+    private val dp = view.resources.displayMetrics.density
+    private var upper = false
+    private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = 2.5f * dp
+    }
+
+    init {
+        // Above the first screen and the page. A foreground of the window would make it ask its background again
+        // whether it can be seen through, and there would be black behind the round corners.
+        view.overlay.add(this)
+        view.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ -> setBounds(0, 0, right - left, bottom - top) }
+        setBounds(0, 0, view.width, view.height)
+    }
+
+    fun show(upper: Boolean, dark: Boolean) {
+        this.upper = upper
+        pen.color = if (dark) 0x80ffffff.toInt() else 0x66000000
+        invalidateSelf()
+    }
+
+    override fun draw(canvas: Canvas) {
+        // They follow the round corners of the window.
+        val gap = 6 * dp
+        val size = 2 * (24 * dp - gap)
+        val top = if (upper) gap else bounds.height() - gap - size
+        val right = bounds.width() - gap - size
+        canvas.drawArc(RectF(gap, top, gap + size, top + size), if (upper) 200f else 110f, 50f, false, pen)
+        canvas.drawArc(RectF(right, top, right + size, top + size), if (upper) 290f else 20f, 50f, false, pen)
+    }
+
+    override fun setAlpha(alpha: Int) = Unit
+    override fun setColorFilter(filter: ColorFilter?) = Unit
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
 /** Moves the popup to the top or to the bottom, from wherever a finger has left it. */
@@ -698,14 +766,33 @@ private fun place(window: Window, y: Int) {
     window.attributes = window.attributes.apply { this.y = y }
 }
 
-/** Follows a finger that holds the popup by the strip at its top. */
+/** Keeps the height that a finger has pulled the popup to, for all that come after it. */
+private fun pulled(activity: Activity, top: Boolean) {
+    val height = activity.window.attributes.height
+    // The usual height is found again without a button for it.
+    val usual = abs(height - fit(activity, half(activity))) < margin(activity)
+    // `fit` rounds down, and one more keeps it from taking a step off each time.
+    settings(activity).edit().apply { if (usual) remove(HEIGHT) else putFloat(HEIGHT, (height + 1f) / screen(activity).height) }.apply()
+    // This one stays at its side, even if one of this height would have been opened at the other.
+    if (side(activity) != top) activity.intent.putExtra(SIDE, top)
+    shape(activity)
+}
+
+/** Follows a finger that holds the popup by the strip at its top, or pulls it by a corner. */
 private class Drag(private val activity: Activity, private val webView: WebView) {
     private val dp = activity.resources.displayMetrics.density
     private val slop = ViewConfiguration.get(activity).scaledTouchSlop
     private var armed = false
     private var moving = false
+    /** It is held by a corner, and not by the strip. */
+    private var pulls = false
+    private var across = 0f
     private var finger = 0f
     private var from = 0
+
+    private fun atCorner(e: MotionEvent, top: Boolean) =
+        (e.x < CORNER_WIDTH * dp || e.x > webView.width - CORNER_WIDTH * dp) &&
+            (if (top) e.y > webView.height - CORNER_HEIGHT * dp else e.y < CORNER_HEIGHT * dp)
 
     /** True when the page should not see the touch. */
     fun take(e: MotionEvent): Boolean {
@@ -713,17 +800,25 @@ private class Drag(private val activity: Activity, private val webView: WebView)
         val by = e.rawY - finger
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                armed = e.y < GRIP * dp && typing[activity] != true
+                pulls = atCorner(e, top)
+                armed = (pulls || e.y < GRIP * dp) && typing[activity] != true
                 moving = false
+                across = e.rawX
                 finger = e.rawY
-                from = activity.window.attributes.y
+                from = activity.window.attributes.run { if (pulls) height else y }
             }
             MotionEvent.ACTION_MOVE -> if (armed) {
-                if (!moving && abs(by) > slop) {
+                // There are buttons in the corners, and bars that are swiped sideways.
+                if (pulls && !moving && abs(e.rawX - across) > maxOf(slop.toFloat(), abs(by))) armed = false
+                if (armed && !moving && abs(by) > slop) {
                     moving = true
                     cancel(webView, e)
                 }
-                if (moving) {
+                if (moving && pulls) {
+                    val height = fit(activity, from + (if (top) by else -by).toInt())
+                    val window = activity.window
+                    if (height != window.attributes.height) window.setLayout(window.attributes.width, height)
+                } else if (moving) {
                     val room = screen(activity).height - activity.window.attributes.height
                     place(activity.window, (from + (if (top) by else -by).toInt()).coerceIn(0, maxOf(0, room)))
                 }
@@ -731,6 +826,10 @@ private class Drag(private val activity: Activity, private val webView: WebView)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (moving) {
                 armed = false
                 moving = false
+                if (pulls) {
+                    pulled(activity, top)
+                    return true
+                }
                 // A short pull is enough.
                 val far = e.actionMasked == MotionEvent.ACTION_UP && (if (top) by else -by) > 48 * dp
                 webView.evaluateJavascript("window.dockPopup && dockPopup(${top != far})", null)
@@ -743,6 +842,9 @@ private class Drag(private val activity: Activity, private val webView: WebView)
     companion object {
         /** Height of Grip.svelte. */
         const val GRIP = 26
+        /** Low enough to leave most of the buttons, and of an article without them, alone. */
+        const val CORNER_WIDTH = 48
+        const val CORNER_HEIGHT = 32
     }
 }
 

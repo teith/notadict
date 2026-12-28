@@ -39,14 +39,20 @@ export interface Within {
   /** One more before them, even if it is off. */
   first?: string;
 }
+export interface DictSettings {
+  order: string[];
+  off: string[];
+  langs: Record<string, [string, string]>;
+}
 export interface Folder {
   id: string;
   name: string;
 }
 export interface Found {
   word: string;
-  /** `words` have articles there: the word itself, then its base forms. `word` is the first of them. */
-  dicts: { id: string; name: string; format: string; word: string; words: string[] }[];
+  /** `words` have articles there: the word itself, then its base forms. `word` is the first of them.
+      `names`: how the dictionary writes them, where that is something else, and the likeliest first. */
+  dicts: { id: string; name: string; format: string; word: string; words: string[]; names?: string[] }[];
   /** What this word is a form of, and which Hunspell dictionary says so. */
   bases: { word: string; form: string }[];
   /** The phrase cut into pieces when it is in no dictionary. */
@@ -71,6 +77,12 @@ export interface Related {
   ties: boolean;
 }
 
+/** A dictionary that has a word, and how it writes it. */
+export interface Book {
+  id: string;
+  word: string;
+}
+
 interface Methods {
   /** Looks for dictionaries; `quick` trusts the last look at the folders. */
   /** `quick`: as they were the last time. `again`: also those that could not be read. */
@@ -80,10 +92,17 @@ interface Methods {
   /** Those that are new among them. Several calls at a time get their work done sooner. */
   index_all: [{ ids: string[] }, Dict[]];
   arrange: [{ order: string[]; off: string[] }, Dict[]];
+  /** What the reader has chosen for dictionaries, for a backup: ids in order, those turned off, languages. */
+  settings: [{}, DictSettings];
+  /** Puts them back. Dictionaries that are not there yet take their places when they come. */
+  restore: [DictSettings, Dict[]];
   suggest: [{ query: string; limit?: number; deep?: number } & Within, Suggestions];
   lookup: [{ word: string } & Within, Found];
   /** How the first article for a word begins. */
   gist: [{ word: string; whole?: boolean } & Within, { text: string; name: string }];
+  /** For a card to learn a word: a transcription without brackets and a short translation, or how an article begins when
+      no dictionary translates the word (`whole` is false then). */
+  card: [{ word: string } & Within, { sound: string; text: string; whole: boolean }];
   /** Search in the text of articles; `missing` dictionaries have no index for it. */
   texts: [{ query: string; from?: number[] | null; limit?: number } & Within, { hits: TextHit[]; next: number[] | null; missing: string[] }];
   /** Does a part of the work and tells how much is done, 1 when all. */
@@ -94,6 +113,11 @@ interface Methods {
   headwords: [{ id: string; filter?: string; from?: number; limit?: number }, { words: string[]; next: number | null }];
   /** Words around `word`, or from a number on. Each has its number; `at` is that of the word, or of what stands in its place when it is not `found`. */
   neighbours: [{ id: string; word?: string; from?: number; limit: number }, { words: [number, string][]; next: number | null; at: number | null; found: boolean; count: number }];
+  /** The same for several dictionaries as one list, where a word stands once. Also rows around the number `middle`,
+      or those before the number `to`. */
+  leaf: [{ ids: string[]; word?: string; middle?: number; from?: number; to?: number; limit: number }, Methods['neighbours'][1]];
+  /** Words that belong together with a word, as several dictionaries have them. `left` of them are not read yet. */
+  related_all: [{ of: Book[] }, Pick<Related, 'word' | 'groups'> & { left: number }];
   /** Words that belong together with a word, as one dictionary has them. */
   related: [{ id: string; word: string }, Related];
   /** One step of the work that `related` needs to know what other articles say. `done` is of the stage, 1 when all.

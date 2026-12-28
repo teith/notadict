@@ -86,6 +86,26 @@ pub fn code(name: &str) -> &'static str {
         .map_or("", |l| l.0)
 }
 
+/// Languages with the same number are written with the same letters. Codes that nobody knows are
+/// taken for Latin ones.
+pub fn writing(code: &str) -> u8 {
+    match code {
+        "ru" | "uk" | "be" | "bg" | "sr" | "mk" | "kk" | "ky" | "tg" | "tt" | "ba" | "mn" => 1,
+        "el" => 2,
+        "he" | "yi" => 3,
+        "ar" | "fa" | "ur" => 4,
+        "hy" => 5,
+        "ka" => 6,
+        "hi" | "sa" => 7,
+        "bn" => 8,
+        "ta" => 9,
+        "th" => 10,
+        "ja" | "zh" => 11,
+        "ko" => 12,
+        _ => 0,
+    }
+}
+
 /// Finds a pair such as "En-Ru", "eng_rus", "English-Russian" or
 /// "Англо-русский" in the name of a dictionary.
 pub fn guess(name: &str) -> Option<(&'static str, &'static str)> {

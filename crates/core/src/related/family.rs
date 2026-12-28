@@ -422,6 +422,12 @@ impl Rules {
     pub fn end(&self, stem: usize, a: &[u16], b: &[u16]) -> Seen {
         Self::seen(find(&self.ends, turn(stem, mix(sum(a)), mix(sum(b)))))
     }
+    /// How often two words took turns as these do, and among how many words.
+    pub fn turns(&self, a: &[u16], b: &[u16]) -> (f32, f32) {
+        let stem = common(a, b);
+        let times = if stem < SHORT { 0.0 } else { (self.end(stem, &a[stem..], &b[stem..]).times.exp() - 0.3).max(0.0) };
+        (times, self.size.min((STRETCH * STRETCHES) as u32) as f32)
+    }
     /// `start` before words of some length.
     pub fn start(&self, start: &[u16], rest: usize) -> Seen {
         Self::seen(find(&self.starts, key(level(rest) as u64 + 1, mix(sum(start)), 0)))
@@ -686,20 +692,21 @@ pub fn consonants(w: &[u16]) -> usize {
 
 /// Words with another vowel in the root: "befund" beside "befinden", "song" beside "sing". There are
 /// far more of them by chance, so the articles have to say something for each.
-pub fn vowels(list: &dyn Headwords, w: &[u16]) -> Vec<Kin> {
+pub fn vowels(rules: &Rules, list: &dyn Headwords, w: &[u16]) -> Vec<Kin> {
     /// Endings on both sides, "en" and "ung", and how long they are together: with two of three
     /// letters a short root is too little, as in Finnish surnames.
     const TAIL: usize = 3;
     const BOTH: usize = 5;
     let n = w.len();
-    let mut out: Vec<Kin> = Vec::new();
+    let mut out: Vec<(f32, Kin)> = Vec::new();
     // The last vowels of which more than an ending is left behind them: "find" of "befinden".
     let until = |i: usize, vowel: bool| (i..n).find(|i| is_vowel(w[*i]) != vowel).unwrap_or(n);
     let solid = |end: usize| w[..end].iter().filter(|c| !is_vowel(**c)).count() >= 3;
     let mut groups = (1..n).filter(|i| is_vowel(w[*i]) && !is_vowel(w[*i - 1]))
         .map(|i| (i, until(i, true), until(until(i, true), false)));
-    let Some((from, to, end)) = groups.find(|(_, to, end)| to < end && n - end <= TAIL && solid(*end)) else { return out };
-    let long = consonants(&w[..end]) >= 4;
+    let Some((from, to, end)) = groups.find(|(_, to, end)| to < end && n - end <= TAIL && solid(*end)) else { return vec![] };
+    // "Geburt" beside "gebären", "Griff" beside "greifen": the last consonant may be an ending, or there twice.
+    let ends = [Some(end), Some(end - 1).filter(|e| *e > to && n - e <= TAIL && (solid(*e) || w[*e] == w[*e - 1]))];
     let mut others: Vec<u16> = Vec::new();
     for c in "aeiouyаеиоуыэюяіїєαεηιουω".encode_utf16() {
         // One alphabet.
@@ -710,18 +717,26 @@ pub fn vowels(list: &dyn Headwords, w: &[u16]) -> Vec<Kin> {
     let one = others.iter().map(|c| vec![*c]);
     let two = others.iter().flat_map(|a| others.iter().map(|b| vec![*a, *b]));
     for vowels in one.chain(two).filter(|v| v[..] != w[from..to]) {
-        let stem = [&w[..from], &vowels, &w[to..end]].concat();
+        // All that begin with the shorter one are asked for once.
+        let least = ends[1].unwrap_or(end);
+        let stem = [&w[..from], &vowels, &w[to..least]].concat();
         list.under(&stem, &mut |c| {
-            let tail = &c[stem.len()..];
-            // "Sprachbit" and "Fundort" are more than another vowel.
-            let short = tail.len() <= TAIL && (long || tail.len() + n - end <= BOTH);
-            if short && (tail.len() <= 1 || is_vowel(tail[0])) {
-                out.push(Kin { word: c.to_vec(), sure: 0.0, way: Way::Vowel, compound: false });
+            let often = ends.iter().flatten().filter_map(|end| {
+                let tail = c[stem.len()..].strip_prefix(&w[least..*end])?;
+                // "Verschliffen" beside "verschleifen".
+                let tail = tail.strip_prefix(&w[*end - 1..*end]).unwrap_or(tail);
+                // "Sprachbit" and "Fundort" are more than another vowel.
+                let short = tail.len() <= TAIL && (consonants(&w[..*end]) >= 4 || tail.len() + n - end <= BOTH);
+                (short && (tail.len() <= 1 || is_vowel(tail[0]))).then(|| rules.end(*end, &w[*end..], tail).times)
+            }).reduce(f32::max);
+            if let Some(often) = often {
+                out.push((often, Kin { word: c.to_vec(), sure: 0.0, way: Way::Vowel, compound: false }));
             }
         });
     }
-    out.sort_by_key(|k| k.word.len().abs_diff(n));
-    out
+    // "Brechen" is more likely beside "Bruch" than "Brachs": many words take turns with one that has "en" after it.
+    out.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.word.len().abs_diff(n).cmp(&b.1.word.len().abs_diff(n))));
+    out.into_iter().map(|k| k.1).collect()
 }
 
 /// Words of one root with the given one, the surest first.
@@ -732,8 +747,9 @@ pub fn family(rules: &Rules, list: &dyn Headwords, word: &[u16], least: f32) -> 
     let through: Vec<Kin> = out.iter().filter(|k| !k.compound && k.sure >= SURE + 0.3).take(24).cloned().collect();
     let mut there: HashSet<Vec<u16>> = out.iter().map(|k| k.word.clone()).collect();
     for k in through {
-        for mut far in direct(rules, list, &k.word, SURE + 0.5) {
-            if far.word == word || far.compound || !there.insert(far.word.clone()) {
+        // The same from both ends: one of the steps is surer.
+        for mut far in direct(rules, list, &k.word, SURE + 0.3) {
+            if far.word == word || far.compound || far.sure.max(k.sure) < SURE + 0.5 || !there.insert(far.word.clone()) {
                 continue;
             }
             // Both steps have to be right.
@@ -747,6 +763,74 @@ pub fn family(rules: &Rules, list: &dyn Headwords, word: &[u16], least: f32) -> 
     out
 }
 
+/// What two words are without a usual beginning that they share, where both are words too: "finden" and
+/// "Fund" for "befinden" and "Befund". The longest first. "Schalter" and "schielt" are not "sc" and "halter".
+pub fn without_beginning(rules: &Rules, list: &dyn Headwords, w: &[u16], other: &[u16]) -> Vec<[Vec<u16>; 2]> {
+    const ROOT: usize = 4;
+    // "Laid" and "load" are too short to tell anything.
+    let solid = |w: &[u16]| w.len() >= ROOT && consonants(w) >= 3;
+    (2..common(w, other))
+        .filter(|i| solid(&w[*i..]) && solid(&other[*i..]))
+        .filter(|i| is_usual(rules, &w[..*i], w.len().max(other.len()) - i, SELDOM) && list.has(&w[*i..]) && list.has(&other[*i..]))
+        .map(|i| [w[i..].to_vec(), other[i..].to_vec()])
+        .collect()
+}
+
+/// "Befinden" and "befingern" share more letters than "finden" and "fingern", the words that they are made from:
+/// those have only a beginning in common, so the longer ones need their articles to tell that they are of one root.
+pub fn apart(rules: &Rules, list: &dyn Headwords, w: &[u16], other: &[u16]) -> bool {
+    /// "Morgensonne" and "Morgenstunde" have a word in common, and not a mere beginning.
+    const START: usize = 3;
+    const ROOT: usize = 5;
+    let end = common(w, other).min(START);
+    (2..=end).any(|i| {
+        let (a, b) = (&w[i..], &other[i..]);
+        a.len().min(b.len()) >= ROOT && common(a, b) <= SHORT && list.has(a) && list.has(b)
+            && is_usual(rules, &w[..i], a.len().max(b.len()), SELDOM)
+            && !direct(rules, list, a, 0.0).iter().any(|k| k.word == b)
+    })
+}
+/// "Befinden" is "be" and "finden", while "befeinden" is "be" and no word, or "feinden", which comes from "Feind".
+/// So the longer words are of two roots, whatever else they share: one of them is no word without a usual beginning,
+/// or one that a shorter word is in. "Fund" of "Befund" is a word by itself, and may well be of the other.
+pub fn parted(rules: &Rules, list: &dyn Headwords, w: &[u16], other: &[u16]) -> bool {
+    const ROOT: usize = 4;
+    /// "Hausfrau" and "Haushalt" have a word in common.
+    const START: usize = 3;
+    let derived = |x: &[u16], beside: &[u16]| (ROOT..x.len()).any(|i| i > common(x, beside) && list.has(&x[..i]));
+    (2..=common(w, other).min(START)).any(|i| {
+        let (a, b) = (&w[i..], &other[i..]);
+        a.len().min(b.len()) >= ROOT && common(a, b) < SHORT && is_usual(rules, &w[..i], a.len().max(b.len()), SELDOM)
+            && match (list.has(a), list.has(b)) {
+                (true, true) => derived(a, b) || derived(b, a),
+                (a, b) => a != b,
+            }
+    })
+}
+
+/// So many times a beginning leaves a word, and at least so often beside mere chance. Read by eye in
+/// German, Dutch and English: below that are "cheroot" and "strijden" ("rijden"), above it hardly anything wrong.
+const TIMES: f32 = 3.0;
+const OFTEN: f32 = 0.19;
+/// Where something else speaks for the pair: German "be" is below the other.
+const SELDOM: f32 = 0.1;
+
+/// Whether many words of this dictionary have this beginning before others, as "be" and not "schwieger".
+pub fn is_usual(rules: &Rules, start: &[u16], root: usize, often: f32) -> bool {
+    let seen = rules.start(start, root);
+    start.len() > 1 && seen.times.exp() >= TIMES && (seen.times - seen.chance).exp() >= often
+}
+
+/// "Finden" for "befinden" where neither looks sure: the other way round it may be one of many.
+pub fn root(rules: &Rules, list: &dyn Headwords, w: &[u16], enough: f32) -> Option<Vec<u16>> {
+    (2..w.len().saturating_sub(3)).filter(|i| is_usual(rules, &w[..*i], w.len() - i, OFTEN) && list.has(&w[*i..])).take(2).find_map(|i| {
+        let base = &w[i..];
+        let mut of = direct(rules, list, base, enough);
+        of.retain(|k| k.word != w);
+        usual(rules, list, base, &mut of, enough).contains(w).then(|| base.to_vec())
+    })
+}
+
 /// "Ankommen" beside "kommen": so many words begin with "an" that it says little by itself. But where a word
 /// takes several beginnings for sure, others that are usual in this dictionary belong to it as well. Answers
 /// which ones came to `found` by that.
@@ -754,21 +838,13 @@ pub fn usual(rules: &Rules, list: &dyn Headwords, w: &[u16], found: &mut Vec<Kin
     /// So many beginnings, and the shortest word. Shorter ones end others by chance.
     const SURELY: usize = 3;
     const ROOT: usize = 4;
-    /// A beginning leaves a word so many times, and at least so often beside mere chance. Read by eye in
-    /// German, Dutch and English: below that are "cheroot" and "strijden" ("rijden"), above it hardly anything wrong.
-    const TIMES: f32 = 3.0;
-    const OFTEN: f32 = 0.19;
     /// A longer word with so many beginnings takes nearly all there are: "angehen", "absehen".
     const MANY: usize = 12;
-    const SELDOM: f32 = 0.1;
     const MOST: usize = 600;
     if w.len() < ROOT {
         return HashSet::new();
     }
-    let common = |start: &[u16], often: f32| {
-        let seen = rules.start(start, w.len());
-        start.len() > 1 && seen.times.exp() >= TIMES && (seen.times - seen.chance).exp() >= often
-    };
+    let common = |start: &[u16], often: f32| is_usual(rules, start, w.len(), often);
     let before = |k: &&Kin| k.way == Way::Before && k.word.len() > w.len() && common(&k.word[..k.word.len() - w.len()], OFTEN);
     let sure = found.iter().filter(before).count();
     if sure < SURELY {

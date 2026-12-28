@@ -8,6 +8,7 @@
   const flip = (kind: string, on: boolean) => (prefs.relatedOff = on ? [...prefs.relatedOff, kind] : prefs.relatedOff.filter((k) => k !== kind));
 </script>
 
+<p>{t('setRelatedAbout')}</p>
 <div role="group" aria-label={t('setRelated')}>
   {#each Object.entries(groupNames) as [kind, name] (kind)}
     {const on = $derived(!prefs.relatedOff.includes(kind))}
@@ -16,6 +17,12 @@
 </div>
 
 <style>
+  p {
+    margin: 0;
+    padding: 12px 16px;
+    color: var(--dim);
+    font-size: 13px;
+  }
   div {
     display: flex;
     flex-wrap: wrap;

@@ -575,6 +575,8 @@ fn small_letters() {
     assert_eq!(book.of("haus"), "same: [house] Heim");
     assert_eq!(book.of("sinn"), "phrase: der Sinn des Lebens");
     assert_eq!(book.of("spieler"), "phrase: DVD-Spieler");
+    // The word that was asked for is told as it is written too, unless it is two of them.
+    assert_eq!(["haus", "existieren", "leben"].map(|w| book.ask(w)["word"].clone()), ["Haus", "existieren", "leben"]);
 }
 
 /// Headwords of one article, and phrases that have articles of their own.
@@ -810,6 +812,147 @@ fn another_vowel_in_the_root() {
     assert_eq!(family(&english, "Hölle"), "");
 }
 
+/// What is shown at the one word is shown at the other, and before the compounds, which can be many.
+#[test]
+fn another_vowel_from_both_ends() {
+    let one = |w: &str, text: &str| format!("{w}\n\t[m1]{text}[/m]\n");
+    let mut all: Vec<String> = [
+        ("Bruch", "break"), ("brechen", "to break"), ("Griff", "grip; grasp"), ("greifen", "to grasp"),
+        ("Geburt", "childbirth"), ("Gebaren", "behaviour"), ("gebären", "to give birth, childbirth"),
+        ("verschliffen", "polished"), ("verschleifen", "to polish"),
+    ].map(|(w, text)| one(w, text)).into();
+    all.extend([("Ab", "demolition"), ("Auf", "departure"), ("Aus", "eruption"), ("Ein", "burglary"), ("Um", "upheaval"), ("Stein", "quarry")]
+        .map(|(start, text)| one(&format!("{start}bruch"), text)));
+    let b = Book::new("de-en.dsl", &dsl("German", "English", &all.concat())).ready();
+    let family = |w: &str| -> Vec<String> {
+        let of = b.of(w);
+        let group = of.split("; ").find_map(|g| g.strip_prefix("family: ")).unwrap_or("");
+        group.split(", ").map(String::from).collect()
+    };
+    assert_eq!(family("Bruch")[0], "brechen");
+    for (a, b) in [("brechen", "Bruch"), ("Griff", "greifen"), ("Geburt", "gebären"), ("verschliffen", "verschleifen")] {
+        assert!(family(a).contains(&b.to_string()), "{a}: {:?}", family(a));
+        assert!(family(b).contains(&a.to_string()), "{b}: {:?}", family(b));
+    }
+}
+
+/// "Befinden" and "Befund" have nothing in common in Russian, but "finden" and "Fund" have. And words with
+/// other beginnings stand under the word that all of them have.
+#[test]
+fn other_beginnings_of_one_word() {
+    let article = |w: &str, text: &str| format!("{w}\n\t[m1]{text}[/m]\n");
+    let mut all: Vec<String> = Vec::new();
+    // What the dictionary is to learn its beginnings from.
+    for root in "stellen halten fahren nehmen zahlen suchen lassen treten schreiben legen handeln kleiden steigen dienen reisen werben".split(' ') {
+        all.extend(["", "be", "er", "auf", "vor", "ab"].iter().map(|start| article(&format!("{start}{root}"), "-")));
+    }
+    all.extend([
+        ("finden", "находить, отыскивать"), ("Fund", "находка"), ("erfinden", "изобретать; от finden"), ("auffinden", "разыскать; от finden"),
+        ("vorfinden", "заставать"), ("abfinden", "удовлетворять"), ("befinden", "считать, признавать; от finden"), ("Befund", "состояние; данные осмотра"),
+        // A pair that nothing speaks for.
+        ("binden", "вязать"), ("Bund", "союз"), ("abbinden", "отвязывать"), ("Abbund", "сборка"),
+    ].map(|(w, text)| article(w, text)));
+    let b = Book::new("de-ru.dsl", &dsl("German", "Russian", &all.concat())).ready();
+    let family = |w: &str| b.of(w).split("; ").find(|g| g.starts_with("family: ")).unwrap_or("").to_string();
+    let befinden = family("befinden");
+    let (own, finden) = befinden.split_once(" [finden] ").unwrap_or_else(|| panic!("{befinden}"));
+    assert!(own.contains("finden") && own.contains("Befund"), "{befinden}");
+    for w in ["erfinden", "auffinden", "vorfinden"] {
+        assert!(finden.contains(w), "{w}: {befinden}");
+    }
+    assert!(family("Befund").contains("befinden"), "{}", family("Befund"));
+    assert!(!family("abbinden").contains("Abbund"), "{}", family("abbinden"));
+    // The word itself has them without a name.
+    assert!(!family("finden").contains('['), "{}", family("finden"));
+}
+
+/// A small German dictionary with "befinden" and the words of `more`, and with hardly any but regular verbs.
+fn with_befinden(more: &[(&str, &str)]) -> String {
+    let article = |w: &str, text: &str| format!("{w}\n\t[m1]{text}[/m]\n");
+    let mut all: Vec<String> = Vec::new();
+    for (i, root) in "stellen halten fahren nehmen zahlen suchen lassen treten schreiben legen handeln kleiden steigen dienen reisen werben".split(' ').enumerate() {
+        all.extend(["", "be", "er", "auf", "vor", "ab"].iter().map(|start| article(&format!("{start}{root}"), &format!("Wort{start} {i}"))));
+    }
+    all.extend([
+        ("Fund", "das, was man entdeckt"), ("fingern", "mit den Fingern arbeiten"), ("Feind", "jemand, der hasst"),
+        ("befinden", "für etwas halten, sich aufhalten"), ("Befund", "was ein Arzt befinden kann"),
+        ("befingern", "was in der Nähe zu befinden ist, mit den Fingern berühren"), ("befeinden", "sich in Feindschaft befinden"), ("befenden", "jemanden angreifen"),
+    ].iter().chain(more).map(|(w, text)| article(w, text)));
+    dsl("German", "German", &all.concat())
+}
+
+/// "Befinden" is a usual word in explanations: those of "befingern" and "befeinden" have it, and neither is of its root.
+#[test]
+fn a_word_in_passing_is_no_root() {
+    let finden = ("finden", "entdecken, antreffen");
+    // "Feinden" is a form, and a word of the list as "finden" is.
+    for more in [&[finden][..], &[finden, ("Feinden", "Dativ Plural von Feind")]] {
+        let b = Book::new("de.dsl", &with_befinden(more)).ready();
+        let family = |w: &str| b.of(w).split("; ").find(|g| g.starts_with("family: ")).unwrap_or("").to_string();
+        let befinden = family("befinden");
+        assert!(befinden.contains("Befund"), "{befinden}");
+        assert!(!befinden.contains("befingern") && !befinden.contains("befeinden") && !befinden.contains("befenden"), "{befinden}");
+        assert!(!family("befingern").contains("befinden") && !family("befeinden").contains("befinden"), "{} {}", family("befingern"), family("befeinden"));
+    }
+}
+
+/// Without "finden" a dictionary cannot tell that "befeinden" is of another root, but the others can.
+#[test]
+fn most_dictionaries_know_better() {
+    let family = |others: usize| {
+        let files = Mem::default();
+        files.put("wrong.dsl", with_befinden(&[]).as_bytes()).unwrap();
+        (0..others).for_each(|i| files.put(&format!("right{i}.dsl"), with_befinden(&[("finden", "entdecken, antreffen")]).as_bytes()).unwrap());
+        let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+        let call = |method: &str, args: Value| engine.call(method, &args).unwrap();
+        let ids: Vec<Value> = call("refresh", Value::Null).as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+        for id in &ids {
+            call("index", json!({ "id": id }));
+            while call("relate", json!({ "id": id }))["stage"] != "ready" {}
+        }
+        let r = call("related_all", json!({ "of": ids.iter().map(|id| json!({ "id": id, "word": "befinden" })).collect::<Vec<_>>() }));
+        r["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "family").unwrap()["parts"].to_string()
+    };
+    assert!(family(1).contains("befeinden"));
+    let all = family(12);
+    assert!(all.contains("Befund") && !all.contains("befeinden"), "{all}");
+}
+
+/// A dictionary of phrases has "Befund" far down in a table, and one of etymology has pages of its grammar
+/// and its sources among the words.
+#[test]
+fn words_far_down_and_pages_that_are_no_words() {
+    let article = |w: &str, lines: &[String]| format!("{w}\n{}", lines.iter().map(|l| format!("\t[m1]{l}[/m]\n")).collect::<String>());
+    let one = |w: &str, text: &str| article(w, &[text.to_string()]);
+    let mut all: Vec<String> = Vec::new();
+    for root in "stellen halten fahren nehmen zahlen suchen lassen treten schreiben legen handeln kleiden steigen dienen reisen werben".split(' ') {
+        all.extend(["", "be", "er", "auf", "vor", "ab"].iter().map(|start| one(&format!("{start}{root}"), "-")));
+    }
+    let rows: Vec<String> = (1..40).map(|n| format!("{n}.{} 4.3 {n}", if n == 30 { "Befund".into() } else { format!("Wort{}", (b'a' + (n % 26) as u8) as char) })).collect();
+    all.push(article("befinden", &rows));
+    all.extend(["finden", "Fund", "Befund"].map(|w| one(w, "-")));
+    // Without a word in the table there is nothing that speaks for the pair.
+    all.extend(["binden", "Bund", "abbinden", "Abbund"].map(|w| one(w, "-")));
+    let b = Book::new("de.dsl", &dsl("German", "German", &all.concat())).ready();
+    let group = |b: &Book, w: &str, kind: &str| b.of(w).split("; ").find(|g| g.starts_with(&format!("{kind}: "))).unwrap_or("").to_string();
+    assert!(group(&b, "befinden", "family").contains("Befund"), "{}", b.of("befinden"));
+    assert!(!group(&b, "abbinden", "family").contains("Abbund"), "{}", b.of("abbinden"));
+
+    let b = Book::new("paul.dsl", &dsl("German", "German", &[
+        one("leben", "existieren [ref]S132[/ref] [ref]Z8000[/ref] [ref]weben[/ref] [ref]INDEX | HELP[/ref] [ref]PAUL_0973[/ref] [ref]Tuch_2[/ref]"),
+        one("weben", "ein Tuch machen"),
+        one("Infinitiv, substantivierter", "[ref]leben[/ref]"),
+        one("S001", "Anfang"), one("S132", "Medizin"), one("Z8000", "ein Prozessor"),
+        one("INDEX | HELP", "Hilfe"), one("PAUL_0973", "Vorwort"), one("Tuch_2", "ein Stoff"),
+    ].concat())).ready();
+    let leben = b.of("leben");
+    assert!(!leben.contains("Infinitiv") && !leben.contains("S132"), "{leben}");
+    assert!(!leben.contains("INDEX") && !leben.contains("PAUL") && leben.contains("Tuch"), "{leben}");
+    assert!(leben.contains("Z8000") && leben.contains("weben"), "{leben}");
+    // Who reads such a page has what it leads to.
+    assert!(b.of("Infinitiv, substantivierter").contains("leben"), "{}", b.of("Infinitiv, substantivierter"));
+}
+
 /// The lists of dictd leave out hyphens, and several of their words may have one article.
 #[test]
 fn headwords_of_dictd() {
@@ -855,4 +998,125 @@ fn words_with_numbers() {
     assert_eq!(book.of("coast"), "syn: bank, march");
     // A day of March is not that verb.
     assert_eq!(book.of("march 17"), "");
+}
+
+#[test]
+fn several_dictionaries_as_one() {
+    let files = Mem::default();
+    let text = |body: &str| dsl("English", "English", body);
+    files.put("one.dsl", text("happy\n\t[p]Syn.[/p] <<glad>>, <<cheerful>>\nglad\n\tpleased\ncheerful\n\tmerry\nPolish\n\tof Poland\npolish\n\tto rub\n").as_bytes()).unwrap();
+    files.put("two.dsl", text("Happy\n\t[p]Syn.[/p] <<Merry>>, <<Glad>>\nGlad\n\tpleased\nMerry\n\tcheerful\nZebra\n\tan animal\n").as_bytes()).unwrap();
+    let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+    let call = |method: &str, args: Value| engine.call(method, &args).unwrap();
+    let ids: Vec<Value> = call("refresh", Value::Null).as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+    ids.iter().for_each(|id| assert_eq!(call("index", json!({ "id": id }))["state"], "ready"));
+    let of = json!([{ "id": ids[0], "word": "happy" }, { "id": ids[1], "word": "Happy" }, { "id": "gone", "word": "happy" }]);
+    let syn = |r: &Value| r["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "syn").unwrap()["parts"][0]["words"].clone();
+    let r = call("related_all", json!({ "of": of }));
+    // Both name "glad": it comes first, and once.
+    assert_eq!((syn(&r), &r["left"], &r["word"]), (json!(["glad", "cheerful", "Merry"]), &json!(2), &json!("happy")));
+    for id in &ids {
+        while call("relate", json!({ "id": id }))["stage"] != "ready" {}
+    }
+    // What was opened before the files were there is not asked again.
+    assert_eq!(call("related_all", json!({ "of": of }))["left"], 0);
+
+    let leaf = |args: Value| {
+        let mut args = args;
+        args["ids"] = json!(ids);
+        call("leaf", args)
+    };
+    let all = leaf(json!({ "from": 0, "limit": 50 }));
+    assert_eq!(all, json!({ "words": [[0, "cheerful"], [1, "glad"], [3, "happy"], [5, "Merry"], [6, "polish"], [7, "Polish"], [8, "Zebra"]], "next": null, "at": null, "found": false, "count": 9 }));
+    // Piece by piece it is the same list, in both directions and from any number.
+    let rows = |r: &Value| r["words"].as_array().unwrap().clone();
+    for limit in 1..5 {
+        let (mut down, mut next) = (vec![], json!(0));
+        while !next.is_null() {
+            let r = leaf(json!({ "from": next, "limit": limit }));
+            down.extend(rows(&r));
+            next = r["next"].clone();
+        }
+        assert_eq!(json!(down), all["words"]);
+        let mut up = rows(&leaf(json!({ "from": 8, "limit": limit })));
+        while up[0][0] != 0 {
+            let mut r = rows(&leaf(json!({ "to": up[0][0], "limit": limit })));
+            r.extend(up);
+            up = r;
+        }
+        assert_eq!(json!(up), all["words"]);
+    }
+    let r = leaf(json!({ "word": "polish", "limit": 4 }));
+    assert_eq!((&r["at"], &r["found"], rows(&r).len()), (&json!(6), &json!(true), 4));
+    let r = leaf(json!({ "word": "dog", "limit": 4 }));
+    assert_eq!((&r["at"], &r["found"]), (&json!(1), &json!(false)));
+    assert_eq!(leaf(json!({ "word": "zoo", "limit": 4 }))["at"], 8);
+    for n in 0..9 {
+        assert!(rows(&leaf(json!({ "middle": n, "limit": 2 }))).iter().any(|w| w[0].as_u64().unwrap() <= n && w[0].as_u64().unwrap() + 2 > n), "{n}");
+    }
+}
+
+#[test]
+fn stress_makes_no_other_word() {
+    let files = Mem::default();
+    let text = |body: &str| dsl("Russian", "Russian", body);
+    files.put("one.dsl", text("вода\n\t[p]син.[/p] <<влага>>\nвлага\n\tвода\nещё\n\tснова\n").as_bytes()).unwrap();
+    files.put("two.dsl", text("вода\u{301}\n\t[p]син.[/p] <<вла\u{301}га>>\nвла\u{301}га\n\tвода\nеще\n\tснова\n").as_bytes()).unwrap();
+    let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+    let call = |method: &str, args: Value| engine.call(method, &args).unwrap();
+    let ids: Vec<Value> = call("refresh", Value::Null).as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+    ids.iter().for_each(|id| assert_eq!(call("index", json!({ "id": id }))["state"], "ready"));
+    let list = call("leaf", json!({ "ids": ids, "word": "вода", "limit": 9 }));
+    assert_eq!(list["words"].as_array().unwrap().len(), 3, "{list}");
+    let r = call("related_all", json!({ "of": [{ "id": ids[0], "word": "вода" }, { "id": ids[1], "word": "вода" }] }));
+    let syn = r["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "syn").unwrap();
+    assert_eq!(syn["parts"][0]["words"].as_array().unwrap().len(), 1, "{r}");
+}
+
+#[test]
+fn forms_that_only_lists_of_forms_have() {
+    // "Bald", "band" and so on up to "wust".
+    let stems: Vec<String> = "bdfghklmnprsw".chars().flat_map(|a| "aeiou".chars().flat_map(move |b| ["ld", "nd", "rk", "st"].map(|c| format!("{a}{b}{c}")))).collect();
+    let list = |endings: &[&str]| dsl("German", "German", &stems.iter().flat_map(|s| endings.iter().map(move |e| format!("{s}{e}\n\t{s}{e}\n"))).collect::<String>());
+    let files = Mem::default();
+    files.put("one.dsl", list(&["en", "ung"]).as_bytes()).unwrap();
+    files.put("two.dsl", list(&["en", "ung", "bar"]).as_bytes()).unwrap();
+    // This one lacks a derived word, and below a list with forms lacks one of them.
+    files.put("three.dsl", list(&["en", "ung"]).replace("wendung\n\twendung\n", "").as_bytes()).unwrap();
+    files.put("forms.dsl", list(&["en", "est", "et", "end", "endem", "ung"]).as_bytes()).unwrap();
+    files.put("more.dsl", list(&["en", "est", "et", "end", "endem", "ung"]).replace("wendest\n\twendest\n", "").as_bytes()).unwrap();
+    let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+    let call = |method: &str, args: Value| engine.call(method, &args).unwrap();
+    let dicts = call("refresh", Value::Null);
+    let family = |names: &[&str]| {
+        let of: Vec<Value> = dicts.as_array().unwrap().iter().filter(|d| names.iter().any(|n| d["path"].as_str().unwrap().contains(n))).map(|d| json!({ "id": d["id"], "word": "wenden" })).collect();
+        assert_eq!(of.len(), names.len());
+        for d in &of {
+            call("index", json!({ "id": d["id"] }));
+            while call("relate", json!({ "id": d["id"] }))["stage"] != "ready" {}
+        }
+        let r = call("related_all", json!({ "of": of }));
+        let group = r["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "family").cloned().unwrap_or_default();
+        let mut words: Vec<String> = group["parts"].as_array().into_iter().flatten().flat_map(|p| p["words"].as_array().unwrap()).map(|w| w.as_str().unwrap().to_string()).collect();
+        words.sort();
+        words.join(" ")
+    };
+    assert_eq!(family(&["one", "two", "three", "forms", "more"]), "wendbar wendung");
+    // Nothing to compare with.
+    assert_eq!(family(&["forms", "more"]), "wendend wendendem wendest wendet wendung");
+}
+
+#[test]
+fn cards() {
+    let card = |b: &Book, word: &str| {
+        let c = b.engine.call("card", &json!({ "word": word })).unwrap();
+        (c["sound"].as_str().unwrap().to_string(), c["text"].as_str().unwrap().to_string(), c["whole"].as_bool().unwrap())
+    };
+    let some = |sound: &str, text: &str, whole| (sound.to_string(), text.to_string(), whole);
+    let b = Book::new("a.dsl", &dsl("English", "Russian", "happy\n\t[ˈhæpɪ]\n\t1) счастливый, довольный\n\t[ex]happy man — счастливец[/ex]\n\t2) удачный\n"));
+    assert_eq!(card(&b, "happy"), some("ˈhæpɪ", "счастливый, довольный, удачный", true));
+    assert_eq!(card(&b, "sad"), some("", "", false));
+    // Definitions are no translations.
+    let b = Book::new("a.dsl", &dsl("English", "English", "happy\n\tglad, merry\n"));
+    assert_eq!(card(&b, "happy"), some("", "glad, merry", false));
 }

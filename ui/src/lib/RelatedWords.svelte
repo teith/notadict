@@ -8,21 +8,31 @@
   import { failed, grown, leave, met, metApart, part, prepare, works } from './prepare.svelte.ts';
   import { cut, cutParts, FEW, groupNames, grow, PARTS, rootsFirst, type Shown } from './related.svelte.ts';
   import { prefs } from './settings.svelte.ts';
+  import Variants from './Variants.svelte';
 
-  let { dict, word, along = $bindable(false), sizing = false, once = false, bases = [], corner, onopen, onapart, onfail }: {
+  let { dict, word, names, meant = false, along = $bindable(false), sizing = false, once = false, half = false, bases = [], corner, onname, onopen, onapart, onfail }: {
     dict: string;
     /** The one being read, as this dictionary writes it. */
     word: string;
+    /** What else that may be in this dictionary, and the word itself: "machen" and "Macht" for "macht".
+        Missing while it is looked up. */
+    names?: string[];
+    /** The reader has said which of them it is. */
+    meant?: boolean;
     /** Another word of the list is read, not the one that it belongs to. */
     along?: boolean;
     /** A finger moves the edge of the panel. The list gets its new width after that. */
     sizing?: boolean;
     /** In the popup: words of one root come first, and the list goes away with the word that is chosen. */
     once?: boolean;
+    /** With that: it is not out, at most a part of it under a finger. */
+    half?: boolean;
     /** With that: what the word may be a form of, as the files with forms say. */
     bases?: string[];
     /** Something for the corner beside the first name. */
     corner?: Snippet;
+    /** Another of `names` is meant. */
+    onname?: (name: string) => void;
     onopen: (word: string) => void;
     /** In a tab of its own. */
     onapart: (word: string, e: Event) => void;
@@ -36,12 +46,23 @@
   const REST = ['phrase', 'card', 'see', 'link'];
 
   // svelte-ignore state_referenced_locally
-  if (once) metApart();
-  else met();
+  if (!once) met();
+  /** The dictionary is not ready, and is to be prepared as soon as the list is out. */
+  let due = $state(false);
+  /** A finger may bring the list in by a little and take it back: that is no wish for related words yet. */
+  $effect(() => {
+    if (!once || half) return;
+    metApart();
+    if (due) untrack(() => ((due = false), prepare(dict)));
+  });
 
   let box = $state<HTMLElement>()!;
   /** The word that the list belongs to. It stays while words of the list are read one by one. */
   let centre = $state('');
+  /** What it was chosen among. They stay with the list. */
+  let others = $state.raw<string[]>([]);
+  /** How their articles write them, where the list of the dictionary has small letters only. */
+  let written = $state.raw<Record<string, string>>({});
   let got = $state.raw<Related>();
   let list = $state.raw<Shown[]>([]);
   const wished = (g: Shown) => !prefs.relatedOff.includes(g.kind);
@@ -72,20 +93,37 @@
   });
   $effect(() => void (along = list.length > 0 && read !== centre));
   let stands = '';
+  /** The one of this list that was opened last. */
+  let tapped = '';
   /** "Essen" and "essen" are two words, each with a list of its own. */
   const target = (w: string) => `${dict}\n${w}`;
   let asked = 0;
   /** The word that was asked for last, and whether its list is still to come to the screen. */
   let wanted = '';
+  let among: string[] = [];
   let coming = false;
 
-  async function show(to: string, anew: boolean) {
+  async function show(to: string, anew: boolean, all = names?.includes(to) ? names : []) {
     const mine = ++asked;
-    [wanted, coming] = [to, anew];
+    [wanted, coming, among] = [to, anew, all];
     let r = await backend.call('related', { id: dict, word: to }).catch(onfail);
     if (r && once) r = await mainOf(r, to);
     if (mine !== asked || !r) return;
-    if (!r.roots || !r.ties) prepare(dict);
+    const small = (w: string) => w === w.toLowerCase();
+    if (all.length > 1 && r.word && small(to) && !small(r.word)) {
+      written = { ...written, [target(to)]: r.word };
+      // "Macht" after all, and whoever reads "macht" wants the verb.
+      const verb = !meant && to === word && all.find((w) => w !== to && small(w));
+      if (anew && verb) {
+        stands = target(verb);
+        onname?.(verb);
+        return void show(verb, true, [verb, ...all.filter((w) => w !== verb)]);
+      }
+    }
+    if (!r.roots || !r.ties) {
+      if (half) due = true;
+      else prepare(dict);
+    }
     if (anew && !r.roots && !failed.has(dict)) {
       await wait(HOLD);
       // The list with those words has come, or another word was tapped.
@@ -131,7 +169,7 @@
       return void (list = grow(list.filter((g) => seen.includes(g.kind)), r.groups, whole));
     }
     list = once ? rootsFirst(r.groups, r.word ?? to) : r.groups;
-    centre = to;
+    [centre, others, tapped] = [to, among, ''];
     whole = once ? ['family\n'] : [];
     turn++;
     void tick().then(() => box && (box.scrollTop = 0));
@@ -144,11 +182,13 @@
   }
 
   $effect(() => {
-    const to = target(word);
+    const to = target(word), known = once || names;
     untrack(() => {
-      // Opened from here: the list goes on.
-      if (to === stands) return;
+      // Opened from here: the list goes on. Or it is not known yet which word of the dictionary is read.
+      if (to === stands || !known) return;
       stands = to;
+      // The list of all words has "haus" for the "Haus" that was tapped.
+      if (tapped && !names?.includes(tapped) && word.toLowerCase() === tapped.toLowerCase()) return;
       if (word) void show(word, true);
     });
   });
@@ -157,7 +197,7 @@
   $effect(() => {
     const now = { dict, times: grown.get(dict) ?? 0 };
     untrack(() => {
-      if (now.dict === found.dict && now.times > found.times && wanted) void show(wanted, coming);
+      if (now.dict === found.dict && now.times > found.times && wanted) void show(wanted, coming, among);
       found = now;
     });
   });
@@ -171,9 +211,18 @@
   function open(w: string) {
     if (once) return onopen(w);
     // A second tap goes on from this word.
-    if (w === read) return void (w !== centre && show(w, true));
-    stands = target(w);
+    if (w === read) return void (w !== centre && show(word, true));
+    [stands, tapped] = [target(w), w];
     onopen(w);
+  }
+  /** One tap, as nothing is opened: the articles of all of them are on the page. */
+  function choose(name: string) {
+    // The word being read may be another one by now, and that stays as it is.
+    if (names?.includes(name)) {
+      stands = target(name);
+      onname?.(name);
+    }
+    void show(name, true, others);
   }
   /** The word at the top and how high it is: another width puts words into other lines. */
   let top: { el: HTMLElement; y: number } | undefined;
@@ -199,6 +248,7 @@
 
 <div class={['box', { waits: work?.waits, cornered: corner }]} bind:this={box}>
   {@render corner?.()}
+  {#if others.length > 1}<Variants names={others} chosen={centre} label={(name) => written[target(name)] ?? name} onchoose={choose} />{/if}
   {#key turn}
     <div class={['all', { still: prefs.reader }]}>
       {#if got && centre}
@@ -285,7 +335,8 @@
   .words {
     display: flex;
     flex-wrap: wrap;
-    margin: 0 -9px 0 -5px;
+    /* The word being read is a little wider than it was, and has to end before the edge. */
+    margin: 0 0 0 -5px;
   }
   .words button,
   .more {
@@ -309,9 +360,21 @@
   /* Neither bolder nor wider than before: the other words must not move under the finger.
      The arrow takes a little of the gap to the next word. */
   .words .on {
-    background: var(--m3-secondary-container);
-    box-shadow: 4px 0 var(--m3-secondary-container);
+    isolation: isolate;
+    background: none;
     color: var(--m3-on-secondary-container);
+  }
+  /* One surface under the word and its arrow, also while a finger is on it. */
+  .words .on::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0 -4px 0 0;
+    border-radius: inherit;
+    background: var(--m3-secondary-container);
+  }
+  .words .on:active::before {
+    background: var(--soft);
   }
   .words .on :global(svg) {
     position: absolute;

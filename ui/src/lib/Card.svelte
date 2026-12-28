@@ -34,7 +34,8 @@
     | { type: 'pictures'; id: string; word: string; urls: string[] }
     | { type: 'select'; text: string; clear: () => void }
     | { type: 'scroll'; top: number; center?: boolean }
-    | { type: 'scale'; value: number }
+    /** Two fingers have changed the size of its text, in percent. */
+    | { type: 'scale'; id: string; value: number }
     | { type: 'touch' }
     /** Two taps on an empty place. */
     | { type: 'twice'; id: string }
@@ -43,7 +44,7 @@
     | { type: 'found'; id: string; count: number }
     | { type: 'voice'; id: string; name: string };
 
-  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, wait, eager, finding, mark, active, unseen, swipes, width, open = $bindable(), onmessage, onsize, onready, onmenu }: {
+  let { id, name, word, place, dark, look, scale: common, zoom = 100, colored, wait, eager, finding, mark, active, unseen, swipes, wordSwipe, width, open = $bindable(), onmessage, onsize, onready, onmenu }: {
     id: string;
     name: string;
     /** Several are on lines of their own. */
@@ -70,6 +71,8 @@
     unseen: boolean;
     /** Which swipes over the article mean something to the app. */
     swipes?: Rules;
+    /** Which way a finger goes from a word to open it in a new tab; 0 for no such swipe. */
+    wordSwipe: 1 | -1 | 0;
     /** In pixels, while it must not take that of the page. */
     width?: number;
     open: boolean;
@@ -81,7 +84,7 @@
     onmenu: () => void;
   } = $props();
 
-  let scale = $derived(Math.round((common * zoom) / 100));
+  let scale = $derived(Math.min(500, Math.max(25, Math.round((common * zoom) / 100))));
 
   let card: HTMLElement;
   let frame = $state<HTMLIFrameElement>();
@@ -162,7 +165,7 @@
   }
   $effect(() => {
     // In the app the window itself follows two fingers.
-    if (ready) send({ type: 'scale', value: scale, pinch: !native });
+    if (ready) send({ type: 'scale', value: scale, pinch: !native && !!prefs.pinch });
   });
   // Its own edge is a little farther from that of the screen, see the margin of the card.
   let ruled = $derived(JSON.stringify({ type: 'swipes', rules: swipes ? { ...swipes, zone: swipes.zone && swipes.zone - 12 } : null }));
@@ -172,10 +175,13 @@
   $effect(() => {
     if (ready) send({ type: 'twice', on: prefs.doubleTap });
   });
+  $effect(() => {
+    if (ready) send({ type: 'wordSwipe', way: wordSwipe });
+  });
   let searched = '';
   $effect(() => {
     if (!open) return void (searched && onmessage({ type: 'found', id, count: 0 }));
-    if (ready && (finding || searched)) send({ type: 'find', text: (searched = finding) });
+    if (ready && (finding || searched)) send({ type: 'find', text: (searched = finding), exact: prefs.findExact, cased: prefs.findCase });
   });
   $effect(() => {
     // Again after every new search: the frame forgets the current match.
@@ -280,7 +286,7 @@
       if (m.text === finding || !m.count) onmessage({ type: 'found', id, count: m.count });
       if (mark >= 0) send({ type: 'mark', index: mark });
     }
-    else if (m.type === 'scale' && m.value > 0) onmessage({ type: 'scale', value: Math.min(300, Math.max(50, Math.round((m.value * 20) / zoom) * 5)) });
+    else if (m.type === 'scale' && m.value > 0) onmessage({ type: 'scale', id, value: +m.value });
     else if (m.type === 'blank') {
       send({ type: 'begin', html: backend.blank });
       if (late) send({ type: 'rest', html: late });
@@ -299,7 +305,7 @@
       if (typeof m.url === 'string' && touched()) onmessage(m);
     }
     else if (m.type === 'swipe') {
-      if (typeof m.x === 'number') onmessage({ type: 'swipe', id, x: m.x, speed: +m.speed || 0, end: !!m.end });
+      if (typeof m.x === 'number') onmessage({ type: 'swipe', id, x: m.x, speed: +m.speed || 0, end: !!m.end, from: typeof m.from === 'number' && frame ? frame.getBoundingClientRect().left + m.from : undefined });
     }
     else if (m.type === 'lookup') {
       if (typeof m.word === 'string') onmessage({ ...m, from: id });

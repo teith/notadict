@@ -17,6 +17,13 @@ export interface View {
   /** Folds all dictionaries, or unfolds them when none is open. */
   sweep(): void;
   free(): void;
+  /** The dictionary with an open article at this height of the window, or the nearest one. */
+  at(y: number): string;
+  /**
+   * The text is about to change its size: remembers the line at this height of the window, or the
+   * first one. The answer keeps it in its place for a moment, and is called before every change.
+   */
+  steady(y?: number): Promise<() => void>;
   /** Remembers how high the card of a dictionary stands; the answer puts it there again when others came or went. */
   hold(id: string): () => void;
 }
