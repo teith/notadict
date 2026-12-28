@@ -108,7 +108,7 @@
       if (anew && verb) {
         stands = target(verb);
         onname?.(verb);
-        return void show(verb, true, all);
+        return void show(verb, true, [verb, ...all.filter((w) => w !== verb)]);
       }
     }
     if (!r.roots || !r.ties) prepare(dict);
@@ -347,9 +347,21 @@
   /* Neither bolder nor wider than before: the other words must not move under the finger.
      The arrow takes a little of the gap to the next word. */
   .words .on {
-    background: var(--m3-secondary-container);
-    box-shadow: 4px 0 var(--m3-secondary-container);
+    isolation: isolate;
+    background: none;
     color: var(--m3-on-secondary-container);
+  }
+  /* One surface under the word and its arrow, also while a finger is on it. */
+  .words .on::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0 -4px 0 0;
+    border-radius: inherit;
+    background: var(--m3-secondary-container);
+  }
+  .words .on:active::before {
+    background: var(--soft);
   }
   .words .on :global(svg) {
     position: absolute;
