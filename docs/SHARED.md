@@ -56,7 +56,21 @@ Of 1,335,000 German headwords of the 287 free dictionaries 440,000 are told to b
 
 Ten words of each language, chosen by chance, the first ten of 0.8.2 and of the web mixed and judged by eye: right were 27 % and 60 % in German, 40 % and 69 % in French, 39 % and 77 % in Spanish, 70 % and 91 % in English (words that could not be decided are left out, a seventh of all). The idea is that of the semantic mirrors of [Dyvik](https://clara.w.uib.no/files/2011/06/semmirrors.pdf); [van der Plas and Tiedemann](https://aclanthology.org/www.mt-archive.info/Coling-ACL-2006-vanderPlas.pdf) found the same with translated texts, where the translations into several languages gave better synonyms than the neighbours of a word did (F-score 10.0 against 3.9).
 
-A collection whose dictionaries all lead to one language gains nothing by it.
+The thesauri of LibreOffice were not used for any choice of these. Of the synonyms that they have, the first five of 0.8.2 and of the web hold: German 0.217 and 0.428, French 0.265 and 0.473, Spanish 0.154 and 0.382, Polish 0.226 and 0.261, Czech 0.033 and 0.279, Hungarian 0.281 and 0.365. How likely a word is to be a synonym grows with the languages: in French from 9 % with one to 33, 44, 60, 66 and 74 % with six and more, in German from 1 to 33 %. (Both words have translations into eight languages or more there, and thesauri are never complete.) So what only one language says, though more could, may be shown apart, as unsure.
+
+**Synonyms that articles name.** Each dictionary that calls two words synonyms counts as two languages more. That was the best of the ways tried: of the thesauri's synonyms among the first five, German 0.436 → 0.489, French 0.484 → 0.505, Spanish 0.392 → 0.417; to put the named ones before all others, as 0.8.2 does with its groups, gives 0.334 in German. What dictionaries call opposites is left out: of 333 such pairs that had come in, 20 were synonyms after all.
+
+**Meanings.** `Zug` is *train* with `Eisenbahn`, a draught with `Durchzug`, a move with `Schachzug`: words that share different translations with the word asked for belong to different meanings of it. Two words are as much alike as the weights of the texts that both share with it (the lesser one of each) are of all that the one with fewer shares; groups are joined as long as their words are alike by 0.12 on average (average linkage). No article has to number its senses for that. Against the meanings that people have parted in the thesauri (B-cubed F; words with four synonyms or more in two meanings or more):
+
+| | German | English | Spanish | Polish | Hungarian |
+| --- | --- | --- | --- | --- | --- |
+| all in one group | 0.701 | 0.586 | 0.770 | 0.647 | 0.733 |
+| by the translation that most of them share, as the headings of 0.8.2 | 0.727 | 0.777 | 0.787 | 0.822 | 0.720 |
+| **by all that they share** | **0.809** | **0.811** | **0.833** | **0.817** | **0.791** |
+
+So `Zug` gets: Eisenbahn, Bahn / Schluck / Umzug, Prozession / Strich / Reihe, Kette / Zugluft, Durchzug / Spielzug, Schachzug / Gesichtszug, Merkmal / Charakterzug, Eigenschaft / Trupp, Schar, Horde. The translations that a group shares would be its heading, in the language that the reader knows.
+
+A collection whose dictionaries all lead to one language gains nothing by the languages, only by the meanings.
 
 ## The file
 
@@ -66,7 +80,7 @@ A collection whose dictionaries all lead to one language gains nothing by it.
 - the rules of forms, to find the word of a form that has no article;
 - all words in blocks of 32 without what they share with the one before; beside each word how many dictionaries have it, which part of the sources tell something of it, and whose form it is;
 - the rows in packed blocks of 32 words: the relatives by their numbers in the list, a step of belief for each (64 of them, even in the logarithm of the odds), and which piece of the word it has too;
-- up to 40 words of the same meaning for each, with the number of languages that say so.
+- up to 40 words of the same meaning for each, with the number of languages that say so, whether a dictionary calls them synonyms, and the number of the meaning.
 
 A question reads the row of the word, those of its sixteen nearest relatives, and the texts of the words it finds (`Web::near`).
 

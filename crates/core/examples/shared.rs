@@ -401,7 +401,11 @@ fn near(file: &str, models: &str, words: &[&str]) {
         let under = |forms: &[String]| if forms.is_empty() { String::new() } else { format!(" ({})", forms.join(" ")) };
         let row: Vec<String> = row.unwrap_or_default().iter().map(|r| format!("{} {:.2}{}", r.word, r.likely, under(&r.forms))).collect();
         println!("{word} ({took:.0?}): {}", row.join(", "));
-        let same: Vec<String> = web.same(&dict_core::fold(word)).unwrap_or_default().iter().map(|(w, n)| format!("{w} {n}")).collect();
-        println!("  the same meaning: {}", same.join(", "));
+        // Meanings one after another, each word with the number of languages, and a star where a dictionary calls it a synonym.
+        let same = web.same(&dict_core::fold(word)).unwrap_or_default();
+        for sense in 0..=same.iter().map(|o| o.sense).max().unwrap_or(0) {
+            let some: Vec<String> = same.iter().filter(|o| o.sense == sense).map(|o| format!("{} {}{}", o.word, o.languages, if o.named { "*" } else { "" })).collect();
+            println!("  {}", some.join(", "));
+        }
     }
 }

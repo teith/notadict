@@ -16,7 +16,7 @@
 //! table of the rows: u32 place of the block | blocks, packed: how many relatives each word has | how far they are from
 //!        one another in the list | how likely | where the piece begins | how long it is
 //! table and blocks of the words of the same meaning: how many each word has | how far they are from it | in how many
-//!        languages the two are one word
+//!        languages the two are one word, and whether a dictionary calls them synonyms | the number of the meaning
 //! ```
 
 use super::{
@@ -33,10 +33,12 @@ use std::{
     sync::Mutex,
 };
 
-const MAGIC: &[u8; 8] = b"DICTWEB4";
+const MAGIC: &[u8; 8] = b"DICTWEB5";
 const HEAD: u64 = 36;
 /// Words in a block.
 const BLOCK: usize = 32;
+/// Set beside the number of languages if a dictionary calls two words synonyms.
+const NAMED: u8 = 128;
 
 fn zigzag(n: i64) -> u32 {
     (n << 1 ^ n >> 63) as u32
@@ -113,13 +115,14 @@ pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule])) -> V
             }
         }
         kin.add(&columns);
-        let mut columns: [Vec<u8>; 3] = Default::default();
+        let mut columns: [Vec<u8>; 4] = Default::default();
         for i in some {
             let row = same.of(i as u32);
             put_var(&mut columns[0], row.len() as u32);
-            for (c, languages) in row {
-                put_var(&mut columns[1], zigzag(*c as i64 - i as i64));
-                columns[2].push(*languages);
+            for o in row {
+                put_var(&mut columns[1], zigzag(o.word as i64 - i as i64));
+                columns[2].push(o.languages.min(NAMED - 1) | if o.named { NAMED } else { 0 });
+                columns[3].push(o.sense);
             }
         }
         alike.add(&columns);
@@ -159,6 +162,14 @@ pub struct Near {
     pub x: [f32; 12],
     /// Its forms that are relatives too.
     pub forms: Vec<String>,
+}
+/// A word of the same meaning, see [`Other`](super::same::Other).
+#[derive(Debug, PartialEq)]
+pub struct Alike {
+    pub word: String,
+    pub languages: u8,
+    pub named: bool,
+    pub sense: u8,
 }
 /// Places in [`Near::x`]: how many dictionaries have the word and how many sources speak of it, each also as the part of
 /// the list that has less.
@@ -323,8 +334,8 @@ impl Web {
     fn code(&self, word: &str) -> Vec<u8> {
         word.encode_utf16().map(|c| self.letters.codes.get(&c).copied().unwrap_or(0)).collect()
     }
-    /// Words of the same meaning as a folded one, the best first, and in how many languages the two are one word.
-    pub fn same(&self, word: &str) -> Option<Vec<(String, u8)>> {
+    /// Words of the same meaning as a folded one, the best first.
+    pub fn same(&self, word: &str) -> Option<Vec<Alike>> {
         let w = self.find(word).or_else(|| self.main_of(word))?;
         let data = self.alike.read(&self.src, w as usize / BLOCK)?;
         let mut rest = &data[..];
@@ -332,15 +343,23 @@ impl Web {
         for _ in 0..before {
             var(&mut rest)?;
         }
-        let languages = data.get(data.len().checked_sub(all)?..)?;
+        let bytes = data.get(data.len().checked_sub(2 * all)?..)?;
+        let ids: Vec<u32> = (0..own).map(|_| Some((w as i64 + back(var(&mut rest)?)) as u32)).collect::<Option<_>>()?;
         let mut blocks: HashMap<usize, Vec<Text>> = HashMap::new();
-        (before..before + own).map(|i| {
-            let c = (w as i64 + back(var(&mut rest)?)) as usize;
-            if !blocks.contains_key(&(c / BLOCK)) {
-                blocks.insert(c / BLOCK, self.texts(c / BLOCK)?);
+        let mut out = Vec::with_capacity(own);
+        for (i, c) in ids.iter().enumerate() {
+            let block = *c as usize / BLOCK;
+            if !blocks.contains_key(&block) {
+                blocks.insert(block, self.texts(block)?);
             }
-            Some((blocks[&(c / BLOCK)].get(c % BLOCK)?.word.clone(), languages[i]))
-        }).collect()
+            let text = blocks[&block].get(*c as usize % BLOCK)?;
+            // Its word says as much as a form.
+            if text.main.is_none_or(|m| m != w && !ids.contains(&m)) {
+                let (languages, sense) = (bytes[before + i], bytes[all + before + i]);
+                out.push(Alike { word: text.word.clone(), languages: languages & (NAMED - 1), named: languages & NAMED != 0, sense });
+            }
+        }
+        Some(out)
     }
     /// Relatives of a folded word in their order. `two`: the trees of the second look, `three`: those of the order.
     pub fn near(&self, word: &str, two: &Trees, three: Option<&Trees>, least: f32) -> Option<Vec<Near>> {
@@ -471,7 +490,8 @@ mod tests {
         rows.mark(&t, 1);
         let rules = [Rule::new("en", "st"), Rule::new("", "s")];
         let facts = [("flug", 1), ("fliege", 1), ("tor", 2), ("tür", 2), ("tör", 2)].map(|(w, text)| fact(text, id(w), 0));
-        let same = same::find(names.len(), &[same::Source { facts: &facts, weight: 1.0, to: 0 }], 1);
+        let none = joined(names.len(), vec![]);
+        let same = same::find(names.len(), &[same::Source { facts: &facts, weight: 1.0, to: 0 }], &none, &none, 1);
         let mut forms = vec![NONE; names.len()];
         forms[id("fliege") as usize] = id("flug");
         let of_none = vec![NONE; names.len()];
@@ -493,12 +513,13 @@ mod tests {
         // Forms have what their words have.
         assert_eq!(web.near("fliegst", &two, None, 0.5).unwrap().len(), 3);
         assert_eq!(web.near("flugs", &two, None, 0.5).unwrap()[0].word, "abflug");
-        assert_eq!(web.same("tor").unwrap().into_iter().map(|w| w.0).collect::<Vec<_>>(), ["tör", "tür"]);
-        assert_eq!(web.same("flug").unwrap(), [("fliege".to_string(), 1)]);
+        assert_eq!(web.same("tor").unwrap().into_iter().map(|w| w.word).collect::<Vec<_>>(), ["tör", "tür"]);
+        assert_eq!(web.same("flug").unwrap(), [Alike { word: "fliege".into(), languages: 1, named: false, sense: 0 }]);
         assert!(web.same("bung").unwrap_or_default().is_empty());
         // Those that have words of their own stand under these.
         let web = Web::open(Arc::new(save(&t, &rows, &same, (&forms, &rules)))).unwrap();
         let row = web.near("fliegen", &two, None, 0.5).unwrap();
         assert_eq!(row.iter().map(|r| (&r.word[..], r.forms.len())).collect::<Vec<_>>(), [("flug", 1), ("abflug", 0)]);
+        assert!(web.same("flug").unwrap().is_empty());
     }
 }

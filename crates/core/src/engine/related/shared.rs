@@ -41,10 +41,25 @@ struct Voiced {
     weight: f32,
     to: String,
     own: bool,
+    named: Named,
+}
+/// Pairs of words that a dictionary calls synonyms, and those that it calls opposites.
+type Named = [Vec<u64>; 2];
+/// All that the articles of a dictionary say of words.
+#[derive(Default)]
+struct Heard {
+    facts: Vec<u64>,
+    /// The same of words inside of longer texts.
+    inside: Vec<u64>,
+    /// Pairs of words that they state, with the kinds that [`net::FORM`] and the others are.
+    stated: Vec<u64>,
+    named: Named,
 }
 struct Ready {
     tongue: Tongue,
     all: Vec<Voiced>,
+    /// How many dictionaries call two words synonyms, and how many call them opposites.
+    named: [Pairs<u8>; 2],
 }
 /// Relatives in a language by the texts that stand for its words in dictionaries: as translations, and as relations.
 struct Akin {
@@ -164,15 +179,15 @@ impl Engine {
         }
         Some(())
     }
-    /// All that its articles say of the words, and the pairs of words that they state.
-    fn own_facts(&self, d: &Of, t: &Tongue, all: &[u64], named: &Keys, inner: &[u64]) -> (Vec<u64>, Vec<u64>, Vec<u64>) {
+    /// All that its articles say of the words. `named`: the keys of words that stand in relations.
+    fn own_facts(&self, d: &Of, t: &Tongue, all: &[u64], named: &Keys, inner: &[u64]) -> Heard {
         let ids: Vec<u32> = all.iter().map(|h| if *h == 0 { NONE } else { t.by_hash(*h).unwrap_or(NONE) }).collect();
-        let (mut facts, mut inside, mut stated) = (Vec::new(), Vec::new(), Vec::new());
+        let mut h = Heard::default();
         self.heard(d, inner, &mut |text, entry, note| {
             let Some(&id) = ids.get((entry + d.shift) as usize).filter(|i| **i != NONE) else { return };
-            let Some(note) = note else { return inside.push(fact(text, id, 0)) };
+            let Some(note) = note else { return h.inside.push(fact(text, id, 0)) };
             let note = note & 31;
-            facts.push(fact(text, id, note));
+            h.facts.push(fact(text, id, note));
             if let Some(other) = named.get(text).filter(|o| *o != id) {
                 let kind = match note as u8 {
                     FORM => net::FORM,
@@ -181,10 +196,14 @@ impl Engine {
                     n if n <= Kind::Whole as u8 => net::MEANING,
                     _ => net::OTHER,
                 };
-                stated.push(pair(id, other) << 5 | kind as u64);
+                h.stated.push(pair(id, other) << 5 | kind as u64);
+                if let Some(i) = [Kind::Syn, Kind::Ant].iter().position(|k| *k as u8 == note as u8) {
+                    h.named[i].push(pair(id, other));
+                }
             }
         });
-        (facts, inside, stated)
+        h.named = h.named.map(once);
+        h
     }
     /// The same of a dictionary that leads to the language: the words are its translations, the texts its headwords.
     fn turned_facts(&self, d: &Of, said: &Keys, inner: &[u64]) -> Option<(Vec<u64>, Vec<u64>)> {
@@ -294,17 +313,17 @@ impl Engine {
         let parts = share(threads, work, 1, || (vec![], vec![]), |(all, stated), i| {
             let d = i.checked_sub(own.len()).map_or_else(|| own[i], |j| turned[j]);
             let inner = akin.get(if i < own.len() { &d.to[..] } else { &d.from[..] }).map_or(&[][..], |a| &a.texts[..]);
-            let (facts, inside) = if i < own.len() {
-                let (facts, inside, pairs) = self.own_facts(d, &t, &hashes[i], &named, inner);
-                stated.push(pairs);
-                (facts, inside)
+            let h = if i < own.len() {
+                self.own_facts(d, &t, &hashes[i], &named, inner)
             } else {
-                self.turned_facts(d, &said, inner).unwrap_or_default()
+                let (facts, inside) = self.turned_facts(d, &said, inner).unwrap_or_default();
+                Heard { facts, inside, ..Default::default() }
             };
-            let voice = Voice::new(facts, inside, n);
+            stated.push(h.stated);
+            let voice = Voice::new(h.facts, h.inside, n);
             // A handful of facts tells nothing of how rare they are.
             if voice.facts.len() >= 50 {
-                all.push((i, Voiced { voice, weight: d.weight, to: if i < own.len() { d.to.clone() } else { d.from.clone() }, own: i < own.len() }));
+                all.push((i, Voiced { voice, weight: d.weight, to: if i < own.len() { d.to.clone() } else { d.from.clone() }, own: i < own.len(), named: h.named }));
             }
         });
         drop((said, named, hashes));
@@ -322,6 +341,7 @@ impl Engine {
         if net::knob("copies", 1.0) > 0.0 {
             net::weigh(&sketches).into_iter().zip(&mut all).for_each(|(w, a)| a.weight = a.weight.min(w));
         }
+        let named = [0, 1].map(|i| net::joined(n, all.iter_mut().filter(|a| a.weight >= COUNTS).flat_map(|a| std::mem::take(&mut a.named[i])).collect()));
         t.masks = Masks::new(n, &all.iter().filter(|a| a.weight >= COUNTS).map(|a| (a.weight, &a.voice.seen[..])).collect::<Vec<_>>());
         let links = share(threads, all.len(), 1, Vec::new, |out, i| {
             if all[i].weight >= COUNTS {
@@ -336,7 +356,7 @@ impl Engine {
         done(&format!("{lang}: {} linked pairs, {} stated ones", t.links.len(), t.stated.len()));
         t.learn(threads);
         done(&format!("{lang}: {} rules", t.turns.len()));
-        Some(Ready { tongue: t, all })
+        Some(Ready { tongue: t, all, named })
     }
     /// Which words are forms of which others, and how forms are made, as all headwords of the dictionaries show it: most
     /// forms have no article of their own, and are not among the words.
@@ -519,7 +539,7 @@ impl Engine {
         let Some((dicts, out)) = to else { return Ok((Value::Null, Some(first))) };
         let says = |a: &&Voiced| a.weight >= COUNTS && a.to != lang && !a.to.is_empty();
         let voices: Vec<same::Source> = r.all.iter().filter(says).map(|a| same::Source { facts: &a.voice.facts, weight: a.weight, to: names.binary_search(&&a.to[..]).unwrap() }).collect();
-        let same = same::find(n, &voices, threads);
+        let same = same::find(n, &voices, &r.named[0], &r.named[1], threads);
         done(&format!("{lang}: {} words of the same meaning out of {} sources", same.len(), voices.len()));
         let (forms, rules) = self.forms(dicts, lang, t, threads);
         let file = web::save(t, &first, &same, (&forms, &rules));
@@ -552,7 +572,7 @@ impl Engine {
             let since = Instant::now();
             let row = web.same(w).unwrap_or_default();
             took.push(since.elapsed().as_secs_f32() * 1e3);
-            row.iter().for_each(|(other, languages)| _ = writeln!(lines, "{w}\t{other}\t{languages}"));
+            row.iter().for_each(|o| _ = writeln!(lines, "{w}\t{}\t{}\t{}\t{}", o.word, o.languages, o.named as u8, o.sense));
         }
         std::fs::write(out.join(format!("{lang}.same.tsv")), lines)?;
         done(&format!("{lang}: {} for words of the same meaning", times(took)));
