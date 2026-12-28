@@ -51,7 +51,7 @@ def rows(names, a, b):
 
 if __name__ == "__main__":
     one, other, models, editors, langs = sys.argv[1:6]
-    single = [tuple(p.split("/")) for p in sys.argv[6].split(",")] if len(sys.argv) > 6 else []
+    single = [tuple(p.split("/")) for p in sys.argv[6].replace("ß", "ss").split(",")] if len(sys.argv) > 6 else []
     named = collections.defaultdict(set)
     for line in lines(editors):
         lang, w, words = line.rstrip("\n").split("\t")

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Words that only marks tell apart ("fordern" and "fördern"), out of all free dictionaries: with a list for each of them and without.
-# twins.sh <models: folder in/x> <name>       (in/twins.tsv and in/words-twins.tsv are those of twins.py)
+# twins.sh <models: folder in/x> <name>
 set -u
 W=/Users/art42/work/notadict-shared
 S=$W/target/release/examples/shared
@@ -11,6 +11,8 @@ cd $W/src || exit 1
 cargo build --release -p dict-core --example shared 2>&1 | tail -30
 [ "${PIPESTATUS[0]}" = 0 ] || exit 1
 langs=deu,fra,spa,pol,fin
+gzip -dc $R/lists/twins.tsv.gz > $W/in/twins.tsv
+awk -F'\t' '!seen[$1 $2]++ { print $1 "\t" $2 } { print $1 "\t=" $3 }' $W/in/twins.tsv > $W/in/words-twins.tsv
 for way in 0 1; do
   mkdir -p $W/$2/$way
   $S web $W/free $W/anew-2 $W/in/dicts.tsv $W/$2/$way --langs=$langs --asked=$W/in/words-twins.tsv --models=$W/in/$1 --knobs=twins:$way > $W/$2/$way/log.txt 2>&1
