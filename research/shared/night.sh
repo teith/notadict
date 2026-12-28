@@ -10,7 +10,7 @@ from=${2:-round}
 part() {
   local name=$1
   shift
-  [ $name = $from ] && from=""
+  [ "$name" = "$from" ] && from=""
   [ -z "$from" ] || return 0
   echo "$name $(date +%T), $(df -g $W | awk 'NR == 2 { print $4 }') GB free"
   bash "$@" > $W/run/$x-$name.log 2>&1
