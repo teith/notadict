@@ -48,6 +48,78 @@ impl Store for Mem {
     fn remove(&self, name: &str) {
         self.0.lock().unwrap().remove(name);
     }
+    fn names(&self) -> Vec<String> {
+        self.0.lock().unwrap().keys().cloned().collect()
+    }
+}
+
+/// Files that can be deleted, and whether all folders can be read.
+struct Shelf(Mutex<Vec<(String, u64)>>, std::sync::atomic::AtomicBool);
+impl Vfs for Shelf {
+    fn list(&self, _: Look) -> Vec<(String, u64)> {
+        self.0.lock().unwrap().clone()
+    }
+    fn open(&self, path: &str) -> Result<Source> {
+        Fixtures.open(path)
+    }
+    fn whole(&self) -> bool {
+        self.1.load(SeqCst)
+    }
+}
+
+#[test]
+fn what_was_made_for_deleted_files_is_cleared_away() {
+    let store = Arc::new(Mem::default());
+    let mut files = Fixtures.list(Look::All);
+    files.retain(|f| f.0.starts_with("mdx/plain.") || f.0.starts_with("mdx/utf16."));
+    let shelf = Arc::new(Shelf(Mutex::new(files), true.into()));
+    let e = Engine::new(shelf.clone(), store.clone());
+    let look = |e: &Engine| e.call("refresh", &json!({})).unwrap();
+    let mut ids = HashMap::new();
+    for d in look(&e).as_array().unwrap() {
+        assert_eq!(e.call("index", &json!({ "id": d["id"] })).unwrap()["state"], "ready");
+        e.call("index_text", &json!({ "id": d["id"] })).unwrap();
+        ids.insert(d["path"].as_str().unwrap().to_string(), d["id"].as_str().unwrap().to_string());
+    }
+    let (stays, goes) = (&ids["mdx/plain.mdx"], &ids["mdx/utf16.mdx"]);
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    for (id, url) in [(stays, "https://a"), (goes, "https://b")] {
+        e.call("keep_picture", &json!({ "id": id, "url": url, "data": png })).unwrap();
+    }
+    // Of a dictionary that an older version has left behind, and of the one that stays before it was replaced.
+    let old = ["0123456789abcdef-1f.words".to_string(), "0123456789abcdef-1f-2.morph".into(), "0123456789abcdef-1f.inner.tmp".into(), format!("{stays}-1.words")];
+    let others = ["cover-day", "files.json", "sort0.tmp", "0123456789abcdef.other", "abc-1.words"];
+    old.iter().map(|n| &**n).chain(others).for_each(|n| store.put(n, b"x").unwrap());
+    let of = |id: &str| store.names().iter().filter(|n| n.starts_with(id)).count();
+    let pictures = || store.names().iter().filter(|n| n.ends_with(".picture")).count();
+    let before = of(stays);
+    assert!(of(goes) >= 4 && pictures() == 2);
+
+    let made = || store.names().iter().filter(|n| n.contains('-')).count();
+
+    // A card is out.
+    shelf.0.lock().unwrap().retain(|f| f.0.contains("plain"));
+    shelf.1.store(false, SeqCst);
+    let (all, gone) = (made(), of(goes));
+    assert_eq!(look(&e).as_array().unwrap().len(), 1);
+    assert_eq!((made(), pictures()), (all, 2));
+
+    // Now everything is read, but that dictionary may come back within a month.
+    shelf.1.store(true, SeqCst);
+    look(&e);
+    assert_eq!((made(), of(goes), pictures()), (all - old.len(), gone, 2));
+    store.put("away.json", json!({ goes: 1 }).to_string().as_bytes()).unwrap();
+    old.iter().for_each(|n| store.put(n, b"x").unwrap());
+
+    // After another start nobody remembers the dictionary, only its files are there.
+    let e = Engine::new(shelf.clone(), store.clone());
+    e.call("refresh", &json!({ "quick": true })).unwrap();
+    assert_eq!(made(), all);
+    look(&e);
+    assert_eq!((of(goes), of(stays), pictures()), (0, before - 1, 1));
+    assert!(old.iter().all(|n| store.get(n).is_none()) && others.iter().all(|n| store.get(n).is_some()));
+    assert_eq!(e.call("dicts", &Value::Null).unwrap()[0]["state"], "ready");
+    assert!(html(&e, stays, "WORD0001").contains("article 1"));
 }
 
 fn engine(store: Arc<Mem>) -> (Engine, HashMap<String, String>) {

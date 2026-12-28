@@ -5,6 +5,9 @@
 **Audio**
 - Pronunciations in dictionaries made from DWDS play again. The site moved its recordings, and the old links in the dictionaries stopped working.
 
+**Dictionaries**
+- When you delete a dictionary with a file manager, the app now deletes its index too, along with indexes left over from dictionaries you deleted earlier. If a memory card is out or a folder can't be read, nothing is deleted. If you stop using a folder, its indexes are kept for 30 days in case you add it again.
+
 ## 0.8.1
 
 **New formats**

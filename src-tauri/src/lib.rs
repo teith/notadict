@@ -25,6 +25,9 @@ impl Vfs for Folders {
     fn changed(&self, path: &str) -> Option<i64> {
         self.0.changed(path)
     }
+    fn whole(&self) -> bool {
+        self.0.whole()
+    }
 }
 
 struct Cache(PathBuf);
@@ -50,6 +53,9 @@ impl Store for Cache {
         for file in [name, &format!("{name}.tmp")] {
             let _ = std::fs::remove_file(self.0.join(file));
         }
+    }
+    fn names(&self) -> Vec<String> {
+        std::fs::read_dir(&self.0).into_iter().flatten().filter_map(|e| e.ok()?.file_name().into_string().ok()).collect()
     }
     /// Desktops have swap files, and they close nothing.
     #[cfg(target_os = "android")]
