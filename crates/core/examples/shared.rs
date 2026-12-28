@@ -1,0 +1,278 @@
+//! Experiments on related words of all dictionaries together, see docs/SHARED.md:
+//! `shared dump <folder> <cache> <out>`: makes the files of each dictionary anew and writes out all that it says;
+//! `shared ask <folder> <cache> <words> <out> [--sets=<file>] [--part=<i>/<n>]`: what the app answers now, for lines of a language and a word;
+//! `shared letters <dump> <plan> <words> <out>`: what the letters alone tell of pairs of words in a joined list.
+
+use dict_core::{related::{family::{self, letters, Headwords, Learner, Words}, ties}, Engine, Error, Look, Result, Source, Store, Vfs};
+use flate2::{write::GzEncoder, Compression};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::{BufRead, BufWriter, Write},
+    path::{Path, PathBuf},
+    sync::{atomic::{AtomicUsize, Ordering}, Arc, Mutex},
+    time::Instant,
+};
+
+struct Dir(PathBuf);
+fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, u64)>) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(m) = std::fs::metadata(e.path()) else { continue };
+        if m.is_dir() {
+            walk(root, &e.path(), out);
+        } else {
+            out.push((e.path().strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"), m.len()));
+        }
+    }
+}
+impl Vfs for Dir {
+    fn list(&self, _: Look) -> Vec<(String, u64)> {
+        let mut out = vec![];
+        walk(&self.0, &self.0, &mut out);
+        out
+    }
+    fn open(&self, path: &str) -> Result<Source> {
+        Ok(Arc::new(File::open(self.0.join(path)).map_err(Error::Io)?))
+    }
+}
+impl Store for Dir {
+    fn get(&self, name: &str) -> Option<Source> {
+        Some(Arc::new(File::open(self.0.join(name)).ok()?))
+    }
+    fn put(&self, name: &str, data: &[u8]) -> Result<()> {
+        Ok(std::fs::write(self.0.join(name), data)?)
+    }
+    fn remove(&self, name: &str) {
+        let _ = std::fs::remove_file(self.0.join(name));
+    }
+}
+
+type Out = GzEncoder<BufWriter<File>>;
+fn packed(path: &Path) -> Out {
+    GzEncoder::new(BufWriter::new(File::create(path).unwrap()), Compression::fast())
+}
+
+fn main() {
+    let (flags, rest): (Vec<String>, Vec<String>) = std::env::args().skip(1).partition(|a| a.starts_with("--"));
+    let flag = |name: &str| flags.iter().find_map(|f| f.strip_prefix(name)).map(|v| v.trim_start_matches('=').to_string());
+    let rest: Vec<&str> = rest.iter().map(|s| s.as_str()).collect();
+    match rest[..] {
+        ["dump", dir, cache, out] => dump(dir, cache, Path::new(out)),
+        ["ask", dir, cache, words, out] => ask(dir, cache, words, Path::new(out), flag("--sets"), flag("--part")),
+        ["letters", dump, plan, words, out] => letters_of(Path::new(dump), plan, words, Path::new(out)),
+        _ => panic!("shared dump|ask|letters …"),
+    }
+}
+
+fn engine(dir: &str, cache: &str) -> Engine {
+    std::fs::create_dir_all(cache).unwrap();
+    Engine::new(Arc::new(Dir(dir.into())), Arc::new(Dir(cache.into())))
+}
+fn call(e: &Engine, method: &str, args: Value) -> Value {
+    e.call(method, &args).unwrap_or_else(|e| json!({ "error": e.to_string() }))
+}
+/// Names of files for all dictionaries: the folder of one, with its file where the folder has several.
+fn names_of(dicts: &Value) -> HashMap<String, String> {
+    let split = |d: &Value| {
+        let path = d["path"].as_str().unwrap().to_string();
+        path.rsplit_once('/').map_or((String::new(), path.clone()), |(a, b)| (a.replace('/', "+"), b.to_string()))
+    };
+    let all = dicts.as_array().unwrap();
+    let mut there: HashMap<String, usize> = HashMap::new();
+    all.iter().for_each(|d| *there.entry(split(d).0).or_default() += 1);
+    let name = |d: &Value| {
+        let (folder, file) = split(d);
+        if there[&folder] == 1 && !folder.is_empty() { folder } else { format!("{folder}+{file}") }
+    };
+    all.iter().map(|d| (d["id"].as_str().unwrap().to_string(), name(d))).collect()
+}
+
+/// One dictionary after another, so that whatever is heard belongs to the one whose turn it is.
+fn dump(dir: &str, cache: &str, out: &Path) {
+    std::fs::create_dir_all(out).unwrap();
+    let e = engine(dir, cache);
+    let dicts = call(&e, "refresh", Value::Null);
+    let names = names_of(&dicts);
+    for d in dicts.as_array().unwrap() {
+        let id = d["id"].as_str().unwrap();
+        let name = &names[id];
+        if out.join(format!("{name}.meta.json")).exists() {
+            continue;
+        }
+        let t = Instant::now();
+        let d = call(&e, "index", json!({ "id": id, "again": true }));
+        let indexed = t.elapsed().as_secs_f64();
+        if d["state"] != "ready" || d["words"].as_u64().unwrap_or(0) == 0 {
+            println!("== {name}: {} {}", d["state"], d["error"]);
+            continue;
+        }
+        let notes = Arc::new(Mutex::new(Some(packed(&out.join(format!("{name}.notes.gz"))))));
+        struct Into(Arc<Mutex<Option<Out>>>);
+        impl Write for Into {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().as_mut().unwrap().write_all(data).map(|_| data.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        *ties::TOLD.lock().unwrap() = Some(Box::new(Into(notes.clone())));
+        // Writing it all out takes time too, so this tells nothing of how long it takes in the app.
+        ties::LISTEN.store(true, Ordering::Relaxed);
+        let t = Instant::now();
+        let end = loop {
+            let step = call(&e, "relate", json!({ "id": id }));
+            if step["stage"] != "list" && step["stage"] != "read" {
+                break step;
+            }
+        };
+        let took = t.elapsed().as_secs_f64();
+        ties::LISTEN.store(false, Ordering::Relaxed);
+        *ties::TOLD.lock().unwrap() = None;
+        notes.lock().unwrap().take().unwrap().finish().unwrap().flush().unwrap();
+        let mut meta = call(&e, "dump", json!({ "id": id, "path": out.join(format!("{name}.heads.gz")) }));
+        (meta["id"], meta["indexed"], meta["read"], meta["end"]) = (json!(id), json!(indexed), json!(took), end);
+        std::fs::write(out.join(format!("{name}.meta.json")), serde_json::to_vec_pretty(&meta).unwrap()).unwrap();
+        println!("== {name}: {} entries, {} main, index {indexed:.2} s, read {took:.2} s {}", meta["entries"], meta["mains"], meta["error"]);
+    }
+}
+
+/// What the app answers: the common list, and what each dictionary has said of it.
+fn ask(dir: &str, cache: &str, words: &str, out: &Path, sets: Option<String>, part: Option<String>) {
+    let e = engine(dir, cache);
+    let dicts = call(&e, "refresh", Value::Null);
+    let names = names_of(&dicts);
+    let sets: Value = sets.map_or(json!({ "all": null }), |f| serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap());
+    let (i, n) = part.as_deref().and_then(|p| p.split_once('/')).map_or((0, 1), |(i, n)| (i.parse::<usize>().unwrap(), n.parse::<usize>().unwrap()));
+    let text = std::fs::read_to_string(words).unwrap();
+    let mut out = packed(out);
+    let (began, mut asked) = (Instant::now(), 0);
+    for line in text.lines().skip(i).step_by(n) {
+        let Some((lang, word)) = line.split_once('\t') else { continue };
+        let found = call(&e, "lookup", json!({ "word": word }));
+        let of: Vec<Value> = found["dicts"].as_array().unwrap().iter().map(|d| json!({ "id": d["id"], "word": d["word"] })).collect();
+        let name = |d: &Value| names[d["id"].as_str().unwrap()].clone();
+        let mut row = json!({ "lang": lang, "word": word, "dicts": of.iter().map(name).collect::<Vec<_>>(), "words": of.iter().map(|d| &d["word"]).collect::<Vec<_>>() });
+        for (set, its) in sets.as_object().unwrap() {
+            let of: Vec<&Value> = of.iter().filter(|d| its.as_array().is_none_or(|its| its.iter().any(|x| *x == name(d)))).collect();
+            let t = Instant::now();
+            let all = call(&e, "related_all", json!({ "of": of }));
+            row["sets"][set] = json!({ "n": of.len(), "ms": t.elapsed().as_secs_f64() * 1e3, "groups": all["groups"] });
+        }
+        // Each by itself, with all that was weighed.
+        call(&e, "said", Value::Null);
+        let mut each = serde_json::Map::new();
+        for d in &of {
+            let r = call(&e, "related", d.clone());
+            each.insert(name(d), json!({ "word": r["word"], "groups": r["groups"], "said": call(&e, "said", Value::Null) }));
+        }
+        row["each"] = Value::Object(each);
+        writeln!(out, "{row}").unwrap();
+        asked += 1;
+        if asked % 200 == 0 {
+            println!("part {i}: {asked} words, {:.0} s", began.elapsed().as_secs_f64());
+        }
+    }
+    out.finish().unwrap().flush().unwrap();
+    println!("part {i}: {asked} words, {:.0} s", began.elapsed().as_secs_f64());
+}
+
+/// A joined list in memory.
+struct List {
+    words: Vec<Vec<u16>>,
+    /// From their ends.
+    back: Vec<Vec<u16>>,
+}
+impl List {
+    fn range(list: &[Vec<u16>], with: &[u16]) -> std::ops::Range<usize> {
+        let from = list.partition_point(|w| w[..] < *with);
+        from..from + list[from..].partition_point(|w| w.starts_with(with))
+    }
+}
+impl Headwords for List {
+    fn beginning(&self, word: &[u16], f: &mut dyn FnMut(&[u16])) {
+        let mut n = family::SHORT.min(word.len());
+        while n < word.len() && Self::range(&self.words, &word[..n]).len() > 12_000 {
+            n += 1;
+        }
+        self.words[Self::range(&self.words, &word[..n])].iter().for_each(|w| f(w));
+    }
+    fn under(&self, stem: &[u16], f: &mut dyn FnMut(&[u16])) {
+        let range = Self::range(&self.words, stem);
+        if range.len() <= 4000 {
+            self.words[range].iter().for_each(|w| f(w));
+        }
+    }
+    fn ending(&self, with: &[u16], most: usize, f: &mut dyn FnMut(&[u16])) -> usize {
+        let with: Vec<u16> = with.iter().rev().copied().collect();
+        let range = Self::range(&self.back, &with);
+        if range.len() <= most {
+            self.back[range.clone()].iter().for_each(|w| f(&w.iter().rev().copied().collect::<Vec<_>>()));
+        }
+        range.len()
+    }
+    fn has(&self, word: &[u16]) -> bool {
+        self.words.binary_search_by(|w| w[..].cmp(word)).is_ok()
+    }
+}
+
+/// The plan: `{ "deu": { "dicts": ["<name>"], "far": true } }`, the words are those of `ask`. A row for each pair: the
+/// word, the other one, how it was found, whether it is a compound, how sure the letters are.
+fn letters_of(dump: &Path, plan: &str, asked: &str, out: &Path) {
+    std::fs::create_dir_all(out).unwrap();
+    let plan: Value = serde_json::from_slice(&std::fs::read(plan).unwrap()).unwrap();
+    let asked = std::fs::read_to_string(asked).unwrap();
+    let sorted = |mut all: Vec<Vec<u16>>| {
+        all.sort();
+        all.dedup();
+        all
+    };
+    for (lang, p) in plan.as_object().unwrap() {
+        let t = Instant::now();
+        let mut words: Vec<Vec<u16>> = vec![];
+        for name in p["dicts"].as_array().unwrap() {
+            let Ok(file) = File::open(dump.join(format!("{}.heads.gz", name.as_str().unwrap()))) else { continue };
+            for line in std::io::BufReader::new(flate2::read::GzDecoder::new(file)).lines() {
+                let line = line.unwrap();
+                let f: Vec<&str> = line.split('\t').collect();
+                if f[1] == "1" {
+                    words.extend(letters(f[3]));
+                }
+            }
+        }
+        let words = sorted(words);
+        let mut list = Words::default();
+        words.iter().for_each(|w| _ = list.push(w));
+        let mut learner = Learner::new(list);
+        while learner.step() < 1.0 {}
+        let (_, rules, _) = learner.finish();
+        let mut back: Vec<Vec<u16>> = words.iter().map(|w| w.iter().rev().copied().collect()).collect();
+        back.sort();
+        let list = List { words, back };
+        let asked = sorted(asked.lines().filter_map(|l| l.split_once('\t')).filter(|l| l.0 == lang).filter_map(|l| letters(&dict_core::fold(l.1))).collect());
+        let far = p["far"] == true;
+        let learned = t.elapsed();
+        let (next, file) = (AtomicUsize::new(0), Mutex::new(packed(&out.join(format!("{lang}.pairs.gz")))));
+        std::thread::scope(|s| {
+            for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+                s.spawn(|| loop {
+                    let from = next.fetch_add(200, Ordering::Relaxed);
+                    let Some(some) = asked.get(from..).filter(|a| !a.is_empty()) else { break };
+                    let mut lines = String::new();
+                    for w in &some[..some.len().min(200)] {
+                        let word = String::from_utf16_lossy(w);
+                        let found = if far { family::family(&rules, &list, w, -3.0) } else { family::direct(&rules, &list, w, -2.0) };
+                        let turned = family::vowels(&rules, &list, w);
+                        for k in found.iter().chain(&turned) {
+                            lines += &format!("{word}\t{}\t{:?}\t{}\t{:.2}\n", String::from_utf16_lossy(&k.word), k.way, k.compound as u8, k.sure);
+                        }
+                    }
+                    file.lock().unwrap().write_all(lines.as_bytes()).unwrap();
+                });
+            }
+        });
+        file.into_inner().unwrap().finish().unwrap().flush().unwrap();
+        println!("{lang}: {} words, learned in {learned:.1?}, {} asked, {:.1?}", list.words.len(), asked.len(), t.elapsed());
+    }
+}

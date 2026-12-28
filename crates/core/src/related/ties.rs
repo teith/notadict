@@ -58,11 +58,22 @@ impl Default for Builder {
         Builder { loose: vec![vec![]; 1 << TOP], firm: vec![vec![]; 1 << TOP], len: 0 }
     }
 }
+/// For experiments: whoever listens gets every text that is written down, with its entry, before any is left out.
+pub static TOLD: std::sync::Mutex<Option<Box<dyn std::io::Write + Send>>> = std::sync::Mutex::new(None);
+pub static LISTEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn listened() -> bool {
+    LISTEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Pairs on their way to a [`Builder`]. Several threads have them for one.
 #[derive(Default)]
-pub struct Notes(Vec<(Space, u8, u64)>);
+pub struct Notes(Vec<(Space, u8, u64)>, Vec<u8>);
 impl Notes {
     pub fn add(&mut self, space: Space, text: &str, entry: u32, note: u16) {
+        if space != Space::Card && listened() {
+            use std::io::Write;
+            let _ = writeln!(self.1, "{}\t{entry}\t{note}\t{}", space as u8, text.replace(['\t', '\n', '\r'], " "));
+        }
         let (shard, rest) = cut(key(space, text));
         let pair = rest | (entry as u64 & ((1 << NUMBER) - 1)) << NOTE | (note as u64 & ((1 << NOTE) - 1));
         self.0.push((space, shard as u8, pair));
@@ -71,6 +82,11 @@ impl Notes {
 impl Builder {
     pub fn take(&mut self, notes: Notes) {
         self.len += notes.0.len();
+        if listened() {
+            if let Some(out) = TOLD.lock().unwrap().as_mut() {
+                let _ = out.write_all(&notes.1);
+            }
+        }
         for (space, shard, pair) in notes.0 {
             let to = if space == Space::Said { &mut self.loose } else { &mut self.firm };
             to[shard as usize].push(pair);

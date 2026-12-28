@@ -22,6 +22,9 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
 
+/// For experiments: what is known of each pair of words that is looked at, as lines of a table.
+pub(super) static SAID: Mutex<Option<Vec<String>>> = Mutex::new(None);
+
 /// Headwords, and bytes of articles, that one call goes through.
 const LIST: u32 = 100_000;
 const STEP: usize = 1 << 20;
@@ -828,6 +831,35 @@ impl Engine {
         self.got_on(info);
         self.close_related(info);
         Ok(("ready", 1.0))
+    }
+
+    /// For experiments: the list of headwords as a file, and what is known of the dictionary.
+    pub(super) fn dump(&self, id: &str, path: &str) -> Result<Value> {
+        use std::io::Write;
+        let (info, live) = self.live(id)?;
+        let Some(open) = self.open_related(&info, &live) else { return bad("its files are not made") };
+        let mut out = flate2::write::GzEncoder::new(std::io::BufWriter::new(std::fs::File::create(path)?), flate2::Compression::fast());
+        let mut cards: HashMap<Place, u32> = HashMap::new();
+        let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
+        live.words().walk(0, |n, e| {
+            let next = cards.len() as u32;
+            let card = *cards.entry(e.loc).or_insert(next);
+            let written = match open.large.get(n as usize) {
+                Some(&bits) if bits != 0 && bits != OTHERWISE => with_capitals(e.word, bits),
+                _ => e.word.to_string(),
+            };
+            let _ = writeln!(out, "{n}\t{}\t{card}\t{}\t{}", open.roots.mains.has(n) as u8, clean(e.fold), clean(&written));
+            true
+        })?;
+        out.finish()?.flush()?;
+        let h = &open.roots.habits;
+        let bytes = |kind: &str| self.store.get(&Self::cache_name(&info, kind)).map_or(0, |s| s.len());
+        let ties: u64 = (0..).map(|i| bytes(&format!("ties{i}"))).take_while(|n| *n > 0).sum();
+        Ok(json!({
+            "path": info.path, "name": info.meta.name, "from": info.meta.from, "to": info.meta.to, "entries": live.words().count, "mains": open.count, "articles": cards.len(),
+            "own": h.own, "told": h.told, "apart": h.apart, "prose": h.prose, "heads": h.heads, "small": h.small, "leads": h.leads, "capitals": h.capitals, "wrapped": h.wrapped,
+            "usual": h.usual, "bytes": { "words": bytes("words"), "kin": bytes("kin"), "ties": ties }, "parts": open.ties.as_ref().map(|t| t.len()),
+        }))
     }
 
     /// Words that belong together with a word, in groups. `roots` and `ties` tell which
@@ -2278,9 +2310,17 @@ impl Near<'_> {
         let mut mine = Speech::default();
         own.html.iter().zip(all).for_each(|(html, facts)| mine.add(html, facts, key, habits));
         let doubtful: Vec<String> = found.iter().filter(|k| k.sure < ALONE).map(|k| String::from_utf16_lossy(&k.word)).collect();
+        let listened = SAID.lock().unwrap().is_some();
+        let mut lines: Vec<(Vec<u16>, String)> = Vec::new();
+        if listened {
+            lines.extend(found.iter().filter(|k| k.sure >= ALONE).map(|k| (k.word.clone(), format!("{:?}\t{}\t{:.2}\t-\t-", k.way, k.compound as u8, k.sure))));
+        }
         for (k, other) in found.iter_mut().filter(|k| k.sure < ALONE).zip(self.speeches(&doubtful, habits)?) {
             let named = other.names(&k.word, &w).max(mine.names(&w, &k.word)) - if k.compound { 0.5 } else { 0.0 };
             let said = mine.echoes(&other, family::common(&k.word, &w)) * if own_language { 0.6 } else { 1.0 };
+            if listened {
+                lines.push((k.word.clone(), format!("{:?}\t{}\t{:.2}\t{named:.2}\t{said:.2}", k.way, k.compound as u8, k.sure)));
+            }
             let help = named.max(said) + 0.4 * named.min(said).max(0.0);
             k.sure += if help > 0.0 { help.max(nothing(k)) } else { nothing(k) };
         }
@@ -2316,6 +2356,11 @@ impl Near<'_> {
         let mut unsaid = Vec::new();
         for (mut k, other) in turned.into_iter().zip(self.speeches(&doubtful, habits)?) {
             k.sure = enough;
+            if listened {
+                let named = other.names(&k.word, &w).max(mine.names(&w, &k.word));
+                let said = mine.echoes(&other, family::common(&k.word, &w)) * if own_language { 0.6 } else { 1.0 };
+                lines.push((k.word.clone(), format!("{:?}\t{}\t-9\t{named:.2}\t{said:.2}", k.way, k.compound as u8)));
+            }
             if one_root(&w, &mine, &k.word, &other, ALIKE) { &mut found } else { &mut unsaid }.push(k);
         }
         // "Состояние" and "данные осмотра" do not tell that they are of one root, but "finden" and "Fund" do.
@@ -2348,6 +2393,13 @@ impl Near<'_> {
         let place = |k: &family::Kin| (k.compound && k.word.len() > w.len(), first.iter().position(|f| *f == k.word).unwrap_or(FIRST));
         found.sort_by(|a, b| place(a).cmp(&place(b)).then(b.sure.total_cmp(&a.sure)));
         found.truncate(SHOWN);
+        if let Some(all) = SAID.lock().unwrap().as_mut() {
+            all.push(format!("#\t{}\t{key}\t{enough:.2}\t{}", self.live.path, own_language as u8));
+            let kept: HashSet<&Vec<u16>> = found.iter().map(|k| &k.word).collect();
+            all.extend(lines.iter().map(|(w, line)| format!("{}\t{line}\t{}", String::from_utf16_lossy(w), kept.contains(w) as u8)));
+            let old: HashSet<&Vec<u16>> = lines.iter().map(|l| &l.0).collect();
+            all.extend(found.iter().filter(|k| !old.contains(&k.word)).map(|k| format!("{}\tMore\t{}\t{:.2}\t-\t-\t1", String::from_utf16_lossy(&k.word), k.compound as u8, k.sure)));
+        }
         let keys: Vec<String> = found.iter().map(|k| String::from_utf16_lossy(&k.word)).collect();
         let entries: Vec<Vec<(u32, Entry)>> = keys.iter().map(|k| self.entries_of(k).unwrap_or_default()).collect();
         let forms = self.only_forms(key, own, &keys, &entries)?;
