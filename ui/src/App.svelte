@@ -53,7 +53,7 @@
    * quicker; until then nothing is where these belong.
    */
   let more = $state.raw<Partial<typeof import('./lib/more')>>({});
-  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, DictInfo, Dicts, Ends, Favorites, Film, goOn, GroupPick, Headwords, Help, NoteEdit,
+  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, DictInfo, Dicts, Ends, Favorites, Film, getSeen, goOn, GroupPick, Headwords, Help, lookDaily, NoteEdit,
     Progress, Reading, RelatedWords, Review, Settings, Sheet, TabCards, Texts, wish, WordPanel } = $derived(more);
   const read = () => import('./lib/more').then((all) => void (more = all), () => {});
 
@@ -1088,6 +1088,28 @@
   function fail(e: unknown): undefined {
     say(String(e) === 'busy' ? t('busy') : t('error', problem(e)));
   }
+
+  // ---- new versions of the app
+
+  const toUpdates = () => go({ at: 'setting', part: 'data' });
+  function lookForUpdates() {
+    if (document.visibilityState !== 'visible') return;
+    if (prefs.updates) return void lookDaily?.(({ version }) => say(t('updateFound', version), { label: t('updateGet'), run: () => { toUpdates(); getSeen?.(); } }, 12_000));
+    // Once and never again, and not to somebody who only looks around.
+    if (prefs.updatesOffered || tried < ENOUGH || notice) return;
+    prefs.updatesOffered = true;
+    say(t('updatesOffer'), { label: t('updatesAllow'), run: () => { prefs.updates = true; lookForUpdates(); } }, 12_000);
+  }
+  $effect(() => {
+    if (!backend.update || popup || !lookDaily) return;
+    // The start is over by then, and the first word is found.
+    const soon = setTimeout(lookForUpdates, 5000);
+    document.addEventListener('visibilitychange', lookForUpdates);
+    return () => {
+      clearTimeout(soon);
+      document.removeEventListener('visibilitychange', lookForUpdates);
+    };
+  });
 
   const isNew = (d: Dict) => d.state === 'new' && d.enabled;
   /** New dictionaries go into the groups where they belong. */

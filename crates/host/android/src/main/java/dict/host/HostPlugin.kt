@@ -243,6 +243,28 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
         }
     }
 
+    /** New versions of the app, see Update.kt. */
+    @Command
+    fun update(invoke: Invoke) {
+        val step = invoke.getArgs().getString("step")
+        val activity = window(invoke)
+        thread {
+            try {
+                when (step) {
+                    "look" -> invoke.resolve(lookForUpdate(context))
+                    "load" -> {
+                        loadUpdate(context)
+                        invoke.resolve(JSObject())
+                    }
+                    "part" -> invoke.resolve(JSObject().put("part", updatePart()))
+                    else -> installUpdate(activity) { wrong -> if (wrong == null) invoke.resolve(JSObject()) else invoke.reject(wrong) }
+                }
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: e.toString())
+            }
+        }
+    }
+
     private fun clipboard(activity: Activity) = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
 
     @Command

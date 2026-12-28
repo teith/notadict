@@ -102,6 +102,10 @@ const defaults = {
   wikiPictures: false,
   /** The reader was told once that there is such a setting. */
   picturesOffered: false,
+  /** The app looks for new versions of itself. */
+  updates: false,
+  /** The reader was asked once whether it should. */
+  updatesOffered: false,
   tapWord: true,
   /** Two taps on an empty place of an article leave only its dictionary, two more bring back the others. */
   doubleTap: false,

@@ -307,6 +307,7 @@ private const val LONG = 30_000L
 class Updated : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        updateFile(context).delete()
         val broadcast = AtomicReference(goAsync())
         val end = { broadcast.getAndSet(null)?.finish() ?: Unit }
         main.postDelayed(end, LONG)

@@ -157,6 +157,11 @@ async fn picture(window: WebviewWindow, url: String) -> Answer<String> {
     }
     on_host(window, move |h, _| h.picture(&url)).await
 }
+/// A step on the way to a new version of the app.
+#[tauri::command]
+async fn update(window: WebviewWindow, step: String) -> Answer<Value> {
+    on_host(window, move |h, w| h.update(w, &step)).await
+}
 #[tauri::command]
 async fn paste(window: WebviewWindow) -> Answer<String> {
     on_host(window, |h, w| h.paste(w)).await
@@ -399,7 +404,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            call, add_folder, folders, forget_folder, delete_files, place, open_folder, speak, open_url, picture, paste, copy, share, language_names, save, take_query, shown, cover, theme, popup_full,
+            call, add_folder, folders, forget_folder, delete_files, place, open_folder, speak, open_url, picture, update, paste, copy, share, language_names, save, take_query, shown, cover, theme, popup_full,
             dock, keyboard, reading, follow, volume_keys, busy, ask_to_tell, open_main, close
         ])
         .build(context)

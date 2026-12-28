@@ -207,6 +207,24 @@ export interface Busy {
   stop: string;
 }
 
+/** A version of the app that is newer than this one. */
+export interface Newer {
+  version: string;
+  size: number;
+  /** Tells what is new in it. */
+  page: string;
+}
+export interface Updates {
+  /** Null when this one is the last. */
+  look(): Promise<Newer | null>;
+  /** Loads what was found. */
+  load(): Promise<void>;
+  /** How much of it is there, from 0 to 1. */
+  part(): Promise<number>;
+  /** Has the system ask the reader. Comes back when the reader did not want it: otherwise the app ends. */
+  install(): Promise<void>;
+}
+
 export interface Backend {
   /** Missing when nothing has come with the page. */
   first?: First;
@@ -239,6 +257,8 @@ export interface Backend {
   open(url: string): void;
   /** A picture or a recording from a site, in base64. Fails with the number of the answer when the site refuses. */
   picture(url: string): Promise<string>;
+  /** New versions of the app, where it can load them itself, see updates.svelte.ts. */
+  update?: Updates;
   /** Text from the clipboard. */
   paste(): Promise<string>;
   copy(text: string): Promise<void>;
@@ -328,6 +348,14 @@ function heard<K extends keyof Start>(what: K, f: (v: NonNullable<Start[K]>) => 
   return f;
 }
 
+const step = <T,>(step: string) => invoke<T>('update', { step });
+const updates: Updates = {
+  look: () => step<Partial<Newer>>('look').then((r) => (r.version ? (r as Newer) : null)),
+  load: () => step('load'),
+  part: () => step<{ part: number }>('part').then((r) => r.part),
+  install: () => step('install'),
+};
+
 const app: Backend = {
   first: page.first,
   onFirst: (f) => {
@@ -358,6 +386,7 @@ const app: Backend = {
   speak: (text, lang) => invoke('speak', { text, lang }),
   open: (url) => void invoke('open_url', { url }),
   picture: (url) => (/Android/.test(navigator.userAgent) ? invoke('picture', { url }) : fetchPicture(url)),
+  update: /Android/.test(navigator.userAgent) ? updates : undefined,
   paste: () => invoke('paste'),
   copy: (text) => invoke('copy', { text }),
   share: (title, text) => invoke('share', { title, text }),

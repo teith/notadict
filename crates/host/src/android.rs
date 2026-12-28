@@ -283,6 +283,11 @@ impl<R: Runtime> Host<R> {
         Ok(self.run::<Text>("picture", json!({ "url": url }))?.text)
     }
 
+    /// A step on the way to a new version of the app, see Update.kt: `look`, `load`, `part` or `install`.
+    pub fn update(&self, w: &WebviewWindow<R>, step: &str) -> Result<Value, String> {
+        self.run_in(w, "update", json!({ "step": step }))
+    }
+
     pub fn paste(&self, w: &WebviewWindow<R>) -> Result<String, String> {
         Ok(self.run_in::<Text>(w, "paste", json!({}))?.text)
     }

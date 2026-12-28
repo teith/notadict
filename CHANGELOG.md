@@ -6,6 +6,9 @@
 ## Next
 
 - You can rename a dictionary: open its page and tap "Rename". Only the name in the app changes, the files stay as they are. Search on the "Dictionaries" screen finds it by either name, the original name can be restored at any time, and your names are included in backups.
+**Updates**
+- The app can check GitHub for new versions once a day and tell you when there is one. It asks once whether you want this; you can change it in Settings → History and data → "Check for new versions", or check by hand there.
+- You can download and install a new version right in the app. Nothing is downloaded until you tap "Update". The app checks the file before installing it, and Android asks you to confirm. The first time, it also asks you to allow installs from notadict.
 
 ## 0.8.2
 
