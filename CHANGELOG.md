@@ -44,6 +44,9 @@
 - In long lists, a button appears while you scroll and takes you straight to the end of the list, or back to the beginning when you scroll up.
 **Favourites**
 - Save your favourites as flashcards for ReWord: the word, its transcription and a short translation. If you've written your own translation in a note, it's used first; otherwise the translation comes from your dictionaries. Open Favourites → “Save flashcards for ReWord”, then import the file in ReWord.
+**Dictionaries**
+- Groups created by language or by folder now pick up new dictionaries automatically. A dictionary you remove from such a group stays out. For groups created earlier, tap “by language” or “by folder” once more to turn this on.
+- The number of dictionaries in a group is now the same on the Dictionaries screen and in the group menu. Previously, the Dictionaries screen also counted dictionaries whose files are no longer there.
 
 **Audio**
 - Pronunciations in dictionaries made from DWDS play again. The site moved its recordings, and the old links in the dictionaries stopped working.

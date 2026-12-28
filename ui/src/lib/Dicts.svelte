@@ -5,7 +5,7 @@
   import { changed, learnDates } from './dates.svelte.ts';
   import DictIcon from './DictIcon.svelte';
   import { favorites } from './favorites.svelte.ts';
-  import { newId, sortOut } from './groups.svelte';
+  import { newId, setMember, sizeOf, sortOut } from './groups.svelte';
   import { count, date, formatName, number, problem, t } from './i18n';
   import Icon from './Icon.svelte';
   import { pairCodes, pairName } from './lang';
@@ -165,8 +165,7 @@
     if (!group) {
       d.enabled = on;
       void save();
-    } else if (on) group.dicts.push(d.id);
-    else group.dicts = group.dicts.filter((id) => id !== d.id);
+    } else setMember(group, d.id, on);
   }
 
   let naming = $state(false);
@@ -258,7 +257,7 @@
   <div class="groups" role="tablist" aria-label={t('groups')}>
     <button role="tab" aria-selected={!group} onclick={() => choose('')}>{t('groupEvery')}<small>{dicts.length}</small></button>
     {#each prefs.groups as g (g.id)}
-      <button role="tab" aria-selected={group === g} onclick={() => choose(g.id)}>{g.name || t('groupNew')}<small>{g.dicts.length}</small></button>
+      <button role="tab" aria-selected={group === g} onclick={() => choose(g.id)}>{g.name || t('groupNew')}<small>{sizeOf(g, dicts)}</small></button>
     {/each}
     {#if prefs.groups.length}<button class="plus" aria-label={t('groupNew')} onclick={create}><Icon name="plus" /></button>
     {:else}<button class="first" onclick={create}><Icon name="plus" />{t('groupNew')}</button>{/if}

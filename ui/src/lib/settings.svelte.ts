@@ -34,6 +34,10 @@ export interface Group {
   dicts: string[];
   /** Where new favourites go while the group is in use. */
   folder?: string;
+  /** Made by itself, of all dictionaries of these languages or of this folder: new ones join it, whatever its name is now. */
+  auto?: { by: 'folders' | 'languages'; of: string };
+  /** Ids that the reader took out of such a group. They do not come back with the next look at the folders. */
+  out?: string[];
 }
 /** A bar arranged by the reader. */
 export interface Bar {
