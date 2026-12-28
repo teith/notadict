@@ -305,7 +305,7 @@
       if (typeof m.url === 'string' && touched()) onmessage(m);
     }
     else if (m.type === 'swipe') {
-      if (typeof m.x === 'number') onmessage({ type: 'swipe', id, x: m.x, speed: +m.speed || 0, end: !!m.end });
+      if (typeof m.x === 'number') onmessage({ type: 'swipe', id, x: m.x, speed: +m.speed || 0, end: !!m.end, from: typeof m.from === 'number' && frame ? frame.getBoundingClientRect().left + m.from : undefined });
     }
     else if (m.type === 'lookup') {
       if (typeof m.word === 'string') onmessage({ ...m, from: id });

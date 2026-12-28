@@ -836,6 +836,10 @@
   function swipe(s: Swipe, id?: string) {
     const turned = language.rtl ? -1 : 1;
     const x = s.x * turned, speed = s.speed * turned;
+    if (edged || (leafing && !led && !s.end && pulled === undefined && s.from !== undefined && byEdge(s.from))) {
+      edged = !s.end;
+      return resize(x, s.end);
+    }
     if (!led) {
       if (s.end || !swipes) return;
       // It may be caught on its way.
@@ -861,6 +865,18 @@
       say(t('swipeTold'), { label: t('swipeSet'), run: () => go({ at: 'setting', part: 'panel' }) }, 8000);
     }
   }
+  /**
+   * Whether a finger that came down there means the edge of the list and not the list: a fingertip
+   * does not hit a thin line. A panel that was made wide is more likely to be made narrower.
+   */
+  function byEdge(from: number) {
+    const box = stage.parentElement!.getBoundingClientRect();
+    const off = (language.rtl ? box.right - from : from - box.left) - panelWidth;
+    const inside = Math.min((box.width - panelWidth) / 2, 48 + Math.max(0, panelWidth - usualWidth) / 2);
+    return off > -48 && off < inside;
+  }
+  /** The finger that swipes has the edge. */
+  let edged = false;
   /** The edge of the list was moved by so much; without a number it goes back. */
   function resize(by?: number, end = false) {
     if (by === undefined) return void (sizing = undefined);

@@ -579,7 +579,7 @@
     const own = e.target.closest && e.target.closest('input,select,textarea,audio,video');
     if (!rules || e.touches.length > 1 || own || !getSelection().isCollapsed) return;
     if (rules.zone && (rules.dir > 0 ? t.clientX : innerWidth - t.clientX) > rules.zone) return;
-    side = { x: t.screenX, y: t.screenY, held: false, told: false, on: false, trail: [] };
+    side = { x: t.screenX, y: t.screenY, from: t.clientX, held: false, told: false, on: false, trail: [] };
   }, { passive: true });
   addEventListener('touchmove', (e) => {
     if (!side) return;
@@ -598,7 +598,7 @@
     while (side.trail.length > 2 && e.timeStamp - side.trail[0][0] > 100) side.trail.shift();
     side.on = side.on || x >= rules.start;
     // Half-way there the app gets the list ready.
-    if (side.on || (!side.told && x >= rules.start / 2)) post({ type: 'swipe', x: side.on ? (x - rules.start) * rules.dir : 0, speed: 0 });
+    if (side.on || (!side.told && x >= rules.start / 2)) post({ type: 'swipe', from: side.from, x: side.on ? (x - rules.start) * rules.dir : 0, speed: 0 });
     side.told = side.told || x >= rules.start / 2;
   }, { passive: false });
   addEventListener('touchcancel', back);

@@ -13,6 +13,8 @@ export interface Swipe {
   /** In pixels per millisecond, over the last moment before the end. */
   speed: number;
   end?: boolean;
+  /** Where the finger came down, from the left of the window. Not told at the end. */
+  from?: number;
 }
 export interface Rules {
   /** Where the finger must go: 1 to the right, -1 to the left. */
@@ -59,7 +61,7 @@ export const sideways = (tell: (s: Swipe, id?: string) => void, now: () => Rules
     while (trail.length > 2 && e.timeStamp - trail[0][0] > 100) trail.shift();
     finger.on ||= x >= rules.start;
     // Half-way there the list gets ready.
-    if (finger.on || (!finger.told && x >= rules.start / 2)) tell({ x: finger.on ? (x - rules.start) * rules.dir : 0, speed: 0 }, id);
+    if (finger.on || (!finger.told && x >= rules.start / 2)) tell({ x: finger.on ? (x - rules.start) * rules.dir : 0, speed: 0, from: finger.x }, id);
     finger.told ||= x >= rules.start / 2;
   };
   const end = (e: TouchEvent) => {
