@@ -19,7 +19,7 @@
     {:else if update.state === 'looking'}{t('updateChecking')}
     {:else if update.state === 'none'}{t('updateNone')}<small>{__APP_VERSION__}</small>
     {:else}{__APP_NAME__} {__APP_VERSION__}{/if}
-    {#if update.error}<small>{t('updateFailed', problem(update.error))}</small>{/if}
+    {#if update.error}<small>{update.unseen ? problem(update.error) : t('updateFailed', problem(update.error))}</small>{/if}
   </span>
   {#if newer && update.state !== 'looking'}
     <button class="act" onclick={() => backend.open(newer.page)}>{t('updateNews')}</button>

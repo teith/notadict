@@ -13,6 +13,8 @@ export const update = $state({
   /** How much is loaded, from 0 to 1. */
   part: 0,
   error: '',
+  /** Only the look went wrong: there is nothing yet that could not be updated. */
+  unseen: false,
   /** The settings are opened for it. */
   sought: false,
 });
@@ -31,6 +33,7 @@ export async function look() {
     store('updateLooked', Date.now());
   } catch (e) {
     update.state = before;
+    update.unseen = true;
     update.error = String(e);
   }
 }
@@ -39,6 +42,7 @@ export async function look() {
 export async function get() {
   if (!backend.update || update.state !== 'found') return;
   update.state = 'loading';
+  update.unseen = false;
   update.part = 0;
   update.error = '';
   const watch = setInterval(() => void backend.update!.part().then((part) => (update.part = part), () => {}), 300);
@@ -61,6 +65,7 @@ export function getSeen() {
 }
 export async function install() {
   if (!backend.update || update.state !== 'ready') return;
+  update.unseen = false;
   update.error = '';
   await backend.update.install().catch((e) => {
     // The file may be gone or refused: it is checked and loaded anew.
