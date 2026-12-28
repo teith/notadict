@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Settings**
+- Every settings screen is now divided into named groups, so that options that belong together stand together: for example, the dictionary strip and its names are separate from the tabs and the toolbars.
+- More options have an explanation, and many explanations say more about what changes when you turn an option on or off.
+
 **Related words**
 - Word families now include words with the same root and other prefixes, listed under the word they share: "befinden" also shows "finden" with "erfinden", "empfinden" and "vorfinden".
 - "Befund" now appears for "befinden" even if their articles have nothing in common, as long as the dictionary connects "finden" and "Fund", or mentions "Befund" anywhere in the article.

@@ -5,14 +5,15 @@
   import { prefs } from '../settings.svelte.ts';
   import { aboutOf, type Host, type Option } from './options.svelte.ts';
 
-  let { options, host }: { options: Option[]; host: Host } = $props();
+  /** `found`: these come from the search, out of their places, so only cards that need a name have one. */
+  let { options, host, found = false }: { options: Option[]; host: Host; found?: boolean } = $props();
 
   const isBlock = (o: Option) => o.kind === 'view' && !!o.block;
   let cards = $derived.by(() => {
     const all: Option[][] = [];
     for (const o of options) {
       const last = all[all.length - 1];
-      if (last && !isBlock(o) && !isBlock(last[0]) && o.head === last[0].head) last.push(o);
+      if (last && !isBlock(o) && !isBlock(last[0]) && (found || o.head === last[0].head)) last.push(o);
       else all.push([o]);
     }
     return all;
@@ -21,9 +22,9 @@
 </script>
 
 {#each cards as card (card[0].name)}
-  {const head = $derived(isBlock(card[0]) ? card[0].name : card[0].head)}
+  {const head = $derived(isBlock(card[0]) ? card[0].name : found ? undefined : card[0].head)}
   {#if head}<h3>{t(head)}</h3>{/if}
-  <section class="grouped">
+  <section class={['grouped', { apart: !head }]}>
     {#each card as o (o.name)}
       {#if o.kind === 'view'}
         <o.view {host} />
@@ -59,6 +60,10 @@
     flex-direction: column;
     gap: var(--group-gap);
     margin: 0 12px 12px;
+  }
+  /* Without a name only the gap tells it from the card before. */
+  section + .apart {
+    margin-top: 24px;
   }
   /* One row, also for the components in this folder. */
   section > :global(*) {

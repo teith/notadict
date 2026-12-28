@@ -5,4 +5,4 @@
   let { host }: { host: Host } = $props();
 </script>
 
-<button class="option" onclick={host.ondicts}><span>{t('groupsManage')}</span><Icon name="forward" /></button>
+<button class="option" onclick={host.ondicts}><span>{t('groupsManage')}<small>{t('groupsManageAbout')}</small></span><Icon name="forward" /></button>
