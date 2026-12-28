@@ -59,8 +59,10 @@
 
   let group = $derived(prefs.groups.find((g) => g.id === chosen));
   let langs = $derived(langsOf(dicts));
+  /** Dictionaries whose languages the reader has to set by hand. When the last one has them, the whole list is back. */
+  let unsure = $derived(dicts.filter((d) => inLang(d, 'lang:?')).length);
   /** A language is only a view of all dictionaries: they are turned off and moved as there. */
-  let lang = $derived(isLang(chosen) && langs.some((l) => l.id === chosen || l.pairs.some((p) => p.id === chosen)) ? chosen : '');
+  let lang = $derived(isLang(chosen) && (chosen === 'lang:?' ? unsure > 0 : langs.some((l) => l.id === chosen || l.pairs.some((p) => p.id === chosen))) ? chosen : '');
   const langName = (id: string) => (id === 'lang:' ? t('langNone') : languageName(id.slice(5)));
   /** The one that the directions below belong to. After "En-Ru" was chosen under RU it stays RU. */
   let under = $state('');
@@ -326,7 +328,9 @@
     {:else if prefs.groups.length}<button class="plus" aria-label={t('groupNew')} onclick={() => (building = {})}><Icon name="plus" /></button>
     {:else}<button class="first" onclick={() => (building = {})}><Icon name="plus" />{t('groupNew')}</button>{/if}
   </div>
-  {#if members.length}<p class="numbers">{#each numbers as n (n)}<span>{n}</span>{/each}</p>{/if}
+  {#if members.length}<p class="numbers">{#each numbers as n (n)}<span>{n}</span>{/each}
+    {#if unsure && !group && (!lang || lang === 'lang:?')}<button aria-pressed={!!lang} onclick={() => choose(lang ? '' : 'lang:?')}>{t('dictsUnsure', number(unsure))}{#if lang}<Icon name="close" />{/if}</button>{/if}</p>{/if}
+  {#if lang === 'lang:?'}<p class="numbers">{t('dictsUnsureHint')}</p>{/if}
   {#if group}
     <div class="about">
       {#if naming}
@@ -345,7 +349,7 @@
       <button class="do bad" onclick={() => remove(group!)}><Icon name="trash" />{t('remove')}</button>
     </div>
   {/if}
-  {#if lang && lang !== 'lang:'}
+  {#if lang && lang !== 'lang:' && lang !== 'lang:?'}
     <div class="about"><button class={['do', { used: prefs.group === lang }]} aria-pressed={prefs.group === lang} onclick={() => onuse(prefs.group === lang ? '' : lang)}><Icon name={prefs.group === lang ? 'check' : 'search'} />{t('langUse', langLabel(lang))}</button></div>
   {/if}
   {#if fresh}
@@ -531,6 +535,21 @@
     color: var(--dim);
     font-size: 13px;
     line-height: 18px;
+  }
+  .numbers button {
+    display: inline-flex;
+    align-items: center;
+    /* Easy to hit, and the line stays as low as it was. */
+    margin: -13px -8px;
+    padding: 13px 8px;
+    color: var(--accent);
+    font: inherit;
+    font-weight: 600;
+  }
+  .numbers :global(svg) {
+    width: 16px;
+    height: 16px;
+    margin-left: 2px;
   }
   .about {
     display: flex;

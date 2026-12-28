@@ -34,10 +34,12 @@ function folderOf(d: Dict, all: Dict[]) {
 
 /** Where only one language is known, it stands for both. */
 export const pairOf = (d: Dict) => pairCodes(d.from, d.to);
-/** `lang:en` has all dictionaries with English on either side, `lang:en-ru` those from English to Russian, `lang:` those that tell no language. */
+/** `lang:en` has all dictionaries with English on either side, `lang:en-ru` those from English to Russian, `lang:` those that tell no language, `lang:?` those that lack one or both. */
 export const isLang = (id: string) => id.startsWith('lang:');
 export function inLang(d: Dict, id: string) {
   const of = id.slice(5), pair = pairOf(d);
+  // One that is not indexed yet may still tell them.
+  if (of === '?') return d.state === 'ready' && !(d.from && d.to);
   return pair === of || (!!of && !of.includes('-') && pair.split('-').includes(of));
 }
 /** "EN", "En-Ru". */
