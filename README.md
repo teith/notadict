@@ -80,7 +80,7 @@ Requires Android 5 or later. On Android 5 and 6 you'll need to update Android Sy
 </table>
 
 - The side panel opens at the word you're reading. Tap another word to open its article next to the list.
-- Related words come from the dictionary itself, so every one of them has an article you can open.
+- Related words come from the dictionary itself, so every one of them has an article you can open. [How it works](docs/RELATED.md).
 - Send words to notadict from the text selection menu, from "Share", or from book readers that support GoldenDict or ColorDict.
 - The pop-up window opens at the top or bottom of the screen, so it doesn't cover the word you selected.
 
@@ -195,6 +195,7 @@ npm run tauri android build -- --apk --target aarch64    # an unsigned APK
 | [Developing](docs/DEVELOPING.md) | Code structure, building and testing |
 | [Styles](docs/STYLES.md) | Dictionary CSS, custom CSS and JavaScript |
 | [Translating](docs/TRANSLATING.md) | Interface text and adding languages |
+| [Related words](docs/RELATED.md) ([in Russian](docs/RELATED.ru.md)) | How related words are found, tested and kept fast |
 | [Plan](docs/PLAN.md) | Decisions, next steps and known limitations |
 
 Found a bug or a dictionary that won't open? [Open an issue](https://github.com/teith/notadict/issues).
