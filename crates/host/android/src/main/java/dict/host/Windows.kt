@@ -498,7 +498,9 @@ private fun touches(activity: Activity, webView: WebView) {
                     start = span
                     // The page must not scroll meanwhile.
                     cancel(view, e)
-                    webView.evaluateJavascript("window.pinch && pinch(0)", null)
+                    // Between the fingers is the article that they mean.
+                    val y = (e.getY(0) + e.getY(1)) / 2 / view.resources.displayMetrics.density
+                    webView.evaluateJavascript("window.pinch && pinch(0, $y)", null)
                 }
                 if (taken) webView.evaluateJavascript("window.pinch && pinch(${span / start})", null)
             }

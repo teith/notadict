@@ -1,26 +1,16 @@
 <script lang="ts">
   // How articles of one dictionary look, when that differs from the rest.
   import { t } from './i18n';
-  import { prefs, type View } from './settings.svelte.ts';
+  import { prefs, setView, sizeOf, type View } from './settings.svelte.ts';
 
   let { id }: { id: string } = $props();
 
   let view = $derived<View>(prefs.views[id] ?? {});
   let css = $derived(view.css ?? '');
   let js = $derived(view.js ?? '');
-  let changed = $derived(Object.keys(view).length > 0);
+  /** The size stands on its own above. */
+  let changed = $derived(Object.keys(view).some((k) => k !== 'scale'));
 
-  function set(of: string, part: View) {
-    const next: View = { ...prefs.views[of], ...part };
-    // Only what differs is kept.
-    if (next.colors === undefined) delete next.colors;
-    if (next.pictures === undefined) delete next.pictures;
-    if (!next.scale || next.scale === 100) delete next.scale;
-    if (!next.css?.trim()) delete next.css;
-    if (!next.js?.trim()) delete next.js;
-    if (Object.keys(next).length) prefs.views[of] = next;
-    else delete prefs.views[of];
-  }
   // Open articles load anew after a change, so not on every letter.
   let wait = 0;
   let typed: View = {};
@@ -29,22 +19,32 @@
     clearTimeout(wait);
     typed = { ...typed, ...part };
     wait = window.setTimeout(() => {
-      set(of, typed);
+      setView(of, typed);
       typed = {};
     }, 500);
   }
+  /** Articles change when the finger lets go. */
+  let sliding = $state<number>();
   function reset() {
     clearTimeout(wait);
     typed = {};
-    delete prefs.views[id];
+    setView(id, { colors: undefined, pictures: undefined, css: '', js: '' });
   }
 </script>
 
+<div class="size">
+  <label>
+    <span>{t('viewSize')}</span><output>{sliding ?? sizeOf(id)}%</output>
+    <input type="range" min="50" max="300" step="5" value={sizeOf(id)} oninput={(e) => (sliding = Number(e.currentTarget.value))}
+      onchange={(e) => { sliding = undefined; setView(id, { scale: Number(e.currentTarget.value) }); }} />
+  </label>
+  {#if sizeOf(id) !== 100}<button onclick={() => setView(id, { scale: undefined })}>{t('sizeReset')}</button>{/if}
+</div>
 <details>
   <summary>{t('viewTitle')}{#if changed}<i></i>{/if}</summary>
   <label>
     <span>{t('setColors')}</span>
-    <select value={String(view.colors ?? '')} onchange={(e) => set(id, { colors: e.currentTarget.value === '' ? undefined : Number(e.currentTarget.value) })}>
+    <select value={String(view.colors ?? '')} onchange={(e) => setView(id, { colors: e.currentTarget.value === '' ? undefined : Number(e.currentTarget.value) })}>
       <option value="">{t('viewAs')}</option>
       <option value="0">{t('colorsOwn')}</option>
       <option value="1">{t('colorsDark')}</option>
@@ -54,17 +54,13 @@
   {#if (view.colors ?? prefs.colors) > 0}
     <label>
       <span>{t('setPictures')}</span>
-      <select value={String(view.pictures ?? '')} onchange={(e) => set(id, { pictures: e.currentTarget.value === '' ? undefined : e.currentTarget.value === 'true' })}>
+      <select value={String(view.pictures ?? '')} onchange={(e) => setView(id, { pictures: e.currentTarget.value === '' ? undefined : e.currentTarget.value === 'true' })}>
         <option value="">{t('viewAs')}</option>
         <option value="true">{t('picturesLight')}</option>
         <option value="false">{t('colorsOwn')}</option>
       </select>
     </label>
   {/if}
-  <label>
-    <span>{t('viewSize')}</span><output>{view.scale ?? 100}%</output>
-    <input type="range" min="50" max="200" step="5" value={view.scale ?? 100} onchange={(e) => set(id, { scale: Number(e.currentTarget.value) })} />
-  </label>
   <label>
     <span>{t('viewCss')}<small>{t('viewCssAbout')}</small></span>
     <textarea rows="5" spellcheck="false" autocapitalize="off" placeholder={'a { color: #304ffe }\n@media (prefers-color-scheme: dark) {\n  a { color: #9fc2ff }\n}'}

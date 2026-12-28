@@ -34,7 +34,8 @@
     | { type: 'pictures'; id: string; word: string; urls: string[] }
     | { type: 'select'; text: string; clear: () => void }
     | { type: 'scroll'; top: number; center?: boolean }
-    | { type: 'scale'; value: number }
+    /** Two fingers have changed the size of its text, in percent. */
+    | { type: 'scale'; id: string; value: number }
     | { type: 'touch' }
     /** Two taps on an empty place. */
     | { type: 'twice'; id: string }
@@ -81,7 +82,7 @@
     onmenu: () => void;
   } = $props();
 
-  let scale = $derived(Math.round((common * zoom) / 100));
+  let scale = $derived(Math.min(500, Math.max(25, Math.round((common * zoom) / 100))));
 
   let card: HTMLElement;
   let frame = $state<HTMLIFrameElement>();
@@ -162,7 +163,7 @@
   }
   $effect(() => {
     // In the app the window itself follows two fingers.
-    if (ready) send({ type: 'scale', value: scale, pinch: !native });
+    if (ready) send({ type: 'scale', value: scale, pinch: !native && !!prefs.pinch });
   });
   // Its own edge is a little farther from that of the screen, see the margin of the card.
   let ruled = $derived(JSON.stringify({ type: 'swipes', rules: swipes ? { ...swipes, zone: swipes.zone && swipes.zone - 12 } : null }));
@@ -280,7 +281,7 @@
       if (m.text === finding || !m.count) onmessage({ type: 'found', id, count: m.count });
       if (mark >= 0) send({ type: 'mark', index: mark });
     }
-    else if (m.type === 'scale' && m.value > 0) onmessage({ type: 'scale', value: Math.min(300, Math.max(50, Math.round((m.value * 20) / zoom) * 5)) });
+    else if (m.type === 'scale' && m.value > 0) onmessage({ type: 'scale', id, value: +m.value });
     else if (m.type === 'blank') {
       send({ type: 'begin', html: backend.blank });
       if (late) send({ type: 'rest', html: late });

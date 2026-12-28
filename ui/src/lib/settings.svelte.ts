@@ -152,6 +152,8 @@ const defaults = {
   eachTab: false,
   /** Holding a word in an article opens it in a new tab instead of selecting it. */
   holdTab: false,
+  /** Whose text two fingers make larger or smaller: of the article under them, or of all; empty for nobody's. */
+  pinch: 'one' as 'one' | 'all' | '',
   /** New tabs wait until they are chosen. */
   tabsBehind: true,
   /** Web pages about a word; its place in the address is %GDWORD%, as in GoldenDict. */
@@ -338,6 +340,21 @@ export function look(dark: boolean) {
     js: prefs.scripts && prefs.js.trim() ? [prefs.js] : [],
   };
 }
+/** Changes how articles of one dictionary look. Only what differs from the others is kept. */
+export function setView(id: string, part: View) {
+  const next: View = { ...prefs.views[id], ...part };
+  if (next.colors === undefined) delete next.colors;
+  if (next.pictures === undefined) delete next.pictures;
+  if (!next.scale || next.scale === 100) delete next.scale;
+  if (!next.css?.trim()) delete next.css;
+  if (!next.js?.trim()) delete next.js;
+  if (Object.keys(next).length) prefs.views[id] = next;
+  else delete prefs.views[id];
+}
+/** The size of its text in percent of the common one. */
+export const sizeOf = (id: string) => prefs.views[id]?.scale ?? 100;
+/** A size of text that can be chosen. */
+export const sizeNear = (percent: number) => Math.min(300, Math.max(50, Math.round(percent / 5) * 5));
 /** The common look with what was chosen for one dictionary. */
 export function lookOf<T extends Omit<Look, 'scale'>>(id: string, all: T): T {
   const v = prefs.views[id];
