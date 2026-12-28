@@ -1,0 +1,64 @@
+aprire: apertura aperto
+scoprire: scoperta
+leggere: lettura lettore leggibile
+scrivere: scrittura scrittore scritto
+vedere: vista visione visibile
+ridere: riso risata sorriso
+decidere: decisione decisivo
+dividere: divisione
+chiudere: chiusura
+correre: corsa corridore corrente
+prendere: presa
+rispondere: risposta
+perdere: perdita
+rompere: rottura
+muovere: movimento mossa moto motore
+cuocere: cottura cuoco
+nascere: nascita natale
+morire: morte morto mortale
+produrre: produzione prodotto
+tradurre: traduzione traduttore
+condurre: conduzione conducente
+ridurre: riduzione
+fuoco: focolare focoso
+uomo: umano umanità
+buono: bontà
+nuovo: novità rinnovare
+suono: sonoro suonare
+scuola: scolaro scolastico
+ruota: rotazione rotolare
+piede: pedale pedone
+cuore: coraggio cordiale
+vecchio: vecchiaia invecchiare
+fiore: fiorire floreale fioritura
+chiaro: chiarezza chiarire
+pieno: pienezza riempire
+tenere: tenuta contenere
+venire: venuta avvenire
+offendere: offesa offensivo
+difendere: difesa difensore
+scendere: discesa
+spendere: spesa
+tendere: tensione tenda
+fondere: fusione
+confondere: confusione
+esplodere: esplosione
+invadere: invasione
+persuadere: persuasione
+convincere: convinzione
+distruggere: distruzione distruttore
+proteggere: protezione
+dirigere: direzione direttore
+eleggere: elezione
+correggere: correzione
+friggere: frittura fritto
+dipingere: dipinto
+spingere: spinta
+giungere: giunta
+piangere: pianto
+fingere: finzione finto
+sciogliere: scioglimento
+scegliere: scelta
+cogliere: raccolta
+togliere: 
+parere: parvenza

@@ -1,0 +1,198 @@
+"""Teaches the trees that decide in the web of related words. It reads the sheets that `shared web` writes without models
+(sheets.sh), the lists of linguists.py, and what was judged by eye (eye/<language>.tsv: word, other word, 1 akin, 0 not, -1 unknown).
+
+teach.py first <linguists> <out> <sheets of all dictionaries> [<sheets of smaller collections>…]
+teach.py second <linguists> <out> <sheets of all dictionaries> [<sheets of smaller collections>…]
+teach.py order <linguists> <out> <lists>…        (folders with <language>.top.tsv)
+
+Each step writes <language>.<step>.txt, taught by the other languages only, and all.<step>.txt.
+"""
+import collections, os, pickle, sys, warnings
+
+import numpy as np
+from sklearn.ensemble import HistGradientBoostingClassifier
+
+from linguists import Judge
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LANGS = "deu fra pol fin eng spa nld".split()
+MORE = "ces hun lat tur".split()  # with the ones above for the order of lists
+WAYS = "p1 best second sum ways inside over".split()
+ORDER = "p p1 dc own ln inside start least voices".split()
+# More of these never makes a pair less likely, more of those never makes it more likely.
+UP = set("z start su al r1 l1 r2 l2 rt nw fw aw mw mw2 nk fk ak mk pk any langs named p1 best second sum ways over".split())
+DOWN = set("none none_of".split())
+# How common the words are and how they begin helps inside of a language and misleads in the next one.
+LEFT_OUT = set("dfw dfc pa pb samep".split())
+BELIEFS = np.array([0, 0.03, 0.1, 0.25, 0.5, 0.75, 1.01])
+
+
+class Sheet:
+    """Pairs of a language with what the prototype knows of them."""
+
+    def __init__(self, folder, lang):
+        rows = [line.rstrip("\n").split("\t") for line in open(f"{folder}/{lang}.tsv", encoding="utf-8", errors="replace")]
+        self.names = open(f"{folder}/names").read().split()
+        self.x = np.fromfile(f"{folder}/{lang}.x", dtype=np.float32).reshape(len(rows), -1)
+        assert self.x.shape[1] == len(self.names)
+        self.pairs = [(r[0], r[1]) for r in rows]
+
+    def __getitem__(self, name):
+        return self.x[:, self.names.index(name)]
+
+
+class Taught:
+    """The sheet of a language with what is right: 1, 0 or -1 if nobody knows, and weights that make up for how the pairs were picked."""
+
+    def __init__(self, linguists, folder, lang):
+        self.sheet, judge = Sheet(folder, lang), Judge(linguists, lang, os.path.join(HERE, "hard"))
+        seen = {}
+        for line in open(os.path.join(HERE, "eye", f"{lang}.tsv"), encoding="utf-8"):
+            a, b, v = line.split("\t")[:3]
+            seen[min(a, b), max(a, b)] = int(v)
+        self.listed = np.array([(judge(a, b) or 0) > 0 for a, b in self.sheet.pairs])
+        self.eye = np.array([seen.get((min(p), max(p)), -2) for p in self.sheet.pairs])
+        self.holds = (self.sheet["after"] > 0) | (self.sheet["before"] > 0)
+
+    def weigh(self, belief, far=False, most=150.0):
+        """Lists do not have everything, so pairs without them count as the judged ones of the same belief say."""
+        layer = np.digitize(belief, BELIEFS) - 1
+        self.right = np.where(self.listed, 1, np.where(self.eye >= 0, self.eye, -1))
+        self.weight = np.where(self.listed, 1.0, 0.0)
+        # The sea of strangers: hardly one akin among them.
+        self.sea = ~self.listed & ~self.holds & (layer == 0)
+        if far:
+            only_far = (self.sheet["best"] >= 0.5) & (self.sheet["over"] >= 3) & self.sea
+            self.sea &= ~only_far
+            layer = np.where(only_far, len(BELIEFS), layer)
+        self.right[self.sea & (self.eye < 0)] = 0
+        self.weight[self.sea] = 1.0
+        for holds in (False, True):
+            for one in np.unique(layer):
+                all_ = ~self.listed & ~self.sea & (self.holds == holds) & (layer == one)
+                judged = all_ & (self.eye >= 0)
+                if judged.any():
+                    self.weight[judged] = min(2 * most if one == len(BELIEFS) else most, all_.sum() / judged.sum())
+
+
+class Smaller:
+    """The same pairs seen through a smaller collection."""
+
+    def __init__(self, folder, lang, whole):
+        self.sheet = Sheet(folder, lang)
+        at = {p: i for i, p in enumerate(whole.sheet.pairs)}
+        j = np.array([at.get(p, -1) for p in self.sheet.pairs])
+        self.right, self.weight = np.where(j >= 0, whole.right[j], -1), np.where(j >= 0, whole.weight[j], 0.0)
+        self.listed, self.sea = (j >= 0) & whole.listed[j], (j >= 0) & whole.sea[j]
+
+
+def trees(names, n, leaves, rate=0.08, calm=2.0, least=30):
+    return HistGradientBoostingClassifier(max_iter=n, learning_rate=rate, max_leaf_nodes=leaves, l2_regularization=calm, min_samples_leaf=least, early_stopping=False, monotonic_cst=[(x in UP) - (x in DOWN) for x in names])
+
+
+def fit(model, names, teachers):
+    """Every language weighs the same, whatever it has."""
+    x, y, weights = [], [], []
+    for t in teachers:
+        rng, k = np.random.default_rng(0), np.where((t.right >= 0) & (t.weight > 0))[0]
+        w = t.weight[k].copy()
+        for group, most in ((t.sea[k], 5000), (t.listed[k], 3000)):
+            i = np.where(group)[0]
+            if len(i) > most:
+                w[i] *= len(i) / most
+                w[rng.permutation(i)[most:]] = 0
+        k, w = k[w > 0], w[w > 0]
+        x.append(t.sheet.x[k][:, [t.sheet.names.index(n) for n in names]])
+        y.append(t.right[k])
+        weights.append(w * 3000 / max(1.0, w[t.right[k] == 1].sum()))
+    return model.fit(np.vstack(x), np.concatenate(y), sample_weight=np.concatenate(weights))
+
+
+def believe(model, sheet, names):
+    return model.predict_proba(sheet.x[:, [sheet.names.index(n) for n in names]])[:, 1]
+
+
+def precision(t, belief):
+    """Mean precision over all pairs that are akin, without the sea."""
+    k = (t.right >= 0) & (t.weight > 0) & ~t.sea
+    at = np.argsort(-belief[k], kind="stable")
+    y, w = t.right[k][at], t.weight[k][at]
+    hits = np.cumsum(w * y)
+    return float((hits / np.cumsum(w) * w * y).sum() / hits[-1])
+
+
+def export(model, path, numbers=None):
+    """Trees as `Trees::read` reads them. `numbers`: where the values stand that they ask for."""
+    with open(path, "w") as f:
+        f.write(f"{model._baseline_prediction.ravel()[0]:.6f} {len(model._predictors)}\n")
+        for [t] in model._predictors:
+            f.write(f"{len(t.nodes)}\n")
+            for n in t.nodes:
+                of = n["feature_idx"] if numbers is None else numbers[n["feature_idx"]]
+                f.write(f"-1 0 0 0 {n['value']:.6f}\n" if n["is_leaf"] else f"{of} {n['num_threshold']:.7g} {n['left']} {n['right']} 0\n")
+
+
+def decide(step, linguists, out, folder, smaller):
+    """The first two steps: whether two words are akin."""
+    all_ = {l: Taught(linguists, folder, l) for l in LANGS}
+    far = step == 2
+    names = WAYS if far else [n for n in all_["deu"].sheet.names if n not in LEFT_OUT and n not in WAYS]
+    numbers = None if far else [all_["deu"].sheet.names.index(n) for n in names]
+    make = lambda: trees(names, 80, 8) if far else trees(names, 150, 15)
+    # What the pairs stand for depends on what is believed of them, so that is learned in turns.
+    for l, t in all_.items():
+        t.weigh(t.sheet["p1"] if far else np.where(t.sheet["any"] + t.sheet["named"] > 0, 0.5, 0.05), far)
+    for _ in range(2 if far else 3):
+        belief = {l: believe(fit(make(), names, [all_[o] for o in LANGS if o != l]), all_[l].sheet, names) for l in LANGS}
+        for l, t in all_.items():
+            t.weigh(belief[l], far)
+    small = {(f, l): Smaller(f, l, all_[l]) for f in smaller for l in LANGS if os.path.exists(f"{f}/{l}.x")}
+    for l in [*LANGS, "all"]:
+        model = fit(make(), names, [all_[o] for o in LANGS if o != l] + [s for (_, o), s in small.items() if o != l])
+        export(model, f"{out}/{l}.{step}.txt", numbers)
+        if l != "all":
+            print(f"{l} mean precision {precision(all_[l], believe(model, all_[l].sheet, names)):.3f}", flush=True)
+
+
+class Lists:
+    """Lists of a language, and which words of them the editors of the English Wiktionary name."""
+
+    def __init__(self, folder, lang, editors):
+        x, y, self.of = [], [], collections.defaultdict(list)
+        for line in open(f"{folder}/{lang}.top.tsv", encoding="utf-8"):
+            f = line.rstrip("\n").split("\t")
+            if len(editors.get(f[0], ())) >= 3 and float(f[2]) >= 0.2:
+                self.of[f[0]].append(len(y))
+                x.append([float(f[2]), *map(float, f[4:])])
+                y.append(f[1] in editors[f[0]])
+        self.x, self.y = np.array(x, dtype=np.float32), np.array(y, dtype=int)
+        self.weight = np.zeros(len(y))
+        for i in self.of.values():
+            self.weight[i] = 1 / np.sqrt(max(1, self.y[i].sum()))
+        self.weight *= 1e4 / self.weight.sum()
+
+
+def order(linguists, out, folders):
+    """The third step: which relatives stand first."""
+    lists = {}
+    for l in LANGS + MORE:
+        with open(os.path.join(linguists, f"{l}.editors"), "rb") as f:
+            editors = pickle.load(f)
+        for folder in folders:
+            if os.path.exists(f"{folder}/{l}.top.tsv"):
+                lists[folder, l] = Lists(folder, l, editors)
+    for l in [*LANGS, *MORE, "all"]:
+        t = [x for (_, o), x in lists.items() if o != l and len(x.y)]
+        model = trees(ORDER, 200, 15, 0.06, 5.0, 60)
+        model.set_params(monotonic_cst=[n in ("p", "p1") for n in ORDER])
+        export(model.fit(np.vstack([x.x for x in t]), np.concatenate([x.y for x in t]), sample_weight=np.concatenate([x.weight for x in t])), f"{out}/{l}.3.txt")
+
+
+if __name__ == "__main__":
+    warnings.filterwarnings("ignore")
+    step, linguists, out, *folders = sys.argv[1:]
+    os.makedirs(out, exist_ok=True)
+    if step == "order":
+        order(linguists, out, folders)
+    else:
+        decide({"first": 1, "second": 2}[step], linguists, out, folders[0], folders[1:])

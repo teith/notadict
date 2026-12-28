@@ -1,0 +1,68 @@
+contar: cuento cuenta contador
+morir: muerte muerto mortal
+mover: movimiento móvil
+volar: vuelo volador
+soñar: sueño soñador
+jugar: juego jugador jugada
+probar: prueba probable
+mostrar: muestra demostrar
+encontrar: encuentro
+volver: vuelta revolver
+resolver: resolución
+almorzar: almuerzo
+acordar: acuerdo
+recordar: recuerdo
+gobernar: gobierno gobernador
+comenzar: comienzo
+cerrar: cierre encierro
+sentar: asiento
+calentar: caliente calor
+regar: riego
+helar: hielo helado
+tierra: terrestre terreno enterrar entierro
+puerta: portero portal
+fuego: fogón fogata
+hueso: óseo
+bueno: bondad
+nuevo: novedad renovar
+viejo: vejez envejecer
+ciego: ceguera cegar
+cuerpo: corporal
+cuerda: cordel cordón
+fuerte: fortaleza fuerza fortalecer
+fuerza: forzar esfuerzo
+diente: dental dentista
+pueblo: población poblar popular
+rueda: rodar rodaje
+escuela: escolar
+piedra: pedrada pedregoso
+hierba: herbívoro
+hierro: herrero herradura
+nieve: nevar nevada
+viento: ventoso ventilar
+cielo: celeste celestial
+muela: moler molino molar
+noche: nocturno anochecer
+hacer: hecho hechura deshacer
+decir: dicho dicción
+conducir: conducción conductor
+producir: producción producto
+traducir: traducción traductor
+reducir: reducción
+leer: lectura lector
+escribir: escritura escrito escritor
+ver: visión vista visible
+abrir: apertura abierto
+cubrir: cubierta cobertura descubrir
+romper: rotura roto ruptura
+elegir: elección elector
+corregir: corrección correcto
+proteger: protección protector
+dirigir: dirección director
+recibir: recepción recibo receptor
+concebir: concepción concepto
+percibir: percepción
+pedir: petición pedido
+medir: medida medición
+reír: risa sonrisa
+freír: frito fritura

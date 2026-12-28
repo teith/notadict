@@ -1,0 +1,138 @@
+sing: song singer singing
+speak: speech speaker
+give: gift giver
+live: life alive lively
+choose: choice
+lose: loss loser
+strike: stroke striking
+break: breach breakage
+bind: bond bundle band bondage
+sit: seat set
+think: thought thoughtful thinker
+see: sight seer
+fly: flight flier
+freeze: frost
+steal: stealth
+weave: web weaver
+bake: batch baker
+drink: drench drunkard drinker
+drive: drift driver
+thrive: thrift
+deep: depth deepen
+wide: width widen
+broad: breadth broaden
+long: length lengthen
+strong: strength strengthen
+young: youth youthful
+hot: heat heater
+high: height heighten
+foul: filth
+whole: health heal wholesome
+merry: mirth
+slow: sloth
+true: truth truthful
+warm: warmth
+food: feed fodder
+blood: bleed bloody
+brood: breed
+doom: deem
+gold: gild golden
+full: fill fulfil
+tale: tell teller
+sale: sell seller
+grass: graze
+glass: glaze
+brass: brazen
+bath: bathe
+breath: breathe breathless
+cloth: clothe clothing
+belief: believe believer
+proof: prove
+relief: relieve
+grief: grieve grievous
+thief: theft thieve
+half: halve
+bear: birth burden
+do: deed doer
+grow: growth
+weigh: weight weighty
+shoot: shot shooter
+lie: lay
+rise: raise
+fall: fell
+decide: decision decisive
+divide: division divisible
+conclude: conclusion conclusive
+explode: explosion explosive
+invade: invasion invader
+persuade: persuasion persuasive
+receive: reception receipt recipient receptive
+deceive: deception deceit deceptive
+conceive: conception conceit concept
+perceive: perception perceptible
+describe: description descriptive
+prescribe: prescription
+reduce: reduction
+produce: production product productive
+introduce: introduction introductory
+destroy: destruction destructive destroyer
+permit: permission permissive
+admit: admission admittance
+submit: submission submissive
+omit: omission
+expel: expulsion
+compel: compulsion compulsory
+repel: repulsion repulsive
+pursue: pursuit
+suspect: suspicion suspicious
+explain: explanation explanatory
+maintain: maintenance
+sustain: sustenance
+abstain: abstention abstinence
+retain: retention retentive
+detain: detention
+acquire: acquisition acquisitive
+inquire: inquisition inquiry inquisitive
+resolve: resolution resolute
+solve: solution solvent
+revolve: revolution
+absorb: absorption
+extend: extension extensive extent
+expand: expansion expansive
+defend: defence defensive
+offend: offence offensive
+suspend: suspension suspense
+respond: response responsive
+convert: conversion convertible
+invert: inversion
+divert: diversion
+apply: application applicant
+multiply: multiplication
+simplify: simplification simple
+satisfy: satisfaction satisfactory
+move: motion motive movement
+school: scholar scholastic
+pronounce: pronunciation
+clear: clarity clarify
+vain: vanity
+number: numerous numerical
+people: popular population
+voice: vocal
+space: spatial spacious
+grace: gracious graceful
+price: precious
+abound: abundant abundance
+denounce: denunciation
+renounce: renunciation
+consume: consumption consumer
+presume: presumption presumptuous
+assume: assumption
+resume: resumption
+redeem: redemption
+stink: stench
+clean: cleanse
+wise: wisdom
+know: knowledge acknowledge
+flee: flight
+float: flotation afloat
+holy: hallow holiday
