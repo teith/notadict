@@ -5,7 +5,7 @@ use super::*;
 /// So many words of a list are explained.
 pub(super) const SHOWN: usize = 24;
 /// So many reasons are told for each.
-const REASONS: usize = 12;
+const REASONS: usize = 20;
 /// So many texts of a word are looked at in each language, those that most dictionaries have.
 const TEXTS: usize = 12;
 /// More words than that have a text that says little of them.
