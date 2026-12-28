@@ -29,6 +29,8 @@ struct Of {
     from: String,
     to: String,
     weight: f32,
+    /// For trials: its articles stand with other words, so many entries away.
+    shift: u32,
 }
 /// What a dictionary says of the words of a language; `own`: it is one of that language, not one that leads there.
 struct Voiced {
@@ -107,7 +109,7 @@ impl Engine {
         let ids: Vec<u32> = all.iter().map(|h| if *h == 0 { NONE } else { t.by_hash(*h).unwrap_or(NONE) }).collect();
         let (mut facts, mut inside, mut stated) = (Vec::new(), Vec::new(), Vec::new());
         self.heard(d, inner, &mut |text, entry, note| {
-            let Some(&id) = ids.get(entry as usize).filter(|i| **i != NONE) else { return };
+            let Some(&id) = ids.get((entry + d.shift) as usize).filter(|i| **i != NONE) else { return };
             let Some(note) = note else { return inside.push(fact(text, id, 0)) };
             let note = note & 31;
             facts.push(fact(text, id, note));
@@ -127,7 +129,7 @@ impl Engine {
         let mut found: Vec<u64> = Vec::new();
         self.heard(d, &[], &mut |text, entry, note| {
             if let Some(id) = said.get(text) {
-                found.push(fact(entry as u64, id, note.unwrap_or(0) & 31));
+                found.push(fact((entry + d.shift) as u64, id, note.unwrap_or(0) & 31));
             }
         })?;
         found.sort_unstable();
@@ -205,7 +207,9 @@ impl Engine {
 
         let names: Vec<String> = all.iter().map(|a| a.to.clone()).collect::<BTreeSet<_>>().into_iter().collect();
         let sketches: Vec<(usize, Vec<u64>)> = all.iter().map(|a| (names.binary_search(&a.to).unwrap(), a.voice.sketch())).collect();
-        net::weigh(&sketches).into_iter().zip(&mut all).for_each(|(w, a)| a.weight = a.weight.min(w));
+        if net::knob("copies", 1.0) > 0.0 {
+            net::weigh(&sketches).into_iter().zip(&mut all).for_each(|(w, a)| a.weight = a.weight.min(w));
+        }
         t.masks = Masks::new(n, &all.iter().filter(|a| a.weight >= COUNTS).map(|a| (a.weight, &a.voice.seen[..])).collect::<Vec<_>>());
         let links = share(threads, all.len(), 1, Vec::new, |out, i| {
             if all[i].weight >= COUNTS {
@@ -261,7 +265,7 @@ impl Engine {
         let dicts: Vec<Of> = args["dicts"].as_array().into_iter().flatten().filter_map(|d| {
             let (info, live) = self.live(d["id"].as_str()?).ok()?;
             let complete = info.words < MOST && self.complete(&info);
-            complete.then(|| Of { info, live, from: name(&d["from"]), to: name(&d["to"]), weight: d["weight"].as_f64().unwrap_or(1.0) as f32 })
+            complete.then(|| Of { info, live, from: name(&d["from"]), to: name(&d["to"]), weight: d["weight"].as_f64().unwrap_or(1.0) as f32, shift: d["shift"].as_u64().unwrap_or(0) as u32 })
         }).filter(|d| d.weight > 0.0).collect();
         let threads = args["threads"].as_u64().unwrap_or(4) as usize;
         let out = Path::new(args["out"].as_str().unwrap_or("."));

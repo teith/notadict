@@ -6,7 +6,8 @@
 //! does, 1 with texts that a single article has, 2 with the texts themselves;
 //! `shared web <folder> <cache> <dicts> <out> --langs=deu,fra [--asked=<words>] [--models=<folder>] [--rounds=<n>] [--threads=<n>] [--knobs=<name>:<number>,…]`:
 //! one web of all dictionaries for each language, out of the files that they have. `dicts` has lines of a name, the language of its words, that
-//! of its translations, two more columns and a weight. Without models it writes what these are learned from;
+//! of its translations, two more columns and a weight, and for trials how many entries away its articles stand. Without models
+//! it writes what these are learned from;
 //! `shared near <file of a web> <word>…`: what is in it.
 
 use dict_core::{related::{family::{self, letters, Headwords, Learner, Words}, shared, ties}, Engine, Error, Look, Result, Source, Store, Vfs};
@@ -383,7 +384,7 @@ fn web(dir: &str, cache: &str, dicts: &str, out: &str, flag: &dyn Fn(&str) -> Op
     let lines: Vec<Vec<&str>> = text.lines().map(|l| l.split('\t').collect()).collect();
     let missing = lines.iter().filter(|l| !ids.contains_key(l[0])).count();
     done(&format!("{} dictionaries are open, {missing} are missing", ids.len()));
-    let of: Vec<Value> = lines.iter().filter_map(|l| Some(json!({ "id": ids.get(l[0])?, "from": l[1], "to": l[2], "weight": l[5].parse::<f64>().unwrap() }))).collect();
+    let of: Vec<Value> = lines.iter().filter_map(|l| Some(json!({ "id": ids.get(l[0])?, "from": l[1], "to": l[2], "weight": l[5].parse::<f64>().unwrap(), "shift": l.get(6).and_then(|s| s.parse::<u64>().ok()) }))).collect();
     let langs: Vec<String> = flag("--langs").iter().flat_map(|l| l.split(',')).map(String::from).collect();
     let threads: usize = flag("--threads").map_or(std::thread::available_parallelism().map_or(4, |n| n.get()), |n| n.parse().unwrap());
     let told = call(&e, "web", json!({ "dicts": of, "langs": langs, "asked": flag("--asked"), "models": flag("--models"), "rounds": flag("--rounds").map_or(1, |n| n.parse::<u64>().unwrap()), "threads": threads, "out": out }));
