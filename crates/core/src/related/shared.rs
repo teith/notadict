@@ -4,7 +4,7 @@
 //! which endings and which whole roots go with a common translation ("ießen" and "uss"), which letters take turns,
 //! which dictionaries are copies of one another, and what other languages do with the same meanings.
 
-use super::family::{self, common, grown, is_usual, is_vowel, mix, sum, turned, weighed, Map, Rules, Seen, Way, Words, AFTER, BASE, BEFORE, LONG, PART, SHORT};
+use super::family::{self, common, grown, is_vowel, mix, sum, turned, weighed, Map, Rules, Seen, Way, Words, AFTER, BASE, BEFORE, LONG, PART, SHORT};
 use std::{
     cmp::{Ordering, Reverse},
     collections::{binary_heap::PeekMut, BinaryHeap, HashMap},
@@ -693,6 +693,10 @@ impl Letters {
         lengths(r).filter(|l| *l > p).for_each(|l| one(0, l, 1.0));
         (top.0.max(0.0), top.1, top.2)
     }
+    /// The score of two words with everything that they begin with.
+    fn whole(&self, t: &Tongue, a: u32, b: u32) -> f32 {
+        self.run(self.code(t, a), self.code(t, b)).max(0.0)
+    }
     /// How surprising a score is, as minus the logarithm of how often unrelated words get it.
     fn surprise(&self, score: f32) -> f32 {
         self.chance[((score * 10.0) as usize).min(self.chance.len() - 1)]
@@ -844,6 +848,73 @@ pub fn merge(lists: &[Words]) -> (Words, Vec<u8>) {
     (words, known)
 }
 
+/// What an article may state of two words: one is a form of the other, one explains the other, they have one root, they
+/// mean something alike or belong to one thing, or it only leads from one to the other.
+pub const FORM: u8 = 1;
+pub const EXPLAINS: u8 = 2;
+pub const FAMILY: u8 = 4;
+pub const MEANING: u8 = 8;
+pub const OTHER: u8 = 16;
+
+/// The longest beginning that is taken away from words.
+const LONGEST: usize = 7;
+/// A beginning that is more than its letters.
+#[derive(Clone, Copy)]
+struct Start {
+    /// How much oftener it leaves a word when it is taken away than other letters do, as the logarithm of the odds.
+    odds: f32,
+    /// How few words begin with it, as minus the logarithm of their part.
+    rare: f32,
+}
+/// Finds them: "ver" leaves a word far oftener than "vel" does. Short rests are words by chance more often than long
+/// ones, so each length has its own chance, and what all lengths say is put together as Mantel and Haenszel do it.
+fn beginnings(words: &Words, table: &Table) -> HashMap<Vec<u16>, Start> {
+    /// So many words are looked at, and so many beginnings are kept: the ones with the most words behind them.
+    const SAMPLE: usize = 200_000;
+    const MOST: usize = 200;
+    const LENGTHS: usize = 5;
+    let least = knob("odds", 0.9);
+    let step = words.len().div_ceil(SAMPLE).max(1);
+    // For each beginning a word that has it, its length, and by the length of the rest how many words there are and how
+    // many of the rests are words too.
+    let mut seen: Map<(u32, u8, [(u32, u32); LENGTHS])> = Map::default();
+    let mut all = [(0u32, 0u32); LENGTHS];
+    for i in (0..words.len()).step_by(step) {
+        let w = words.get(i);
+        let n = w.len();
+        let (mut h, mut left) = (0u64, [false; LONG + 1]);
+        for k in (2..n).rev() {
+            h = h.wrapping_mul(BASE).wrapping_add(w[k] as u64 + 1);
+            left[k] = n - k >= SHORT && table.get(h).is_some();
+        }
+        for k in 2..=LONGEST.min(n.saturating_sub(SHORT)) {
+            let l = (n - k).min(SHORT + LENGTHS - 1) - SHORT;
+            let e = seen.entry(mix(sum(&w[..k]))).or_insert((i as u32, k as u8, Default::default()));
+            for x in [&mut e.2[l], &mut all[l]] {
+                *x = (x.0 + 1, x.1 + left[k] as u32);
+            }
+        }
+    }
+    let chance = all.map(|(n, y)| (y as f32 / n.max(1) as f32).clamp(0.01, 0.98));
+    let mut out: Vec<(u32, Vec<u16>, Start)> = Vec::new();
+    for (i, k, by) in seen.values() {
+        let (n, y) = by.iter().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        let (mut more, mut less) = (0.5, 0.5);
+        for ((n, y), c) in by.iter().zip(chance) {
+            more += *y as f32 * (1.0 - c);
+            less += (n - y) as f32 * c;
+        }
+        let odds = (more / less).ln();
+        if y >= 3 && y as usize * step >= 10 && odds >= least {
+            let rare = -(n as f32 * step as f32 / words.len() as f32).ln();
+            out.push((y, words.get(*i as usize)[..*k as usize].to_vec(), Start { odds, rare }));
+        }
+    }
+    out.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    out.truncate(MOST);
+    out.into_iter().map(|(_, w, s)| (w, s)).collect()
+}
+
 /// All that is known of the words of one language.
 pub struct Tongue {
     pub words: Words,
@@ -854,7 +925,8 @@ pub struct Tongue {
     back: Vec<u32>,
     rules: Rules,
     table: Table,
-    /// Usual beginnings of each word, see [`lengths`].
+    /// Usual beginnings, and which of them each word has, see [`lengths`].
+    usual: HashMap<Vec<u16>, Start>,
     strips: Vec<u8>,
     /// Where each word may be cut so that a word is left, and how many words end with it.
     tails: Vec<u64>,
@@ -863,7 +935,7 @@ pub struct Tongue {
     next: Vec<u8>,
     pub masks: Masks,
     pub links: Pairs<u8>,
-    /// What articles state of two words: 4 a relation, 2 that one explains the other, 1 that it is its form.
+    /// What articles state of two words: [`FORM`] and its neighbours.
     pub stated: Pairs<u8>,
     pub turns: Turns,
     pub(super) letters: Letters,
@@ -904,9 +976,10 @@ impl Tongue {
         let n = words.len();
         let mut table = Table::new(n);
         (0..n).for_each(|i| table.put(sum(words.get(i)), i as u32));
+        let usual = beginnings(&words, &table);
         let strips = fill(threads, n, |i| {
             let w = words.get(i);
-            (2..=7.min(w.len().saturating_sub(SHORT))).filter(|k| is_usual(&rules, &w[..*k], w.len() - k, 0.1)).fold(0u8, |b, k| b | 1 << (k - 2))
+            (2..=LONGEST.min(w.len().saturating_sub(SHORT))).filter(|k| usual.contains_key(&w[..*k])).fold(0u8, |b, k| b | 1 << (k - 2))
         });
         let ends: Vec<AtomicU32> = (0..n).map(|_| AtomicU32::new(1)).collect();
         let tails = fill(threads, n, |i| {
@@ -925,7 +998,7 @@ impl Tongue {
         });
         let next = fill(threads, n, |i| if i == 0 { 0 } else { common(words.get(i - 1), words.get(i)) as u8 });
         let ends = ends.into_iter().map(|x| x.into_inner()).collect();
-        Tongue { words, known, dicts: dicts.max(1) as f32, back, rules, table, strips, tails, ends, next, masks: Masks::default(), links: Pairs::default(), stated: Pairs::default(), turns: Turns::default(), letters: Letters::default(), heads: vec![], likes: vec![], wanted: [knob("clear", 1.6), knob("enough", 5.5)] }
+        Tongue { words, known, dicts: dicts.max(1) as f32, back, rules, table, usual, strips, tails, ends, next, masks: Masks::default(), links: Pairs::default(), stated: Pairs::default(), turns: Turns::default(), letters: Letters::default(), heads: vec![], likes: vec![], wanted: [knob("clear", 1.6), knob("enough", 5.5)] }
     }
     /// The masks and the links have to be there.
     pub fn learn(&mut self, threads: usize) {
@@ -1139,15 +1212,17 @@ pub fn told(words: usize, mut hints: Vec<Hint>, sources: &[(f32, usize)]) -> Pai
     Pairs::new(words, || all.iter().copied())
 }
 
-/// What a pair of words is judged by.
-pub const NAMES: [&str; 44] = [
+/// How many numbers a pair of words is judged by, and what they are called.
+pub const NUMBERS: usize = 50;
+pub const NAMES: [&str; NUMBERS] = [
     "none", "z", "after", "before", "turn", "front", "comp", "least", "gap", "start", "dfw", "dfc", "su", "al", "pa", "pb", "samep", "t1", "r1", "l1", "t2", "r2", "l2", "tt", "rt", "nb", "nw", "fw", "aw",
-    "mw", "mw2", "nk", "fk", "ak", "mk", "pk", "any", "none_of", "langs", "named", "example", "form", "often", "odds",
+    "mw", "mw2", "nk", "fk", "ak", "mk", "pk", "any", "none_of", "langs", "named", "example", "form", "often", "odds", "whole", "cut", "support", "rare",
+    "family", "meaning",
 ];
 pub struct Item {
     pub word: u32,
     pub from: u8,
-    pub x: [f32; 44],
+    pub x: [f32; NUMBERS],
 }
 
 impl Tongue {
@@ -1252,10 +1327,10 @@ impl Tongue {
         // Words that this one begins or ends with.
         let joints = &self.rules.joints;
         let elsewhere = |at: usize| heads & tails & !(1 << at) != 0;
-        let add = |out: &mut Vec<Candidate>, word: u32, sure: f32, way: Way, compound: bool, rest: Seen| {
-            let usual = rest.times >= OFTEN && rest.times - rest.chance >= CHANCE;
-            if sure >= LEAST || compound || usual {
-                let from = if compound || usual { LETTERS | FITS } else { LETTERS };
+        let add = |out: &mut Vec<Candidate>, word: u32, sure: f32, way: Way, fits: bool, compound: bool, rest: Seen| {
+            let fits = fits || compound || rest.times >= OFTEN && rest.times - rest.chance >= CHANCE;
+            if sure >= LEAST || fits {
+                let from = if fits { LETTERS | FITS } else { LETTERS };
                 out.push(Candidate { word, from, sure: sure.max(WORST), way, compound, seen: [rest.times, rest.times - rest.chance] });
             }
             let (tested, linked) = self.turns.hit(x, self.words.get(word as usize), (0.0, 0.0));
@@ -1277,7 +1352,7 @@ impl Tongue {
             let z = grown(p, n - p, seen, other, many[p], crowd[p], &AFTER);
             let nearer = || inner.iter().any(|(q, i)| *q > p && self.tails[*i] >> p & 1 == 0);
             let sure = weighed(z, p, if whole { n - tail } else { 0 }, true, self.rules.compounds, || elsewhere(p) || nearer());
-            add(out, c, sure, Way::After, whole, seen);
+            add(out, c, sure, Way::After, false, whole, seen);
         }
         let ends = if tails != 0 { self.rules.crowds(x, true) } else { [0.0; LONG + 1] };
         for i in bits(tails) {
@@ -1293,7 +1368,7 @@ impl Tongue {
             let other = whole.then(|| (pre, self.rules.end(pre, &[], &x[i..])));
             let z = grown(short, i, seen, other, self.ends[c as usize] as usize, ends[short], &BEFORE);
             let sure = weighed(z, short, if whole { pre } else { 0 }, false, self.rules.compounds, || elsewhere(i));
-            add(out, c, sure, Way::Before, whole, seen);
+            add(out, c, sure, Way::Before, self.usual.contains_key(&x[..i]), whole, seen);
         }
 
         // The same root, or one that takes turns with it, behind another beginning.
@@ -1384,13 +1459,22 @@ impl Tongue {
         let d = both + 1.0;
         let stated = self.stated.get(w, c.word).unwrap_or(0);
         let way = |w: Way| yes(!none && c.way == w);
+        // What one word has before the other, and what both begin with but do not owe to a common root.
+        let (long, short) = if x.len() > y.len() { (x, y) } else { (y, x) };
+        let front = if long.ends_with(short) { self.usual.get(&long[..long.len() - short.len()]).map_or(0.0, |s| s.odds) } else { 0.0 };
+        let cut = if same { pa } else { 0 };
+        let entire = if pa + pb > 0 { self.letters.surprise(self.letters.whole(self, w, c.word)) } else { surprise };
+        let roots = |x: &[u16]| self.turns.with_root(sum(&x[cut..])).count() as f32;
+        let support = if cut > 0 { roots(x).min(roots(y)).ln_1p() } else { 0.0 };
+        let rare = self.usual.get(&x[..cut]).map_or(12.0, |s| s.rare);
         #[rustfmt::skip]
         let x = [
-            yes(none), if none { NEVER } else { c.sure }, way(Way::After), way(Way::Before), way(Way::Turn), 0.0, yes(c.compound), least, x.len().abs_diff(y.len()) as f32, common(x, y) as f32 / least,
+            yes(none), if none { NEVER } else { c.sure }, way(Way::After), way(Way::Before), way(Way::Turn), front, yes(c.compound), least, x.len().abs_diff(y.len()) as f32, common(x, y) as f32 / least,
             one.min(two), one.max(two), surprise, score / least, yes(pa.max(pb) > 0), yes(pa.min(pb) > 0), yes(same),
             whole.0.ln_1p(), rate(whole), whole.1.min(20.0), inner.0.ln_1p(), rate(inner), inner.1.min(20.0), starts.0.ln_1p(), rate(starts),
             both.min(12.0), t.get(0).min(6.0), t.get(0) / d, t.get(1) / d, t.get(2), t.get(3), t.get(4).min(6.0), t.get(4) / d, t.get(5) / d, t.get(6), t.get(7), t.get(8) / d, (both - t.get(8)).min(12.0), t.get(9).min(8.0),
-            yes(stated & 4 != 0), yes(stated & 2 != 0), yes(stated & 1 != 0), c.seen[0], c.seen[1],
+            yes(stated & (FAMILY | MEANING | OTHER) != 0), yes(stated & EXPLAINS != 0), yes(stated & FORM != 0), c.seen[0], c.seen[1], entire, cut as f32, support, rare,
+            yes(stated & FAMILY != 0), yes(stated & MEANING != 0),
         ];
         Item { word: c.word, from: c.from, x }
     }
@@ -1637,5 +1721,26 @@ pub(super) fn var(data: &mut &[u8]) -> Option<u32> {
         if b & 128 == 0 {
             return Some(n);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// "un" leaves words when it is taken away, "ve" and "co" do so once in a while.
+    #[test]
+    fn beginnings_that_are_more_than_letters() {
+        let roots = "able arm bend bolt cover do fair fold hand happy kind lace lawful like load lock pack real safe seen sold tie true usual wise";
+        let more = "velvet velour vela verse vest veto vein vend cobalt cobra cocoa code coffee coil cold colt comet comic";
+        let mut all: Vec<Vec<u16>> = roots.split(' ').flat_map(|w| [w.to_string(), format!("un{w}")]).chain(more.split(' ').map(String::from)).map(|w| w.encode_utf16().collect()).collect();
+        all.sort();
+        let mut words = Words::default();
+        all.iter().for_each(|w| _ = words.push(w));
+        let mut table = Table::new(words.len());
+        (0..words.len()).for_each(|i| table.put(sum(words.get(i)), i as u32));
+        let found = beginnings(&words, &table);
+        let found: Vec<String> = found.keys().map(|w| String::from_utf16_lossy(w)).collect();
+        assert_eq!(found, ["un"]);
     }
 }

@@ -19,11 +19,13 @@ LANGS = "deu fra pol fin eng spa nld".split()
 MORE = "ces hun lat tur".split()  # with the ones above for the order of lists
 WAYS = "p1 best second sum ways inside over".split()
 ORDER = "p p1 dc own ln inside start least voices".split()
-# More of these never makes a pair less likely, more of those never makes it more likely.
-UP = set("z start su al r1 l1 r2 l2 rt nw fw aw mw mw2 nk fk ak mk pk any langs named p1 best second sum ways over".split())
+# More of these never makes a pair less likely, more of those never makes it more likely. In how many dictionaries and
+# languages two words have a common translation is not among them: synonyms have it in nearly all, relatives in some.
+UP = set("z front start su al whole rare r1 l1 r2 l2 rt nw fw aw mw mw2 nk fk ak mk pk family p1 best second sum ways over".split())
 DOWN = set("none none_of".split())
-# How common the words are and how they begin helps inside of a language and misleads in the next one.
-LEFT_OUT = set("dfw dfc pa pb samep".split())
+# How common the words are and how they begin helps inside of a language and misleads in the next one. That an article
+# names the other word says little as long as it is not known why.
+LEFT_OUT = set("dfw dfc pa pb samep named".split())
 BELIEFS = np.array([0, 0.03, 0.1, 0.25, 0.5, 0.75, 1.01])
 
 
@@ -53,6 +55,12 @@ class Taught:
         self.listed = np.array([(judge(a, b) or 0) > 0 for a, b in self.sheet.pairs])
         self.eye = np.array([seen.get((min(p), max(p)), -2) for p in self.sheet.pairs])
         self.holds = (self.sheet["after"] > 0) | (self.sheet["before"] > 0)
+        # Of what kind the pairs are, for the weights: two of them were judged apart. Words that share a usual beginning
+        # and little else, and words whose texts agree much better than their letters.
+        self.kind = self.holds.astype(int)
+        if "cut" in self.sheet.names:
+            cut, surprise = self.sheet["cut"] > 0, self.sheet["su"]
+            self.kind = np.where(cut & (surprise < 4), 2, np.where(~cut & (surprise < 5.5) & (self.sheet["mw"] >= 6), 3, self.kind))
 
     def weigh(self, belief, far=False, most=150.0):
         """Lists do not have everything, so pairs without them count as the judged ones of the same belief say."""
@@ -67,9 +75,9 @@ class Taught:
             layer = np.where(only_far, len(BELIEFS), layer)
         self.right[self.sea & (self.eye < 0)] = 0
         self.weight[self.sea] = 1.0
-        for holds in (False, True):
+        for kind in np.unique(self.kind):
             for one in np.unique(layer):
-                all_ = ~self.listed & ~self.sea & (self.holds == holds) & (layer == one)
+                all_ = ~self.listed & ~self.sea & (self.kind == kind) & (layer == one)
                 judged = all_ & (self.eye >= 0)
                 if judged.any():
                     self.weight[judged] = min(2 * most if one == len(BELIEFS) else most, all_.sum() / judged.sum())
@@ -136,8 +144,10 @@ def decide(step, linguists, out, folder, smaller):
     """The first two steps: whether two words are akin."""
     all_ = {l: Taught(linguists, folder, l) for l in LANGS}
     far = step == 2
-    names = WAYS if far else [n for n in all_["deu"].sheet.names if n not in LEFT_OUT and n not in WAYS]
-    numbers = None if far else [all_["deu"].sheet.names.index(n) for n in names]
+    known = all_["deu"].sheet.names
+    # The numbers of the first look stand before those of the second one.
+    names = WAYS if far else [n for n in known[: known.index("p1") if "p1" in known else None] if n not in LEFT_OUT]
+    numbers = None if far else [known.index(n) for n in names]
     make = lambda: trees(names, 80, 8) if far else trees(names, 150, 15)
     # What the pairs stand for depends on what is believed of them, so that is learned in turns.
     for l, t in all_.items():

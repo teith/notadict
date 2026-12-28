@@ -114,11 +114,13 @@ impl Engine {
             facts.push(fact(text, id, note));
             if let Some(other) = named.get(text).filter(|o| *o != id) {
                 let kind = match note as u8 {
-                    FORM => 1,
-                    n if near(n) => 2,
-                    _ => 4,
+                    FORM => net::FORM,
+                    n if near(n) => net::EXPLAINS,
+                    n if n == Kind::Family as u8 => net::FAMILY,
+                    n if n <= Kind::Whole as u8 => net::MEANING,
+                    _ => net::OTHER,
                 };
-                stated.push(pair(id, other) << 3 | kind);
+                stated.push(pair(id, other) << 5 | kind as u64);
             }
         });
         (facts, inside, stated)
@@ -218,7 +220,7 @@ impl Engine {
         t.links = net::joined(n, gather(links));
         let mut stated = gather(stated);
         stated.sort_unstable();
-        t.stated = Pairs::new(n, || stated.chunk_by(|a, b| a >> 3 == b >> 3).map(|r| ((r[0] >> 35) as u32, (r[0] >> 3) as u32, r.iter().fold(0u8, |k, x| k | (x & 7) as u8))));
+        t.stated = Pairs::new(n, || stated.chunk_by(|a, b| a >> 5 == b >> 5).map(|r| ((r[0] >> 37) as u32, (r[0] >> 5) as u32, r.iter().fold(0u8, |k, x| k | (x & 31) as u8))));
         drop(stated);
         done(&format!("{lang}: {} linked pairs, {} stated ones", t.links.len(), t.stated.len()));
         t.learn(threads);
