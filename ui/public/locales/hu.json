@@ -193,6 +193,7 @@
  "langFrom": "Miről",
  "langTo": "Mire",
  "langOwn": "A szótár saját nyelvei: {0}",
+ "nameOwn": "Eredeti név visszaállítása: {0}",
  "setLanguage": "Nyelv",
  "setLanguageAbout": "A menük és a beállítások nyelve. A szótárak és a szócikkek nem változnak.",
  "languageSystem": "mint a rendszeré",

@@ -193,6 +193,7 @@
  "langFrom": "Z",
  "langTo": "Do",
  "langOwn": "Vrátit jazyky slovníku: {0}",
+ "nameOwn": "Obnovit původní název: {0}",
  "setLanguage": "Jazyk",
  "setLanguageAbout": "Jazyk nabídek a nastavení. Slovníky a hesla se nemění.",
  "languageSystem": "podle systému",

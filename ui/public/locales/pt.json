@@ -193,6 +193,7 @@
  "langFrom": "De",
  "langTo": "Para",
  "langOwn": "Voltar aos idiomas do dicionário: {0}",
+ "nameOwn": "Restaurar o nome original: {0}",
  "setLanguage": "Idioma",
  "setLanguageAbout": "O idioma dos menus e das configurações. Os dicionários e os verbetes não mudam.",
  "languageSystem": "igual ao do sistema",

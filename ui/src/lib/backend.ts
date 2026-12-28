@@ -15,6 +15,8 @@ export interface Dict {
   to: string;
   /** The dictionary's own languages, when the user chose others. */
   own: [string, string] | null;
+  /** What the dictionary calls itself, when the user gave it another name. */
+  title: string | null;
   path: string;
   size: number;
   words: number;
@@ -43,6 +45,8 @@ export interface DictSettings {
   order: string[];
   off: string[];
   langs: Record<string, [string, string]>;
+  /** Not in backups of 0.8.2 and older. */
+  names?: Record<string, string>;
 }
 export interface Folder {
   id: string;
@@ -92,7 +96,7 @@ interface Methods {
   /** Those that are new among them. Several calls at a time get their work done sooner. */
   index_all: [{ ids: string[] }, Dict[]];
   arrange: [{ order: string[]; off: string[] }, Dict[]];
-  /** What the reader has chosen for dictionaries, for a backup: ids in order, those turned off, languages. */
+  /** What the reader has chosen for dictionaries, for a backup: ids in order, those turned off, languages, names. */
   settings: [{}, DictSettings];
   /** Puts them back. Dictionaries that are not there yet take their places when they come. */
   restore: [DictSettings, Dict[]];
@@ -130,6 +134,8 @@ interface Methods {
   /** Hunspell dictionaries; one without words could not be read. */
   morphology: [{}, { path: string; words: number }[]];
   languages: [{ id: string; from?: string; to?: string }, Dict[]];
+  /** Another name for a dictionary; an empty one brings back its own. */
+  rename: [{ id: string; name: string }, Dict[]];
   files: [{ id: string }, string[]];
   /** What a dictionary tells about itself, as lines of text; `lang` is the language of the reader. */
   about: [{ id: string; lang: string }, string | null];

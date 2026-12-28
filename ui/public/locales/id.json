@@ -193,6 +193,7 @@
  "langFrom": "Dari",
  "langTo": "Ke",
  "langOwn": "Kembali ke bahasa asli kamus: {0}",
+ "nameOwn": "Kembalikan nama asli: {0}",
  "setLanguage": "Bahasa",
  "setLanguageAbout": "Bahasa menu dan pengaturan. Kamus dan artikel tidak berubah.",
  "languageSystem": "ikuti sistem",

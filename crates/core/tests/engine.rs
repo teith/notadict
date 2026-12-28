@@ -371,6 +371,7 @@ fn the_arrangement_from_a_backup_waits_for_its_dictionaries() {
     order.insert(0, first.clone());
     e.call("arrange", &json!({ "order": order, "off": [off] })).unwrap();
     e.call("languages", &json!({ "id": first, "from": "de", "to": "fr" })).unwrap();
+    e.call("rename", &json!({ "id": first, "name": "Mine" })).unwrap();
     let saved = e.call("settings", &Value::Null).unwrap();
     let wanted: Vec<_> = order.iter().map(|id| (id.clone(), id != off)).collect();
 
@@ -381,13 +382,48 @@ fn the_arrangement_from_a_backup_waits_for_its_dictionaries() {
     e.call("arrange", &json!({ "order": [], "off": [] })).unwrap();
     let all = e.call("refresh", &Value::Null).unwrap();
     assert_eq!(list(&all), wanted);
-    assert_eq!((&all[0]["from"], &all[0]["to"]), (&json!("de"), &json!("fr")));
+    assert_eq!((&all[0]["from"], &all[0]["to"], &all[0]["name"]), (&json!("de"), &json!("fr"), &json!("Mine")));
 
     // And into an app that has them already.
     let (e, _) = engine(Default::default());
     let all = e.call("restore", &saved).unwrap();
     assert_eq!(list(&all), wanted);
     assert_eq!(all[0]["from"], "de");
+}
+
+#[test]
+fn a_dictionary_with_another_name() {
+    let store = Arc::new(Mem::default());
+    let (e, ids) = engine(store.clone());
+    let id = &ids["mdx/plain.mdx"];
+    let names = |all: Value| {
+        let d = all.as_array().unwrap().iter().find(|d| d["id"] == **id).unwrap().clone();
+        (d["name"].as_str().unwrap().to_string(), d["title"].clone())
+    };
+    let found = |e: &Engine| {
+        let r = e.call("lookup", &json!({ "word": "word0001", "dicts": [id] })).unwrap();
+        r["dicts"][0]["name"].as_str().unwrap().to_string()
+    };
+    let rename = |e: &Engine, name: &str| names(e.call("rename", &json!({ "id": id, "name": name })).unwrap());
+    let own = names(e.call("dicts", &Value::Null).unwrap()).0;
+    assert_eq!(found(&e), own);
+    assert_eq!(rename(&e, "  My \n one "), ("My one".into(), json!(own)));
+    assert_eq!(found(&e), "My one");
+    // The second name does not take the first one for the dictionary's own.
+    assert_eq!(rename(&e, "Other"), ("Other".into(), json!(own)));
+    e.call("index", &json!({ "id": id, "again": true })).unwrap();
+    assert_eq!(names(e.call("dicts", &Value::Null).unwrap()), ("Other".into(), json!(own)));
+
+    // It stays after a start, from the catalogue and from the files.
+    let e = Engine::new(Arc::new(Fixtures), store);
+    for quick in [true, false] {
+        assert_eq!(names(e.call("refresh", &json!({ "quick": quick })).unwrap()), ("Other".into(), json!(own)));
+    }
+    assert_eq!(found(&e), "Other");
+    assert_eq!(rename(&e, " "), (own.clone(), Value::Null));
+    assert_eq!(rename(&e, &own), (own.clone(), Value::Null));
+    assert_eq!(found(&e), own);
+    assert!(e.call("rename", &json!({ "id": "nothing", "name": "x" })).is_err());
 }
 
 #[test]

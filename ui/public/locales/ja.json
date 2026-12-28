@@ -193,6 +193,7 @@
  "langFrom": "元の言語",
  "langTo": "訳す言語",
  "langOwn": "辞書本来の言語に戻す：{0}",
+ "nameOwn": "元の名前に戻す：{0}",
  "setLanguage": "言語",
  "setLanguageAbout": "メニューと設定の言語です。辞書や記事は変わりません。",
  "languageSystem": "システムに合わせる",

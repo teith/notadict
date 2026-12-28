@@ -3,6 +3,9 @@
 ## Unreleased
 
 - LSD dictionaries made for Lingvo 7 and 9 now open. Before, the app refused them as unsupported.
+## Next
+
+- You can rename a dictionary: open its page and tap "Rename". Only the name in the app changes, the files stay as they are. Search on the "Dictionaries" screen finds it by either name, the original name can be restored at any time, and your names are included in backups.
 
 ## 0.8.2
 

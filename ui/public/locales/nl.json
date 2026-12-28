@@ -193,6 +193,7 @@
  "langFrom": "Van",
  "langTo": "Naar",
  "langOwn": "Terug naar de talen van het woordenboek: {0}",
+ "nameOwn": "Oorspronkelijke naam herstellen: {0}",
  "setLanguage": "Taal",
  "setLanguageAbout": "De taal van menu’s en instellingen. Woordenboeken en artikelen blijven zoals ze zijn.",
  "languageSystem": "zoals het systeem",
