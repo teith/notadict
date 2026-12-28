@@ -695,17 +695,33 @@ fun shape(activity: Activity) {
         override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, 24 * dp)
     }
     window.decorView.clipToOutline = true
-    // Not on the whole window: with a foreground of its own that asks its background again whether it can be seen through.
-    if (Build.VERSION.SDK_INT >= 23) activity.findViewById<View>(android.R.id.content).foreground = Corners(dp, !top, ColorUtils.calculateLuminance(paper(activity)) < 0.4)
+    corners.getOrPut(activity) { Corners(window.decorView) }.show(!top, ColorUtils.calculateLuminance(paper(activity)) < 0.4)
 }
 
+private val corners = WeakHashMap<Activity, Corners>()
+
 /** Marks the corners by which a popup is pulled higher or lower: those towards the middle of the screen. */
-private class Corners(private val dp: Float, private val upper: Boolean, dark: Boolean) : Drawable() {
+private class Corners(view: View) : Drawable() {
+    private val dp = view.resources.displayMetrics.density
+    private var upper = false
     private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeWidth = 2.5f * dp
-        color = if (dark) 0x80ffffff.toInt() else 0x66000000
+    }
+
+    init {
+        // Above the first screen and the page. A foreground of the window would make it ask its background again
+        // whether it can be seen through, and there would be black behind the round corners.
+        view.overlay.add(this)
+        view.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ -> setBounds(0, 0, right - left, bottom - top) }
+        setBounds(0, 0, view.width, view.height)
+    }
+
+    fun show(upper: Boolean, dark: Boolean) {
+        this.upper = upper
+        pen.color = if (dark) 0x80ffffff.toInt() else 0x66000000
+        invalidateSelf()
     }
 
     override fun draw(canvas: Canvas) {
