@@ -14,8 +14,9 @@ const COUNTS: f32 = 0.3;
 /// From here on the first look believes in a pair, and a list has a word.
 const FIRST: f32 = 0.2;
 const LAST: f32 = 0.2;
-/// Relatives of a word that the first look keeps.
-const KEEP: f32 = 80.0;
+/// Relatives of a word that the first look keeps. With 80 the files are a tenth smaller, but roots with hundreds of compounds lose
+/// right ones.
+const KEEP: f32 = 300.0;
 /// Relatives of a word, and how likely they are, that other languages are told of when a web is there.
 const TOLD: usize = 16;
 const LIKELY: f32 = 0.3;
