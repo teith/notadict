@@ -1081,3 +1081,18 @@ fn forms_that_only_lists_of_forms_have() {
     // Nothing to compare with.
     assert_eq!(family(&["forms", "more"]), "wendend wendendem wendest wendet wendung");
 }
+
+#[test]
+fn cards() {
+    let card = |b: &Book, word: &str| {
+        let c = b.engine.call("card", &json!({ "word": word })).unwrap();
+        (c["sound"].as_str().unwrap().to_string(), c["text"].as_str().unwrap().to_string(), c["whole"].as_bool().unwrap())
+    };
+    let some = |sound: &str, text: &str, whole| (sound.to_string(), text.to_string(), whole);
+    let b = Book::new("a.dsl", &dsl("English", "Russian", "happy\n\t[ˈhæpɪ]\n\t1) счастливый, довольный\n\t[ex]happy man — счастливец[/ex]\n\t2) удачный\n"));
+    assert_eq!(card(&b, "happy"), some("ˈhæpɪ", "счастливый, довольный, удачный", true));
+    assert_eq!(card(&b, "sad"), some("", "", false));
+    // Definitions are no translations.
+    let b = Book::new("a.dsl", &dsl("English", "English", "happy\n\tglad, merry\n"));
+    assert_eq!(card(&b, "happy"), some("", "glad, merry", false));
+}

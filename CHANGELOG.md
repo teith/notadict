@@ -42,6 +42,8 @@
 - Icons in more formats are picked up automatically: JPEG, WebP and GIF files named like the dictionary, and the icons that come with XDXF dictionaries.
 **Favourites**
 - In long lists, a button appears while you scroll and takes you straight to the end of the list, or back to the beginning when you scroll up.
+**Favourites**
+- Save your favourites as flashcards for ReWord: the word, its transcription and a short translation. If you've written your own translation in a note, it's used first; otherwise the translation comes from your dictionaries. Open Favourites → “Save flashcards for ReWord”, then import the file in ReWord.
 
 **Audio**
 - Pronunciations in dictionaries made from DWDS play again. The site moved its recordings, and the old links in the dictionaries stopped working.

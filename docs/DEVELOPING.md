@@ -93,6 +93,10 @@ Looking words up needs the index of words. Two more things need work of their ow
 
 Out of sight Android would stop the app after a while, so long work (this and the index of words) asks before each step, `turn` in `away.ts`. In `Away.kt` a service with a notification begins when the window goes away in the middle of such work, and ends when it is seen again. When the reader has stopped it, when the system does not allow it, or in the popup, the answer is no, and the work waits until the app is seen. What is not finished is kept in the settings, so the service also begins when somebody leaves in the first seconds after a start, before the page has come to that work. The page does the work in both cases; when it goes, the service goes too.
 
+## Cards for ReWord
+
+`engine/card.rs` finds the transcription and a few short translations of a word. It reads articles with the reader of related words, but needs nothing prepared: the languages of a dictionary tell which pieces are translations, and one that explains words in their own language is passed over while another translates the word. `toReword` in `favorites.svelte.ts` writes the lines. ReWord takes a CSV file without a heading: seven fields with semicolons between them (word, transcription, translation, two examples with translations).
+
 ## Related words
 
 - `related.rs` in the core reads one article: which words it names and what they are to its own word.

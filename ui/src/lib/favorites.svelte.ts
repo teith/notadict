@@ -100,3 +100,8 @@ export function take(text: string, into: string) {
   walk(doc.documentElement, []);
   return end();
 }
+
+/** One line of a file for ReWord. It wants seven fields without a heading: the word, its transcription, the translation
+    and two examples with translations, which we do not have. */
+export const toReword = (word: string, sound: string, text: string) =>
+  [word, sound && `[${sound}]`, text, '', '', '', ''].map((s) => `"${s.replace(/\s+/g, ' ').trim().replace(/"/g, '""')}"`).join(';');
