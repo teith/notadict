@@ -875,7 +875,7 @@ impl Engine {
         let key = fold(word);
         let near_to = |key: String| Near { live, open, writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), hints: HashMap::new(), forms: HashSet::new(), root: None, groups: Groups::default() };
         let mut near = near_to(key);
-        let shown = near.find(info, word)?;
+        let shown = near.find(info, word)?.map(|w| near.large(&w).unwrap_or(w));
         // "Fand" has an article, and says nothing of "finden". "Befinden" stands apart from "erfinden" without it.
         let mut bases = if shown.is_some() { self.bases(live, &near)? } else { vec![] };
         bases.extend(near.root.take().filter(|r| !bases.contains(r)));
@@ -1718,6 +1718,16 @@ impl Near<'_> {
                 _ => None,
             }
         })
+    }
+
+    /// The word that was asked for as its articles write it, where the list has small letters only and all
+    /// of them begin with a large one: "macht" is a noun there, and "essen" may be both.
+    fn large(&self, word: &str) -> Option<String> {
+        let large = &self.open?.large;
+        let own = self.live.words().some(&fold(word), SAME).ok()?;
+        let mut bits = own.iter().filter(|e| e.1.word == word).map(|e| large.get(e.0 as usize).copied());
+        let first = bits.next()?.filter(|b| ![0, OTHERWISE].contains(b))?;
+        bits.all(|b| b == Some(first)).then(|| with_capitals(word, first))
     }
 
     /// Remembers what tells which of two words that differ by a capital letter is meant.

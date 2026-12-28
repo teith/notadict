@@ -9,16 +9,21 @@
   import { opened } from './opened';
   import RelatedAll from './RelatedAll.svelte';
   import RelatedWords from './RelatedWords.svelte';
+  import { variants, type Variant } from './related.svelte.ts';
   import { language } from './language.svelte';
   import { allSeen, prefs, tiedSeen } from './settings.svelte.ts';
 
-  let { dicts, dict = $bindable(), word, found, reached, width, sizing, most, lined, dark, below, onsize, onopen, onapart, onfail }: {
+  let { dicts, dict = $bindable(), word, names, meant, found, reached, width, sizing, most, lined, dark, below, onsize, onname, onopen, onapart, onfail }: {
     /** Those that can be leafed through. */
     dicts: Dict[];
     /** Id of the one whose words are here. */
     dict: string;
     /** The one being read, as this dictionary writes it. */
     word: string;
+    /** What else that may be there, and the word itself; missing while it is looked up. */
+    names?: string[];
+    /** The reader has said which of them it is. */
+    meant: boolean;
     /** What all dictionaries have for it; missing while that is looked for. */
     found?: Found;
     /** Id of the one whose article the reader has scrolled to. */
@@ -35,6 +40,8 @@
     below: number;
     /** The edge was moved by so much since it was touched; without a number nothing comes of it. */
     onsize: (by?: number, end?: boolean) => void;
+    /** Another of `names` is meant. */
+    onname: (name: string) => void;
     /** In the dictionary with that id, or in all of them. */
     onopen: (word: string, id?: string) => void;
     /** In a tab of its own. */
@@ -69,6 +76,22 @@
   let own = '';
   /** Whose words are here. */
   let whose = $derived(whole ? `*${sources.map((d) => d.id).join()}` : dict);
+  /** What the word may be in them, for related words: the list is that of one of these. */
+  let kin = $state.raw<Variant[]>([]);
+  let kinAt = $state('');
+  function gather(v: Variant) {
+    kinAt = v.name;
+    if (JSON.stringify(v.books) !== JSON.stringify(sources)) sources = v.books;
+  }
+  function meet(all: Found['dicts'], as = meant ? word : '') {
+    kin = variants(all);
+    gather(kin.find((v) => v.name.toLowerCase() === as.toLowerCase()) ?? kin[0]);
+  }
+  function mean(name: string) {
+    gather(kin.find((v) => v.name === name)!);
+    // Another word of the list is read, and stays as it is.
+    if (reading === main) onname(name);
+  }
   const having = (f: Found): Book[] => f.dicts.map((d) => ({ id: d.id, word: d.words[0] }));
   $effect(() => {
     if (!whole || !found) return;
@@ -76,6 +99,11 @@
       const word = found.word;
       if (word === own && sources.length) return;
       own = '';
+      if (tied && found.dicts.length) {
+        main = word;
+        return meet(found.dicts);
+      }
+      kin = [];
       // A word that no dictionary has: the list that is there shows what stands in its place.
       const all = found.dicts.length ? having(found) : tied ? [] : sources.length ? sources : dicts.map((d) => ({ id: d.id, word }));
       const same = JSON.stringify(all) === JSON.stringify(sources);
@@ -240,19 +268,21 @@
   /** A related word of all dictionaries. A second tap goes on from it. */
   function openTied(w: string) {
     if (prefs.panelAsk) return void pick(w);
-    if (w.toLowerCase() === reading.toLowerCase()) return void (found && goOn(w, having(found)));
+    if (w.toLowerCase() === reading.toLowerCase()) return void (found?.dicts.length && goOn(w, found.dicts));
     own = w;
     onopen(w);
   }
-  function goOn(w: string, all: Book[]) {
-    [own, main, sources] = [w, w, all];
+  function goOn(w: string, all: Found['dicts']) {
+    [own, main] = [w, w];
+    meet(all, w);
   }
   /** The common list is that of the word on the page now, not of the one that has led there. */
   function anew() {
     own = '';
     if (!whole || !found?.dicts.length) return;
-    const all = having(found);
     main = found.word;
+    if (tied) return meet(found.dicts);
+    const all = having(found);
     if (JSON.stringify(all) !== JSON.stringify(sources)) sources = all;
   }
   /** The word on the page. */
@@ -420,8 +450,8 @@
   </div>
   {#if tied && whole}
     <!-- It stays as it is under the list of dictionaries. -->
-    <div class={{ covered: choosing || picked }}><RelatedAll of={sources} read={reading} goes={!prefs.panelAsk && reading !== main} sizing={sizing !== undefined} onopen={openTied} onapart={(w, e) => onapart(w, e)} {onfail} /></div>
-  {:else if tied && !choosing}<RelatedWords {dict} {word} bind:along sizing={sizing !== undefined} onopen={(w) => onopen(w, dict)} onapart={(w, e) => onapart(w, e, dict)} {onfail} />{/if}
+    <div class={{ covered: choosing || picked }}><RelatedAll of={sources} names={kin.map((v) => v.name)} chosen={kinAt} onname={mean} read={reading} goes={!prefs.panelAsk && reading !== main} sizing={sizing !== undefined} onopen={openTied} onapart={(w, e) => onapart(w, e)} {onfail} /></div>
+  {:else if tied && !choosing}<RelatedWords {dict} {word} {names} {meant} {onname} bind:along sizing={sizing !== undefined} onopen={(w) => onopen(w, dict)} onapart={(w, e) => onapart(w, e, dict)} {onfail} />{/if}
   {#if picked && !choosing}
     <div class="list picked">
       <button class="dict back" aria-label={t('back')} onclick={unpick}><Icon name="back" /><span dir="auto">{picked.word}</span></button>
@@ -431,7 +461,7 @@
         <p>{t('notIn')}</p>
       {/each}
       {#if tied && picked.books.length && picked.word !== main}
-        <button class="dict near" onclick={() => { const all = picked!.books.map((d) => ({ id: d.id, word: d.words[0] })); goOn(picked!.word, all); unpick(); }}><Icon name="family" /><span>{t('panelNear', picked.word)}</span></button>
+        <button class="dict near" onclick={() => { goOn(picked!.word, picked!.books); unpick(); }}><Icon name="family" /><span>{t('panelNear', picked.word)}</span></button>
       {/if}
     </div>
   {/if}

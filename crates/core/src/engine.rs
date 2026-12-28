@@ -1022,7 +1022,8 @@ impl Engine {
 
     /// Which dictionaries have the word or its base forms. `words` of each are what its
     /// card shows: the word itself first, then the forms that Hunspell dictionaries know. A word
-    /// that only looks like it without its marks comes after those.
+    /// that only looks like it without its marks comes after those. `names`, where they differ from
+    /// that, are its entries as the dictionary writes them, see [`names`].
     fn lookup(&self, word: &str, dicts: &Dicts) -> Result<Value> {
         let (key, its) = (fold(word), marks(word));
         let stems: Vec<_> = self.stems(word).into_iter().filter(|s| s.0 != key).collect();
@@ -1035,6 +1036,7 @@ impl Engine {
             let mut mine = mine?;
             // "Fahrt" has the letters of "fährt", but is another word than the one that was asked for.
             let other = its != 0 && !mine.iter().any(|w| w.0 == 0 && marks(&w.1) == its);
+            let names = names(word, other, &mine);
             // Of several entries with the same letters the first one.
             mine.dedup_by_key(|w| w.0);
             mine.sort_by_key(|w| (other && w.0 == 0, w.0));
@@ -1045,7 +1047,11 @@ impl Engine {
                 words.push(form);
             }
             if let Some(first) = words.first() {
-                found.push(json!({ "id": info.id, "name": info.meta.name, "format": info.meta.format, "word": first, "words": words }));
+                let mut one = json!({ "id": info.id, "name": info.meta.name, "format": info.meta.format, "word": first, "words": words });
+                if names != words {
+                    one["names"] = json!(names);
+                }
+                found.push(one);
             }
         }
         // The word itself when any dictionary has it.
@@ -1363,6 +1369,38 @@ fn written(dicts: &Dicts, forms: &[String]) -> Vec<Result<Vec<(usize, String)>>>
         })?;
         Ok(mine)
     })
+}
+
+/// The entries among which a reader of `word` may choose, the likeliest first: "Essen" and "essen",
+/// "machen" and "Macht" for "macht". `mine` as [`written`] has them, with the word itself at 0,
+/// which with `other` only looks like it.
+fn names(word: &str, other: bool, mine: &[(usize, String)]) -> Vec<String> {
+    let large = |w: &str| w.chars().any(char::is_uppercase);
+    let exact = mine.iter().any(|w| w.1 == word);
+    let small = !large(word);
+    let place = |(form, name): &(usize, String)| match form {
+        0 if name == word => 0,
+        // Who reads "macht" does not read "Macht", if there is a verb. Where all words begin with a
+        // capital that says nothing.
+        0 if !exact && (other || (small && large(name))) => 2,
+        0 => 1,
+        _ if small && large(name) => 3,
+        _ => 1,
+    };
+    let mut all: Vec<_> = mine.iter().filter(|w| w.1 == word || !shouted(&w.1)).collect();
+    all.sort_by_key(|w| (place(w), w.0));
+    let mut out: Vec<String> = Vec::new();
+    for (_, name) in if all.is_empty() { mine.iter().collect() } else { all } {
+        if !out.contains(name) {
+            out.push(name.clone());
+        }
+    }
+    out
+}
+
+/// "SET" beside "set": an abbreviation, not another word for the one that is read.
+fn shouted(word: &str) -> bool {
+    word.chars().filter(|c| c.is_alphabetic()).count() > 1 && !word.chars().any(char::is_lowercase) && word.chars().any(char::is_uppercase)
 }
 
 /// Words starting with `key` that fit and how many dictionaries have them. The map is

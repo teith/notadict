@@ -9,16 +9,21 @@
   import { grown, met } from './prepare.svelte.ts';
   import { groupNames } from './related.svelte.ts';
   import { prefs } from './settings.svelte.ts';
+  import Variants from './Variants.svelte';
 
-  let { of, read, goes, sizing = false, onopen, onapart, onfail }: {
+  let { of, names, chosen, read, goes, sizing = false, onname, onopen, onapart, onfail }: {
     /** The dictionaries, and how each writes the word that the list belongs to. */
     of: Book[];
+    /** What the word may be, and which of them the list is for. */
+    names: string[];
+    chosen: string;
     /** The word being read. */
     read: string;
     /** It leads on to a list of its own. */
     goes: boolean;
     /** A finger moves the edge of the panel. The list gets its new width after that. */
     sizing?: boolean;
+    onname: (name: string) => void;
     onopen: (word: string) => void;
     /** In a tab of its own. */
     onapart: (word: string, e: Event) => void;
@@ -35,6 +40,8 @@
   type All = Pick<Related, 'word' | 'groups'> & { left: number };
   let box = $state<HTMLElement>()!;
   let got = $state.raw<All>();
+  /** They come and go with the list. */
+  let others = $state.raw<string[]>([]);
   /** What was found since, for the list that stands there. It waits for a tap: nothing moves by itself. */
   let fresh = $state.raw<All>();
   /** How many words of a group are seen, where it is more than at first. */
@@ -72,7 +79,7 @@
     if (r) put(r);
   }
   function put(r: All) {
-    [got, fresh, more] = [r, undefined, {}];
+    [got, fresh, more, others] = [r, undefined, {}, names];
     turn++;
     void tick().then(() => box && (box.scrollTop = 0));
   }
@@ -119,6 +126,7 @@
 </script>
 
 <div class={['box', { waits: fresh }]} bind:this={box}>
+  {#if others.length > 1}<Variants names={others} {chosen} onchoose={onname} />{/if}
   {#key turn}
     <div class={['all', { still: prefs.reader }]}>
       {#each groups as g (g.kind)}

@@ -1,5 +1,5 @@
 // How the list of related words is shown and grows. What it is made from: prepare.svelte.ts.
-import type { Related } from './backend';
+import type { Book, Found, Related } from './backend';
 import type { Key } from './i18n';
 
 /** Groups by the names that the core gives them, in the order they are shown in. */
@@ -19,6 +19,32 @@ export interface Shown {
   fresh?: number;
   all?: Part[];
 }
+
+/** One of the words that several dictionaries have for the one that was looked up. */
+export interface Variant {
+  name: string;
+  /** Those that have it, and how each writes it. */
+  books: Book[];
+  /** So many put it first. */
+  first: number;
+}
+/** "Machen" and "Macht" for "macht": first comes what most dictionaries put first. Capital letters do not
+    count, as in lists that are put together. */
+export function variants(all: Found['dicts']): Variant[] {
+  const found = new Map<string, Variant>();
+  for (const d of all) {
+    (d.names ?? d.words).forEach((name, i) => {
+      const low = name.toLowerCase();
+      const v = found.get(low) ?? { name, books: [], first: 0 };
+      found.set(low, v);
+      if (!i) v.first++;
+      if (!v.books.some((b) => b.id === d.id)) v.books.push({ id: d.id, word: name });
+    });
+  }
+  return [...found.values()].sort((a, b) => b.first - a.first || b.books.length - a.books.length).slice(0, MOST);
+}
+/** More would be nearly all noise: files with forms of other languages. */
+const MOST = 4;
 
 /** So many words of a part are seen at first, and one or two more rather than a button for them. */
 export const FEW = 12;

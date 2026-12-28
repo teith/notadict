@@ -7,6 +7,7 @@
 - "Befund" now appears for "befinden" even if their articles have nothing in common, as long as the dictionary connects "finden" and "Fund", or mentions "Befund" anywhere in the article.
 - Grammar pages ("Infinitiv, substantivierter") and numbered pages of a dictionary's appendix ("S132") no longer appear among related words.
 - Words that only look alike are no longer listed as one family because a definition happens to use one of them ("befingern" and "befeinden" for "befinden").
+- If a word can be several words in a dictionary ("macht": "machen" or "Macht"), the side panel shows them as buttons above the list. One tap switches the list, and your choice stays when you switch to another dictionary. Main words of inflected forms require Hunspell files for the language.
 - Your dictionaries don't need to be processed again for this.
 
 **Side panel: all dictionaries together**
