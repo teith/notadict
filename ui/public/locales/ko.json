@@ -434,6 +434,8 @@
  "dictsHere": "항목의 사전",
  "pageUp": "한 화면 위로",
  "pageDown": "한 화면 아래로",
+ "listEnd": "목록 끝으로",
+ "listStart": "목록 처음으로",
  "setArrows": "페이지 넘김 화살표",
  "setArrowsAbout": "화면 양옆의 버튼 두 개. 여기에서만 켜고 끕니다. 길게 누르면 맨 처음이나 맨 끝으로 바로 이동합니다.",
  "arrowsDicts": "사전 단위",

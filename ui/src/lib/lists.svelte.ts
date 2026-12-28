@@ -15,6 +15,9 @@ export function onscroll(e: Event) {
   if (scrollTop > reached + 1000) reached = scrollTop;
 }
 
+/** All rows at once, for a way straight to the end. Until the next list begins. */
+export const whole = () => void (reached = Infinity);
+
 /** How many rows there may be by now. For a component that comes together with its list. `whole`: in the end all of them. */
 export function rows(all: () => number, whole = false) {
   const until = (depth: number) => Math.ceil(depth / LOW);
@@ -22,10 +25,11 @@ export function rows(all: () => number, whole = false) {
   reached = untrack(getContext<() => number>('depth'));
   let ready = $state(untrack(() => until(reached + screen.height)));
   $effect(() => {
+    if (reached === Infinity) return void (ready = Math.max(ready, all()));
     if (ready >= (whole ? all() : Math.min(all(), until(reached + FAR * screen.height)))) return;
     let gone = false;
     idle(() => gone || (ready += 40));
     return () => void (gone = true);
   });
-  return () => ready;
+  return () => (reached === Infinity ? all() : ready);
 }

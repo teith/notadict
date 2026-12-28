@@ -434,6 +434,8 @@
  "dictsHere": "Kamus dalam artikel",
  "pageUp": "Satu layar ke atas",
  "pageDown": "Satu layar ke bawah",
+ "listEnd": "Ke akhir daftar",
+ "listStart": "Ke awal daftar",
  "setArrows": "Panah untuk membalik halaman",
  "setArrowsAbout": "Dua tombol di sisi layar. Hanya dinyalakan dan dimatikan di sini. Tekan lama untuk langsung ke awal atau ke akhir.",
  "arrowsDicts": "antar kamus",

@@ -434,6 +434,8 @@
  "dictsHere": "Wörterbücher im Artikel",
  "pageUp": "Eine Seite nach oben",
  "pageDown": "Eine Seite nach unten",
+ "listEnd": "Zum Ende der Liste",
+ "listStart": "Zum Anfang der Liste",
  "setArrows": "Pfeile zum Blättern",
  "setArrowsAbout": "Zwei Tasten an den Bildschirmseiten. Sie werden nur hier ein- und ausgeschaltet. Langes Drücken führt direkt zum Anfang oder zum Ende.",
  "arrowsDicts": "zwischen Wörterbüchern",

@@ -434,6 +434,8 @@
  "dictsHere": "A szócikk szótárai",
  "pageUp": "Egy képernyővel feljebb",
  "pageDown": "Egy képernyővel lejjebb",
+ "listEnd": "A lista végére",
+ "listStart": "A lista elejére",
  "setArrows": "Lapozó nyilak",
  "setArrowsAbout": "Két gomb a képernyő szélein. Csak itt kapcsolhatók be és ki. Hosszan nyomva egyenesen az elejére vagy a végére visznek.",
  "arrowsDicts": "szótárak között",

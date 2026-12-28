@@ -434,6 +434,8 @@
  "dictsHere": "Dictionnaires de l’article",
  "pageUp": "Écran précédent",
  "pageDown": "Écran suivant",
+ "listEnd": "Aller à la fin de la liste",
+ "listStart": "Aller au début de la liste",
  "setArrows": "Flèches pour tourner les pages",
  "setArrowsAbout": "Deux boutons sur les côtés de l’écran. Ils s’activent et se désactivent uniquement ici. Un appui long mène directement au début ou à la fin.",
  "arrowsDicts": "entre dictionnaires",

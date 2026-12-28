@@ -434,6 +434,8 @@
  "dictsHere": "Dictionaries in the article",
  "pageUp": "Page up",
  "pageDown": "Page down",
+ "listEnd": "To the end of the list",
+ "listStart": "To the start of the list",
  "setArrows": "Page-turning arrows",
  "setArrowsAbout": "Two buttons at the sides of the screen. They can only be turned on or off here. Long-press them to jump to the beginning or end.",
  "arrowsDicts": "between dictionaries",

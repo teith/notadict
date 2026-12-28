@@ -434,6 +434,8 @@
  "dictsHere": "記事内の辞書",
  "pageUp": "1 画面上へ",
  "pageDown": "1 画面下へ",
+ "listEnd": "リストの最後へ",
+ "listStart": "リストの先頭へ",
  "setArrows": "ページ送りの矢印",
  "setArrowsAbout": "画面の両端に出る二つのボタン。オンとオフはここだけで切り替えます。長押しすると、先頭または末尾へ一気に移動します。",
  "arrowsDicts": "辞書ごと",

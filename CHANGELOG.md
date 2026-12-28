@@ -40,6 +40,9 @@
 - “Names next to the icons” adds the dictionaries' names to the strip, which stays just as thin.
 - You can choose your own icon for any dictionary: open the dictionary's page and tap “Choose an icon”. Your icons are included in backups.
 - Icons in more formats are picked up automatically: JPEG, WebP and GIF files named like the dictionary, and the icons that come with XDXF dictionaries.
+**Favourites**
+- In long lists, a button appears while you scroll and takes you straight to the end of the list, or back to the beginning when you scroll up.
+
 **Audio**
 - Pronunciations in dictionaries made from DWDS play again. The site moved its recordings, and the old links in the dictionaries stopped working.
 
