@@ -942,14 +942,20 @@ impl Asked {
 }
 
 /// Groups of several dictionaries as one list. A word stands in it once among those that are close by their meaning,
-/// and once among those of one root, whatever case it has. First come words that more dictionaries name.
+/// and once among those of one root, whatever case it has. First come words that more dictionaries name, or name early:
+/// "brechen" stands at the head of the family of "Bruch" even if only one dictionary knows that, and "Knochenbruch" far down
+/// in the lists of two.
 fn joined(all: Vec<Vec<Group>>) -> Vec<Group> {
+    /// How little the place in one dictionary counts beside the number of dictionaries.
+    const PLACE: f32 = 10.0;
     /// A word with everything that was said of it.
     struct Word {
         /// How many dictionaries write it so.
         written: Vec<(String, usize)>,
         /// How many dictionaries put it there, by the place in [`ORDER`], and the first part it stood in.
         kinds: Vec<(usize, usize, String)>,
+        /// The sum over dictionaries, more for a place near the beginning.
+        weight: f32,
     }
     let mut words: Vec<Word> = Vec::new();
     let mut known: HashMap<(usize, String), usize> = HashMap::new();
@@ -958,14 +964,15 @@ fn joined(all: Vec<Vec<Group>>) -> Vec<Group> {
         let mut told = HashSet::new();
         for g in list {
             let Some(kind) = ORDER.iter().position(|k| *k == g.kind) else { continue };
-            for (by, w) in g.parts.into_iter().flat_map(|(by, words)| words.into_iter().map(move |w| (by.clone(), w))) {
+            for (by, at, w) in g.parts.into_iter().flat_map(|(by, words)| words.into_iter().enumerate().map(move |(at, w)| (by.clone(), at, w))) {
                 let i = *known.entry((set_of(g.kind), leaf::unstressed(&w).to_lowercase())).or_insert_with(|| {
-                    words.push(Word { written: vec![], kinds: vec![] });
+                    words.push(Word { written: vec![], kinds: vec![], weight: 0.0 });
                     words.len() - 1
                 });
                 if !told.insert((i, kind)) {
                     continue;
                 }
+                words[i].weight += 1.0 / (PLACE + at as f32);
                 match words[i].written.iter_mut().find(|x| x.0 == w) {
                     Some(x) => x.1 += 1,
                     None => words[i].written.push((w, 1)),
@@ -978,19 +985,19 @@ fn joined(all: Vec<Vec<Group>>) -> Vec<Group> {
         }
     }
     let weak = |kind: usize| matches!(ORDER[kind], "see" | "link" | "card");
-    let mut out: Vec<Vec<(usize, String, String)>> = ORDER.iter().map(|_| vec![]).collect();
+    let mut out: Vec<Vec<(f32, String, String)>> = ORDER.iter().map(|_| vec![]).collect();
     let elsewhere = |w: &str| (1..3).any(|set| known.contains_key(&(set, leaf::unstressed(w).to_lowercase())));
     for w in words {
         // The kind that most name; that it is only mentioned counts when nobody says more.
         let Some((kind, times, by)) = w.kinds.into_iter().min_by_key(|(kind, times, _)| (weak(*kind), std::cmp::Reverse(*times), *kind)) else { continue };
         let Some((word, _)) = w.written.into_iter().rev().max_by_key(|x| x.1) else { continue };
         if !(weak(kind) && elsewhere(&word)) {
-            out[kind].push((times, by, word));
+            out[kind].push((if ORDER[kind] == "family" { w.weight } else { times as f32 }, by, word));
         }
     }
     let mut list = Vec::new();
     for (kind, mut words) in ORDER.into_iter().zip(out).filter(|g| !g.1.is_empty()) {
-        words.sort_by_key(|w| std::cmp::Reverse(w.0));
+        words.sort_by(|a, b| b.0.total_cmp(&a.0));
         words.truncate(SHOWN);
         let mut parts: Vec<(String, Vec<String>)> = Vec::new();
         for (_, by, word) in words {
