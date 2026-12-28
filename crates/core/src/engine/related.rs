@@ -617,6 +617,9 @@ impl Engine {
     pub(super) fn relate(&self, id: &str) -> Result<Value> {
         let (info, live) = self.live(id)?;
         let (stage, done) = self.relate_step(&info, &live)?;
+        if stage == "ready" {
+            self.fit_related(&info, &live);
+        }
         Ok(json!({ "stage": stage, "done": done }))
     }
 
@@ -646,6 +649,9 @@ impl Engine {
         let (stage, done) = match self.relate_step(info, live) {
             Ok(step) => {
                 state.failed.lock().unwrap_or_else(|e| e.into_inner()).remove(&info.id);
+                if step.0 == "ready" {
+                    self.fit_related(info, live);
+                }
                 step
             }
             Err(_) => {

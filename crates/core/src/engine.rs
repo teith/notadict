@@ -914,7 +914,7 @@ impl Engine {
         let files = self.files.read().unwrap().clone();
         let mut run = || -> Result<Option<Arc<Live>>> {
             let dict = self.open_dict(&files, &mut info)?;
-            let mut b = Shared { lists: Builders::new(self.store.clone(), LEAST, self.deep()), work: &mut work };
+            let mut b = Shared { lists: Builders::new(self.store.clone(), LEAST, self.deep_now()), work: &mut work };
             dict.scan(&mut b)?;
             let b = b.lists;
             // They refer to entries by their numbers.

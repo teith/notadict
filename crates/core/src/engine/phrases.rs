@@ -1,5 +1,6 @@
 //! The index of words inside phrases. It has a phrase once more for each of its words, so it was the largest file of
 //! all, though most readers search no deeper than the second word. Now it goes only as deep as they do, and is packed.
+//! Related words show every phrase with the word, however deep, so for those who use them it has everything.
 //! Files of older versions are made over from what is there: no dictionary has to be read again.
 
 use super::*;
@@ -17,9 +18,10 @@ impl Engine {
         let _one = self.fitting.lock().unwrap_or_else(|e| e.into_inner());
         let ids: Vec<String> = self.slots.read().unwrap().iter().map(|s| s.info.id.clone()).collect();
         let mut changed = false;
+        let all = self.has_related();
         for id in ids {
             let since = Instant::now();
-            match self.fit_one(&id, &mut changed) {
+            match self.fit_one(&id, all, &mut changed) {
                 Ok(true) => {
                     // The reader comes first: the disk is theirs for at least as long.
                     std::thread::sleep(since.elapsed().min(std::time::Duration::from_secs(5)));
@@ -33,12 +35,32 @@ impl Engine {
         }
     }
 
-    fn fit_one(&self, id: &str, changed: &mut bool) -> Result<bool> {
+    /// Whether related words were prepared for any dictionary.
+    fn has_related(&self) -> bool {
+        self.store.names().iter().any(|name| name.ends_with(".kin"))
+    }
+    /// How deep the index of a dictionary goes that is made now.
+    pub(super) fn deep_now(&self) -> u8 {
+        if self.has_related() { DEEPEST as u8 } else { self.deep() }
+    }
+
+    /// The related words of a dictionary are ready, and all phrases belong to them.
+    pub(super) fn fit_related(&self, info: &Info, live: &Live) {
+        // Those that are prepared for nothing get theirs with the next `fit`.
+        let short = live.inner().is_some_and(|i| i.deep.is_some_and(|d| (d as usize) < DEEPEST));
+        if short && self.store.get(&Self::cache_name(info, "kin")).is_some() {
+            // Without room on the disk there are only fewer phrases.
+            let _ = self.fit_one(&info.id, true, &mut false);
+        }
+    }
+
+    /// `all`: whatever the reader searches.
+    fn fit_one(&self, id: &str, all: bool, changed: &mut bool) -> Result<bool> {
         // Nobody indexes it anew meanwhile.
         let _work = self.works.begin(id);
         let slot = self.slots.read().unwrap().iter().find(|s| s.info.id == id).cloned();
         let Some((info, live)) = slot.and_then(|s| Some((s.info, s.live?))) else { return Ok(false) };
-        let (deep, old) = (self.deep(), live.inner());
+        let (deep, old) = (if all { DEEPEST as u8 } else { self.deep() }, live.inner());
         if old.as_ref().is_some_and(|i| i.deep == Some(deep)) {
             return Ok(false);
         }
