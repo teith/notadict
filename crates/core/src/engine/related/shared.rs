@@ -22,8 +22,12 @@ const KEEP: f32 = 300.0;
 /// Relatives of a word, and how likely they are, that other languages are told of when a web is there.
 const TOLD: usize = 16;
 const LIKELY: f32 = 0.3;
-/// To tell a language one word of so many is enough.
+/// A word that a dictionary only leads to the article of another one is a form of it if no more dictionaries have it than
+/// this part of those that have the other.
+const LED: f32 = 0.35;
+/// To tell a language one word of so many is enough, and so many of them make a language known.
 const PART: u64 = 16;
+const SOME: usize = 100;
 
 /// A dictionary, the languages it is of, and how much is given for what it says.
 struct Of {
@@ -41,6 +45,7 @@ struct Voiced {
     weight: f32,
     to: String,
     own: bool,
+    stated: Vec<u64>,
     named: Named,
 }
 /// Pairs of words that a dictionary calls synonyms, and those that it calls opposites.
@@ -51,7 +56,7 @@ struct Heard {
     facts: Vec<u64>,
     /// The same of words inside of longer texts.
     inside: Vec<u64>,
-    /// Pairs of words that they state, with the kinds that [`net::FORM`] and the others are.
+    /// Pairs of words that they state, with the kinds that [`net::FORM`] and the others are, once each.
     stated: Vec<u64>,
     named: Named,
 }
@@ -89,10 +94,10 @@ fn each<T: Send>(threads: usize, n: usize, f: impl Fn(usize) -> T + Sync) -> Vec
     all.sort_by_key(|x| x.0);
     all.into_iter().map(|x| x.1).collect()
 }
-fn once(mut keys: Vec<u64>) -> Vec<u64> {
-    keys.sort_unstable();
-    keys.dedup();
-    keys
+fn once<T: Ord>(mut all: Vec<T>) -> Vec<T> {
+    all.sort_unstable();
+    all.dedup();
+    all
 }
 /// The words of all dictionaries whose language is known, with its number, once for each dictionary.
 fn by_language(dicts: &[Of], words: &[Vec<u64>], names: &[String]) -> Vec<(u64, u16)> {
@@ -121,8 +126,15 @@ fn most(known: &[(u64, u16)], keys: &[u64], names: usize, own: Option<usize>) ->
     let next = (0..names).filter(|l| *l != best).map(|l| found[l]).max().unwrap_or(0);
     (found[best] > 0).then_some((best, [found[best], next]))
 }
-/// Puts down the languages that were not known, and says how often it would have been right with the others.
-fn tell<'a>(of: &str, names: &[String], all: impl Iterator<Item = (&'a mut String, Option<usize>)>) {
+/// How many words are known of each language.
+fn sizes(known: &[(u64, u16)], names: usize) -> Vec<usize> {
+    let mut n = vec![0; names];
+    known.chunk_by(|a, b| a == b).for_each(|same| n[same[0].1 as usize] += 1);
+    n
+}
+/// Puts down the languages that were not known, and says how often it would have been right with the others. Tells how
+/// many are new.
+fn tell<'a>(of: &str, names: &[String], all: impl Iterator<Item = (&'a mut String, Option<usize>)>) -> usize {
     let [mut found, mut open, mut right, mut wrong] = [0; 4];
     for (lang, told) in all {
         match told {
@@ -137,6 +149,7 @@ fn tell<'a>(of: &str, names: &[String], all: impl Iterator<Item = (&'a mut Strin
         }
     }
     done(&format!("languages of the {of}: {found} are told, {open} stay open, of those that were known {right} are right and {wrong} wrong"));
+    found
 }
 
 impl Engine {
@@ -203,6 +216,7 @@ impl Engine {
             }
         });
         h.named = h.named.map(once);
+        h.stated = once(h.stated);
         h
     }
     /// The same of a dictionary that leads to the language: the words are its translations, the texts its headwords.
@@ -244,16 +258,27 @@ impl Engine {
             if read.is_ok() { once(keys) } else { Vec::new() }
         });
         let names: Vec<String> = dicts.iter().map(|d| d.from.clone()).filter(|l| !l.is_empty()).collect::<BTreeSet<_>>().into_iter().collect();
-        let known = by_language(dicts, &words, &names);
-        let told = each(threads, dicts.len(), |i| {
-            let (from, keys) = (&dicts[i].from, &words[i]);
-            if keys.len() < 20 || !(all || from.is_empty()) {
-                return None;
+        // Those that are told help to tell others.
+        loop {
+            let known = by_language(dicts, &words, &names);
+            let sizes = sizes(&known, names.len());
+            let told = each(threads, dicts.len(), |i| {
+                let (from, keys) = (&dicts[i].from, &words[i]);
+                if keys.len() < 20 || !(all || from.is_empty()) {
+                    return None;
+                }
+                let (best, [found, next]) = most(&known, keys, names.len(), names.iter().position(|n| n == from))?;
+                // Half of its words are known, or it has half of all that are known of a language with few dictionaries.
+                let enough = found * 2 >= keys.len() || sizes[best] >= SOME && found * 2 >= sizes[best] && found >= 2 * next;
+                if !enough && from.is_empty() {
+                    done(&format!("  open: {} words, {} {:.2} of them and {:.2} of what is known, next {:.2}", keys.len() as u64 * PART, names[best], found as f32 / keys.len() as f32, found as f32 / sizes[best].max(1) as f32, next as f32 / keys.len() as f32));
+                }
+                enough.then_some(best)
+            });
+            if tell("words", &names, dicts.iter_mut().map(|d| &mut d.from).zip(told)) == 0 {
+                break;
             }
-            let (best, [found, _]) = most(&known, keys, names.len(), names.iter().position(|n| n == from))?;
-            (found * 2 >= keys.len()).then_some(best)
-        });
-        tell("words", &names, dicts.iter_mut().map(|d| &mut d.from).zip(told));
+        }
         let known = by_language(dicts, &words, &names);
         let told = each(threads, dicts.len(), |i| {
             let d = &dicts[i];
@@ -319,11 +344,13 @@ impl Engine {
                 let (facts, inside) = self.turned_facts(d, &said, inner).unwrap_or_default();
                 Heard { facts, inside, ..Default::default() }
             };
-            stated.push(h.stated);
             let voice = Voice::new(h.facts, h.inside, n);
             // A handful of facts tells nothing of how rare they are.
             if voice.facts.len() >= 50 {
-                all.push((i, Voiced { voice, weight: d.weight, to: if i < own.len() { d.to.clone() } else { d.from.clone() }, own: i < own.len(), named: h.named }));
+                let (to, own) = if i < own.len() { (d.to.clone(), true) } else { (d.from.clone(), false) };
+                all.push((i, Voiced { voice, weight: d.weight, to, own, stated: h.stated, named: h.named }));
+            } else {
+                stated.push(h.stated);
             }
         });
         drop((said, named, hashes));
@@ -342,7 +369,11 @@ impl Engine {
             net::weigh(&sketches).into_iter().zip(&mut all).for_each(|(w, a)| a.weight = a.weight.min(w));
         }
         let named = [0, 1].map(|i| net::joined(n, all.iter_mut().filter(|a| a.weight >= COUNTS).flat_map(|a| std::mem::take(&mut a.named[i])).collect()));
-        t.masks = Masks::new(n, &all.iter().filter(|a| a.weight >= COUNTS).map(|a| (a.weight, &a.voice.seen[..])).collect::<Vec<_>>());
+        stated.extend(all.iter_mut().map(|a| (a.weight, std::mem::take(&mut a.stated))).filter(|a| a.0 >= COUNTS).map(|a| a.1));
+        let number = |l: &str| names.binary_search_by(|n| n[..].cmp(l)).ok();
+        let told: Vec<(f32, usize, &[u64])> = all.iter().filter(|a| a.weight >= COUNTS).map(|a| (a.weight, number(&a.to).unwrap(), &a.voice.seen[..])).collect();
+        t.masks = Masks::new(n, &told, number(lang));
+        drop(told);
         let links = share(threads, all.len(), 1, Vec::new, |out, i| {
             if all[i].weight >= COUNTS {
                 out.extend(all[i].voice.links());
@@ -351,37 +382,94 @@ impl Engine {
         t.links = net::joined(n, gather(links));
         let mut stated = gather(stated);
         stated.sort_unstable();
-        t.stated = Pairs::new(n, || stated.chunk_by(|a, b| a >> 5 == b >> 5).map(|r| ((r[0] >> 37) as u32, (r[0] >> 5) as u32, r.iter().fold(0u8, |k, x| k | (x & 31) as u8))));
+        t.stated = Pairs::new(n, || stated.chunk_by(|a, b| a >> 5 == b >> 5).map(|r| ((r[0] >> 37) as u32, (r[0] >> 5) as u32, net::Stated::new(r.iter().map(|x| (x & 31) as u8)))));
         drop(stated);
         done(&format!("{lang}: {} linked pairs, {} stated ones", t.links.len(), t.stated.len()));
         t.learn(threads);
         done(&format!("{lang}: {} rules", t.turns.len()));
         Some(Ready { tongue: t, all, named })
     }
+    /// Headwords of a dictionary that only lead to the article of another word, with that word, by their numbers: "resells" and
+    /// "resold" are there for the sake of "resell".
+    fn led(&self, d: &Of, t: &Tongue) -> Option<Vec<(u32, u32)>> {
+        let open = self.open_files(&d.info, &d.live)?;
+        let id = |fold: &str| letters(bare(fold)).and_then(|w| t.by_hash(net::hashed(&w)));
+        let (mut others, mut mains) = (Vec::new(), Vec::new());
+        d.live.words().walk(0, |n, e| {
+            if !open.roots.mains.has(n) {
+                others.extend(id(e.fold).map(|w| (e.loc, w)));
+            }
+            true
+        }).ok()?;
+        if others.is_empty() {
+            return None;
+        }
+        others.sort_unstable();
+        d.live.words().walk(0, |n, e| {
+            if open.roots.mains.has(n) && others.binary_search_by_key(&e.loc, |o| o.0).is_ok() {
+                mains.push((e.loc, id(e.fold).unwrap_or(NONE)));
+            }
+            true
+        }).ok()?;
+        mains.sort_unstable();
+        mains.dedup();
+        let mut out = Vec::new();
+        for run in others.chunk_by(|a, b| a.0 == b.0) {
+            let mut of = mains[mains.partition_point(|m| m.0 < run[0].0)..].iter().take_while(|m| m.0 == run[0].0);
+            if let (Some((_, main)), None) = (of.next(), of.next()) {
+                out.extend(run.iter().filter(|o| *main != NONE && o.1 != *main).map(|o| (o.1, *main)));
+            }
+        }
+        Some(once(out))
+    }
     /// Which words are forms of which others, and how forms are made, as all headwords of the dictionaries show it: most
     /// forms have no article of their own, and are not among the words.
     fn forms(&self, dicts: &[Of], lang: &str, t: &Tongue, threads: usize) -> (Vec<u32>, Vec<forms::Rule>) {
         let n = t.words.len();
-        let none = || (vec![NONE; n], vec![]);
         if net::knob("forms", 1.0) == 0.0 {
-            return none();
+            return (vec![NONE; n], vec![]);
         }
         let own: Vec<&Of> = dicts.iter().filter(|d| d.from == lang).collect();
         let lists: Vec<Words> = each(threads, own.len(), |i| self.single(own[i], true).map(|l| l.0)).into_iter().flatten().collect();
         let every = net::merge(&lists);
         let sets = forms::sets(&every, &lists, threads);
         drop(lists);
-        let Some(found) = forms::find(&every, &sets, threads) else { return none() };
-        let of = fill(threads, n, |w| {
-            let main = every.find(t.words.get(w)).map_or(NONE, |i| found.of[i]);
-            if main == NONE { NONE } else { t.find(every.get(main as usize)).unwrap_or(NONE) }
-        });
         let count = |of: &[u32]| of.iter().filter(|m| **m != NONE).count();
-        done(&format!(
-            "{lang}: {} of {} headwords are forms, {} of the {n} words with articles too, {} of {} dictionaries list them, {} rules",
-            count(&found.of), every.len(), count(&of), found.full, sets.len(), found.rules.len()
-        ));
-        (of, found.rules)
+        let (mut of, rules) = match forms::find(&every, &sets, threads) {
+            Some(found) => {
+                let of = fill(threads, n, |w| {
+                    let main = every.find(t.words.get(w)).map_or(NONE, |i| found.of[i]);
+                    if main == NONE { NONE } else { t.find(every.get(main as usize)).unwrap_or(NONE) }
+                });
+                done(&format!(
+                    "{lang}: {} of {} headwords are forms, {} of the {n} words with articles too, {} of {} dictionaries list them, {} rules",
+                    count(&found.of), every.len(), count(&of), found.full, sets.len(), found.rules.len()
+                ));
+                (of, found.rules)
+            }
+            None => (vec![NONE; n], vec![]),
+        };
+        // What some dictionaries only lead to another word is a form of that, if few others have an article of its own.
+        let most = net::knob("led", LED);
+        let led = once(each(threads, own.len(), |i| self.led(own[i], t)).into_iter().flatten().flatten().collect());
+        for run in led.chunk_by(|a, b| a.0 == b.0) {
+            let known = |w: u32| t.known[w as usize];
+            let (w, main) = *run.iter().max_by_key(|p| known(p.1)).unwrap();
+            if of[w as usize] == NONE && known(w) as f32 <= most * known(main) as f32 {
+                of[w as usize] = main;
+            }
+        }
+        // To the last one, if a word is a form of a form.
+        for w in 0..n {
+            for _ in 0..3 {
+                let next = if of[w] == NONE { NONE } else { of[of[w] as usize] };
+                if next != NONE && next as usize != w {
+                    of[w] = next;
+                }
+            }
+        }
+        done(&format!("{lang}: {} words are led to others, {} of the {n} words are forms", led.len(), count(&of)));
+        (of, rules)
     }
 
     /// What other languages can learn from this one, before its web is there.
@@ -495,7 +583,7 @@ impl Engine {
                 out.extend(net::hints(t, &a.voice, i, &of, &among));
             }));
             done(&format!("{lang}: {} hints", hints.len()));
-            told = net::told(n, hints, &sources);
+            told = net::told(t, hints, &sources, threads);
             done(&format!("{lang}: {} pairs told of", told.len()));
             let found = share(threads, among.len(), 64, Seen::default, |(pairs, sheet), w| {
                 let w = among.start + w as u32;
@@ -521,7 +609,7 @@ impl Engine {
                 sheet.insert(key, item);
             }
         }
-        let mut first = Rows::new(&t.known, gather(pairs), net::knob("keep", KEEP) as usize, threads);
+        let mut first = Rows::new(t, gather(pairs), net::knob("keep", KEEP) as usize, threads);
         if one.is_some() && to.is_some() {
             first.mark(t, threads);
         }

@@ -1,8 +1,9 @@
 """How many of the words that the editors of Wiktionary name with a word are in the lists: those of the app and those of the web.
 
 measure.py <lists.tsv.gz of the app> <set> <folder of the web> <editors.tsv.gz> [<lang>,…] [<word>,…]
-Prints shares among the first 10, 20, 40 and 80, and nDCG of the first 20; then the first words of both for single words. For
-languages with hard families (folder `hard`): how many of their pairs are among the first 20, 40 and anywhere, and how often a
+Prints shares among the first 10, 20, 40 and 80, and nDCG of the first 20, also for the web with what the app has more behind it,
+and for the words apart that have few and many relatives in the web; then the first words of both for single words. For languages
+with hard families (folder `hard`): how many of their pairs are among the first 20, 40 and anywhere, and how often a
 word with another form of the root is among the first 12.
 """
 import collections, gzip, math, os, sys, unicodedata
@@ -54,21 +55,28 @@ if __name__ == "__main__":
 
     both, hard = collections.defaultdict(list), collections.defaultdict(list)
     for lang in langs:
-        rows = collections.defaultdict(list)
+        rows, many = collections.defaultdict(list), collections.Counter()
         for line in open(os.path.join(web, lang + ".top.tsv"), encoding="utf-8"):
-            w, c, p = line.split("\t")[:3]
+            w, c, p, _, before = line.split("\t")[:5]
+            many[w] += float(before) > 0.031
             if float(p) >= 0.2:
                 rows[w].append(c)
         words = sorted(w for (l, w), e in named.items() if l == lang and len(e) >= 3 and (l, w) in app and w in rows)
         if not words:
             continue
-        for name, at in (("0.8.2", lambda w: app[lang, w]), ("web", lambda w: rows[w])):
+        ways = (("0.8.2", lambda w: app[lang, w]), ("web", lambda w: rows[w]), ("web+", lambda w: rows[w] + [c for c in app[lang, w] if c not in rows[w]]))
+        for name, at in ways:
             all_ = [score(at(w), named[lang, w]) for w in words]
             mean = [sum(x) / len(words) for x in zip(*all_)]
             both[name].append(mean)
             long = sum(len(at(w)) for w in words) / len(words)
             print(f"{lang} {name:6s} {len(words):4d} words ", " ".join(f"{x:.3f}" for x in mean), f" {long:.0f} words in a list")
         new = sum(len(set(rows[w][:40]) - every[lang, w]) for w in words) / len(words)
+        for a, b in (0, 60), (60, 200), (200, 10**9):
+            some = [w for w in words if a <= many[w] < b]
+            if len(some) >= 20:
+                of = [[sum(x) / len(some) for x in zip(*(score(at(w), named[lang, w]) for w in some))] for _, at in ways[:2]]
+                print(f"{lang} {len(some):4d} words with {a} relatives and more: first 10 and nDCG {of[0][0]:.3f} {of[0][4]:.3f} -> {of[1][0]:.3f} {of[1][4]:.3f}")
         t = sorted(took[lang])
         print(f"{lang} words among the first 40 of the web that no group of 0.8.2 has: {new:.1f}; 0.8.2 took {t[len(t) // 2]:.0f} ms, {t[len(t) * 9 // 10]:.0f} ms for one of ten")
         for w in show:

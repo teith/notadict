@@ -23,7 +23,7 @@ use super::{
     family::{Map, SHORT},
     forms::{Rule, NONE},
     same::Same,
-    shared::{has, likely, put_var, shape, step, var, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, LIKELY, NEW, UNSEEN},
+    shared::{has, likely, put_var, shape, step, sure, var, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, LIKELY, NEW, UNSEEN},
 };
 use crate::{bad, io::read_vec, Result, Source};
 use flate2::{read::DeflateDecoder, write::DeflateEncoder, Compression};
@@ -384,7 +384,8 @@ impl Web {
         let word = &own.word[..];
         // In the order that [`Rows`] has.
         let mut row: Vec<(Relative, f32)> = row_of(w)?.into_iter().map(|r| text(r.word).map(|t| (r, t.heard[0]))).collect::<Option<_>>()?;
-        row.sort_by(|(a, x), (b, y)| b.likely.total_cmp(&a.likely).then(y.total_cmp(x)).then(a.word.cmp(&b.word)));
+        let sure = likely(step(sure()));
+        row.sort_by(|(a, x), (b, y)| b.likely.min(sure).total_cmp(&a.likely.min(sure)).then(y.total_cmp(x)).then(b.likely.total_cmp(&a.likely)).then(a.word.cmp(&b.word)));
         let mut thirds: HashMap<u32, Vec<u16>> = HashMap::new();
         let mut ways: Map<Ways> = Map::default();
         for (m, _) in row.iter().take(ASKED).take_while(|r| r.0.likely >= LIKELY) {
@@ -481,12 +482,12 @@ mod tests {
         names.iter().for_each(|w| _ = words.push(&of(w)));
         let known = names.iter().map(|w| if w == "flug" { 2 } else { 1 }).collect();
         let mut t = Tongue::new(words, known, 2, 1);
-        t.masks = Masks::new(names.len(), &[]);
+        t.masks = Masks::new(names.len(), &[], None);
         t.links = joined(names.len(), vec![]);
         t.learn(1);
         let id = |w: &str| t.find(&of(w)).unwrap();
         let pairs = [("fliegen", "flug", 0.9), ("abflug", "flug", 0.9), ("fliege", "fliegen", 0.5)];
-        let mut rows = Rows::new(&t.known, pairs.map(|(a, b, p)| Rows::pack(id(a), id(b), p)).into(), 10, 1);
+        let mut rows = Rows::new(&t, pairs.map(|(a, b, p)| Rows::pack(id(a), id(b), p)).into(), 10, 1);
         rows.mark(&t, 1);
         let rules = [Rule::new("en", "st"), Rule::new("", "s")];
         let facts = [("flug", 1), ("fliege", 1), ("tor", 2), ("tür", 2), ("tör", 2)].map(|(w, text)| fact(text, id(w), 0));
