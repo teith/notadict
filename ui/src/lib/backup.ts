@@ -1,6 +1,7 @@
 // Everything the reader has made, in one file: for a new phone or just in case.
 import { backend, type DictSettings } from './backend';
 import { load } from './settings.svelte.ts';
+import { packIcons, unpackIcons } from './own-icons.svelte.ts';
 
 const KEYS = ['prefs', 'favorites', 'notes', 'learn', 'stats', 'recent', 'closed', 'tabs'];
 
@@ -10,6 +11,7 @@ export async function pack() {
     const v = load<unknown>(k, null);
     if (v !== null) data[k] = v;
   }
+  Object.assign(data, packIcons());
   // The core keeps these itself.
   const dicts = await backend.call('settings', {});
   return JSON.stringify({ app: 'dict', made: new Date().toISOString(), data, dicts }, null, 1) + '\n';
@@ -32,5 +34,6 @@ export async function unpack(text: string) {
     if (k === 'prefs' && v && typeof v === 'object') Object.assign(v, { scripts: false, wikiPictures: false });
     if (v && typeof v === 'object') localStorage.setItem(k, JSON.stringify(v));
   }
+  unpackIcons(file.data);
   return true;
 }

@@ -1,5 +1,6 @@
 <script module lang="ts">
   import { backend, type Dict, type Picture } from './backend';
+  import { ownIcon } from './own-icons.svelte.ts';
 
   /** Those that have no picture. */
   let bare = new Set<string>();
@@ -28,12 +29,13 @@
 </script>
 
 <script lang="ts">
-  // The dictionary's own picture, or the first letter of its name.
+  // The picture that the reader has chosen, the dictionary's own one, or the first letter of its name.
   let { id, name, dark, ready = true, size = 32 }: { id: string; name: string; dark: boolean; ready?: boolean; size?: number } = $props();
 
-  let src = $derived(there(id) ?? '');
+  let mine = $derived(ownIcon(id));
+  let src = $derived(mine || there(id) || '');
   $effect(() => {
-    if (!ready) return;
+    if (!ready || mine) return;
     const now = there(id);
     if (now !== undefined) return void (src = now);
     let stale = false;

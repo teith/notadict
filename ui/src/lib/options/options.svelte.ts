@@ -105,7 +105,9 @@ export const options: Option[] = [
 
   { part: 'bars', name: 'bars', about: 'barsAbout', find: 'findBars', kind: 'view', view: BarsLink },
   { part: 'bars', name: 'setSearchLow', about: 'setSearchLowAbout', kind: 'toggle', key: 'searchLow' },
-  { part: 'bars', name: 'setTabs', about: 'setTabsAbout', kind: 'choose', key: 'tabs', choices: () => [['strip', t('tabsStrip')], ['cards', t('tabsCards')]] },
+  { part: 'bars', name: 'setTabs', about: 'setTabsAbout', kind: 'choose', key: 'tabs', choices: () => [['strip', t('tabsStrip')], ['low', t('tabsLow')], ['cards', t('tabsCards')]] },
+  { part: 'bars', name: 'setDictIcons', about: 'setDictIconsAbout', kind: 'choose', key: 'dictIcons', choices: () => [['', t('off')], ['top', t('tabsStrip')], ['low', t('tabsLow')]] },
+  { part: 'bars', name: 'setDictNames', about: 'setDictNamesAbout', when: () => !!prefs.dictIcons, kind: 'toggle', key: 'dictNames' },
   { part: 'bars', name: 'setEachTab', about: 'setEachTabAbout', kind: 'toggle', key: 'eachTab' },
   { part: 'bars', name: 'setBehind', about: 'setBehindAbout', kind: 'toggle', key: 'tabsBehind' },
   { part: 'bars', name: 'setHideBars', find: 'findHideBars', kind: 'toggle', key: 'hideBars' },

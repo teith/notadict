@@ -974,6 +974,9 @@ fn icons_sounds_and_stray_indexes() {
             (".git/x.index", b"DIRC".to_vec()),
             ("c.index", b"cat\tA\tD\n".to_vec()),
             ("c.dict", b"cat".to_vec()),
+            ("b.webp", b"RIFF1234WEBPVP8 ".to_vec()),
+            ("D/dict.xdxf", "<xdxf lang_from=\"ENG\" lang_to=\"ENG\" format=\"visual\"><full_name>D</full_name><ar><k>cat</k>d</ar></xdxf>".into()),
+            ("D/icon16.png", b"\x89PNG picture".to_vec()),
         ]))),
         Arc::new(Mem::default()),
     );
@@ -984,9 +987,11 @@ fn icons_sounds_and_stray_indexes() {
         assert_eq!(d["state"], "ready", "{d}");
         ids.insert(d["path"].as_str().unwrap().to_string(), d["id"].clone());
     }
-    assert_eq!(ids.len(), 3);
+    assert_eq!(ids.len(), 4);
     assert_eq!(call("icon", json!({ "id": ids["a.dsl"] }))["mime"], "image/bmp");
-    assert_eq!(call("icon", json!({ "id": ids["b.dsl"] })), Value::Null);
+    assert_eq!(call("icon", json!({ "id": ids["b.dsl"] }))["mime"], "image/webp");
+    assert_eq!(call("icon", json!({ "id": ids["D/dict.xdxf"] }))["mime"], "image/png");
+    assert_eq!(call("icon", json!({ "id": ids["c.index"] })), Value::Null);
     assert_eq!(call("media", json!({ "id": ids["a.dsl"], "name": "cat.spx" }))["mime"], "audio/wav");
 }
 

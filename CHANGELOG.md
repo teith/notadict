@@ -32,6 +32,14 @@
 - You can also type it, as in the other searches: "befund" in quotes finds the exact word, befund* finds words that begin with it, and *fund finds words that end with it.
 - Words that a dictionary splits into syllables, such as "be·fin·den", are now found too.
 - Backups now include the order of your dictionaries, which of them are turned off, and the languages you set for them. You can load a backup before or after choosing the dictionary folder. Backups made in earlier versions don't have this, so save a new one.
+**Tabs**
+- The tab strip can be at the bottom, in one block with the buttons and, if you moved it there, the search bar. It hides while the keyboard is open. Turn it on in Settings → Tabs and bars → “Tab style on phones”. On wide screens the strip stays at the top.
+
+**Articles**
+- A thin strip can show the icons of all dictionaries that have the word, above the article or at the bottom. Tap an icon to go to that dictionary, long-press it for its menu, and swipe sideways if there are more. Turn it on in Settings → Tabs and toolbars → “Dictionary icons”. The pop-up window doesn't have it.
+- “Names next to the icons” adds the dictionaries' names to the strip, which stays just as thin.
+- You can choose your own icon for any dictionary: open the dictionary's page and tap “Choose an icon”. Your icons are included in backups.
+- Icons in more formats are picked up automatically: JPEG, WebP and GIF files named like the dictionary, and the icons that come with XDXF dictionaries.
 
 ## 0.8.1
 

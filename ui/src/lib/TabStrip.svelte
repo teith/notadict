@@ -6,10 +6,12 @@
 
   import { prefs } from './settings.svelte.ts';
 
-  let { tabs, tab, wide, onopen, onclose, onnew }: {
+  let { tabs, tab, wide, low = false, onopen, onclose, onnew }: {
     tabs: Tab[];
     tab: number;
     wide: boolean;
+    /** It stands in the block at the bottom. */
+    low?: boolean;
     onopen: (t: Tab) => void;
     onclose: (t: Tab) => void;
     onnew: () => void;
@@ -23,7 +25,7 @@
   });
 </script>
 
-<div class={['strip', { wide }]} bind:this={strip} role="tablist">
+<div class={['strip', { wide, low }]} bind:this={strip} role="tablist">
   {#each tabs as item (item.id)}
     <div class={['tab', { on: item.id === tab }]} data-tab={item.id}>
       <button class="open" dir="auto" role="tab" aria-selected={item.id === tab} onclick={() => onopen(item)}
@@ -118,5 +120,16 @@
   }
   .new:active {
     background: var(--m3-surface-highest);
+  }
+  /* On the block itself, like the field there. Tabs that do not fit end inside of it. */
+  .low {
+    height: 36px;
+    margin: 2px 8px 6px;
+    padding: 0;
+    border-radius: 12px;
+  }
+  .low .tab:not(.on),
+  .low .new:not(:active) {
+    background: var(--bg);
   }
 </style>
