@@ -1093,11 +1093,7 @@
   const toUpdates = () => go({ at: 'setting', part: 'data' });
   function lookForUpdates() {
     if (document.visibilityState !== 'visible') return;
-    if (prefs.updates) return void lookDaily?.(({ version }) => say(t('updateFound', version), { label: t('updateGet'), run: () => { toUpdates(); getSeen?.(); } }, 12_000));
-    // Once and never again, and not to somebody who only looks around.
-    if (prefs.updatesOffered || tried < ENOUGH || notice) return;
-    prefs.updatesOffered = true;
-    say(t('updatesOffer'), { label: t('updatesAllow'), run: () => { prefs.updates = true; lookForUpdates(); } }, 12_000);
+    void lookDaily?.(({ version }) => say(t('updateFound', version), { label: t('updateGet'), run: () => { toUpdates(); getSeen?.(); } }, 12_000));
   }
   $effect(() => {
     if (!backend.update || popup || !lookDaily) return;

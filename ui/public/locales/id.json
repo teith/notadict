@@ -605,8 +605,6 @@
  "updateReady": "Versi {0} siap dipasang",
  "updateInstall": "Pasang",
  "updateFailed": "Aplikasi tidak dapat diperbarui: {0}",
- "updatesOffer": "Periksa versi baru di GitHub sekali sehari?",
- "updatesAllow": "Aktifkan",
  "badNet": "Tidak dapat terhubung ke server",
  "findUpdates": "pembaruan perbarui unduh versi rilis github internet",
  "aboutApp": "Tentang aplikasi",

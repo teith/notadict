@@ -605,8 +605,6 @@
  "updateReady": "نسخهٔ {0} آمادهٔ نصب است",
  "updateInstall": "نصب",
  "updateFailed": "برنامه به‌روزرسانی نشد: {0}",
- "updatesOffer": "روزی یک بار نسخه‌های جدید در GitHub بررسی شود؟",
- "updatesAllow": "روشن کردن",
  "badNet": "اتصال به سرور ممکن نیست",
  "findUpdates": "به‌روزرسانی بارگیری دانلود نسخه github اینترنت",
  "aboutApp": "درباره برنامه",

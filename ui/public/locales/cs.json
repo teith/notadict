@@ -605,8 +605,6 @@
  "updateReady": "Verze {0} je připravena k instalaci",
  "updateInstall": "Nainstalovat",
  "updateFailed": "Aplikaci se nepodařilo aktualizovat: {0}",
- "updatesOffer": "Hledat jednou denně nové verze na GitHubu?",
- "updatesAllow": "Zapnout",
  "badNet": "Server není dostupný",
  "findUpdates": "aktualizace stáhnout verze vydání github internet",
  "aboutApp": "O aplikaci",

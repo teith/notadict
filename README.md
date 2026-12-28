@@ -176,7 +176,7 @@ Not supported yet: MDict 3.0 and MDX files locked with a registration key.
 ## Privacy
 
 - **No accounts, ads or analytics.** Favourites, notes, history and statistics stay on your device. You can turn statistics off and delete them.
-- **The internet is used for two things only:** images and recordings in wiki dictionaries (Slob), and new versions of the app from this page. Both happen only when you request or allow them.
+- **The internet is used for two things only.** Once a day, the app checks this page on GitHub for a new version; it sends nothing about you or your device, and you can turn this off in Settings → History and data. A new version is downloaded only when you tap "Update". Images and recordings in wiki dictionaries (Slob) are loaded only when you request or allow it.
 - **Articles are isolated.** Each dictionary runs in its own frame, with no access to the network, the app or other dictionaries.
 - **Your files are safe.** The app only reads your dictionaries. It never deletes them unless you tell it to.
 

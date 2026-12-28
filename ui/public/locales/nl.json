@@ -605,8 +605,6 @@
  "updateReady": "Versie {0} kan worden geïnstalleerd",
  "updateInstall": "Installeren",
  "updateFailed": "De app kon niet worden bijgewerkt: {0}",
- "updatesOffer": "Eén keer per dag op GitHub zoeken naar nieuwe versies?",
- "updatesAllow": "Inschakelen",
  "badNet": "Kan de server niet bereiken",
  "findUpdates": "update bijwerken downloaden versie github internet",
  "aboutApp": "Over de app",

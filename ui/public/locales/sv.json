@@ -605,8 +605,6 @@
  "updateReady": "Version {0} är klar att installera",
  "updateInstall": "Installera",
  "updateFailed": "Det gick inte att uppdatera appen: {0}",
- "updatesOffer": "Söka efter nya versioner på GitHub en gång om dagen?",
- "updatesAllow": "Slå på",
  "badNet": "Det går inte att nå servern",
  "findUpdates": "uppdatera uppdatering ladda ner version github internet",
  "aboutApp": "Om appen",

@@ -605,8 +605,6 @@
  "updateReady": "Phiên bản {0} đã sẵn sàng để cài đặt",
  "updateInstall": "Cài đặt",
  "updateFailed": "Không cập nhật được ứng dụng: {0}",
- "updatesOffer": "Kiểm tra phiên bản mới trên GitHub mỗi ngày một lần?",
- "updatesAllow": "Bật",
  "badNet": "Không kết nối được với máy chủ",
  "findUpdates": "cập nhật nâng cấp tải xuống phiên bản github internet",
  "aboutApp": "Giới thiệu ứng dụng",

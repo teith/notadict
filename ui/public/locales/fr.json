@@ -605,8 +605,6 @@
  "updateReady": "La version {0} est prête à être installée",
  "updateInstall": "Installer",
  "updateFailed": "Impossible de mettre à jour l’application : {0}",
- "updatesOffer": "Rechercher les nouvelles versions sur GitHub une fois par jour ?",
- "updatesAllow": "Activer",
  "badNet": "Serveur injoignable",
  "findUpdates": "mise à jour télécharger version github internet",
  "aboutApp": "À propos de l’application",

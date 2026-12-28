@@ -605,8 +605,6 @@
  "updateReady": "{0} 버전을 설치할 수 있습니다",
  "updateInstall": "설치",
  "updateFailed": "앱을 업데이트하지 못했습니다: {0}",
- "updatesOffer": "하루에 한 번 GitHub에서 새 버전을 확인할까요?",
- "updatesAllow": "켜기",
  "badNet": "서버에 연결할 수 없습니다",
  "findUpdates": "업데이트 다운로드 버전 릴리스 github 인터넷",
  "aboutApp": "앱 정보",

@@ -605,8 +605,6 @@
  "updateReady": "{0} sürümü yüklenmeye hazır",
  "updateInstall": "Yükle",
  "updateFailed": "Uygulama güncellenemedi: {0}",
- "updatesOffer": "Günde bir kez GitHub’da yeni sürüm aransın mı?",
- "updatesAllow": "Aç",
  "badNet": "Sunucuya ulaşılamıyor",
  "findUpdates": "güncelleme indir sürüm github internet",
  "aboutApp": "Uygulama hakkında",

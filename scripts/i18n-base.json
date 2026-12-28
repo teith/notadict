@@ -605,8 +605,6 @@
  "updateReady": "Version {0} is ready to install",
  "updateInstall": "Install",
  "updateFailed": "Couldn’t update the app: {0}",
- "updatesOffer": "Check GitHub for new versions once a day?",
- "updatesAllow": "Turn on",
  "badNet": "Can’t reach the server",
  "findUpdates": "update upgrade download release version github internet",
  "aboutApp": "About",

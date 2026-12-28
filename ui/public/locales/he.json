@@ -605,8 +605,6 @@
  "updateReady": "גרסה {0} מוכנה להתקנה",
  "updateInstall": "התקנה",
  "updateFailed": "לא ניתן לעדכן את האפליקציה: {0}",
- "updatesOffer": "לבדוק פעם ביום אם יש גרסאות חדשות ב-GitHub?",
- "updatesAllow": "הפעלה",
  "badNet": "אין חיבור לשרת",
  "findUpdates": "עדכון שדרוג הורדה גרסה github אינטרנט",
  "aboutApp": "אודות האפליקציה",

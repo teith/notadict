@@ -605,8 +605,6 @@
  "updateReady": "{0} 版可以安装了",
  "updateInstall": "安装",
  "updateFailed": "无法更新应用：{0}",
- "updatesOffer": "每天在 GitHub 上检查一次新版本？",
- "updatesAllow": "开启",
  "badNet": "无法连接服务器",
  "findUpdates": "更新 升级 下载 版本 github 网络",
  "aboutApp": "关于应用",

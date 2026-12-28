@@ -605,8 +605,6 @@
  "updateReady": "الإصدار {0} جاهز للتثبيت",
  "updateInstall": "تثبيت",
  "updateFailed": "تعذّر تحديث التطبيق: {0}",
- "updatesOffer": "هل تريد البحث عن إصدارات جديدة على GitHub مرة في اليوم؟",
- "updatesAllow": "تفعيل",
  "badNet": "تعذّر الاتصال بالخادم",
  "findUpdates": "تحديث ترقية تنزيل إصدار نسخة github إنترنت",
  "aboutApp": "حول التطبيق",

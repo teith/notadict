@@ -605,8 +605,6 @@
  "updateReady": "A(z) {0} verzió telepíthető",
  "updateInstall": "Telepítés",
  "updateFailed": "Nem sikerült frissíteni az alkalmazást: {0}",
- "updatesOffer": "Keressünk naponta egyszer új verziót a GitHubon?",
- "updatesAllow": "Bekapcsolás",
  "badNet": "A kiszolgáló nem érhető el",
  "findUpdates": "frissítés letöltés verzió kiadás github internet",
  "aboutApp": "Az alkalmazásról",

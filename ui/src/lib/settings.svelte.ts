@@ -86,9 +86,7 @@ const defaults = {
   /** The reader was told once that there is such a setting. */
   picturesOffered: false,
   /** The app looks for new versions of itself. */
-  updates: false,
-  /** The reader was asked once whether it should. */
-  updatesOffered: false,
+  updates: true,
   tapWord: true,
   /** Two taps on an empty place of an article leave only its dictionary, two more bring back the others. */
   doubleTap: false,
@@ -197,7 +195,7 @@ const defaults = {
 export type Prefs = typeof defaults;
 
 /** Grows when a default changes for those who already have the app. */
-const VERSION = 9;
+const VERSION = 10;
 const kept = load<Partial<Prefs> & { version?: number }>('prefs', {});
 if ((kept.version ?? 0) < 4) delete kept.tabs;
 if ((kept.version ?? 0) < 5) delete kept.holdTab;
@@ -213,6 +211,8 @@ if ((kept.version ?? 0) < 6) {
 // Trial builds turned these on for everybody.
 if (kept.version === 7) delete kept.hideBars;
 if ((kept.version ?? 0) < 9) kept.tiedUsed = !!kept.panelRelated;
+// Trial builds had it off until the reader was asked.
+if ((kept.version ?? 0) < 10) delete kept.updates;
 
 export const prefs: Prefs & { version: number } = $state({ ...defaults, theme: load('theme', ''), ...kept, version: VERSION });
 /** Whether all dictionaries are to be read for related words. */
