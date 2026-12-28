@@ -569,7 +569,9 @@
   $effect(() => {
     if (prefs.deep === deep) return;
     deep = prefs.deep;
-    void backend.call('fit', { deep }).then(() => query && screen.at === 'search' && suggest(), fail);
+    void backend.call('fit', { deep }).then(() => {
+      if (query && screen.at === 'search') void suggest();
+    }, fail);
   });
   /** From words to the text of articles. The same query, and no step of its own on the way back. */
   function inTexts() {
