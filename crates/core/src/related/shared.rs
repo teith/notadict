@@ -185,29 +185,39 @@ impl Keys {
 /// What one dictionary says of the words of a language.
 pub struct Voice {
     pub facts: Vec<u64>,
+    /// The same of words inside of longer texts, those that have kin in their language.
+    inner: Vec<u64>,
     /// Words that it says anything of.
     pub seen: Vec<u64>,
     n: f32,
 }
 impl Voice {
-    pub fn new(mut facts: Vec<u64>, words: usize) -> Voice {
-        facts.sort_unstable();
-        facts.dedup_by_key(|f| *f >> KIND);
+    pub fn new(mut facts: Vec<u64>, mut inner: Vec<u64>, words: usize) -> Voice {
+        for facts in [&mut facts, &mut inner] {
+            facts.sort_unstable();
+            facts.dedup_by_key(|f| *f >> KIND);
+        }
         let mut seen = vec![0u64; words.div_ceil(64)];
         for f in &facts {
             seen[word_of(*f) as usize / 64] |= 1 << (word_of(*f) % 64);
         }
         let n = seen.iter().map(|x| x.count_ones()).sum::<u32>().max(1) as f32;
-        Voice { facts, seen, n }
+        Voice { facts, inner, seen, n }
     }
     fn groups(&self) -> impl Iterator<Item = &[u64]> {
         self.facts.chunk_by(|a, b| text_of(*a) == text_of(*b))
     }
-    /// The words that have a text, from the given place on.
-    fn group(&self, from: usize, text: u64) -> &[u64] {
-        let from = from + self.facts[from..].partition_point(|f| text_of(*f) < text);
-        let rest = &self.facts[from..];
-        &rest[..rest.iter().take_while(|f| text_of(**f) == text).count()]
+    /// The words that have a text, by itself or inside of a longer one.
+    fn group(&self, text: u64, out: &mut Vec<u32>) {
+        out.clear();
+        for facts in [&self.facts, &self.inner] {
+            let from = facts.partition_point(|f| text_of(*f) < text);
+            out.extend(facts[from..].iter().take_while(|f| text_of(**f) == text).map(|f| word_of(*f)));
+        }
+        if !self.inner.is_empty() {
+            out.sort_unstable();
+            out.dedup();
+        }
     }
     /// A sixteenth of the facts, always the same ones.
     pub fn sketch(&self) -> Vec<u64> {
@@ -977,24 +987,20 @@ pub fn hints(t: &Tongue, s: &Voice, number: usize, kins: &[&Kins], among: &Range
             all.extend(g[i + 1..].iter().map(|f| word_of(*f)).filter(|b| near(a, *b)).map(|b| (pair(a, b), rare, 0.0)));
         }
     }
-    for kins in kins {
-        let mut at = 0;
-        for run in kins.chunk_by(|a, b| a.0 == b.0) {
-            at += s.facts[at..].partition_point(|f| text_of(*f) < run[0].0);
-            let one = s.group(at, run[0].0);
-            if one.is_empty() || one.len() > beside {
+    let (mut one, mut other) = (Vec::new(), Vec::new());
+    for run in kins.iter().flat_map(|k| k.chunk_by(|a, b| a.0 == b.0)) {
+        s.group(run[0].0, &mut one);
+        if one.is_empty() || one.len() > beside {
+            continue;
+        }
+        for (_, text, likely) in run {
+            s.group(*text, &mut other);
+            let rare = (s.n / (one.len() + other.len()) as f32).ln() * likely;
+            if other.is_empty() || other.len() > beside || rare < 1.0 {
                 continue;
             }
-            for (_, text, likely) in run {
-                let other = s.group(at, *text);
-                let rare = (s.n / (one.len() + other.len()) as f32).ln() * likely;
-                if other.is_empty() || other.len() > beside || rare < 1.0 {
-                    continue;
-                }
-                let has = |g: &[u64], w: u32| g.iter().any(|f| word_of(*f) == w);
-                for a in one.iter().map(|f| word_of(*f)).filter(|a| !has(other, *a)) {
-                    all.extend(other.iter().map(|f| word_of(*f)).filter(|b| near(a, *b) && !has(one, *b)).map(|b| (pair(a, b), rare, *likely)));
-                }
+            for a in one.iter().filter(|a| other.binary_search(a).is_err()) {
+                all.extend(other.iter().filter(|b| near(*a, **b) && one.binary_search(b).is_err()).map(|b| (pair(*a, *b), rare, *likely)));
             }
         }
     }

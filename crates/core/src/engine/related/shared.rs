@@ -30,7 +30,7 @@ struct Of {
     weight: f32,
 }
 /// What a dictionary says of the words of a language; `own`: it is one of that language, not one that leads there.
-struct Says {
+struct Voiced {
     voice: Voice,
     weight: f32,
     to: String,
@@ -38,12 +38,14 @@ struct Says {
 }
 struct Ready {
     tongue: Tongue,
-    all: Vec<Says>,
+    all: Vec<Voiced>,
 }
 /// Relatives in a language by the texts that stand for its words in dictionaries: as translations, and as relations.
 struct Akin {
     said: Kins,
     named: Kins,
+    /// All that `said` has, in order.
+    texts: Vec<u64>,
 }
 
 /// 37 bits of the key of a text, as the files have them.
@@ -52,6 +54,12 @@ fn text(space: Space, fold: &str) -> u64 {
 }
 fn pair(a: u32, b: u32) -> u64 {
     (a.min(b) as u64) << 32 | a.max(b) as u64
+}
+
+/// The keys of the words of a phrase, as far as `inner` has them.
+fn parts<'a>(phrase: &'a str, inner: &'a [u64]) -> impl Iterator<Item = u64> + 'a {
+    let word = move |w: &&str| !inner.is_empty() && w.len() < phrase.len() && w.chars().count() >= SHORT && w.chars().all(char::is_alphabetic);
+    phrase.split(' ').filter(word).map(|w| text(Space::Said, w)).filter(move |k| inner.binary_search(k).is_ok())
 }
 
 impl Engine {
@@ -72,27 +80,34 @@ impl Engine {
         Some((words, all))
     }
     /// All that a dictionary says, whichever files it has: the key of a text as [`text`] makes it, an entry, its note.
-    fn heard(&self, d: &Of, f: &mut dyn FnMut(u64, u32, u16)) -> Option<()> {
+    /// Words inside of longer texts come without a note, those of `inner` only, and only where the texts are kept.
+    fn heard(&self, d: &Of, inner: &[u64], f: &mut dyn FnMut(u64, u32, Option<u16>)) -> Option<()> {
         if let Some(file) = self.store.get(&Self::cache_name(&d.info, "says")) {
             let says = Says::open(file).ok()?;
             let mut w = says.walk();
             while w.step().ok()? {
                 let key = ties::key_of(w.text.iter().copied()) >> 27;
-                w.of.iter().for_each(|(entry, note)| f(key, *entry, *note));
+                w.of.iter().for_each(|(entry, note)| f(key, *entry, Some(*note)));
+                if w.text[0] == Space::Said as u8 {
+                    for key in parts(std::str::from_utf8(&w.text[1..]).ok()?, inner) {
+                        w.of.iter().for_each(|(entry, _)| f(key, *entry, None));
+                    }
+                }
             }
             return Some(());
         }
         for part in Arc::into_inner(self.open_files(&d.info, &d.live)?)?.ties? {
-            part.all(|key, entry, note| f(key >> 1, entry, note)).ok()?;
+            part.all(|key, entry, note| f(key >> 1, entry, Some(note))).ok()?;
         }
         Some(())
     }
     /// All that its articles say of the words, and the pairs of words that they state.
-    fn own_facts(&self, d: &Of, t: &Tongue, all: &[u64], named: &Keys) -> (Vec<u64>, Vec<u64>) {
+    fn own_facts(&self, d: &Of, t: &Tongue, all: &[u64], named: &Keys, inner: &[u64]) -> (Vec<u64>, Vec<u64>, Vec<u64>) {
         let ids: Vec<u32> = all.iter().map(|h| if *h == 0 { NONE } else { t.by_hash(*h).unwrap_or(NONE) }).collect();
-        let (mut facts, mut stated) = (Vec::new(), Vec::new());
-        self.heard(d, &mut |text, entry, note| {
+        let (mut facts, mut inside, mut stated) = (Vec::new(), Vec::new(), Vec::new());
+        self.heard(d, inner, &mut |text, entry, note| {
             let Some(&id) = ids.get(entry as usize).filter(|i| **i != NONE) else { return };
+            let Some(note) = note else { return inside.push(fact(text, id, 0)) };
             let note = note & 31;
             facts.push(fact(text, id, note));
             if let Some(other) = named.get(text).filter(|o| *o != id) {
@@ -104,26 +119,31 @@ impl Engine {
                 stated.push(pair(id, other) << 3 | kind);
             }
         });
-        (facts, stated)
+        (facts, inside, stated)
     }
     /// The same of a dictionary that leads to the language: the words are its translations, the texts its headwords.
-    fn turned_facts(&self, d: &Of, said: &Keys) -> Option<Vec<u64>> {
+    fn turned_facts(&self, d: &Of, said: &Keys, inner: &[u64]) -> Option<(Vec<u64>, Vec<u64>)> {
         let mut found: Vec<u64> = Vec::new();
-        self.heard(d, &mut |text, entry, note| {
+        self.heard(d, &[], &mut |text, entry, note| {
             if let Some(id) = said.get(text) {
-                found.push(fact(entry as u64, id, note & 31));
+                found.push(fact(entry as u64, id, note.unwrap_or(0) & 31));
             }
         })?;
         found.sort_unstable();
         let numbers: Vec<u32> = found.chunk_by(|a, b| text_of(*a) == text_of(*b)).map(|r| text_of(r[0]) as u32).collect();
-        let mut texts = vec![0u64; numbers.len()];
-        d.live.words().these(&numbers, |i, e| texts[i] = text(Space::Said, bare(e.fold))).ok()?;
+        let mut texts = vec![(0u64, vec![]); numbers.len()];
+        d.live.words().these(&numbers, |i, e| texts[i] = (text(Space::Said, bare(e.fold)), parts(bare(e.fold), inner).collect())).ok()?;
         let low = |f: u64| f & ((1 << 27) - 1);
-        Some(found.chunk_by(|a, b| text_of(*a) == text_of(*b)).zip(texts).flat_map(|(run, t)| run.iter().map(move |f| t << 27 | low(*f))).collect())
+        let (mut facts, mut inside) = (Vec::with_capacity(found.len()), Vec::new());
+        for (run, (whole, parts)) in found.chunk_by(|a, b| text_of(*a) == text_of(*b)).zip(texts) {
+            facts.extend(run.iter().map(|f| whole << 27 | low(*f)));
+            parts.iter().for_each(|t| inside.extend(run.iter().map(|f| t << 27 | low(*f))));
+        }
+        Some((facts, inside))
     }
 
-    /// Everything that is known of a language without the others.
-    fn prepare(&self, dicts: &[Of], lang: &str, threads: usize) -> Option<Ready> {
+    /// Everything that is known of a language without the others. `akin`: what these will tell, to know what to look for.
+    fn prepare(&self, dicts: &[Of], lang: &str, akin: &HashMap<&str, Akin>, threads: usize) -> Option<Ready> {
         let mut own: Vec<&Of> = dicts.iter().filter(|d| d.from == lang).collect();
         own.sort_by_key(|d| std::cmp::Reverse(d.live.words().count));
         let mut lists: Vec<(usize, (Words, Vec<u64>))> = gather(share(threads, own.len(), 1, Vec::new, |out, i| out.extend(self.single(own[i]).map(|l| (i, l)))));
@@ -157,18 +177,19 @@ impl Engine {
         let turned: Vec<&Of> = dicts.iter().filter(|d| d.to == lang && d.from != lang).collect();
         let work = own.len() + turned.len();
         let parts = share(threads, work, 1, || (vec![], vec![]), |(all, stated), i| {
-            let (d, facts) = match i.checked_sub(own.len()) {
-                None => {
-                    let (facts, pairs) = self.own_facts(own[i], &t, &hashes[i], &named);
-                    stated.push(pairs);
-                    (own[i], facts)
-                }
-                Some(j) => (turned[j], self.turned_facts(turned[j], &said).unwrap_or_default()),
+            let d = i.checked_sub(own.len()).map_or_else(|| own[i], |j| turned[j]);
+            let inner = akin.get(if i < own.len() { &d.to[..] } else { &d.from[..] }).map_or(&[][..], |a| &a.texts[..]);
+            let (facts, inside) = if i < own.len() {
+                let (facts, inside, pairs) = self.own_facts(d, &t, &hashes[i], &named, inner);
+                stated.push(pairs);
+                (facts, inside)
+            } else {
+                self.turned_facts(d, &said, inner).unwrap_or_default()
             };
-            let voice = Voice::new(facts, n);
+            let voice = Voice::new(facts, inside, n);
             // A handful of facts tells nothing of how rare they are.
             if voice.facts.len() >= 50 {
-                all.push((i, Says { voice, weight: d.weight, to: if i < own.len() { d.to.clone() } else { d.from.clone() }, own: i < own.len() }));
+                all.push((i, Voiced { voice, weight: d.weight, to: if i < own.len() { d.to.clone() } else { d.from.clone() }, own: i < own.len() }));
             }
         });
         drop((said, named, hashes));
@@ -177,8 +198,8 @@ impl Engine {
             all.extend(a);
             stated.extend(s);
         }
-        all.sort_by_key(|a: &(usize, Says)| a.0);
-        let mut all: Vec<Says> = all.into_iter().map(|a| a.1).collect();
+        all.sort_by_key(|a: &(usize, Voiced)| a.0);
+        let mut all: Vec<Voiced> = all.into_iter().map(|a| a.1).collect();
         done(&format!("{lang}: {} sources with {} facts", all.len(), all.iter().map(|a| a.voice.facts.len()).sum::<usize>()));
 
         let names: Vec<String> = all.iter().map(|a| a.to.clone()).collect::<BTreeSet<_>>().into_iter().collect();
@@ -225,7 +246,11 @@ impl Engine {
             all.sort_unstable_by_key(|k| (k.0, k.1));
             all
         };
-        Akin { said: by(Space::Said), named: by(Space::Named) }
+        let said = by(Space::Said);
+        let mut texts: Vec<u64> = said.iter().flat_map(|k| [k.0, k.1]).collect();
+        texts.sort_unstable();
+        texts.dedup();
+        Akin { said, named: by(Space::Named), texts }
     }
 
     /// Makes the webs of some languages. `dicts`: `{ id, from, to, weight }` for all that are there. Writes for each
@@ -250,7 +275,7 @@ impl Engine {
 
         let mut akin: HashMap<&str, Akin> = HashMap::new();
         for lang in &langs {
-            if let Some(r) = self.prepare(&dicts, lang, threads) {
+            if let Some(r) = self.prepare(&dicts, lang, &HashMap::new(), threads) {
                 let a = self.akin(&r, threads);
                 done(&format!("{lang}: {} pairs for others", a.said.len()));
                 akin.insert(*lang, a);
@@ -261,7 +286,7 @@ impl Engine {
         for _ in 1..args["rounds"].as_u64().unwrap_or(1) {
             let mut next = HashMap::new();
             for lang in langs.iter().filter(|l| akin.contains_key(*l)) {
-                let Some(r) = self.prepare(&dicts, lang, threads) else { continue };
+                let Some(r) = self.prepare(&dicts, lang, &akin, threads) else { continue };
                 if let (_, Some(rows)) = self.weave(&r, lang, &akin, [1, 2, 3].map(|n| models(*lang, n)), &HashSet::new(), None, threads)? {
                     next.insert(*lang, self.akin_of(&r.tongue, &rows, threads));
                 }
@@ -271,7 +296,7 @@ impl Engine {
         }
         let mut told = Vec::new();
         for lang in wanted.into_iter().filter(|l| akin.contains_key(l)) {
-            let Some(r) = self.prepare(&dicts, lang, threads) else { continue };
+            let Some(r) = self.prepare(&dicts, lang, &akin, threads) else { continue };
             let asked: HashSet<u32> = words.lines().filter_map(|l| l.split_once('\t')).filter(|l| l.0 == lang).filter_map(|l| r.tongue.find(&letters(l.1.split('\t').next()?)?)).collect();
             let made = self.weave(&r, lang, &akin, [1, 2, 3].map(|n| models(lang, n)), &asked, Some(out), threads)?.0;
             told.push(json!({ "lang": lang, "words": r.tongue.words.len(), "sources": r.all.len(), "made": made }));
