@@ -5,7 +5,7 @@
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { over as ended, turn } from './away';
 import { backend, type Dict } from './backend';
-import { t } from './i18n';
+import { number, t } from './i18n';
 import { prefs, setTied, tiedOn } from './settings.svelte.ts';
 
 export type Kind = 'related' | 'texts';
@@ -150,6 +150,8 @@ function go() {
 /** Whether texts of a dictionary could be searched and are wanted. */
 export const wanted = (d: Dict) => d.enabled && d.state === 'ready' && !prefs.textsNot.includes(d.id);
 export const cannot = (d: Dict) => unreadable.has(d.id);
+/** About how many megabytes the search in the texts of these takes. */
+export const roomOf = (dicts: Dict[]) => number(Math.max(1, Math.round(dicts.reduce((n, d) => n + (d.body || d.size), 0) / 2e6)));
 /** The dictionary whose texts are next. */
 function text() {
   const left = prefs.textsAhead ? (host?.dicts() ?? []).filter((d) => wanted(d) && !d.texts && !unreadable.has(d.id)).map((d) => d.id) : [];

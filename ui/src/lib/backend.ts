@@ -17,6 +17,8 @@ export interface Dict {
   own: [string, string] | null;
   path: string;
   size: number;
+  /** The size of the files with its articles: the main one may only tell about them. 0 when nobody knows yet. */
+  body: number;
   words: number;
   enabled: boolean;
   state: 'new' | 'ready' | 'error';

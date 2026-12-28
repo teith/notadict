@@ -1275,6 +1275,9 @@ fn an_article_opens_only_what_it_needs() {
     let [m, s] = ids(&e, json!({ "again": true }));
     assert_eq!(index(&e, &s), ("ready".into(), json!(2)));
     assert_eq!(index(&e, &m).0, "ready");
+    // The main file of the second one only tells about the others.
+    let bodies: Vec<_> = e.call("dicts", &json!({})).unwrap().as_array().unwrap().iter().map(|d| (d["path"].clone(), d["body"].clone())).collect();
+    assert_eq!(bodies, [(json!("plain.mdx"), json!(mdict("plain.mdx").len())), (json!("s.ifo"), json!(4))]);
 
     for lost in ["", "s.idx"] {
         let (e, opened) = start(lost);

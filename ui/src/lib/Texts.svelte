@@ -2,7 +2,7 @@
   // Search in the text of articles.
   import { backend, type Dict, type TextHit, type Within } from './backend';
   import { count, t } from './i18n';
-  import { now } from './prepare.svelte.ts';
+  import { now, roomOf } from './prepare.svelte.ts';
   import { prefs } from './settings.svelte.ts';
 
   let { query, dicts, within, onopen, onbuild, ontry }: {
@@ -50,7 +50,7 @@
   });
   /** Without those that the reader did not want. */
   let lacking = $derived(missing.filter((id) => !prefs.textsNot.includes(id)));
-  let bytes = $derived(dicts.filter((d) => lacking.includes(d.id)).reduce((n, d) => n + d.size, 0));
+  let room = $derived(roomOf(dicts.filter((d) => lacking.includes(d.id))));
 </script>
 
 <p class="about">{query ? t('textsAbout', query) : t('textsHow')}</p>
@@ -64,7 +64,7 @@
 {:else if lacking.length}
   <div class="box">
     <b>{count('textsMissing', lacking.length)}</b>
-    <span>{t('textsWhy', String(Math.max(1, Math.round(bytes / 2e6))))}</span>
+    <span>{t('textsWhy', room)}</span>
     <button class="primary" onclick={() => onbuild(lacking)}>{t('textsBuild')}</button>
   </div>
 {/if}

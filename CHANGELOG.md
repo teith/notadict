@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Turning on "Related words" on the Dictionaries screen no longer turns the side panel back on if you have turned it off. The pop-up window can then still show related words.
+- "Search in articles" no longer says that it will take up 1 MB when all dictionaries are ready, and the estimate is now right for StarDict, DICT and EPWING dictionaries.
+
 ## 0.8.2
 
 **Side panel: all dictionaries together**

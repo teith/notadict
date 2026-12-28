@@ -144,6 +144,10 @@ struct Info {
     id: String,
     path: String,
     size: u64,
+    /// The size of the files with its articles. The main one of some formats only tells about the others. 0 when that
+    /// was not looked at yet.
+    #[serde(default)]
+    body: u64,
     #[serde(flatten)]
     meta: Meta,
     words: u32,
@@ -618,6 +622,7 @@ impl Engine {
         let slots = each(paths, |(path, size)| {
             let id = hash(&path);
             let picture = formats::icon_paths(&path).find_map(|p| files.real().get(&p)).cloned();
+            let body = Self::body(&files, &path, size);
             let known = old.get(&id).filter(|s| {
                 s.info.size == size
                     && match s.info.state {
@@ -628,11 +633,12 @@ impl Engine {
                     }
             });
             if let Some(slot) = known {
-                return Slot { info: Info { picture, ..slot.info.clone() }, live: slot.live.clone() };
+                return Slot { info: Info { picture, body, ..slot.info.clone() }, live: slot.live.clone() };
             }
             let mut info = Info {
                 id,
                 size,
+                body,
                 meta: Meta::default(),
                 words: 0,
                 own: None,
@@ -726,6 +732,24 @@ impl Engine {
             Some(m)
         };
         speller.morph.get_or_init(open).as_ref()
+    }
+
+    /// How large the files with the articles are. Asked for by name: going through all files for each dictionary takes long.
+    fn body(files: &Files, main: &str, size: u64) -> u64 {
+        if formats::is_book_list(main) {
+            let dir = formats::stem(main).to_lowercase();
+            return files.real().iter().filter(|(name, _)| name.strip_prefix(&dir).is_some_and(formats::is_of_book)).map(|(_, f)| f.1).sum();
+        }
+        let main = main.to_lowercase();
+        let of = |name: String| files.real().get(&name).map(|f| f.1);
+        if let Some(base) = main.strip_suffix(".ifo").or(main.strip_suffix(".index")) {
+            return [".dict", ".dict.dz"].iter().find_map(|e| of(format!("{base}{e}"))).unwrap_or(size);
+        }
+        if let Some(base) = main.strip_suffix(".zimaa") {
+            let tails = (b'a'..=b'z').flat_map(|a| (b'a'..=b'z').map(move |b| [a, b].map(char::from)));
+            return tails.map_while(|[a, b]| of(format!("{base}.zim{a}{b}"))).sum();
+        }
+        size
     }
 
     /// The files of a dictionary besides the main one.

@@ -91,7 +91,7 @@ Formats read their lists of words in pieces (`in_pieces` in `io.rs`), not whole:
 
 ## What dictionaries are prepared for
 
-Looking words up needs the index of words. Two more things need work of their own: related words, and the search in the text of articles. They do not depend on each other, and neither is made for somebody who does not use it. Each has a switch on the Dictionaries screen (`Prepared.svelte`), where one also sees how far it is; opening "Related" for the first time turns the first one on, and "Prepare" on the screen of the search in texts the second.
+Looking words up needs the index of words. Two more things need work of their own: related words, and the search in the text of articles. They do not depend on each other, and neither is made for somebody who does not use it. Each has a switch on the Dictionaries screen (`Prepared.svelte`), where one also sees how far it is. The first switch leaves a side panel that was turned off as it is (`tiedApart`): the popup has related words too. Opening "Related" for the first time turns the first one on, and "Prepare" on the screen of the search in texts the second.
 
 `ui/src/lib/prepare.svelte.ts` is the one queue for both. One dictionary is worked on at a time. A dictionary whose related words somebody looks at goes before everything (`prepare`), then the kind that was asked for last, then the other. Neither goes on while words are indexed or within two seconds after a touch, unless the Dictionaries screen or the search in texts is open. Nothing of it may happen in the first seconds after a start.
 

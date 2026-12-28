@@ -64,7 +64,7 @@
 </script>
 
 <dl>
-  <dt>{t('infoFormat')}</dt><dd>{formatName(dict.format) || '?'}, {size(dict.size)}</dd>
+  <dt>{t('infoFormat')}</dt><dd>{formatName(dict.format) || '?'}, {size(dict.body || dict.size)}</dd>
   {#if dict.state === 'ready'}<dt>{t('infoWords')}</dt><dd>{number(dict.words)}</dd>{/if}
   <dt>{t('infoFile')}</dt><dd class="file"><span dir="ltr">{place}</span>{#if near}<button class="icon" aria-label={t('openFolder')} title={t('openFolder')} onclick={show}><Icon name="folder" /></button>{/if}<button class="icon" aria-label={t('copyPath')} title={t('copyPath')} onclick={copy}><Icon name={copied ? 'check' : 'copy'} /></button></dd>
   {#if !backend.copies}<dt>{t('infoDate')}</dt><dd>{changed(dict) ? date(new Date(changed(dict)!), { day: 'numeric', month: 'long', year: 'numeric' }) : '—'}</dd>{/if}

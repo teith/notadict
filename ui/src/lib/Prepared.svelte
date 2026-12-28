@@ -3,7 +3,7 @@
   // each other, each with a switch of its own and with what has become of it.
   import { backend, type Dict } from './backend';
   import { number, t } from './i18n';
-  import { cannot, failed, learnRead, now, over, read, wanted, wish, type Kind } from './prepare.svelte.ts';
+  import { cannot, failed, learnRead, now, over, read, roomOf, wanted, wish, type Kind } from './prepare.svelte.ts';
   import { prefs, tiedOn } from './settings.svelte.ts';
 
   let { dicts }: { dicts: Dict[] } = $props();
@@ -18,10 +18,12 @@
 
   let kinds = $derived.by(() => {
     const some = ready.filter(wanted);
-    const size = number(Math.max(1, Math.round(some.reduce((n, d) => n + (d.texts ? 0 : d.size), 0) / 2e6)));
+    const left = some.filter((d) => !d.texts && !cannot(d));
+    // Nothing more will take any room. Single dictionaries may have been made ready while the switch is off.
+    const about = left.length || !some.length ? t('prepTextsAbout', roomOf(left)) : t(some.every((d) => d.texts) ? 'prepAll' : 'prepFailed');
     return [
       row('related', t('prepRelated'), t('prepRelatedAbout'), tiedOn(), ready, (d) => read.has(d.id), over.related),
-      row('texts', t('prepTexts'), t('prepTextsAbout', size), prefs.textsAhead, some, (d) => d.texts, some.every((d) => d.texts || cannot(d))),
+      row('texts', t('prepTexts'), about, prefs.textsAhead, some, (d) => d.texts, !left.length),
     ];
   });
   function turn(kind: Kind, on: boolean) {
@@ -39,7 +41,7 @@
       : on && done === all.length ? [t('prepAll')]
       // It may also wait for the end of the start or for a quiet moment, and then there is no turn to wait for.
       : on ? [over ? t('prepFailed') : now.kind ? t('prepWaits') : '', count]
-      : [about, done ? count : ''];
+      : [about, done && done < all.length ? count : ''];
     return { kind, name, on, part: work?.part, lines: lines.filter(Boolean) };
   }
 </script>

@@ -11,7 +11,7 @@
   import { pairCodes, pairName } from './lang';
   import { language } from './language.svelte';
   import { opened } from './opened';
-  import { ask, isAsked } from './prepare.svelte.ts';
+  import { ask, isAsked, roomOf } from './prepare.svelte.ts';
   import Prepared from './Prepared.svelte';
   import { prefs, type Group } from './settings.svelte.ts';
   import Pull from './Pull.svelte';
@@ -214,9 +214,8 @@
   function readTexts() {
     const again = !unread.length;
     const them = again ? readable : unread;
-    const size = String(Math.max(1, Math.round(them.reduce((n, d) => n + d.size, 0) / 2e6)));
     // Doing it anew takes no more space than before.
-    if (confirm(again ? t('textsAgain') : `${count('textsMissing', them.length)}\n\n${t('textsWhy', size)}`)) ask(them.map((d) => d.id), again);
+    if (confirm(again ? t('textsAgain') : `${count('textsMissing', them.length)}\n\n${t('textsWhy', roomOf(them))}`)) ask(them.map((d) => d.id), again);
   }
 
   const taken = (e: Event) => {
