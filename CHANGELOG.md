@@ -16,6 +16,12 @@
 - "Words" can also be one alphabetical list from all of these dictionaries.
 - Tapping a word opens it in all dictionaries. If you'd rather choose, turn on "Show dictionaries first": a tap then shows which dictionaries have the word, another one opens it there, and "Back" returns to the list.
 - Both lists now cover all dictionaries by default. To see just one, tap "All dictionaries" at the top of the panel and choose it, or go to Settings → Side panel. The pop-up window still shows one dictionary at a time.
+**Dictionaries**
+- Searching the list by languages, such as "ru-ru" or "fr-fr", now finds every dictionary with those languages, not just those with the pair in their name.
+- Selected dictionaries stay selected when you switch groups or search the list, so you can select a group and move it in "All". If some of them aren't in the current group, the bar shows how many are, for example "3 / 74".
+- The Dictionaries screen now shows how many dictionaries you have in total, how many are ready, how many are turned off and how many have errors. In a group, the numbers are for that group.
+- You can sort the list by the number of words, largest dictionaries first. As with the other sorting options, the search order doesn't change.
+- A new button in the selection bar selects all dictionaries on the screen: a whole group or everything your search has found.
 
 ## 0.8.1
 

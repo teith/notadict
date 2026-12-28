@@ -32,3 +32,5 @@ export function languageName(code: string) {
 }
 export const pairName = (from: string, to: string, any = t('langAny')) =>
   from || to ? `${from.toUpperCase() || any}\u202f\u2192\u202f${to.toUpperCase() || any}` : any;
+/** For searching: "ru-en". Where only one language is known, it stands for both, as in the groups by languages. */
+export const pairCodes = (from: string, to: string) => (from || to ? `${from || to}-${to || from}`.toLowerCase() : '');
