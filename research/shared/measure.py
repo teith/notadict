@@ -7,7 +7,9 @@ with hard families (folder `hard`): how many of their pairs are among the first 
 word with another form of the root is among the first 12. If made.tsv.gz of linguists.py lies beside the editors: how often the
 word that a word is made of is the first one, and among the first 3, 5 and 10.
 """
-import collections, gzip, math, os, random, sys, unicodedata
+import collections, math, os, random, sys, unicodedata
+
+from lines import lines
 
 
 def surely(gains):
@@ -31,11 +33,11 @@ def fold(s):
 
 
 if __name__ == "__main__":
-    lists, which, web, editors = sys.argv[1:5]
+    answers, which, web, editors = sys.argv[1:5]
     langs = sys.argv[5].split(",") if len(sys.argv) > 5 else sorted(f[:3] for f in os.listdir(web) if f.endswith(".top.tsv"))
-    show = [fold(w) for w in sys.argv[6].split(",")] if len(sys.argv) > 6 else []
+    show = [fold(w).replace("ß", "ss") for w in sys.argv[6].split(",")] if len(sys.argv) > 6 else []
     app, every, took = {}, {}, collections.defaultdict(list)
-    for line in gzip.open(lists, "rt", encoding="utf-8", errors="replace"):
+    for line in lines(answers):
         f = line.rstrip("\n").split("\t")
         if len(f) < 5 or f[2] != which or f[0] not in langs:
             continue
@@ -51,13 +53,13 @@ if __name__ == "__main__":
         if key not in app or len(a) > len(app[key]):
             app[key], every[key] = a, b
     named = collections.defaultdict(set)
-    for line in gzip.open(editors, "rt", encoding="utf-8"):
+    for line in lines(editors):
         lang, word, words = line.rstrip("\n").split("\t")
         if lang in langs:
-            named[lang, word] = set(words.split("|"))
+            named[lang, word] |= set(words.split("|")) - {word}
     made = {}
     if os.path.exists(parts := os.path.join(os.path.dirname(editors), "made.tsv.gz")):
-        for line in gzip.open(parts, "rt", encoding="utf-8"):
+        for line in lines(parts):
             lang, word, words = line.rstrip("\n").split("\t")
             made[lang, word] = set(words.split("|"))
 
@@ -69,7 +71,7 @@ if __name__ == "__main__":
     both, hard, base = (collections.defaultdict(list) for _ in range(3))
     for lang in langs:
         rows, many = collections.defaultdict(list), collections.Counter()
-        for line in open(os.path.join(web, lang + ".top.tsv"), encoding="utf-8"):
+        for line in lines(os.path.join(web, lang + ".top.tsv")):
             w, c, p, _, before = line.split("\t")[:5]
             many[w] += float(before) > 0.031
             if float(p) >= 0.2:
@@ -107,7 +109,7 @@ if __name__ == "__main__":
         families = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hard", lang + ".txt")
         if os.path.exists(families):
             of = collections.defaultdict(set)
-            for line in open(families, encoding="utf-8"):
+            for line in lines(families):
                 all_ = {fold(w) for w in line.replace(":", " ").split()}
                 for w in all_:
                     of[w] |= all_ - {w}

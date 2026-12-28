@@ -95,6 +95,11 @@ fn bits(mut of: u64) -> impl Iterator<Item = usize> {
 pub fn hashed(word: &[u16]) -> u64 {
     sum(word)
 }
+/// The letters of a folded word as [`family::letters`], with "ss" for "ß" as Unicode has it for comparing: "Schloß" and "Schloss" are one
+/// word, and that "Maße" and "Masse" are two the [`Twins`] know.
+pub fn letters(fold: &str) -> Option<Vec<u16>> {
+    if fold.contains('ß') { family::letters(&fold.replace('ß', "ss")) } else { family::letters(fold) }
+}
 
 /// Powers of the base of the hashes, and what undoes them.
 fn powers() -> &'static [[u64; 64]; 2] {
@@ -161,14 +166,15 @@ pub fn word_of(fact: u64) -> u32 {
 /// Numbers of words by such texts.
 pub struct Keys(Vec<u64>);
 impl Keys {
-    pub fn new(all: impl ExactSizeIterator<Item = u64>) -> Keys {
-        let mut keys = Keys(vec![0; (all.len() * 2).next_power_of_two().max(16)]);
-        for (id, text) in all.enumerate() {
+    /// `all`: the text of each word, `more`: others that stand for them too.
+    pub fn new(all: &[u64], more: &[(u64, u32)]) -> Keys {
+        let mut keys = Keys(vec![0; ((all.len() + more.len()) * 2).next_power_of_two().max(16)]);
+        for (text, id) in all.iter().copied().zip(0..).chain(more.iter().copied()) {
             let mut i = mix(text) as usize & (keys.0.len() - 1);
             while keys.0[i] != 0 {
                 i = (i + 1) & (keys.0.len() - 1);
             }
-            keys.0[i] = fact(text, id as u32, 1);
+            keys.0[i] = fact(text, id, 1);
         }
         keys
     }
@@ -1019,6 +1025,8 @@ fn beginnings(words: &Words, table: &Table, threads: usize) -> HashMap<Vec<u16>,
 /// All that is known of the words of one language.
 pub struct Tongue {
     pub words: Words,
+    /// How some of them are written with "ß" where they have "ss" here.
+    pub sharp: Vec<(u32, String)>,
     /// How many dictionaries have each word, and how many there are.
     pub known: Vec<u8>,
     dicts: f32,
@@ -1101,7 +1109,7 @@ impl Tongue {
         });
         let next = fill(threads, n, |i| if i == 0 { 0 } else { common(words.get(i - 1), words.get(i)) as u8 });
         let ends = ends.into_iter().map(|x| x.into_inner()).collect();
-        Tongue { words, known, dicts: dicts.max(1) as f32, back, rules, table, usual, strips, tails, ends, next, masks: Masks::default(), links: Pairs::default(), stated: Pairs::default(), turns: Turns::default(), twins: Twins::default(), letters: Letters::default(), heads: vec![], likes: vec![], wanted: [knob("clear", 1.6), knob("enough", 5.5)] }
+        Tongue { words, sharp: vec![], known, dicts: dicts.max(1) as f32, back, rules, table, usual, strips, tails, ends, next, masks: Masks::default(), links: Pairs::default(), stated: Pairs::default(), turns: Turns::default(), twins: Twins::default(), letters: Letters::default(), heads: vec![], likes: vec![], wanted: [knob("clear", 1.6), knob("enough", 5.5)] }
     }
     /// The masks and the links have to be there.
     pub fn learn(&mut self, threads: usize) {

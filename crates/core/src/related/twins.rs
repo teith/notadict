@@ -1,9 +1,9 @@
-//! For experiments: words that only marks tell apart, such as "fordern" and "fördern". The list of words of a language has
-//! them as one. See docs/SHARED.md.
+//! For experiments: words that only marks tell apart, such as "fordern" and "fördern", or "Masse" and "Maße". The list of words
+//! of a language has them as one. See docs/SHARED.md.
 //!
 //! Which of them are two words the dictionaries show: one that has both gives each an article of its own, and enough of
 //! those that have the one have the other too. "Mütter" stands beside "Mutter" only where all forms are listed, and of
-//! "ёлка" and "елка" each dictionary has one.
+//! "ёлка" and "елка" each dictionary has one. "Schloß" and "Schloss" stand beside each other in some, but mean the same.
 //!
 //! Which of the two a relative goes with is told by the texts first. "Protection" stands with "Schutz", not with
 //! "Schütz", and is akin to "protect", which stands with "schützen". Where no text tells it the marks do: "Förderband"
@@ -34,7 +34,7 @@ pub fn marks(word: &str, letters: &[u16]) -> Option<Marks> {
             break;
         }
         let small = c.to_lowercase().next().unwrap_or(c);
-        let bare = fold(small.encode_utf8(&mut [0; 4]));
+        let bare = if small == 'ß' { "ss".to_string() } else { fold(small.encode_utf8(&mut [0; 4])) };
         let from = at;
         for x in bare.encode_utf16() {
             if letters.get(at) != Some(&x) {
@@ -43,7 +43,7 @@ pub fn marks(word: &str, letters: &[u16]) -> Option<Marks> {
             at += 1;
         }
         // The dots of "ё" are often left out and tell nothing.
-        let marked = at == from + 1 && small != 'ё' && !bare.starts_with(small);
+        let marked = (at == from + 1 || small == 'ß') && small != 'ё' && !bare.starts_with(small);
         if marked && n < 3 && from < PLACES && small as u32 <= u16::MAX as u32 {
             out |= ((from as u64) << 16 | small as u64) << (BITS * n);
             n += 1;
@@ -57,8 +57,10 @@ fn mark(m: Marks, at: usize) -> u16 {
 }
 /// A folded word with its marks.
 pub fn written(word: &str, m: Marks) -> String {
-    let letters: Vec<u16> = word.encode_utf16().enumerate().map(|(i, c)| Some(mark(m, i)).filter(|x| *x != 0).unwrap_or(c)).collect();
-    String::from_utf16_lossy(&letters)
+    // "ß" stands for two letters.
+    let sharp = |i: usize| mark(m, i) == 'ß' as u16;
+    let letters = word.encode_utf16().enumerate().filter(|(i, _)| *i == 0 || !sharp(i - 1)).map(|(i, c)| Some(mark(m, i)).filter(|x| *x != 0).unwrap_or(c));
+    String::from_utf16_lossy(&letters.collect::<Vec<u16>>())
 }
 
 /// Of more ways to write a word than that the rarest are left out.
@@ -66,6 +68,8 @@ const WAYS: usize = 4;
 /// So many dictionaries have to have both of two words, and such a part of those that have either.
 const BOTH: usize = 2;
 const PART: f32 = 0.35;
+/// If so many of the texts of the one, or more, stand with the other too, they are one word.
+const ONE: f32 = 0.5;
 
 /// How one dictionary writes the words that have articles.
 #[derive(Default)]
@@ -129,6 +133,24 @@ impl Twins {
             out.known[w as usize / 64] |= 1 << (w % 64);
         }
         out
+    }
+    /// Those that mean the same are one word, so "Schloß" is one with "Schloss". `heard`: the texts that stand with them.
+    pub fn join(&mut self, heard: &Heard) {
+        // How many texts stand with each of them, with those that do so.
+        let mut texts: HashMap<u32, [u32; 16]> = HashMap::new();
+        heard.0.iter().for_each(|(f, ways)| texts.entry(word_of(*f)).or_default()[*ways as usize & 15] += 1);
+        self.several.retain(|w, marks| {
+            let Some(all) = texts.get(w) else { return true };
+            let of = |ways: usize| (0..16).filter(|s| s & ways == ways).map(|s| all[s]).sum::<u32>() as f32;
+            let one = (1..marks.len()).all(|i| {
+                let fewer = of(1).min(of(1 << i));
+                fewer >= 2.0 && of(1 | 1 << i) >= ONE * fewer
+            });
+            if one {
+                self.usual.insert(*w, marks[0]);
+            }
+            !one
+        });
     }
     fn knows(&self, w: u32) -> bool {
         has(&self.known, w)
@@ -373,9 +395,10 @@ fn together(said: &[u32; 16], signs: u16) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::related::shared::letters;
 
     fn of(w: &str) -> Vec<u16> {
-        fold(w).encode_utf16().collect()
+        letters(&fold(w)).unwrap()
     }
     fn signs(w: &str) -> Marks {
         marks(w, &of(w)).unwrap()
@@ -385,8 +408,8 @@ mod tests {
     fn marks_of_words() {
         assert_eq!((signs("fordern"), signs("Ёлка"), signs("до\u{301}м")), (0, 0, 0));
         assert_eq!(signs("Fördern"), signs("fo\u{308}rdern"));
-        for w in ["fördern", "côté", "część", "strauß", "año"] {
-            assert_eq!(written(&fold(w), signs(w)), w);
+        for w in ["fördern", "côté", "część", "strauß", "größenmaß", "flosse", "año"] {
+            assert_eq!(written(&String::from_utf16_lossy(&of(w)), signs(w)), w);
         }
         assert_eq!(mark(signs("côté"), 3), 'é' as u16);
         assert!(marks("ära", &of("oper")).is_none());
@@ -431,6 +454,23 @@ mod tests {
         let find = |w: &[u16]| (0..words.len()).find(|i| words.get(*i) == w).map(|i| i as u32);
         let apart = |a: &str, b: &str| t.apart((id(a), &of(a)), (id(b), &of(b)), find);
         assert!(apart("schonzeit", "verschönern") && !apart("schon", "verschönern") && !apart("fordern", "förderband") && !apart("bruder", "schon"));
+    }
+
+    #[test]
+    fn those_that_mean_the_same_are_one() {
+        let mut all: Vec<Vec<u16>> = ["masse", "massstab", "schloss"].iter().map(|w| of(w)).collect();
+        all.sort();
+        let mut words = Words::default();
+        all.iter().for_each(|w| _ = words.push(w));
+        let list = "masse maße schloss schloß maßstab";
+        let mut t = twins(&words, &[list, list, list]);
+        let id = |w: &str| (0..words.len()).find(|i| words.get(*i) == of(w)).unwrap() as u32;
+        assert_eq!((t.len(), t.several(id("maße")).unwrap()), (2, &[0, signs("maße")][..]));
+        // 1 mass, 2 crowd, 3 measure, 4 size; 5 castle, 6 lock, 7 palace.
+        let said = [("masse", 0, 1), ("masse", 0, 2), ("masse", 1, 3), ("masse", 1, 4), ("schloss", 0, 5), ("schloss", 1, 5), ("schloss", 0, 6), ("schloss", 1, 6), ("schloss", 0, 7)];
+        t.join(&Heard::new(said.map(|(w, way, text)| (fact(text, id(w), 3), 1 << way)).to_vec()));
+        assert_eq!((t.len(), t.several(id("schloss")), t.of(id("schloss"))), (1, None, &[0][..]));
+        assert!(t.several(id("masse")).is_some());
     }
 
     #[test]

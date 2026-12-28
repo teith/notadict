@@ -4,8 +4,9 @@ gap.py <lists.tsv.gz of the app> <set> <folder of the web> <editors.tsv.gz> <lan
 A table of places in both, of what kind the words are that only one of the two has among its first ten, how the other words of
 the first ten of the web look, and single examples of what was lost: word, other word, its place in 0.8.2 and in the web, belief.
 """
-import collections, gzip, os, random, sys
+import collections, os, random, sys
 
+from lines import lines
 from measure import fold
 
 NOWHERE = 10**6
@@ -21,11 +22,11 @@ def look(w, c):
 
 
 if __name__ == "__main__":
-    lists, which, web, editors, langs = sys.argv[1:6]
+    answers, which, web, editors, langs = sys.argv[1:6]
     most = int(sys.argv[6]) if len(sys.argv) > 6 else 30
     for lang in langs.split(","):
         app, rows = {}, collections.defaultdict(list)
-        for line in gzip.open(lists, "rt", encoding="utf-8", errors="replace"):
+        for line in lines(answers):
             f = line.rstrip("\n").split("\t")
             if len(f) < 5 or f[2] != which or f[0] != lang:
                 continue
@@ -38,11 +39,11 @@ if __name__ == "__main__":
             if key not in app or len(a) > len(app[key]):
                 app[key] = a
         named = {}
-        for line in gzip.open(editors, "rt", encoding="utf-8"):
+        for line in lines(editors):
             l, w, words = line.rstrip("\n").split("\t")
             if l == lang:
                 named[w] = set(words.split("|"))
-        for line in open(os.path.join(web, lang + ".top.tsv"), encoding="utf-8"):
+        for line in lines(os.path.join(web, lang + ".top.tsv")):
             f = line.split("\t", 3)
             rows[f[0]].append((f[1], float(f[2])))
         words = sorted(w for w, e in named.items() if len(e) >= 3 and w in app and w in rows)

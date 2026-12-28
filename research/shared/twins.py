@@ -12,6 +12,12 @@ import collections, gzip, json, os, sys, unicodedata
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from linguists import CODE, NAMED, WORD, fold, written
+from lines import lines
+
+
+def bare(s):
+    """As the web has a word: without marks, and with "ss" for "ß"."""
+    return fold(s).replace("ß", "ss")
 
 
 def spelled(s):
@@ -32,23 +38,24 @@ def ask(dicts, dumps, wiktionary, langs, out):
                 for line in gzip.open(path, "rt", encoding="utf-8", errors="replace"):
                     x = line.rstrip("\n").split("\t")
                     if len(x) == 5 and x[1] == "1" and spelled(x[4]):
-                        by[x[3]][spelled(x[4])].add(x[2])
+                        by[x[3].replace("ß", "ss")][spelled(x[4])].add(x[2])
                 for key, ways in by.items():
                     have[key].update(ways.keys())
                     ways = sorted(ways.items())
                     both.update((a, b) for i, (a, x) in enumerate(ways) for b, y in ways[i + 1:] if x - y and y - x)
             twins = collections.defaultdict(set)
             for (a, b), n in both.items():
-                if n >= 2 and n >= 0.35 * max(have[fold(a)][a], have[fold(b)][b]):
-                    twins[fold(a)] |= {a, b}
+                if n >= 2 and n >= 0.35 * max(have[bare(a)][a], have[bare(b)][b]):
+                    twins[bare(a)] |= {a, b}
             named = collections.defaultdict(set)
             for line in gzip.open(os.path.join(wiktionary, f"wiktionary-{CODE[lang]}.jsonl.gz"), "rt", encoding="utf-8"):
                 d = json.loads(line)
                 w = written(d["w"], lang)
-                if w in twins.get(fold(w), ()):
-                    named[w] |= {x for k in NAMED for x in (written(x, lang) for x in d.get(k, [])) if WORD.match(x) and fold(x) != fold(w)}
+                if w in twins.get(bare(w), ()):
+                    named[w] |= {x for k in NAMED for x in (written(x, lang) for x in d.get(k, [])) if WORD.match(x) and bare(x) != bare(w)}
             for key in sorted(twins):
-                if sum(1 for w in twins[key] if named[w]):
+                # Those with "ß" and "ss" are most often one word in the old spelling and in the new one.
+                if sum(1 for w in twins[key] if named[w]) > any("ß" in w for w in twins[key]):
                     for w in sorted(twins[key]):
                         f.write("\t".join([lang, key, w, "|".join(sorted(named[w]))]) + "\n")
 
@@ -58,7 +65,7 @@ def score(words, langs, webs):
     for line in open(words, encoding="utf-8"):
         lang, key, w, names = line.rstrip("\n").split("\t")
         if lang in langs:
-            rows[lang, key][w] = {fold(x) for x in names.split("|") if x}
+            rows[lang, key][w] = {bare(x) for x in names.split("|") if x}
     for web in webs:
         print(f"== {web}\n{'':6} {'words':>6} | {'named':>11}   {'its twin’s':>11}   (first ten; without marks and with them)")
         for lang in langs:
@@ -67,7 +74,7 @@ def score(words, langs, webs):
                 f = line.rstrip("\n").split("\t")
                 if f[1] == "family":
                     apart[f[0]].append(f[2])
-            for line in open(os.path.join(web, lang + ".top.tsv"), encoding="utf-8"):
+            for line in lines(os.path.join(web, lang + ".top.tsv")):
                 w, c = line.split("\t")[:2]
                 one[w].append(c)
             n, right, strange = 0, [0.0, 0.0], [0.0, 0.0]

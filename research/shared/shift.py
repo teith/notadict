@@ -5,9 +5,10 @@ Takes pairs that are in both sheets: right ones, that editors or the hard famili
 the belief of the first look differs, and which numbers are to blame: the log odds change by so much when a pair of the first
 collection gets this one number from the second. A pair is written "ziehen/zug": all its numbers in both.
 """
-import collections, gzip, math, mmap, os, random, struct, sys
+import collections, math, mmap, os, random, struct, sys
 
 from linguists import fold
+from lines import lines
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -36,7 +37,7 @@ class Sheet:
     def __init__(self, folder, lang):
         self.names = open(f"{folder}/names").read().split()
         self.size = 4 * len(self.names)
-        self.at = {tuple(line.split("\t", 2)[:2]): i for i, line in enumerate(open(f"{folder}/{lang}.tsv", encoding="utf-8", errors="replace"))}
+        self.at = {tuple(line.split("\t", 2)[:2]): i for i, line in enumerate(lines(f"{folder}/{lang}.tsv"))}
         self.file = open(f"{folder}/{lang}.x", "rb")
         self.x = mmap.mmap(self.file.fileno(), 0, access=mmap.ACCESS_READ)
 
@@ -52,14 +53,14 @@ if __name__ == "__main__":
     one, other, models, editors, langs = sys.argv[1:6]
     single = [tuple(p.split("/")) for p in sys.argv[6].split(",")] if len(sys.argv) > 6 else []
     named = collections.defaultdict(set)
-    for line in gzip.open(editors, "rt", encoding="utf-8"):
+    for line in lines(editors):
         lang, w, words = line.rstrip("\n").split("\t")
         named[lang] |= {(w, x) for x in words.split("|")}
     for lang in langs.split(","):
         a, b, model = Sheet(f"{one}", lang), Sheet(f"{other}", lang), trees(f"{models}/{lang}.1.txt")
         path = os.path.join(HERE, "hard", lang + ".txt")
         right = set(named[lang])
-        for line in open(path, encoding="utf-8") if os.path.exists(path) else ():
+        for line in lines(path) if os.path.exists(path) else ():
             family = [fold(w) for w in line.replace(":", " ").split()]
             right |= {(x, y) for x in family for y in family if x != y}
         both = [p for p in a.at if p in b.at]

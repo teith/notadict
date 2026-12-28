@@ -7,6 +7,8 @@ than 200 relatives. Then the first words of each web for single words (a languag
 """
 import collections, os, re, subprocess, sys
 
+from lines import lines
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 WHAT = ["first 10", "nDCG", "hard, first 40", "hard, anywhere", "hard, another form", "first 10, 200 relatives and more"]
 
@@ -35,5 +37,5 @@ if __name__ == "__main__":
                 print(f"{lang:4s} " + " ".join(f"{table[what].get((lang, i), '-'):>7s}" for i in range(len(names))))
     for lang, word in (w.split(":") for w in words.split(",") if w):
         for web in webs:
-            rows = (line.split("\t", 3) for line in open(os.path.join(web, lang + ".top.tsv"), encoding="utf-8"))
+            rows = (line.split("\t", 3) for line in lines(os.path.join(web, lang + ".top.tsv")))
             print(f"{word}, {os.path.basename(web)}:", ", ".join([r[1] for r in rows if r[0] == word][:24]))

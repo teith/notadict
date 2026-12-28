@@ -72,6 +72,15 @@ struct Heard {
 }
 /// A word that is asked for: as it was given, without marks, and these if they matter.
 type Asked = (String, String, Option<Marks>);
+/// The words of one dictionary.
+#[derive(Default)]
+struct Single {
+    words: Words,
+    /// The hash of the word of each entry, 0 where it has none.
+    hashes: Vec<u64>,
+    /// The words with "ß", once each: their letters and how they are written.
+    sharp: Vec<(Vec<u16>, String)>,
+}
 struct Ready {
     tongue: Tongue,
     all: Vec<Voiced>,
@@ -166,22 +175,33 @@ fn tell<'a>(of: &str, names: &[String], all: impl Iterator<Item = (&'a mut Strin
 }
 
 impl Engine {
-    /// The words of a dictionary in order, and the hash of the word of each entry, 0 where it has none. `every`: those
-    /// too whose entries only lead to others.
-    fn single(&self, d: &Of, every: bool) -> Option<(Words, Vec<u64>)> {
+    /// The words of a dictionary in order. `every`: those too whose entries only lead to others.
+    fn single(&self, d: &Of, every: bool) -> Option<Single> {
         let open = self.open_files(&d.info, &d.live)?;
         let index = d.live.words();
-        let (mut words, mut all) = (Words::default(), vec![0u64; index.count as usize]);
+        let mut out = Single { hashes: vec![0u64; index.count as usize], ..Default::default() };
         index.walk(0, |n, e| {
-            if let Some(w) = letters(bare(e.fold)) {
-                all[n as usize] = net::hashed(&w);
-                if (every || open.roots.mains.has(n)) && (words.is_empty() || words.get(words.len() - 1) < &w[..]) {
-                    words.push(&w);
+            let fold = bare(e.fold);
+            if let Some(w) = net::letters(fold) {
+                out.hashes[n as usize] = net::hashed(&w);
+                if every || open.roots.mains.has(n) {
+                    // Others have another place in the order.
+                    if fold.contains('ß') {
+                        out.sharp.push((w, fold.to_string()));
+                    } else if out.words.is_empty() || out.words.get(out.words.len() - 1) < &w[..] {
+                        out.words.push(&w);
+                    }
                 }
             }
             true
         }).ok()?;
-        Some((words, all))
+        if !out.sharp.is_empty() {
+            out.sharp = once(out.sharp);
+            let mut more = Words::default();
+            out.sharp.iter().for_each(|w| _ = more.push(&w.0));
+            out.words = net::merge(&[out.words, more]);
+        }
+        Some(out)
     }
     /// All that a dictionary says, whichever files it has: the key of a text as [`text`] makes it, an entry, its note.
     /// Words inside of longer texts come without a note, those of `inner` only, and only where the texts are kept.
@@ -341,10 +361,15 @@ impl Engine {
     fn prepare(&self, dicts: &[Of], lang: &str, akin: &HashMap<&str, Akin>, marks: bool, threads: usize) -> Option<Ready> {
         let mut own: Vec<&Of> = dicts.iter().filter(|d| d.from == lang).collect();
         own.sort_by_key(|d| std::cmp::Reverse(d.live.words().count));
-        let mut lists: Vec<(usize, (Words, Vec<u64>))> = gather(share(threads, own.len(), 1, Vec::new, |out, i| out.extend(self.single(own[i], false).map(|l| (i, l)))));
-        lists.sort_by_key(|l| l.0);
-        let own: Vec<&Of> = lists.iter().map(|l| own[l.0]).collect();
-        let (lists, hashes): (Vec<Words>, Vec<Vec<u64>>) = lists.into_iter().map(|l| l.1).unzip();
+        let mut read: Vec<(usize, Single)> = gather(share(threads, own.len(), 1, Vec::new, |out, i| out.extend(self.single(own[i], false).map(|l| (i, l)))));
+        read.sort_by_key(|l| l.0);
+        let own: Vec<&Of> = read.iter().map(|l| own[l.0]).collect();
+        let (mut lists, mut hashes, mut sharp) = (Vec::new(), Vec::new(), Vec::new());
+        for (_, l) in read {
+            lists.push(l.words);
+            hashes.push(l.hashes);
+            sharp.extend(l.sharp);
+        }
         done(&format!("{lang}: {} lists are read", own.len()));
         let mut words = net::merge(&lists);
         let sets = forms::sets(&words, &lists, threads);
@@ -367,10 +392,11 @@ impl Engine {
         let mut t = Tongue::new(words, known, sets.len(), threads);
         drop(sets);
         let n = t.words.len();
-        done(&format!("{lang}: {n} words are joined"));
+        t.sharp = once(sharp).into_iter().filter_map(|(w, written)| Some((t.find(&w)?, written))).collect();
+        done(&format!("{lang}: {n} words are joined, {} are written in another way too", t.sharp.len()));
         let keys = |space: Space| {
-            let all = fill(threads, n, |i| text(space, &t.text(i as u32)));
-            Keys::new(all.iter().copied())
+            let more: Vec<(u64, u32)> = t.sharp.iter().map(|(w, written)| (text(space, written), *w)).collect();
+            Keys::new(&fill(threads, n, |i| text(space, &t.text(i as u32))), &more)
         };
         let (said, named) = (keys(Space::Said), keys(Space::Named));
         let ids: Vec<Vec<u32>> = each(threads, own.len(), |i| hashes[i].iter().map(|h| if *h == 0 { NONE } else { t.by_hash(*h).unwrap_or(NONE) }).collect());
@@ -411,6 +437,10 @@ impl Engine {
             stands.extend(w);
         }
         let heard = twins::Heard::new(gather(stands));
+        if !t.twins.is_empty() {
+            t.twins.join(&heard);
+            done(&format!("{lang}: {} of them mean something else each", t.twins.len()));
+        }
         all.sort_by_key(|a: &(usize, Voiced)| a.0);
         let mut all: Vec<Voiced> = all.into_iter().map(|a| a.1).collect();
         done(&format!("{lang}: {} sources with {} facts", all.len(), all.iter().map(|a| a.voice.facts.len()).sum::<usize>()));
@@ -445,7 +475,7 @@ impl Engine {
     /// "resold" are there for the sake of "resell".
     fn led(&self, d: &Of, t: &Tongue) -> Option<Vec<(u32, u32)>> {
         let open = self.open_files(&d.info, &d.live)?;
-        let id = |fold: &str| letters(bare(fold)).and_then(|w| t.by_hash(net::hashed(&w)));
+        let id = |fold: &str| net::letters(bare(fold)).and_then(|w| t.by_hash(net::hashed(&w)));
         let (mut others, mut mains) = (Vec::new(), Vec::new());
         d.live.words().walk(0, |n, e| {
             if !open.roots.mains.has(n) {
@@ -482,7 +512,7 @@ impl Engine {
             return (vec![NONE; n], vec![]);
         }
         let own: Vec<&Of> = dicts.iter().filter(|d| d.from == lang).collect();
-        let lists: Vec<Words> = each(threads, own.len(), |i| self.single(own[i], true).map(|l| l.0)).into_iter().flatten().collect();
+        let lists: Vec<Words> = each(threads, own.len(), |i| self.single(own[i], true).map(|l| l.words)).into_iter().flatten().collect();
         let every = net::merge(&lists);
         let sets = forms::sets(&every, &lists, threads);
         drop(lists);
@@ -544,7 +574,24 @@ impl Engine {
     fn by_texts(&self, t: &Tongue, kins: Vec<(u32, u32, f32)>, threads: usize) -> Akin {
         let by = |space: Space| {
             let keys = fill(threads, t.words.len(), |i| text(space, &t.text(i as u32)));
-            let mut all: Kins = kins.iter().map(|(a, b, p)| (keys[*a as usize], keys[*b as usize], *p)).map(|(a, b, p)| (a.min(b), a.max(b), p)).collect();
+            let mut all: Kins = kins.iter().map(|(a, b, p)| (keys[*a as usize], keys[*b as usize], *p)).collect();
+            // All ways to write a word are akin to what it is akin to, and to each other.
+            let mut more: HashMap<u32, Vec<u64>> = HashMap::new();
+            t.sharp.iter().for_each(|(w, written)| more.entry(*w).or_default().push(text(space, written)));
+            if !more.is_empty() {
+                let none = Vec::new();
+                for (a, b, p) in &kins {
+                    let (x, y) = (more.get(a).unwrap_or(&none), more.get(b).unwrap_or(&none));
+                    let (one, other) = (keys[*a as usize], keys[*b as usize]);
+                    all.extend(x.iter().map(|x| (*x, other, *p)));
+                    all.extend(y.iter().flat_map(|y| x.iter().chain([&one]).map(move |x| (*x, *y, *p))));
+                }
+                for (w, ways) in &more {
+                    let ways: Vec<u64> = ways.iter().copied().chain([keys[*w as usize]]).collect();
+                    all.extend((1..ways.len()).flat_map(|i| ways[..i].iter().map(move |x| (*x, i))).map(|(x, i)| (x, ways[i], 1.0)));
+                }
+            }
+            all.iter_mut().for_each(|k| *k = (k.0.min(k.1), k.0.max(k.1), k.2));
             all.sort_unstable_by_key(|k| (k.0, k.1));
             all
         };
@@ -604,8 +651,9 @@ impl Engine {
             let asked: BTreeSet<Asked> = words.lines().filter_map(|l| l.split_once('\t')).filter(|l| l.0 == lang).filter_map(|l| {
                 let word = l.1.split('\t').next()?;
                 let written = word.strip_prefix('=');
-                let of = letters(&written.map_or_else(|| word.to_string(), fold))?;
-                Some((written.unwrap_or(word).to_string(), String::from_utf16_lossy(&of), written.map(|w| twins::marks(w, &of).unwrap_or(0))))
+                let of = net::letters(&written.map_or_else(|| word.to_string(), fold))?;
+                let bare = String::from_utf16_lossy(&of);
+                Some((written.unwrap_or(&bare).to_string(), bare.clone(), written.map(|w| twins::marks(w, &of).unwrap_or(0))))
             }).collect();
             let asked: Vec<Asked> = asked.into_iter().collect();
             let made = self.weave(&r, lang, &akin, [1, 2, 3].map(|n| models(lang, n)), &asked, Some((&dicts[..], out)), threads)?.0;

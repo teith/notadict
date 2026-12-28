@@ -5,21 +5,22 @@ For words with three synonyms or more: shares among the first 5, 10, 20 and 40, 
 10 are right. Then how well the meanings are parted (B-cubed precision, recall and F, beside those of one single group), and
 how many are right by the number of languages that say so. Then the first words of both for single words.
 """
-import collections, gzip, math, os, sys
+import collections, math, os, sys
+from lines import lines
 from measure import fold, surely
 
-lists, which, web, thesauri = sys.argv[1:5]
+answers, which, web, thesauri = sys.argv[1:5]
 langs = sys.argv[5].split(",") if len(sys.argv) > 5 else sorted(f[:3] for f in os.listdir(web) if f.endswith(".same.tsv"))
-show = [fold(w) for w in sys.argv[6].split(",")] if len(sys.argv) > 6 else []
+show = [fold(w).replace("ß", "ss") for w in sys.argv[6].split(",")] if len(sys.argv) > 6 else []
 truth, known = collections.defaultdict(dict), {}
-for line in gzip.open(thesauri, "rt", encoding="utf-8"):
+for line in lines(thesauri):
     lang, word, meanings = line.rstrip("\n").split("\t")
     if word == "*":
         known[lang] = set(meanings.split("|"))
     else:
         truth[lang][word] = [set(m.split("|")) for m in meanings.split("||")]
 app = {}
-for line in gzip.open(lists, "rt", encoding="utf-8", errors="replace"):
+for line in lines(answers):
     f = line.rstrip("\n").split("\t")
     if len(f) < 5 or f[2] != which or f[0] not in langs:
         continue
@@ -58,7 +59,7 @@ def mean(rows):
 over = collections.defaultdict(list)
 for lang in langs:
     rows = collections.defaultdict(list)
-    for line in open(os.path.join(web, lang + ".same.tsv"), encoding="utf-8"):
+    for line in lines(os.path.join(web, lang + ".same.tsv")):
         w, other, languages, named, sense = line.rstrip("\n").split("\t")
         other = fold(other)
         if other.isalpha() and other != fold(w):
