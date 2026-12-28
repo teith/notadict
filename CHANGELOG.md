@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+**Side panel**
+- A panel that was made wide is easy to make narrower again. A swipe that begins near its edge moves the edge; before, a finger a little beside it closed the panel. A swipe that begins farther away closes it as always.
+
 **Audio**
 - Pronunciations in dictionaries made from DWDS play again. The site moved its recordings, and the old links in the dictionaries stopped working.
 
