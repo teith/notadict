@@ -15,6 +15,7 @@ pub mod roots;
 pub mod says;
 pub mod shared;
 pub mod ties;
+pub mod web;
 
 use crate::{
     fold::{is_letter, is_word},

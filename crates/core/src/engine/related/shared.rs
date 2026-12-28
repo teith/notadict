@@ -5,18 +5,17 @@ use super::*;
 use crate::related::{
     says::Says,
     shared::{self as net, done, fact, fill, gather, share, text_of, Far, Hint, Item, Keys, Kins, Masks, Pairs, Rows, Tongue, Trees, Voice},
+    web::{self, Web},
 };
-use std::{collections::BTreeSet, fmt::Write as _, path::Path};
+use std::{collections::BTreeSet, fmt::Write as _, path::Path, time::Instant};
 
 /// Dictionaries that say what others say count for less, and from here on not at all.
 const COUNTS: f32 = 0.3;
 /// From here on the first look believes in a pair, and a list has a word.
 const FIRST: f32 = 0.1;
 const LAST: f32 = 0.2;
-/// Relatives of a word that are kept between the two looks, those that are put in order, and those that are written down.
-const KEEP: usize = 150;
-const LISTED: f32 = 200.0;
-const WRITTEN: f32 = 100.0;
+/// Relatives of a word that the first look keeps.
+const KEEP: f32 = 150.0;
 /// Relatives of a word, and how likely they are, that other languages are told of when a web is there.
 const TOLD: usize = 16;
 const LIKELY: f32 = 0.3;
@@ -320,6 +319,7 @@ impl Engine {
         let (mut pairs, mut seen, mut told) = (Vec::new(), Vec::new(), Pairs::default());
         // Some words at a time, where memory is short.
         let parts = net::knob("parts", 1.0).max(1.0) as usize;
+        let believed = net::knob("first", FIRST);
         for i in 0..parts {
             let among = (n * i / parts) as u32..(n * (i + 1) / parts) as u32;
             let hints: Vec<Hint> = gather(share(threads, r.all.len(), 1, Vec::new, |out, i| {
@@ -340,7 +340,7 @@ impl Engine {
                 let w = among.start + w as u32;
                 t.look(w, &told, &mut |item| {
                     let p = one.as_ref().map(|m| m.part(&item.x));
-                    if let Some(p) = p.filter(|p| *p >= FIRST) {
+                    if let Some(p) = p.filter(|p| *p >= believed) {
                         pairs.push(Rows::pack(w, item.word, p));
                     }
                     if asked.contains(&w) || asked.contains(&item.word) {
@@ -360,8 +360,8 @@ impl Engine {
                 sheet.insert(key, item);
             }
         }
-        let mut first = Rows::new(n, gather(pairs), KEEP, threads);
-        if one.is_some() {
+        let mut first = Rows::new(&t.known, gather(pairs), net::knob("keep", KEEP) as usize, threads);
+        if one.is_some() && out.is_some() {
             first.mark(t, threads);
         }
         done(&format!("{lang}: {} relatives after the first look", first.len()));
@@ -375,46 +375,31 @@ impl Engine {
         }
         drop(told);
 
-        // The second one, through a third word.
+        // The second one, through a third word, is taken when a word is asked for.
         let two = two.unwrap();
-        let pairs = share(threads, n, 64, || (vec![], Default::default()), |(pairs, ways), w| {
-            t.further(w as u32, &first, ways, &mut |far: Far| {
-                let p = two.part(&far.x);
-                if p >= LAST {
-                    pairs.push(Rows::pack(w as u32, far.word, p));
-                }
-            });
-        });
-        let last = Rows::new(n, gather(pairs.into_iter().map(|p| p.0).collect()), net::knob("listed", LISTED) as usize, threads);
-        done(&format!("{lang}: {} relatives after the second look", last.len()));
-        let Some(out) = out else { return Ok((Value::Null, Some(last))) };
-        // Their order, and how it is written down.
-        let ordered = |w: u32| -> Vec<(u32, f32, [f32; 9])> {
-            let mut row: Vec<(u32, f32, [f32; 9])> = last.of(w).map(|(c, p)| {
-                let shape = t.shape(w, c);
-                let before = first.of(w).find(|x| x.0 == c).map_or(0.03, |x| x.1);
-                let x = [p, before, shape[0], shape[1], shape[2], shape[3], shape[4], shape[5], shape[6]];
-                (c, three.as_ref().map_or(p, |m| m.part(&x)), x)
-            }).collect();
-            row.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-            row
-        };
-        let written = net::knob("written", WRITTEN) as usize;
-        let rows: Vec<Vec<(u32, f32)>> = fill(threads, n, |w| ordered(w as u32).into_iter().take(written).map(|x| (x.0, x.2[0])).collect());
-        done(&format!("{lang}: put in order"));
-        let file = net::save(&t.words, &rows);
-        std::fs::write(out.join(format!("{lang}.web")), &file)?;
+        let Some(out) = out else { return Ok((Value::Null, Some(first))) };
+        let file = web::save(t, &first);
         done(&format!("{lang}: a file of {} bytes", file.len()));
-        let mut lines = String::new();
-        for w in &asked {
-            for (c, place, x) in ordered(*w) {
-                let _ = write!(lines, "{}\t{}\t{:.3}\t{place:.4}", t.text(*w), t.text(c), x[0]);
-                x[1..].iter().for_each(|x| _ = write!(lines, "\t{x:.4}"));
+        std::fs::write(out.join(format!("{lang}.web")), &file)?;
+        let web = Web::open(Arc::new(file))?;
+        let (mut lines, mut took) = (String::new(), Vec::new());
+        for w in asked.iter().map(|w| t.text(*w)) {
+            let since = Instant::now();
+            let row = web.near(&w, &two, three.as_ref(), LAST).unwrap_or_default();
+            took.push(since.elapsed().as_secs_f32() * 1e3);
+            for r in row {
+                let _ = write!(lines, "{w}\t{}\t{:.4}\t{:.4}", r.word, r.likely, r.place);
+                r.x[1..].iter().for_each(|x| _ = write!(lines, "\t{x:.4}"));
                 lines.push('\n');
             }
         }
         std::fs::write(out.join(format!("{lang}.top.tsv")), lines)?;
-        Ok((json!({ "first": first.len(), "last": last.len(), "bytes": file.len() }), Some(last)))
+        took.sort_by(f32::total_cmp);
+        let part = |p: usize| took.get((took.len() * p / 100).min(took.len().saturating_sub(1))).copied().unwrap_or(0.0);
+        let [rows, texts] = *web.read.lock().unwrap();
+        let n = took.len().max(1);
+        done(&format!("{lang}: {} questions, half of them within {:.2} ms, 95 of 100 within {:.2} ms, {} blocks of rows and {} of texts for each", took.len(), part(50), part(95), rows / n, texts / n));
+        Ok((json!({ "first": first.len() }), Some(first)))
     }
 }
 
@@ -439,8 +424,6 @@ fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, first: &Rows, ways: b
         all.extend(far.keys());
         all.sort_unstable();
         all.dedup();
-        // The list of a word with many relatives is cut, but they still have it in theirs.
-        let cut = first.of(w).count() >= KEEP;
         let (mut lines, mut numbers) = (String::new(), Vec::<u8>::new());
         for c in all {
             let new;
@@ -454,15 +437,7 @@ fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, first: &Rows, ways: b
             let _ = writeln!(lines, "{}\t{}\t{}", t.text(w), t.text(c), item.from);
             item.x.iter().for_each(|x| numbers.extend(x.to_le_bytes()));
             if ways {
-                let mut x = far.get(&c).copied();
-                if x.is_none() && cut {
-                    t.further(c, first, kept, &mut |f: Far| {
-                        if f.word == w {
-                            x = Some(f.x);
-                        }
-                    });
-                }
-                x.unwrap_or(NOWHERE).iter().for_each(|x| numbers.extend(x.to_le_bytes()));
+                far.get(&c).unwrap_or(&NOWHERE).iter().for_each(|x| numbers.extend(x.to_le_bytes()));
             }
         }
         parts.push((i, lines, numbers));

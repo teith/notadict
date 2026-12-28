@@ -8,9 +8,9 @@
 //! one web of all dictionaries for each language, out of the files that they have. `dicts` has lines of a name, the language of its words, that
 //! of its translations, two more columns and a weight, and for trials how many entries away its articles stand. Without models
 //! it writes what these are learned from;
-//! `shared near <file of a web> <word>…`: what is in it.
+//! `shared near <file of a web> <folder of models> <word>…`: the relatives of a word.
 
-use dict_core::{related::{family::{self, letters, Headwords, Learner, Words}, shared, ties}, Engine, Error, Look, Result, Source, Store, Vfs};
+use dict_core::{related::{family::{self, letters, Headwords, Learner, Words}, shared, ties, web}, Engine, Error, Look, Result, Source, Store, Vfs};
 use flate2::{write::GzEncoder, Compression};
 use serde_json::{json, Value};
 use std::{
@@ -105,7 +105,7 @@ fn main() {
         ["prepare", dir, cache] => prepare(dir, cache, flag("--mode").map_or(0, |m| m.parse().unwrap()), part_of(flag("--part"))),
         ["letters", dump, plan, words, out] => letters_of(Path::new(dump), plan, words, Path::new(out)),
         ["web", dir, cache, dicts, out] => web(dir, cache, dicts, out, &flag),
-        ["near", file, ..] => near(file, &rest[2..]),
+        ["near", file, models, ..] => near(file, models, &rest[3..]),
         _ => panic!("shared dump|ask|prepare|letters|web|near …"),
     }
 }
@@ -390,13 +390,15 @@ fn web(dir: &str, cache: &str, dicts: &str, out: &str, flag: &dyn Fn(&str) -> Op
     let told = call(&e, "web", json!({ "dicts": of, "langs": langs, "asked": flag("--asked"), "models": flag("--models"), "rounds": flag("--rounds").map_or(1, |n| n.parse::<u64>().unwrap()), "threads": threads, "out": out }));
     println!("{told}");
 }
-fn near(file: &str, words: &[&str]) {
-    let web = shared::Web::open(Arc::new(File::open(file).unwrap())).unwrap();
+fn near(file: &str, models: &str, words: &[&str]) {
+    let web = web::Web::open(Arc::new(File::open(file).unwrap())).unwrap();
+    let trees = |n: usize| std::fs::read_to_string(Path::new(models).join(format!("all.{n}.txt"))).ok().and_then(|t| shared::Trees::read(&t));
+    let (two, three) = (trees(2).unwrap(), trees(3));
     for word in words {
         let since = Instant::now();
-        let row = web.of(&dict_core::fold(word));
+        let row = web.near(&dict_core::fold(word), &two, three.as_ref(), 0.25);
         let took = since.elapsed();
-        let row: Vec<String> = row.unwrap_or_default().iter().map(|(w, p)| format!("{w} {p:.2}")).collect();
+        let row: Vec<String> = row.unwrap_or_default().iter().map(|r| format!("{} {:.2}", r.word, r.likely)).collect();
         println!("{word} ({took:.0?}): {}", row.join(", "));
     }
 }

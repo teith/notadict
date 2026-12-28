@@ -25,7 +25,13 @@ Nothing in it is about any language. The trees have been taught on German, Frenc
 
 ## The file
 
-`<language>.web`: all words in blocks of 32 without what they share with the one before, then for each word its relatives in order, each as the distance in the list and a byte of belief. A question reads the block of the word and the blocks of its relatives.
+`<language>.web` (`related/web.rs`) keeps what the first look has found, not the finished lists. The second look needs no more than the rows of sixteen relatives, so it is taken when a word is asked for. Done beforehand for all words it took 4.5 GB for English and gave a file of 308 MB.
+
+- the scores of the letters;
+- all words in blocks of 32 without what they share with the one before; beside each word how many dictionaries have it and which part of the sources tell something of it;
+- the rows in packed blocks of 32 words: the relatives by their numbers in the list, a step of belief for each (64 of them, even in the logarithm of the odds), and which piece of the word it has too.
+
+A question reads the row of the word, those of its sixteen nearest relatives, and the texts of the words it finds (`Web::near`).
 
 ## When dictionaries come and go
 
