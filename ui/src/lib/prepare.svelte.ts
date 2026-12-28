@@ -239,6 +239,8 @@ async function relate(mine?: string) {
   const id = mine ?? step?.id;
   const bad = !step || step.stage === 'failed';
   if (!mine) {
+    // The popup may have read some of them.
+    if (!bad && !id) await learnRead();
     wrong = bad ? wrong + 1 : 0;
     ahead = wrong < WRONG && (bad || !!id);
     over.related = !ahead;
@@ -253,8 +255,10 @@ async function relate(mine?: string) {
     spent.delete(id);
     told.delete(id);
     turns = turns.filter((x) => x !== id);
+    // The other window may have read it meanwhile: then it is ready at the first step.
+    const news = !bad && (!!before || (!!mine && !read.has(id)));
     if (!bad) read.add(id);
-    if (!bad && before) more(id);
+    if (news) more(id);
     return;
   }
   const { stage, done } = step as Work;

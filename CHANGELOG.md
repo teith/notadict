@@ -53,6 +53,8 @@
 
 **Reading**
 - You can open a word in a new tab with a swipe: put your finger on it and swipe left. A long press can still select text at the same time. This is off by default: Settings → Touch and buttons → “Swipe from a word to open it in a new tab”.
+**Pop-up window**
+- Swipe right on an article to open “Related”, and left to go back to the article, just as with the side panel in the main window. The swipe follows the settings of the side panel: where it may start, how far to swipe, or off.
 
 ## 0.8.1
 
