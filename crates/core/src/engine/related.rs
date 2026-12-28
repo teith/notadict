@@ -1866,6 +1866,11 @@ impl Near<'_> {
         if let Some(bare) = word.trim_end_matches(|c: char| c.is_ascii_digit()).strip_suffix('_').filter(|b| b.len() + 1 < word.len()) {
             word = self.word(bare).unwrap_or(word);
         }
+        // "ENCARTA_0973", "INDEX | HELP": how a dictionary calls its own pages.
+        let page = |w: &str| w.contains('|') || w.rsplit_once('_').is_some_and(|w| w.1.len() > 1 && w.1.bytes().all(|b| b.is_ascii_digit()));
+        if page(&word) && !page(&self.shown) {
+            return;
+        }
         let mut key = fold(&word);
         let bare = bare(&key);
         if bare.len() < key.len() {

@@ -915,13 +915,15 @@ fn words_far_down_and_pages_that_are_no_words() {
     assert!(!group(&b, "abbinden", "family").contains("Abbund"), "{}", b.of("abbinden"));
 
     let b = Book::new("paul.dsl", &dsl("German", "German", &[
-        one("leben", "existieren [ref]S132[/ref] [ref]Z8000[/ref] [ref]weben[/ref]"),
+        one("leben", "existieren [ref]S132[/ref] [ref]Z8000[/ref] [ref]weben[/ref] [ref]INDEX | HELP[/ref] [ref]PAUL_0973[/ref] [ref]Tuch_2[/ref]"),
         one("weben", "ein Tuch machen"),
         one("Infinitiv, substantivierter", "[ref]leben[/ref]"),
         one("S001", "Anfang"), one("S132", "Medizin"), one("Z8000", "ein Prozessor"),
+        one("INDEX | HELP", "Hilfe"), one("PAUL_0973", "Vorwort"), one("Tuch_2", "ein Stoff"),
     ].concat())).ready();
     let leben = b.of("leben");
     assert!(!leben.contains("Infinitiv") && !leben.contains("S132"), "{leben}");
+    assert!(!leben.contains("INDEX") && !leben.contains("PAUL") && leben.contains("Tuch"), "{leben}");
     assert!(leben.contains("Z8000") && leben.contains("weben"), "{leben}");
     // Who reads such a page has what it leads to.
     assert!(b.of("Infinitiv, substantivierter").contains("leben"), "{}", b.of("Infinitiv, substantivierter"));
