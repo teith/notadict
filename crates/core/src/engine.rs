@@ -770,9 +770,11 @@ impl Engine {
         info.meta = dict.meta().clone();
         let code = |s: &str| lang::code(s).to_string();
         (info.meta.from, info.meta.to) = (code(&info.meta.from), code(&info.meta.to));
-        if info.meta.from.is_empty() || info.meta.to.is_empty() {
+        let (known, whole) = (!info.meta.from.is_empty() || !info.meta.to.is_empty(), !info.meta.from.is_empty() && !info.meta.to.is_empty());
+        if !whole {
             let file = info.path.rsplit('/').next().unwrap_or("");
-            if let Some((from, to)) = lang::guess(&info.meta.name).or_else(|| lang::guess(file.split('.').next().unwrap_or(file))) {
+            // A name with one language tells less than a dictionary that names one itself.
+            if let Some((from, to)) = lang::of_names(&info.meta.name, file).filter(|l| !known || !l.0.is_empty() && !l.1.is_empty()) {
                 (info.meta.from, info.meta.to) = (from.into(), to.into());
             }
         }

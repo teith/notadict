@@ -10,7 +10,7 @@
   import { drop, favorites, keep, kept } from './lib/favorites.svelte.ts';
   import { fit } from './lib/fit';
   import Grip from './lib/Grip.svelte';
-  import { group, joinGroups, muted, unmute, within } from './lib/groups.svelte';
+  import { group, isLang, joinGroups, muted, unmute, useLang, within } from './lib/groups.svelte';
   import { count, problem, t } from './lib/i18n';
   import { language } from './lib/language.svelte';
   import { WordList } from './lib/headwords.svelte.ts';
@@ -536,7 +536,8 @@
   // ---- search
 
   function choose(id: string) {
-    prefs.group = id;
+    if (isLang(id)) useLang(id, dicts);
+    else prefs.group = id;
     if (muted.only) unmute();
     lower();
     again();
@@ -1089,6 +1090,12 @@
   }
 
   const isNew = (d: Dict) => d.state === 'new' && d.enabled;
+  /** New dictionaries go into the groups where they belong. */
+  function regroup(all: Dict[]) {
+    joinGroups(all);
+    // Few have groups with conditions, so what these need is not in the first script.
+    if (prefs.groups.some((g) => g.rule)) void read().then(() => more.keepRules?.(all));
+  }
   /** What there is in the folders. */
   async function scan(how: { quick?: boolean; again?: boolean } = {}) {
     const next = await backend.call('refresh', how).catch(fail);
@@ -1096,7 +1103,7 @@
     // The same list must not disturb the reader.
     if (next && JSON.stringify(next) !== JSON.stringify(dicts)) dicts = next;
     // The popup would write settings that the app may be changing.
-    if (next && !popup) joinGroups(next);
+    if (next && !popup) regroup(next);
     if (!how.quick) lookedThrough();
     return next;
   }
@@ -1214,7 +1221,7 @@
   let chosen = $derived(dicts.find((d) => d.id === about));
   /** The reader has given a dictionary other languages or another name. */
   function described(all: Dict[]) {
-    joinGroups((dicts = all));
+    regroup((dicts = all));
     // Pages in memory have the names from when their words were looked up.
     const names = new Map(all.map((d) => [d.id, d.name]));
     for (const p of pages) {
@@ -1332,7 +1339,7 @@
   let out = $derived(moving && !edging ? pulled! / reach : unrolled ? 1 : 0);
   const across = (by: number) => `translateX(${language.rtl ? -by : by}px)`;
   /** Without groups there is nothing to choose from. */
-  let choosable = $derived(!!prefs.groups.length || !!muted.ids.length);
+  let choosable = $derived(!!prefs.groups.length || !!prefs.inLang || !!muted.ids.length);
   /** From the first word on: otherwise nothing shows that there are tabs, nor how to add one. */
   let strip = $derived((wide || prefs.tabs !== 'cards') && !popup && tabs.length > 0);
   let at = $derived(screen.at);
@@ -1831,7 +1838,7 @@
           {:else if screen.at === 'texts'}
             <Texts query={screen.query} {dicts} within={here} onopen={openHit} onbuild={makeTexts} ontry={(q) => { query = q; seekTexts(); }} />
           {:else}
-            <Dicts bind:dicts bind:chosen={managed} {dark} {working} {busy} onadd={add} onrefresh={update} onfolders={() => refresh()} onindex={() => index(true)} onsay={say} oninfo={(d) => { about = d.id; raise('dict'); }} />
+            <Dicts bind:dicts bind:chosen={managed} {dark} {working} {busy} onadd={add} onrefresh={update} onfolders={() => refresh()} onindex={() => index(true)} onsay={say} oninfo={(d) => { about = d.id; raise('dict'); }} onuse={choose} />
           {/if}
         </main>
         {#if screen.at === 'favorites' && main && Ends}
