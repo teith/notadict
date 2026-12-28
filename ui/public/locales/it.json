@@ -221,6 +221,8 @@
  "next": "Successivo",
  "previous": "Precedente",
  "findOnPage": "Cerca nelle voci",
+ "findExact": "Parola esatta",
+ "findCase": "Maiuscole/minuscole",
  "paste": "Cerca la parola negli appunti",
  "clipboardEmpty": "Negli appunti non c’è testo",
  "copyWord": "Copia «{0}»",

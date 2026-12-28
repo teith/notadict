@@ -1675,6 +1675,16 @@
     {/if}
   </header>{/if}
 {/snippet}
+{#snippet exactness()}
+  {#if overlay === 'find'}
+    <!-- The keyboard stays as it is. -->
+    <div class="exactness">
+      {#each ['findExact', 'findCase'] as const as key (key)}
+        <button type="button" aria-pressed={prefs[key]} onmousedown={(e) => e.preventDefault()} onclick={() => { prefs[key] = !prefs[key]; hit = 0; }}>{t(key)}</button>
+      {/each}
+    </div>
+  {/if}
+{/snippet}
 {#snippet kindsOf()}
   <!-- A choice for those who are searching; at home there is nothing to choose yet. -->
   {#if ['search', 'texts'].includes(screen.at) && !bare && !popup}
@@ -1697,7 +1707,7 @@
   <div class="top">
   <div class="fade"></div>
   <div class="bars" {@attach tall((h) => cover('above', h), at, strip, edges.top)}>
-  {#if !low}{@render field()}{@render kindsOf()}{/if}
+  {#if !low}{@render field()}{@render exactness()}{@render kindsOf()}{/if}
   {#if strip && !full && (screen.at !== 'search' || wide)}
     <TabStrip {tabs} tab={screen.at === 'word' ? tab : 0} {wide} onopen={(x) => openTab(x.id)} onclose={closeTab} onnew={newTab} />
   {/if}
@@ -1778,7 +1788,7 @@
   <div class={['foot', { alone: !footed }]} {@attach tall((h) => footed && cover('below', h), at, edges.bottom)}>
     <div class={{ dock: low }} bind:this={dock} style:transform={shift ? `translateY(${-shift}px)` : null}
       onfocusin={guess} onfocusout={fallBack}>
-      {#if low}{@render kindsOf()}{@render field()}{/if}
+      {#if low}{@render exactness()}{@render kindsOf()}{@render field()}{/if}
       {#if footed}
         {#if screen.at === 'word'}
           <footer {@attach fitted} {@attach sideways(swipe, () => (prefs.swipe === 'bar' ? swipes : undefined))} class={['tools', { bold: !prefs.captions }]}>{#each fitting('bottom') as id (id)}{@render button(id)}{/each}</footer>
@@ -1932,6 +1942,43 @@
   }
   .wide .kinds {
     width: 420px;
+  }
+  .exactness {
+    display: flex;
+    height: 44px;
+    padding: 4px 8px;
+  }
+  .exactness button {
+    min-width: 0;
+    height: 36px;
+    margin: 0 4px;
+    padding: 0 14px;
+    border: 1px solid var(--m3-outline-variant);
+    border-radius: 12px;
+    background: var(--m3-surface-high);
+    color: var(--m3-on-surface-variant);
+    font-size: 14px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .exactness [aria-pressed='true'] {
+    border-color: transparent;
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
+  }
+  :global(.reader) .exactness [aria-pressed='true'] {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .dock .exactness {
+    padding: 0 2px 8px;
+  }
+  /* It takes the place of the tabs, where they are, so that nothing moves when it comes. */
+  .exactness + :global(.strip) {
+    margin-top: -44px;
+    visibility: hidden;
   }
   .lens {
     padding: 0 0 0 16px;

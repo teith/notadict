@@ -221,6 +221,8 @@
  "next": "Próximo",
  "previous": "Anterior",
  "findOnPage": "Procurar nos verbetes",
+ "findExact": "Palavra exata",
+ "findCase": "Maiúsculas e minúsculas",
  "paste": "Procurar a palavra da área de transferência",
  "clipboardEmpty": "Não há texto na área de transferência",
  "copyWord": "Copiar “{0}”",

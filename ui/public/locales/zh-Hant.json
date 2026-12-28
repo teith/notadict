@@ -221,6 +221,8 @@
  "next": "下一個",
  "previous": "上一個",
  "findOnPage": "在詞條中尋找",
+ "findExact": "精確單字",
+ "findCase": "區分大小寫",
  "paste": "查詢剪貼簿中的單字",
  "clipboardEmpty": "剪貼簿中沒有文字",
  "copyWord": "複製「{0}」",

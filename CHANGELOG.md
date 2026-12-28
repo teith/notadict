@@ -27,6 +27,10 @@
 - The general size, in the "More" menu and in Settings, scales every dictionary and keeps the sizes you've set for individual ones.
 - A dictionary's own size is now at the top level of its page, with a button to reset it, and goes up to 300%.
 - The line you're reading stays in place while the text size changes.
+**Find in articles**
+- Two new buttons below the search field: "Exact word" skips longer words that merely contain what you typed, so "Befund" no longer stops at "befunden", and "schon" no longer finds "schön". "Match case" tells "Befund" from "befund". Both stay as you leave them.
+- You can also type it, as in the other searches: "befund" in quotes finds the exact word, befund* finds words that begin with it, and *fund finds words that end with it.
+- Words that a dictionary splits into syllables, such as "be·fin·den", are now found too.
 
 ## 0.8.1
 

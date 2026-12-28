@@ -365,6 +365,17 @@
     page.current = id;
   }
   const card = (id: string) => main.querySelector(`[data-dict="${id}"]`);
+  // A row more or less in the bars does not move what is being read. The very top moves with them, or it would be behind them.
+  // svelte-ignore state_referenced_locally
+  let covered = above;
+  $effect(() => {
+    const by = above - covered;
+    covered = above;
+    if (!by || !main || main.scrollTop < 1 || page.want || pinned || bound || (held && Date.now() < held.until)) return;
+    main.scrollTop += by;
+    lastTop = main.scrollTop;
+    if (held) held.at += by;
+  });
   /** How far below the bar at the top something is. */
   const from = (el: Element) => el.getBoundingClientRect().top - main.getBoundingClientRect().top - above;
   /** The height that is not behind the bars. */

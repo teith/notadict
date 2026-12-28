@@ -123,6 +123,10 @@ const defaults = {
   searchLow: false,
   /** The word in the field is selected when somebody goes there from an article: the first letter takes its place. */
   selectWord: false,
+  /** The search in open articles finds only the word itself, not a part of another one. */
+  findExact: false,
+  /** It tells capital letters from small ones. */
+  findCase: false,
   /** The app opens ready for typing. */
   keyboard: false,
   /** Volume keys turn pages. */

@@ -221,6 +221,8 @@
  "next": "Nästa",
  "previous": "Föregående",
  "findOnPage": "Sök i artiklarna",
+ "findExact": "Exakt ord",
+ "findCase": "Skiftlägeskänslig",
  "paste": "Slå upp ordet från urklipp",
  "clipboardEmpty": "Det finns ingen text i urklipp",
  "copyWord": "Kopiera ”{0}”",

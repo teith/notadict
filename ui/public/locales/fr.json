@@ -221,6 +221,8 @@
  "next": "Suivant",
  "previous": "Précédent",
  "findOnPage": "Chercher dans les articles",
+ "findExact": "Mot exact",
+ "findCase": "Respecter la casse",
  "paste": "Chercher le mot du presse-papiers",
  "clipboardEmpty": "Le presse-papiers ne contient pas de texte",
  "copyWord": "Copier « {0} »",

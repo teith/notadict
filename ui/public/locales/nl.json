@@ -221,6 +221,8 @@
  "next": "Volgende",
  "previous": "Vorige",
  "findOnPage": "Zoeken in artikelen",
+ "findExact": "Exact woord",
+ "findCase": "Hoofdlettergevoelig",
  "paste": "Woord van het klembord opzoeken",
  "clipboardEmpty": "Er staat geen tekst op het klembord",
  "copyWord": "‘{0}’ kopiëren",

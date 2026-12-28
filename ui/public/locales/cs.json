@@ -221,6 +221,8 @@
  "next": "Další",
  "previous": "Předchozí",
  "findOnPage": "Najít v heslech",
+ "findExact": "Přesné slovo",
+ "findCase": "Rozlišovat velikost písmen",
  "paste": "Vyhledat slovo ze schránky",
  "clipboardEmpty": "Ve schránce není text",
  "copyWord": "Kopírovat „{0}“",

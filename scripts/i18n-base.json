@@ -221,6 +221,8 @@
  "next": "Next",
  "previous": "Previous",
  "findOnPage": "Find in articles",
+ "findExact": "Exact word",
+ "findCase": "Match case",
  "paste": "Look up the word on the clipboard",
  "clipboardEmpty": "There’s no text on the clipboard",
  "copyWord": "Copy “{0}”",

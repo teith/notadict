@@ -176,7 +176,7 @@
   let searched = '';
   $effect(() => {
     if (!open) return void (searched && onmessage({ type: 'found', id, count: 0 }));
-    if (ready && (finding || searched)) send({ type: 'find', text: (searched = finding) });
+    if (ready && (finding || searched)) send({ type: 'find', text: (searched = finding), exact: prefs.findExact, cased: prefs.findCase });
   });
   $effect(() => {
     // Again after every new search: the frame forgets the current match.

@@ -221,6 +221,8 @@
  "next": "הבא",
  "previous": "הקודם",
  "findOnPage": "חיפוש בתוך הערכים",
+ "findExact": "מילה מדויקת",
+ "findCase": "התאמת רישיות",
  "paste": "חיפוש המילה שהועתקה",
  "clipboardEmpty": "אין טקסט בלוח",
  "copyWord": "העתקת “{0}”",

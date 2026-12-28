@@ -221,6 +221,8 @@
  "next": "Siguiente",
  "previous": "Anterior",
  "findOnPage": "Buscar en los artículos",
+ "findExact": "Palabra exacta",
+ "findCase": "Mayúsculas y minúsculas",
  "paste": "Buscar la palabra del portapapeles",
  "clipboardEmpty": "No hay texto en el portapapeles",
  "copyWord": "Copiar «{0}»",

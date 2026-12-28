@@ -221,6 +221,8 @@
  "next": "Następne",
  "previous": "Poprzednie",
  "findOnPage": "Znajdź w hasłach",
+ "findExact": "Dokładne słowo",
+ "findCase": "Wielkość liter",
  "paste": "Szukaj słowa ze schowka",
  "clipboardEmpty": "W schowku nie ma tekstu",
  "copyWord": "Kopiuj „{0}”",
