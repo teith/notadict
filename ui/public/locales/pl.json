@@ -193,6 +193,7 @@
  "langFrom": "Z",
  "langTo": "Na",
  "langOwn": "Przywróć języki słownika: {0}",
+ "nameOwn": "Przywróć pierwotną nazwę: {0}",
  "setLanguage": "Język",
  "setLanguageAbout": "Język menu i ustawień. Słowniki i hasła się nie zmieniają.",
  "languageSystem": "jak w systemie",

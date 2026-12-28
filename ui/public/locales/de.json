@@ -193,6 +193,7 @@
  "langFrom": "Von",
  "langTo": "Nach",
  "langOwn": "Sprachen des Wörterbuchs wiederherstellen: {0}",
+ "nameOwn": "Ursprünglichen Namen wiederherstellen: {0}",
  "setLanguage": "Sprache",
  "setLanguageAbout": "Die Sprache der Menüs und Einstellungen. Wörterbücher und Artikel bleiben unverändert.",
  "languageSystem": "wie im System",

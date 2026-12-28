@@ -193,6 +193,7 @@
  "langFrom": "源语言",
  "langTo": "目标语言",
  "langOwn": "恢复词典自带的语言：{0}",
+ "nameOwn": "恢复原名称：{0}",
  "setLanguage": "语言",
  "setLanguageAbout": "菜单和设置使用的语言。词典和词条不受影响。",
  "languageSystem": "跟随系统",

@@ -193,6 +193,7 @@
  "langFrom": "來源語言",
  "langTo": "目標語言",
  "langOwn": "恢復辭典原本的語言：{0}",
+ "nameOwn": "還原原本的名稱：{0}",
  "setLanguage": "語言",
  "setLanguageAbout": "選單和設定使用的語言。辭典和詞條不受影響。",
  "languageSystem": "跟隨系統",

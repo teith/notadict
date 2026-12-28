@@ -193,6 +193,7 @@
  "langFrom": "Từ",
  "langTo": "Sang",
  "langOwn": "Trở về ngôn ngữ gốc của từ điển: {0}",
+ "nameOwn": "Khôi phục tên gốc: {0}",
  "setLanguage": "Ngôn ngữ",
  "setLanguageAbout": "Ngôn ngữ của menu và cài đặt. Từ điển và mục từ không thay đổi.",
  "languageSystem": "theo hệ thống",

@@ -193,6 +193,7 @@
  "langFrom": "Från",
  "langTo": "Till",
  "langOwn": "Återställ ordbokens språk: {0}",
+ "nameOwn": "Återställ det ursprungliga namnet: {0}",
  "setLanguage": "Språk",
  "setLanguageAbout": "Språket i menyer och inställningar. Ordböcker och artiklar påverkas inte.",
  "languageSystem": "som i systemet",

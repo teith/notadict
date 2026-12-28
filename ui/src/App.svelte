@@ -1212,6 +1212,16 @@
   }
   let about = $state('');
   let chosen = $derived(dicts.find((d) => d.id === about));
+  /** The reader has given a dictionary other languages or another name. */
+  function described(all: Dict[]) {
+    joinGroups((dicts = all));
+    // Pages in memory have the names from when their words were looked up.
+    const names = new Map(all.map((d) => [d.id, d.name]));
+    for (const p of pages) {
+      if (p.answer?.dicts.some((d) => names.has(d.id) && names.get(d.id) !== d.name))
+        p.answer = { ...p.answer, dicts: p.answer.dicts.map((d) => ({ ...d, name: names.get(d.id) ?? d.name })) };
+    }
+  }
   async function reindex(d: Dict) {
     lower();
     working = d.id;
@@ -1918,7 +1928,7 @@
     </Sheet>
   {:else if overlay === 'dict' && chosen}
     <Sheet title={chosen.name} onclose={lower}>
-      <DictInfo dict={chosen} onchange={(all) => joinGroups((dicts = all))} onreindex={() => reindex(chosen!)} onremove={() => remove(chosen!)}
+      <DictInfo dict={chosen} onchange={described} onreindex={() => reindex(chosen!)} onremove={() => remove(chosen!)}
         onwords={() => go({ at: 'headwords', id: chosen!.id, list: new WordList() })}
         onsay={say} />
     </Sheet>

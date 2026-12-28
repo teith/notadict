@@ -193,6 +193,7 @@
  "langFrom": "Da",
  "langTo": "A",
  "langOwn": "Ripristina le lingue del dizionario: {0}",
+ "nameOwn": "Ripristina il nome originale: {0}",
  "setLanguage": "Lingua",
  "setLanguageAbout": "La lingua dei menu e delle impostazioni. Dizionari e voci non cambiano.",
  "languageSystem": "come il sistema",

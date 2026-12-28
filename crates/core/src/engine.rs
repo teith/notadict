@@ -149,6 +149,9 @@ struct Info {
     words: u32,
     /// What the dictionary itself says, when the user chose other languages.
     own: Option<(String, String)>,
+    /// What the dictionary calls itself, when the user gave it another name.
+    #[serde(default)]
+    title: Option<String>,
     enabled: bool,
     state: State,
     error: String,
@@ -301,6 +304,9 @@ struct Settings {
     /// Languages chosen by the user instead of the ones found.
     #[serde(default)]
     langs: HashMap<String, (String, String)>,
+    /// Names given by the user instead of those the dictionaries have.
+    #[serde(default)]
+    names: HashMap<String, String>,
 }
 
 /// A Hunspell dictionary among the user's files, read when first needed.
@@ -540,6 +546,7 @@ impl Engine {
             "dates" => Ok(self.dates(&args["ids"])),
             "with_sounds" => Ok(self.with_sounds()),
             "languages" => self.languages(s("id"), args),
+            "rename" => self.rename(s("id"), s("name")),
             "suggest" => self.suggest_expected(s("query"), args),
             "lookup" => self.lookup_expected(s("word"), args),
             "texts" => self.texts(s("query"), &self.chosen(args), &args["from"], args["limit"].as_u64().unwrap_or(40) as usize),
@@ -636,6 +643,7 @@ impl Engine {
                 meta: Meta::default(),
                 words: 0,
                 own: None,
+                title: None,
                 enabled: true,
                 state: State::New,
                 error: String::new(),
@@ -842,7 +850,11 @@ impl Engine {
                 None
             }
         };
-        let chosen = self.settings.lock().unwrap().langs.get(id).cloned();
+        let (chosen, name) = {
+            let s = self.settings.lock().unwrap();
+            (s.langs.get(id).cloned(), s.names.get(id).cloned())
+        };
+        info.title = name.map(|name| std::mem::replace(&mut info.meta.name, name));
         info.own = chosen.is_some().then(|| (info.meta.from.clone(), info.meta.to.clone()));
         if let Some(chosen) = chosen {
             (info.meta.from, info.meta.to) = chosen;
@@ -920,6 +932,21 @@ impl Engine {
         Ok(self.dicts())
     }
 
+    /// Gives a dictionary another name, only here: its files stay as they are. Without one it goes back to its own.
+    fn rename(&self, id: &str, name: &str) -> Result<Value> {
+        let own = self.slots.read().unwrap().iter().find(|x| x.info.id == id).map(|x| x.info.title.as_ref().unwrap_or(&x.info.meta.name).clone());
+        let Some(own) = own else { return bad("no such dictionary") };
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        {
+            let mut s = self.settings.lock().unwrap();
+            if name.is_empty() || name == own { s.names.remove(id) } else { s.names.insert(id.into(), name) };
+            self.store.put("settings.json", &serde_json::to_vec(&*s).unwrap())?;
+        }
+        self.start.forget();
+        self.apply_settings();
+        Ok(self.dicts())
+    }
+
     /// Dictionaries that are missing now, say from a backup that was loaded before their folder was chosen,
     /// keep their places after the others.
     fn arrange(&self, args: &Value) -> Result<Value> {
@@ -963,6 +990,12 @@ impl Engine {
             if let Some(chosen) = s.langs.get(&x.info.id) {
                 x.info.own = Some((x.info.meta.from.clone(), x.info.meta.to.clone()));
                 (x.info.meta.from, x.info.meta.to) = chosen.clone();
+            }
+            if let Some(title) = x.info.title.take() {
+                x.info.meta.name = title;
+            }
+            if let Some(name) = s.names.get(&x.info.id) {
+                x.info.title = Some(std::mem::replace(&mut x.info.meta.name, name.clone()));
             }
         }
     }

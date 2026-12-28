@@ -73,8 +73,8 @@
   /** "Ru–Ru", "ru → ru" and "ru-ru" are the same. */
   const plain = (s: string) => s.toLowerCase().replace(/\s*[-\u2010-\u2015\u2212\u2190-\u2194]\s*/g, '-');
   let wanted = $derived(plain(filter.trim()));
-  /** Languages count too: many names do not tell them. */
-  const named = (d: Dict) => !wanted || plain(`${d.name} ${d.format}\n${pairCodes(d.from, d.to)}`).includes(wanted);
+  /** Languages count too: many names do not tell them. So does the name that a renamed one had. */
+  const named = (d: Dict) => !wanted || plain(`${d.name} ${d.format}\n${pairCodes(d.from, d.to)}\n${d.title ?? ''}`).includes(wanted);
   let members = $derived(group ? group.dicts.flatMap((id) => dicts.find((d) => d.id === id) ?? []) : dicts);
   /** A browser keeps copies, and those do not have the dates of the files. */
   let by = $derived(backend.copies && prefs.dictsBy === 'date' ? '' : prefs.dictsBy);

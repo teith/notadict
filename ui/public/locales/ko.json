@@ -193,6 +193,7 @@
  "langFrom": "원문 언어",
  "langTo": "번역 언어",
  "langOwn": "사전 원래 언어로 되돌리기: {0}",
+ "nameOwn": "원래 이름으로 되돌리기: {0}",
  "setLanguage": "언어",
  "setLanguageAbout": "메뉴와 설정의 언어입니다. 사전과 항목은 바뀌지 않습니다.",
  "languageSystem": "시스템 설정에 맞춤",

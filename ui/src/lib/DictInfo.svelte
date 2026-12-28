@@ -58,11 +58,32 @@
     setTimeout(() => (copied = false), 1500);
   }
 
+  let naming = $state(false);
+  let name = $state('');
+  const focus = (el: HTMLInputElement) => (el.focus(), el.select());
+  async function rename(to: string) {
+    try {
+      onchange(await backend.call('rename', { id: dict.id, name: to }));
+      naming = false;
+    } catch (e) {
+      onsay(t('error', problem(e)));
+    }
+  }
+
   async function set(from?: string, to?: string) {
     onchange(await backend.call('languages', { id: dict.id, from, to }));
   }
 </script>
 
+{#if naming}
+  <form onsubmit={(e) => { e.preventDefault(); void rename(name); }}>
+    <input bind:value={name} {@attach focus} type="text" dir="auto" maxlength="200" autocomplete="off" enterkeyhint="done" aria-label={t('rename')} placeholder={dict.title ?? dict.name} />
+    <button class="primary">{t('save')}</button>
+  </form>
+{:else}
+  <button class="item name" onclick={() => { name = dict.name; naming = true; }}><Icon name="pencil" />{t('rename')}</button>
+{/if}
+{#if dict.title}<button class="item" onclick={() => rename('')}>{t('nameOwn', dict.title)}</button>{/if}
 <dl>
   <dt>{t('infoFormat')}</dt><dd>{formatName(dict.format) || '?'}, {size(dict.size)}</dd>
   {#if dict.state === 'ready'}<dt>{t('infoWords')}</dt><dd>{number(dict.words)}</dd>{/if}
@@ -100,6 +121,27 @@
 <button class="item bad" onclick={onremove}>{t(backend.copies ? 'remove' : 'deleteFiles')}</button>
 
 <style>
+  form {
+    display: flex;
+    gap: 10px;
+    padding: 0 20px 12px;
+  }
+  form input {
+    flex: 1;
+    min-width: 0;
+    padding: 11px 14px;
+    border: 0;
+    border-radius: 14px;
+    background: var(--soft);
+    color: var(--fg);
+    font: inherit;
+    font-size: 16px;
+  }
+  .item.name {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
   dl {
     display: grid;
     grid-template-columns: auto 1fr;

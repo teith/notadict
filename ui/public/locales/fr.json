@@ -193,6 +193,7 @@
  "langFrom": "De",
  "langTo": "Vers",
  "langOwn": "Rétablir les langues du dictionnaire : {0}",
+ "nameOwn": "Rétablir le nom d’origine : {0}",
  "setLanguage": "Langue",
  "setLanguageAbout": "La langue des menus et des réglages. Les dictionnaires et les articles ne changent pas.",
  "languageSystem": "celle du système",

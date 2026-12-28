@@ -193,6 +193,7 @@
  "langFrom": "Kaynak dil",
  "langTo": "Hedef dil",
  "langOwn": "Sözlüğün kendi dillerine dön: {0}",
+ "nameOwn": "Özgün ada dön: {0}",
  "setLanguage": "Dil",
  "setLanguageAbout": "Menülerin ve ayarların dili. Sözlükler ve maddeler değişmez.",
  "languageSystem": "sistemle aynı",

@@ -193,6 +193,7 @@
  "langFrom": "From",
  "langTo": "To",
  "langOwn": "Use the dictionary’s own languages: {0}",
+ "nameOwn": "Restore the original name: {0}",
  "setLanguage": "Language",
  "setLanguageAbout": "The language of menus and settings. Dictionaries and articles stay as they are.",
  "languageSystem": "same as system",

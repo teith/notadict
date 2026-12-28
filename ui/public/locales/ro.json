@@ -193,6 +193,7 @@
  "langFrom": "Din",
  "langTo": "În",
  "langOwn": "Revino la limbile dicționarului: {0}",
+ "nameOwn": "Restabiliți numele original: {0}",
  "setLanguage": "Limbă",
  "setLanguageAbout": "Limba meniurilor și a setărilor. Dicționarele și articolele nu se schimbă.",
  "languageSystem": "ca în sistem",
