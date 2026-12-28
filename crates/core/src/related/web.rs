@@ -113,6 +113,22 @@ pub struct Near {
     pub place: f32,
     pub x: [f32; 9],
 }
+/// So much less each further relative of a kind counts in the order.
+const AGAIN: f32 = 0.85;
+/// The word is in it ("abfliegen" at "fliegen"), its beginning is ("flieger"), it is in the word, or it has another form of
+/// the root ("Flug"). German verbs have dozens of the first kind, and these would fill the front of the list.
+fn kind(word: &[u16], other: &[u16]) -> usize {
+    let start = word.len().saturating_sub(2).max(3);
+    if has(other, word) {
+        0
+    } else if word.len() > start && has(other, &word[..start]) {
+        1
+    } else if has(word, other) {
+        2
+    } else {
+        3
+    }
+}
 /// Such a file. What finds the blocks is kept in memory.
 pub struct Web {
     src: Source,
@@ -263,13 +279,22 @@ impl Web {
             let inside = thirds.get(&e.by).filter(|_| e.best > 0.0).map_or(0, |t| has(&x, t) as u8 + has(&y, t) as u8);
             let p = two.part(&e.numbers(before, inside));
             if p >= least {
-                let s = shape(&x, &y, own.heard, other.heard);
+                let (kind, s) = (kind(&x, &y), shape(&x, &y, own.heard, other.heard));
                 let x = [p, before, s[0], s[1], s[2], s[3], s[4], s[5], s[6]];
-                out.push(Near { word: other.word, place: three.map_or(p, |m| m.part(&x)), likely: p, x });
+                // What the editors would name, but a word that may be a stranger is worse than one that is missed.
+                let place = three.map_or(p, |m| m.part(&x) * p.powi(4));
+                out.push((kind, Near { word: other.word, place, likely: p, x }));
             }
         }
-        out.sort_by(|a, b| b.place.total_cmp(&a.place).then(a.word.cmp(&b.word)));
-        Some(out)
+        let by_place = |a: &(usize, Near), b: &(usize, Near)| b.1.place.total_cmp(&a.1.place).then(a.1.word.cmp(&b.1.word));
+        out.sort_by(by_place);
+        let mut many = [0i32; 4];
+        for (kind, r) in &mut out {
+            r.place *= AGAIN.powi(many[*kind].min(30));
+            many[*kind] += 1;
+        }
+        out.sort_by(by_place);
+        Some(out.into_iter().map(|r| r.1).collect())
     }
 }
 
@@ -287,6 +312,13 @@ mod tests {
         for n in [0, 1, -1, 77, -4_000_000, 4_000_000] {
             assert_eq!(back(zigzag(n)), n);
         }
+    }
+
+    #[test]
+    fn kinds_of_relatives() {
+        let of = |a: &str, b: &str| kind(&a.encode_utf16().collect::<Vec<_>>(), &b.encode_utf16().collect::<Vec<_>>());
+        assert_eq!(["abfliegen", "flieger", "flug"].map(|w| of("fliegen", w)), [0, 1, 3]);
+        assert_eq!((of("abflug", "flug"), of("tor", "tür")), (2, 3));
     }
 
     #[test]
