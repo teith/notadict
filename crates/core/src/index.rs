@@ -10,6 +10,9 @@
 //! entry*  : str folded, str headword (empty = same as folded), var a, var b
 //! table*  : var position, str folded key of the first entry
 //! ```
+//!
+//! Packed indexes ([`Index::pack`]) have another magic and are the same but for the blocks: each is `var` its length
+//! and then what LZ4 has made of it. They take less than half the room, but [`Index::having`] has to unpack them.
 
 use crate::{
     bad,
@@ -29,6 +32,8 @@ use std::{
 };
 
 const MAGIC: &[u8; 8] = b"DICTIX02";
+/// Of packed ones. A digit comes after it: how deep into phrases it goes, see `DEEPEST` in the engine.
+const PACKED: &[u8; 7] = b"DICTLZ1";
 const HEAD: usize = 24;
 const BLOCK: usize = 64;
 /// How many blocks are read at a time when it goes on and on.
@@ -160,6 +165,13 @@ impl IndexBuilder {
     }
 
     pub fn write(&self, out: &mut dyn Draft) -> Result<()> {
+        self.write_as(out, None)
+    }
+    /// Packed, with a note how deep it goes.
+    pub fn pack(&self, out: &mut dyn Draft, deep: u8) -> Result<()> {
+        self.write_as(out, Some(deep))
+    }
+    fn write_as(&self, out: &mut dyn Draft, deep: Option<u8>) -> Result<()> {
         let room = (READ / (self.parts.len() + 1)).clamp(16 << 10, 256 << 10);
         let mut parts = BinaryHeap::new();
         let put_away = self.file.iter().flat_map(|f| self.parts.iter().map(move |p| (f, p.clone())));
@@ -172,33 +184,15 @@ impl IndexBuilder {
             }
         }
 
-        let mut out = BufWriter::with_capacity(256 << 10, out);
-        out.write_all(&[0; HEAD])?;
-        let (mut at, mut count) = (HEAD as u64, 0u32);
-        let mut table = Vec::new();
-        let mut last: Vec<u8> = Vec::new();
+        let mut out = Writer::new(out, deep)?;
         while let Some(mut part) = parts.peek_mut() {
             let r = record(part.data());
-            // Nobody needs the same entry twice.
-            if r.whole != last {
-                if count as usize % BLOCK == 0 {
-                    put_var(&mut table, at);
-                    put_bytes(&mut table, r.key);
-                }
-                out.write_all(r.whole)?;
-                at += r.whole.len() as u64;
-                count += 1;
-                last.clear();
-                last.extend(r.whole);
-            }
+            out.push(&r)?;
             if !part.next()? {
                 PeekMut::pop(part);
             }
         }
-        out.write_all(&table)?;
-        out.seek(SeekFrom::Start(0))?;
-        out.write_all(&head(count, count.div_ceil(BLOCK as u32), at))?;
-        Ok(out.flush()?)
+        out.finish()
     }
 
     /// For small ones, of which nothing was put away.
@@ -206,6 +200,92 @@ impl IndexBuilder {
         let mut out = Cursor::new(Vec::with_capacity(HEAD + self.size));
         self.write(&mut out).expect("there is no file that could fail");
         out.into_inner()
+    }
+}
+
+/// Writes an index out of entries that come in order.
+struct Writer<'a> {
+    out: BufWriter<&'a mut dyn Draft>,
+    /// Packed, and how deep it goes.
+    deep: Option<u8>,
+    at: u64,
+    count: u32,
+    table: Vec<u8>,
+    last: Vec<u8>,
+    /// What is still to be packed.
+    block: Vec<u8>,
+}
+impl<'a> Writer<'a> {
+    fn new(out: &'a mut dyn Draft, deep: Option<u8>) -> Result<Self> {
+        let mut out = BufWriter::with_capacity(256 << 10, out);
+        out.write_all(&[0; HEAD])?;
+        Ok(Writer { out, deep, at: HEAD as u64, count: 0, table: vec![], last: vec![], block: vec![] })
+    }
+    fn push(&mut self, r: &Record) -> Result<()> {
+        // Nobody needs the same entry twice.
+        if r.whole == self.last {
+            return Ok(());
+        }
+        if self.count as usize % BLOCK == 0 {
+            self.put_block()?;
+            put_var(&mut self.table, self.at);
+            put_bytes(&mut self.table, r.key);
+        }
+        if self.deep.is_some() {
+            self.block.extend(r.whole);
+        } else {
+            self.out.write_all(r.whole)?;
+            self.at += r.whole.len() as u64;
+        }
+        self.count += 1;
+        self.last.clear();
+        self.last.extend(r.whole);
+        Ok(())
+    }
+    fn put_block(&mut self) -> Result<()> {
+        if self.block.is_empty() {
+            return Ok(());
+        }
+        let mut len = Vec::new();
+        put_var(&mut len, self.block.len() as u64);
+        let packed = lz4_flex::block::compress(&self.block);
+        self.out.write_all(&len)?;
+        self.out.write_all(&packed)?;
+        self.at += (len.len() + packed.len()) as u64;
+        self.block.clear();
+        Ok(())
+    }
+    fn finish(mut self) -> Result<()> {
+        self.put_block()?;
+        self.out.write_all(&self.table)?;
+        self.out.seek(SeekFrom::Start(0))?;
+        self.out.write_all(&head(magic(self.deep), self.count, self.count.div_ceil(BLOCK as u32), self.at))?;
+        Ok(self.out.flush()?)
+    }
+}
+
+fn magic(deep: Option<u8>) -> [u8; 8] {
+    let mut out = *MAGIC;
+    if let Some(deep) = deep {
+        out[..7].copy_from_slice(PACKED);
+        out[7] = b'0' + deep;
+    }
+    out
+}
+
+/// Adds what `Writer::put_block` was given.
+fn unpack(packed: &[u8], out: &mut Vec<u8>) -> Result<()> {
+    let mut p = Parser(packed);
+    let len = p.var()? as usize;
+    // LZ4 cannot make more of it, so a damaged length does not take all the memory.
+    if len > 255 * packed.len() {
+        return bad("index is damaged");
+    }
+    let from = out.len();
+    out.resize(from + len, 0);
+    match lz4_flex::block::decompress_into(p.0, &mut out[from..]) {
+        Ok(n) if n == len => Ok(()),
+        _ => bad("index is damaged"),
     }
 }
 
@@ -299,9 +379,9 @@ impl PartialEq for Part<'_> {
 }
 impl Eq for Part<'_> {}
 
-fn head(count: u32, blocks: u32, table: u64) -> [u8; HEAD] {
+fn head(magic: [u8; 8], count: u32, blocks: u32, table: u64) -> [u8; HEAD] {
     let mut out = [0; HEAD];
-    out[..8].copy_from_slice(MAGIC);
+    out[..8].copy_from_slice(&magic);
     out[8..12].copy_from_slice(&count.to_le_bytes());
     out[12..16].copy_from_slice(&blocks.to_le_bytes());
     out[16..].copy_from_slice(&table.to_le_bytes());
@@ -311,6 +391,8 @@ fn head(count: u32, blocks: u32, table: u64) -> [u8; HEAD] {
 pub struct Index {
     src: Source,
     pub count: u32,
+    /// Of packed ones: how deep into phrases it goes.
+    pub deep: Option<u8>,
     /// How many blocks there are, where they end and their table begins, and where that ends.
     n: u32,
     end: u64,
@@ -398,8 +480,13 @@ impl Index {
     }
     fn with(src: Source, head: &[u8]) -> Result<Self> {
         let len = src.len();
-        if head.len() < HEAD || &head[..8] != MAGIC {
-            return bad("index has another version");
+        let deep = match head.get(..8) {
+            Some(m) if m == MAGIC => None,
+            Some([m @ .., deep @ b'0'..=b'9']) if head.len() >= HEAD && m == PACKED => Some(deep - b'0'),
+            _ => return bad("index has another version"),
+        };
+        if head.len() < HEAD {
+            return bad("index is cut");
         }
         let count = u32::from_le_bytes(head[8..12].try_into().unwrap());
         let n = u32::from_le_bytes(head[12..16].try_into().unwrap());
@@ -407,13 +494,13 @@ impl Index {
         if end > len {
             return bad("index is cut");
         }
-        Ok(Index { src, count, n, end, len, table: OnceLock::new(), last: Default::default() })
+        Ok(Index { src, count, deep, n, end, len, table: OnceLock::new(), last: Default::default() })
     }
 
     /// All that is read before the first lookup, for `recall`.
     pub fn outline(&self) -> Result<Vec<u8>> {
         let table = self.table()?;
-        Ok([&head(self.count, self.n, self.end), &table.data[table.place.clone()]].concat())
+        Ok([&head(magic(self.deep), self.count, self.n, self.end), &table.data[table.place.clone()]].concat())
     }
     /// The same as `open`, with nothing read but what is in this place already. It fails when the file is another one.
     pub fn recall(src: Source, data: &Arc<Vec<u8>>, outline: Range<usize>) -> Result<Self> {
@@ -456,7 +543,33 @@ impl Index {
         let place = self.place(&blocks)?;
         let mut data = vec![0; (place.end - place.start) as usize];
         self.src.read_at(place.start, &mut data)?;
-        Ok(data)
+        if self.deep.is_none() {
+            return Ok(data);
+        }
+        let mut out = Vec::with_capacity(3 * data.len());
+        for i in blocks {
+            let mine = self.place(&(i..i + 1))?;
+            let Some(packed) = data.get((mine.start - place.start) as usize..(mine.end - place.start) as usize) else { return bad("index is cut") };
+            unpack(packed, &mut out)?;
+        }
+        Ok(out)
+    }
+    /// Writes the same, packed and only with what is not deeper into phrases than that. Nothing has to be sorted.
+    pub fn pack(&self, out: &mut dyn Draft, deep: u8) -> Result<()> {
+        let mut out = Writer::new(out, Some(deep))?;
+        let mut whole = Vec::new();
+        self.scan(0, |_, e| {
+            if e.loc.0 <= deep as u64 {
+                whole.clear();
+                put_bytes(&mut whole, e.key);
+                put_bytes(&mut whole, e.word);
+                put_var(&mut whole, e.loc.0);
+                put_var(&mut whole, e.loc.1);
+                out.push(&Record { key: e.key, whole: &whole })?;
+            }
+            Ok(true)
+        })?;
+        out.finish()
     }
     fn block(&self, i: usize) -> Result<Arc<Vec<u8>>> {
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
@@ -527,6 +640,9 @@ impl Index {
     pub fn having(&self, piece: &str, from: u32, mut f: impl FnMut(u32, Seen) -> bool) -> Result<()> {
         if piece.is_empty() {
             return self.walk(from, f);
+        }
+        if self.deep.is_some() {
+            return self.walk(from, |n, e| !e.fold.contains(piece) || f(n, e));
         }
         let finder = memchr::memmem::Finder::new(piece);
         self.read_on(from as usize / BLOCK, |blocks, mut data| {
@@ -846,6 +962,54 @@ mod tests {
         let mut places = Vec::new();
         ix.places(|n, loc| places.push((n, loc))).unwrap();
         assert_eq!((places.len(), places[0], places[205]), (1200, (0, (0, 0)), (205, (5, 7))));
+    }
+
+    #[test]
+    fn packed_ones_answer_the_same() {
+        let mut b = IndexBuilder::default();
+        for i in 0..5000u64 {
+            b.add(&format!("The {} house of phrase {}", i * 7919 % 5000, i % 40), (i % 9 + 1, 0));
+        }
+        b.add(&"long ".repeat(20_000), (1, 0));
+        let mut packed = Cursor::new(Vec::new());
+        b.pack(&mut packed, 9).unwrap();
+        let (packed, plain) = (packed.into_inner(), b.build());
+        assert!(packed.len() * 2 < plain.len(), "{} {}", packed.len(), plain.len());
+        let plain = Index::open(Arc::new(plain)).unwrap();
+        let mut again = Cursor::new(Vec::new());
+        plain.pack(&mut again, 9).unwrap();
+        // From the lists of a dictionary or from its old index.
+        assert!(packed == again.into_inner());
+        let index = Index::open(Arc::new(packed.clone())).unwrap();
+        assert_eq!((index.deep, index.count, plain.deep), (Some(9), plain.count, None));
+        let all = |ix: &Index, prefix: &str| {
+            let mut out = Vec::new();
+            ix.prefix(prefix, |e| { out.push(e.own()); true }).unwrap();
+            out
+        };
+        let having = |ix: &Index| {
+            let mut out = Vec::new();
+            ix.having("77 house", 100, |n, e| { out.push((n, e.own())); true }).unwrap();
+            out
+        };
+        for prefix in ["", "the 1", "the 4999 house", "long", "x"] {
+            assert_eq!(all(&index, prefix), all(&plain, prefix), "{prefix}");
+        }
+        assert_eq!(having(&index), having(&plain));
+        assert_eq!(index.exact("the 77 house of phrase 3").unwrap(), plain.exact("the 77 house of phrase 3").unwrap());
+        // Only a part of it.
+        let mut less = Cursor::new(Vec::new());
+        index.pack(&mut less, 2).unwrap();
+        let less = Index::open(Arc::new(less.into_inner())).unwrap();
+        assert_eq!((less.deep, all(&less, "")), (Some(2), all(&plain, "").into_iter().filter(|e| e.loc.0 <= 2).collect()));
+        // A damaged file is an error and nothing worse.
+        for at in (0..packed.len()).step_by(97) {
+            let mut bad = packed.clone();
+            bad[at] ^= 0x55;
+            if let Ok(ix) = Index::open(Arc::new(bad)) {
+                let _ = ix.prefix("", |_| true);
+            }
+        }
     }
 
     /// Has room for so many bytes.

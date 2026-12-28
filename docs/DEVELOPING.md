@@ -89,6 +89,8 @@ Several dictionaries are indexed at a time. When their lists have more than 64 M
 
 Formats read their lists of words in pieces (`in_pieces` in `io.rs`), not whole: such a list may have hundreds of megabytes too.
 
+The index of words inside phrases (`.inner`) goes only as deep as the reader searches ("Search inside phrases" in the settings, `Engine::deep`), and its blocks are packed with LZ4: it was larger than all the others together. When the setting changes, or the file is of a version up to 0.8.2, `fit` in `engine/phrases.rs` makes it over, one dictionary after another, some time after a start (`tidy`). A less deep one comes out of the old file and a deeper one out of `.words`, so no dictionary is read. Every new file is written beside the old one and takes its place at the end. The index of words is not packed, for `Index::having` looks through it as it lies in the file.
+
 ## What dictionaries are prepared for
 
 Looking words up needs the index of words. Two more things need work of their own: related words, and the search in the text of articles. They do not depend on each other, and neither is made for somebody who does not use it. Each has a switch on the Dictionaries screen (`Prepared.svelte`), where one also sees how far it is. The first switch leaves a side panel that was turned off as it is (`tiedApart`): the popup has related words too. Opening "Related" for the first time turns the first one on, and "Prepare" on the screen of the search in texts the second.

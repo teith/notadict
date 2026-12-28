@@ -564,6 +564,13 @@
     if (r) suggestions = { ...r, query: about };
     else suggestions ??= { words: [], similar: false, query: about };
   }
+  // The index of phrases goes no deeper than the reader does.
+  let deep = prefs.deep;
+  $effect(() => {
+    if (prefs.deep === deep) return;
+    deep = prefs.deep;
+    void backend.call('fit', { deep }).then(() => query && screen.at === 'search' && suggest(), fail);
+  });
   /** From words to the text of articles. The same query, and no step of its own on the way back. */
   function inTexts() {
     const text = query.trim();

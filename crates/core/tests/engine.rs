@@ -1,6 +1,6 @@
 //! Whole path from files to a page, the way the app uses it.
 
-use dict_core::{Engine, Error, Look, ReadAt, Result, Source, Store, Vfs};
+use dict_core::{Engine, Error, Index, IndexBuilder, Look, ReadAt, Result, Source, Store, Vfs};
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::PathBuf, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Arc, Barrier, Mutex}};
 
@@ -438,6 +438,7 @@ fn languages_phrases_typos_and_forms() {
     let words = |a: Value| -> Vec<String> {
         call("suggest", a)["words"].as_array().unwrap().iter().map(|w| format!("{}{}", if w["inner"] == true { "+" } else { "" }, w["word"].as_str().unwrap())).collect()
     };
+    call("fit", json!({ "deep": 2 }));
     assert_eq!(words(json!({ "query": "dog", "deep": 0 })), ["dog"]);
     assert_eq!(words(json!({ "query": "dog", "deep": 1 })), ["dog", "+hot dog"]);
     assert_eq!(words(json!({ "query": "dog", "deep": 2 })), ["dog", "+hot dog", "+in the dog house"]);
@@ -682,6 +683,61 @@ fn an_article_needs_no_list_of_all_files() {
     let (e, _) = start(false);
     e.wake();
     assert_eq!((article(&e, &id), e.call("files", &json!({ "id": id })).unwrap()), (html, all));
+}
+
+/// The index of words inside phrases goes as deep as the reader searches, and older files are made over without the
+/// dictionary.
+#[test]
+fn phrases_go_as_deep_as_the_reader() {
+    let text = "#NAME \"P\"\n#INDEX_LANGUAGE \"English\"\n#CONTENTS_LANGUAGE \"Russian\"\n\nThe Hot dog\n\tа\nin the big dog house\n\tб\n";
+    let files = Arc::new(Texts(vec![("p.dsl", text)]));
+    let store = Arc::new(Mem::default());
+    let start = || {
+        let e = Engine::new(files.clone(), store.clone());
+        e.call("refresh", &json!({})).unwrap();
+        e
+    };
+    let ask = |e: &Engine, deep: u64| -> Vec<String> {
+        let r = e.call("suggest", &json!({ "query": "dog", "limit": 9, "deep": deep })).unwrap();
+        r["words"].as_array().unwrap().iter().filter(|w| w["inner"] == true).map(|w| w["word"].as_str().unwrap().into()).collect()
+    };
+    let e = start();
+    let id = e.call("dicts", &json!({})).unwrap()[0]["id"].clone();
+    e.call("index", &json!({ "id": id })).unwrap();
+    let name = store.names().into_iter().find(|n| n.ends_with(".inner")).unwrap();
+    let file = || store.0.lock().unwrap()[&name].clone();
+    assert_eq!(Index::open(Arc::new(file())).unwrap().deep, Some(1));
+    assert_eq!(ask(&e, 1), Vec::<String>::new());
+    let one = file();
+    e.call("fit", &json!({ "deep": 3 })).unwrap();
+    assert_eq!(ask(&e, 3), ["The Hot dog", "in the big dog house"]);
+    let three = file();
+    // As versions up to 0.8.2 have left it. It answers as it is, and the next start makes it over.
+    let mut old = IndexBuilder::default();
+    for (word, all) in [("The Hot dog", "hot dog|dog"), ("in the big dog house", "the big dog house|big dog house|dog house|house")] {
+        all.split('|').zip(1..).for_each(|(tail, n)| old.add_as(tail, word, (n, 0)));
+    }
+    let old = old.build();
+    for (deep, wanted, found) in [(3, &three, 2), (1, &one, 0)] {
+        store.put(&name, &old).unwrap();
+        store.remove("outlines.inner");
+        let e = start();
+        assert_eq!(ask(&e, deep).len(), found);
+        e.tidy();
+        assert_eq!((&file() == wanted, ask(&e, deep).len()), (true, found), "{deep}");
+        // There is nothing more to do, and a new start reads what is there now.
+        let before = store.1.load(SeqCst);
+        e.tidy();
+        assert_eq!(store.1.load(SeqCst), before);
+        let e = Engine::new(files.clone(), store.clone());
+        e.wake();
+        assert_eq!(ask(&e, deep).len(), found);
+    }
+    // A damaged one is made anew.
+    store.put(&name, &old[..old.len() / 2]).unwrap();
+    store.remove("outlines.inner");
+    start().tidy();
+    assert!(file() == one);
 }
 
 #[test]

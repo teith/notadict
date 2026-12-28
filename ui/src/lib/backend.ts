@@ -113,6 +113,8 @@ interface Methods {
   /** Does a part of the work and tells how much is done, 1 when all. */
   index_text: [{ id: string; again?: boolean }, { done: number }];
   forget_text: [{ id: string }, Dict[]];
+  /** The reader searches so deep into phrases from now on, and the indexes are made over for that. May take minutes. */
+  fit: [{ deep: number }, null];
   /** How many bytes our files take, by what they are for. All 0 where nobody can tell. */
   room: [{}, Room];
   /** Deletes what was prepared for all dictionaries. */
