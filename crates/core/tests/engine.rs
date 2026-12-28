@@ -288,6 +288,36 @@ fn search_order_and_settings() {
     assert!(!found.contains(&off.as_str()));
 }
 
+/// A backup may be loaded into an empty app, and its dictionaries are found only then.
+#[test]
+fn the_arrangement_from_a_backup_waits_for_its_dictionaries() {
+    let (e, ids) = engine(Default::default());
+    let (first, off) = (&ids["mdx/utf16.mdx"], &ids["mdx/plain.mdx"]);
+    let list = |v: &Value| v.as_array().unwrap().iter().map(|d| (d["id"].as_str().unwrap().to_string(), d["enabled"].as_bool().unwrap())).collect::<Vec<_>>();
+    let mut order: Vec<_> = list(&e.call("dicts", &Value::Null).unwrap()).into_iter().map(|d| d.0).filter(|id| id != first).collect();
+    order.reverse();
+    order.insert(0, first.clone());
+    e.call("arrange", &json!({ "order": order, "off": [off] })).unwrap();
+    e.call("languages", &json!({ "id": first, "from": "de", "to": "fr" })).unwrap();
+    let saved = e.call("settings", &Value::Null).unwrap();
+    let wanted: Vec<_> = order.iter().map(|id| (id.clone(), id != off)).collect();
+
+    let e = Engine::new(Arc::new(Fixtures), Arc::new(Mem::default()));
+    assert!(e.call("restore", &json!({ "order": 1 })).is_err());
+    assert_eq!(e.call("restore", &saved).unwrap(), json!([]));
+    // Nothing is lost when the reader arranges what is there meanwhile.
+    e.call("arrange", &json!({ "order": [], "off": [] })).unwrap();
+    let all = e.call("refresh", &Value::Null).unwrap();
+    assert_eq!(list(&all), wanted);
+    assert_eq!((&all[0]["from"], &all[0]["to"]), (&json!("de"), &json!("fr")));
+
+    // And into an app that has them already.
+    let (e, _) = engine(Default::default());
+    let all = e.call("restore", &saved).unwrap();
+    assert_eq!(list(&all), wanted);
+    assert_eq!(all[0]["from"], "de");
+}
+
 #[test]
 fn a_lingvo_dictionary_from_file_to_page() {
     let (e, ids) = engine(Default::default());

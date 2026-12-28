@@ -31,6 +31,7 @@
 - Two new buttons below the search field: "Exact word" skips longer words that merely contain what you typed, so "Befund" no longer stops at "befunden", and "schon" no longer finds "schön". "Match case" tells "Befund" from "befund". Both stay as you leave them.
 - You can also type it, as in the other searches: "befund" in quotes finds the exact word, befund* finds words that begin with it, and *fund finds words that end with it.
 - Words that a dictionary splits into syllables, such as "be·fin·den", are now found too.
+- Backups now include the order of your dictionaries, which of them are turned off, and the languages you set for them. You can load a backup before or after choosing the dictionary folder. Backups made in earlier versions don't have this, so save a new one.
 
 ## 0.8.1
 

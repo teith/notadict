@@ -8,14 +8,14 @@
   let picker: HTMLInputElement;
   async function saveAll() {
     const name = `${__APP_NAME__} ${new Date().toISOString().slice(0, 10)}.json`;
-    if (await backend.save(name, pack()).catch(() => false)) host.onsay(t('saved'));
+    if (await pack().then((text) => backend.save(name, text)).catch(() => false)) host.onsay(t('saved'));
   }
   async function loadAll() {
     const text = await picker.files?.[0]?.text();
     picker.value = '';
     if (text === undefined || !confirm(t('backupAsk'))) return;
     // Everything on the screen comes from what was replaced.
-    if (unpack(text)) location.reload();
+    if (await unpack(text)) location.reload();
     else host.onsay(t('backupBad'));
   }
 </script>

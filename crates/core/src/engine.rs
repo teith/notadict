@@ -493,6 +493,8 @@ impl Engine {
             // Those that have gone meanwhile are left out.
             "index_all" => Ok(args["ids"].as_array().into_iter().flatten().filter_map(|id| self.index(id.as_str()?, false).ok()).collect()),
             "arrange" => self.arrange(args),
+            "settings" => Ok(json!(*self.settings.lock().unwrap())),
+            "restore" => self.restore(args),
             "codes" => Ok(json!(lang::codes().collect::<Vec<_>>())),
             "morphology" => Ok(self.morphology()),
             // Loads what the first search would otherwise wait for.
@@ -861,13 +863,30 @@ impl Engine {
         Ok(self.dicts())
     }
 
+    /// Dictionaries that are missing now, say from a backup that was loaded before their folder was chosen,
+    /// keep their places after the others.
     fn arrange(&self, args: &Value) -> Result<Value> {
+        let mut order: Vec<String> = serde_json::from_value(args["order"].clone()).or_else(|_| bad("order"))?;
+        let mut off: HashSet<String> = serde_json::from_value(args["off"].clone()).or_else(|_| bad("off"))?;
+        let mut known: HashSet<String> = self.slots.read().unwrap().iter().map(|s| s.info.id.clone()).collect();
+        known.extend(order.iter().cloned());
         {
             let mut s = self.settings.lock().unwrap();
-            s.order = serde_json::from_value(args["order"].clone()).or_else(|_| bad("order"))?;
-            s.off = serde_json::from_value(args["off"].clone()).or_else(|_| bad("off"))?;
+            order.extend(s.order.iter().filter(|id| !known.contains(*id)).cloned());
+            off.extend(s.off.iter().filter(|id| !known.contains(*id)).cloned());
+            (s.order, s.off) = (order, off);
             self.store.put("settings.json", &serde_json::to_vec(&*s).unwrap())?;
         }
+        self.start.forget();
+        self.apply_settings();
+        Ok(self.dicts())
+    }
+
+    /// Puts what `settings` has told in place of the present ones. The dictionaries may come later.
+    fn restore(&self, args: &Value) -> Result<Value> {
+        let new: Settings = serde_json::from_value(args.clone()).or_else(|_| bad("settings"))?;
+        self.store.put("settings.json", &serde_json::to_vec(&new).unwrap())?;
+        *self.settings.lock().unwrap() = new;
         self.start.forget();
         self.apply_settings();
         Ok(self.dicts())
