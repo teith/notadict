@@ -1,17 +1,22 @@
 //! Experiments on related words of all dictionaries together, see docs/SHARED.md:
 //! `shared dump <folder> <cache> <out> [--part=<i>/<n>]`: makes the files of each dictionary anew and writes out all that it says;
 //! `shared ask <folder> <cache> <words> <out> [--sets=<file>] [--part=<i>/<n>]`: what the app answers now, for lines of a language and a word;
-//! `shared letters <dump> <plan> <words> <out>`: what the letters alone tell of pairs of words in a joined list.
+//! `shared letters <dump> <plan> <words> <out>`: what the letters alone tell of pairs of words in a joined list;
+//! `shared web <folder> <cache> <dicts> <out> --langs=deu,fra [--asked=<words>] [--models=<folder>] [--threads=<n>]`: one web of
+//! all dictionaries for each language, out of the files that they have. `dicts` has lines of a name, the language of its words, that
+//! of its translations, two more columns and a weight. Without models it writes what these are learned from;
+//! `shared near <file of a web> <word>…`: what is in it.
 
-use dict_core::{related::{family::{self, letters, Headwords, Learner, Words}, ties}, Engine, Error, Look, Result, Source, Store, Vfs};
+use dict_core::{related::{family::{self, letters, Headwords, Learner, Words}, shared, ties}, Engine, Error, Look, Result, Source, Store, Vfs};
 use flate2::{write::GzEncoder, Compression};
 use serde_json::{json, Value};
 use std::{
+    alloc::{GlobalAlloc, Layout, System},
     collections::HashMap,
     fs::File,
     io::{BufRead, BufWriter, Write},
     path::{Path, PathBuf},
-    sync::{atomic::{AtomicUsize, Ordering}, Arc, Mutex},
+    sync::{atomic::{AtomicUsize, Ordering}, Arc, Mutex, OnceLock},
     time::Instant,
 };
 
@@ -48,6 +53,40 @@ impl Store for Dir {
     }
 }
 
+/// Counts the memory that is taken: how much there is now, and the most there was since the last look.
+struct Counted;
+static NOW: AtomicUsize = AtomicUsize::new(0);
+static MOST: AtomicUsize = AtomicUsize::new(0);
+unsafe impl GlobalAlloc for Counted {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        let now = NOW.fetch_add(l.size(), Ordering::Relaxed) + l.size();
+        if now > MOST.load(Ordering::Relaxed) {
+            MOST.fetch_max(now, Ordering::Relaxed);
+        }
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        NOW.fetch_sub(l.size(), Ordering::Relaxed);
+        System.dealloc(p, l)
+    }
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        let now = NOW.fetch_add(l.size(), Ordering::Relaxed) + l.size();
+        MOST.fetch_max(now, Ordering::Relaxed);
+        System.alloc_zeroed(l)
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, size: usize) -> *mut u8 {
+        if size >= l.size() {
+            let now = NOW.fetch_add(size - l.size(), Ordering::Relaxed) + size - l.size();
+            MOST.fetch_max(now, Ordering::Relaxed);
+        } else {
+            NOW.fetch_sub(l.size() - size, Ordering::Relaxed);
+        }
+        System.realloc(p, l, size)
+    }
+}
+#[global_allocator]
+static MEMORY: Counted = Counted;
+
 type Out = GzEncoder<BufWriter<File>>;
 fn packed(path: &Path) -> Out {
     GzEncoder::new(BufWriter::new(File::create(path).unwrap()), Compression::fast())
@@ -61,7 +100,9 @@ fn main() {
         ["dump", dir, cache, out] => dump(dir, cache, Path::new(out), part_of(flag("--part"))),
         ["ask", dir, cache, words, out] => ask(dir, cache, words, Path::new(out), flag("--sets"), part_of(flag("--part"))),
         ["letters", dump, plan, words, out] => letters_of(Path::new(dump), plan, words, Path::new(out)),
-        _ => panic!("shared dump|ask|letters …"),
+        ["web", dir, cache, dicts, out] => web(dir, cache, dicts, out, &flag),
+        ["near", file, ..] => near(file, &rest[2..]),
+        _ => panic!("shared dump|ask|letters|web|near …"),
     }
 }
 
@@ -278,5 +319,43 @@ fn letters_of(dump: &Path, plan: &str, asked: &str, out: &Path) {
         });
         file.into_inner().unwrap().finish().unwrap().flush().unwrap();
         println!("{lang}: {} words, learned in {learned:.1?}, {} asked, {:.1?}", list.words.len(), asked.len(), t.elapsed());
+    }
+}
+
+/// Tells how long each part took, how much memory there is after it and how much there was at most.
+fn done(what: &str) {
+    static SINCE: OnceLock<Mutex<(Instant, Instant)>> = OnceLock::new();
+    let now = Instant::now();
+    let mut since = SINCE.get_or_init(|| Mutex::new((now, now))).lock().unwrap();
+    let mb = |of: &AtomicUsize| of.load(Ordering::Relaxed) >> 20;
+    println!("{:8.2} s {:+7.2} s {:6} MB, at most {:6} MB  {what}", since.0.elapsed().as_secs_f64(), since.1.elapsed().as_secs_f64(), mb(&NOW), mb(&MOST));
+    MOST.store(NOW.load(Ordering::Relaxed), Ordering::Relaxed);
+    since.1 = Instant::now();
+}
+fn web(dir: &str, cache: &str, dicts: &str, out: &str, flag: &dyn Fn(&str) -> Option<String>) {
+    *shared::DONE.lock().unwrap() = Some(done);
+    done("begins");
+    std::fs::create_dir_all(out).unwrap();
+    let e = engine(dir, cache);
+    let names = names_of(&call(&e, "refresh", Value::Null));
+    let ids: HashMap<&str, &str> = names.iter().map(|(id, name)| (&name[..], &id[..])).collect();
+    let text = std::fs::read_to_string(dicts).unwrap();
+    let lines: Vec<Vec<&str>> = text.lines().map(|l| l.split('\t').collect()).collect();
+    let missing = lines.iter().filter(|l| !ids.contains_key(l[0])).count();
+    done(&format!("{} dictionaries are open, {missing} are missing", ids.len()));
+    let of: Vec<Value> = lines.iter().filter_map(|l| Some(json!({ "id": ids.get(l[0])?, "from": l[1], "to": l[2], "weight": l[5].parse::<f64>().unwrap() }))).collect();
+    let langs: Vec<String> = flag("--langs").iter().flat_map(|l| l.split(',')).map(String::from).collect();
+    let threads: usize = flag("--threads").map_or(std::thread::available_parallelism().map_or(4, |n| n.get()), |n| n.parse().unwrap());
+    let told = call(&e, "web", json!({ "dicts": of, "langs": langs, "asked": flag("--asked"), "models": flag("--models"), "threads": threads, "out": out }));
+    println!("{told}");
+}
+fn near(file: &str, words: &[&str]) {
+    let web = shared::Web::open(Arc::new(File::open(file).unwrap())).unwrap();
+    for word in words {
+        let since = Instant::now();
+        let row = web.of(&dict_core::fold(word));
+        let took = since.elapsed();
+        let row: Vec<String> = row.unwrap_or_default().iter().map(|(w, p)| format!("{w} {p:.2}")).collect();
+        println!("{word} ({took:.0?}): {}", row.join(", "));
     }
 }

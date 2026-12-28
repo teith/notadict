@@ -22,6 +22,8 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
 
+mod shared;
+
 /// For experiments: what is known of each pair of words that is looked at, as lines of a table.
 pub(super) static SAID: Mutex<Option<Vec<String>>> = Mutex::new(None);
 

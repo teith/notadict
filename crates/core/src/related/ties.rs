@@ -179,6 +179,27 @@ impl Part {
         Ok(read_vec(&*self.src, at + from * 8, n * 8)?.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect())
     }
 
+    /// For experiments: all pairs in their order, by the 38 bits of the hash, the headword and the note.
+    pub fn all(&self, mut f: impl FnMut(u64, u32, u16)) -> Result<()> {
+        const MANY: u64 = 1 << 17;
+        let starts = read_vec(&*self.src, HEAD, ((1u64 << self.bits) + 1) * 4)?;
+        let start = |shard: u64| {
+            let at = (shard << (self.bits - TOP)) as usize * 4;
+            u32::from_le_bytes(starts[at..at + 4].try_into().unwrap()) as u64
+        };
+        let (mut shard, mut at) = (0u64, 0u64);
+        while at < self.pairs {
+            for p in self.read(at, (self.pairs - at).min(MANY))? {
+                while shard + 1 < 1 << TOP && at >= start(shard + 1) {
+                    shard += 1;
+                }
+                f(shard << REST | p >> (NUMBER + NOTE), (p >> NOTE) as u32 & ((1 << NUMBER) - 1), (p & ((1 << NOTE) - 1)) as u16);
+                at += 1;
+            }
+        }
+        Ok(())
+    }
+
     /// Headwords whose articles have the text, with their notes; `most` at the most and
     /// one more, to tell that there are others.
     pub fn find(&self, key: u64, most: usize) -> Result<Vec<(u32, u16)>> {

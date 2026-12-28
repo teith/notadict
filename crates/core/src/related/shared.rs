@@ -1,0 +1,1618 @@
+//! For experiments: words of one root as all dictionaries of a language show them together, see docs/SHARED.md.
+//!
+//! Nothing here is about any language. All that is known is learned from the files that every dictionary has already:
+//! which endings and which whole roots go with a common translation ("ießen" and "uss"), which letters take turns,
+//! which dictionaries are copies of one another, and what other languages do with the same meanings.
+
+use crate::{bad, io::read_vec, Result, Source};
+use super::family::{self, common, grown, is_usual, is_vowel, mix, sum, turned, weighed, Map, Rules, Way, Words, AFTER, BASE, BEFORE, LONG, PART, SHORT};
+use std::{
+    cmp::{Ordering, Reverse},
+    collections::{binary_heap::PeekMut, BinaryHeap, HashMap},
+    ops::Range,
+    sync::{
+        atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed},
+        Mutex, OnceLock,
+    },
+};
+
+/// Work with many things by several threads, each of which gathers something of its own.
+pub fn share<T: Send>(threads: usize, n: usize, step: usize, start: impl Fn() -> T + Sync, f: impl Fn(&mut T, usize) + Sync) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut own = start();
+        loop {
+            let from = next.fetch_add(step, Relaxed);
+            if from >= n {
+                return own;
+            }
+            (from..(from + step).min(n)).for_each(|i| f(&mut own, i));
+        }
+    };
+    std::thread::scope(|s| {
+        let all: Vec<_> = (0..threads.max(1)).map(|_| s.spawn(&work)).collect();
+        all.into_iter().map(|t| t.join().unwrap()).collect()
+    })
+}
+/// A list that several threads fill.
+pub fn fill<T: Send + Clone + Default>(threads: usize, n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    const PIECE: usize = 1024;
+    let mut out = vec![T::default(); n];
+    {
+        let pieces = Mutex::new(out.chunks_mut(PIECE).enumerate());
+        let work = || loop {
+            let next = pieces.lock().unwrap().next();
+            let Some((i, piece)) = next else { return };
+            piece.iter_mut().enumerate().for_each(|(j, x)| *x = f(i * PIECE + j));
+        };
+        std::thread::scope(|s| (0..threads.max(1)).for_each(|_| _ = s.spawn(&work)));
+    }
+    out
+}
+/// Lists of several threads as one.
+pub fn gather<T>(mut all: Vec<Vec<T>>) -> Vec<T> {
+    all.sort_by_key(|a| Reverse(a.len()));
+    let rest = all.iter().skip(1).map(Vec::len).sum();
+    let mut all = all.into_iter();
+    let mut out = all.next().unwrap_or_default();
+    out.reserve_exact(rest);
+    all.for_each(|a| out.extend(a));
+    out
+}
+/// Called when a part of the work is done, with what it was.
+pub static DONE: Mutex<Option<fn(&str)>> = Mutex::new(None);
+pub fn done(what: &str) {
+    let f = *DONE.lock().unwrap();
+    f.into_iter().for_each(|f| f(what));
+}
+/// The first number from which on it is no longer so.
+fn first(mut from: usize, mut to: usize, so: impl Fn(usize) -> bool) -> usize {
+    while from < to {
+        let mid = (from + to) / 2;
+        if so(mid) {
+            from = mid + 1;
+        } else {
+            to = mid;
+        }
+    }
+    from
+}
+fn bits(mut of: u64) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        let i = (of != 0).then(|| of.trailing_zeros() as usize)?;
+        of &= of - 1;
+        Some(i)
+    })
+}
+
+pub fn hashed(word: &[u16]) -> u64 {
+    sum(word)
+}
+
+/// Powers of the base of the hashes, and what undoes them.
+fn powers() -> &'static [[u64; 64]; 2] {
+    static ALL: OnceLock<[[u64; 64]; 2]> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let back = (0..6).fold(BASE, |x, _| x.wrapping_mul(2u64.wrapping_sub(BASE.wrapping_mul(x))));
+        let mut all = [[1u64; 64]; 2];
+        for i in 1..64 {
+            all[0][i] = all[0][i - 1].wrapping_mul(BASE);
+            all[1][i] = all[1][i - 1].wrapping_mul(back);
+        }
+        all
+    })
+}
+
+/// Words by the hashes of their letters.
+struct Table(Vec<u64>);
+impl Table {
+    fn new(n: usize) -> Table {
+        Table(vec![0; (n * 2).next_power_of_two().max(16)])
+    }
+    fn put(&mut self, h: u64, id: u32) {
+        let h = mix(h);
+        let mut i = h as usize & (self.0.len() - 1);
+        while self.0[i] != 0 && self.0[i] >> 32 != h >> 32 {
+            i = (i + 1) & (self.0.len() - 1);
+        }
+        if self.0[i] == 0 {
+            self.0[i] = h >> 32 << 32 | (id as u64 + 1);
+        }
+    }
+    fn get(&self, h: u64) -> Option<u32> {
+        let h = mix(h);
+        let mut i = h as usize & (self.0.len() - 1);
+        loop {
+            let x = self.0[i];
+            if x == 0 {
+                return None;
+            }
+            if x >> 32 == h >> 32 {
+                return Some(x as u32 - 1);
+            }
+            i = (i + 1) & (self.0.len() - 1);
+        }
+    }
+}
+
+/// A text, a word that goes with it, and the kind of the note: 37 bits of the hash of the text, 22 of the number, 5.
+const KIND: u32 = 5;
+const ID: u32 = 22;
+/// More words than that are too many.
+pub const WORDS: usize = 1 << ID;
+/// `text`: as [`text_of`] gives it.
+pub fn fact(text: u64, id: u32, kind: u16) -> u64 {
+    text << (ID + KIND) | (id as u64) << KIND | (kind & 31) as u64
+}
+pub fn text_of(fact: u64) -> u64 {
+    fact >> (ID + KIND)
+}
+pub fn word_of(fact: u64) -> u32 {
+    (fact >> KIND) as u32 & ((1 << ID) - 1)
+}
+
+/// Numbers of words by such texts.
+pub struct Keys(Vec<u64>);
+impl Keys {
+    pub fn new(all: impl ExactSizeIterator<Item = u64>) -> Keys {
+        let mut keys = Keys(vec![0; (all.len() * 2).next_power_of_two().max(16)]);
+        for (id, text) in all.enumerate() {
+            let mut i = mix(text) as usize & (keys.0.len() - 1);
+            while keys.0[i] != 0 {
+                i = (i + 1) & (keys.0.len() - 1);
+            }
+            keys.0[i] = fact(text, id as u32, 1);
+        }
+        keys
+    }
+    pub fn get(&self, text: u64) -> Option<u32> {
+        let mut i = mix(text) as usize & (self.0.len() - 1);
+        while self.0[i] != 0 {
+            if text_of(self.0[i]) == text {
+                return Some(word_of(self.0[i]));
+            }
+            i = (i + 1) & (self.0.len() - 1);
+        }
+        None
+    }
+}
+
+/// What one dictionary says of the words of a language.
+pub struct Voice {
+    pub facts: Vec<u64>,
+    /// Words that it says anything of.
+    pub seen: Vec<u64>,
+    n: f32,
+}
+impl Voice {
+    pub fn new(mut facts: Vec<u64>, words: usize) -> Voice {
+        facts.sort_unstable();
+        facts.dedup_by_key(|f| *f >> KIND);
+        let mut seen = vec![0u64; words.div_ceil(64)];
+        for f in &facts {
+            seen[word_of(*f) as usize / 64] |= 1 << (word_of(*f) % 64);
+        }
+        let n = seen.iter().map(|x| x.count_ones()).sum::<u32>().max(1) as f32;
+        Voice { facts, seen, n }
+    }
+    fn groups(&self) -> impl Iterator<Item = &[u64]> {
+        self.facts.chunk_by(|a, b| text_of(*a) == text_of(*b))
+    }
+    /// The words that have a text, from the given place on.
+    fn group(&self, from: usize, text: u64) -> &[u64] {
+        let from = from + self.facts[from..].partition_point(|f| text_of(*f) < text);
+        let rest = &self.facts[from..];
+        &rest[..rest.iter().take_while(|f| text_of(**f) == text).count()]
+    }
+    /// A sixteenth of the facts, always the same ones.
+    pub fn sketch(&self) -> Vec<u64> {
+        self.facts.iter().map(|f| *f >> KIND).filter(|f| mix(*f) & 15 == 0).collect()
+    }
+    /// Pairs of words with a rare text in common.
+    pub fn links(&self) -> Vec<u64> {
+        const MOST: usize = 40;
+        const RARE: f32 = 4.5;
+        let mut out = Vec::new();
+        for g in self.groups().filter(|g| (2..=MOST).contains(&g.len()) && (self.n / g.len() as f32).ln() >= RARE) {
+            for (i, a) in g.iter().enumerate() {
+                out.extend(g[i + 1..].iter().map(|b| (word_of(*a) as u64) << 32 | word_of(*b) as u64));
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+}
+
+/// Dictionaries made of one another must not vote twice: how much each one counts, by the languages that they lead to
+/// and by their sketches. The largest of several copies counts in full.
+pub fn weigh(all: &[(usize, Vec<u64>)]) -> Vec<f32> {
+    let part = |a: &[u64], b: &[u64]| {
+        let (mut i, mut j, mut n) = (0, 0, 0);
+        while i < a.len() && j < b.len() {
+            match a[i].cmp(&b[j]) {
+                Ordering::Less => i += 1,
+                Ordering::Greater => j += 1,
+                Ordering::Equal => (i, j, n) = (i + 1, j + 1, n + 1),
+            }
+        }
+        n as f32 / a.len() as f32
+    };
+    let of = |i: usize| {
+        let (to, own) = &all[i];
+        if own.len() < 8 {
+            return 1.0;
+        }
+        let larger = |(j, x): &(usize, &(usize, Vec<u64>))| x.0 == *to && (x.1.len(), Reverse(*j)) > (own.len(), Reverse(i));
+        let most = all.iter().enumerate().filter(larger).map(|(_, x)| part(own, &x.1)).fold(0.0, f32::max);
+        (1.0 - (most - 0.55) / 0.3).clamp(0.05, 1.0)
+    };
+    (0..all.len()).map(of).collect()
+}
+
+/// Which dictionaries tell of a word.
+#[derive(Default)]
+pub struct Masks {
+    width: usize,
+    bits: Vec<u64>,
+    weights: Vec<f32>,
+}
+impl Masks {
+    pub fn new(words: usize, all: &[(f32, &[u64])]) -> Masks {
+        let width = all.len().div_ceil(64).max(1);
+        let mut masks = Masks { width, bits: vec![0; words * width], weights: all.iter().map(|x| x.0).collect() };
+        for (s, (_, seen)) in all.iter().enumerate() {
+            for (i, x) in seen.iter().enumerate() {
+                bits(*x).for_each(|b| masks.bits[(i * 64 + b) * width + s / 64] |= 1 << (s % 64));
+            }
+        }
+        masks
+    }
+    fn both(&self, a: u32, b: u32) -> impl Iterator<Item = u64> + '_ {
+        let of = |w: u32| &self.bits[w as usize * self.width..][..self.width];
+        of(a).iter().zip(of(b)).map(|(a, b)| a & b)
+    }
+    fn any(&self, a: u32, b: u32) -> bool {
+        self.both(a, b).any(|x| x != 0)
+    }
+    fn count(&self, a: u32, b: u32) -> u32 {
+        self.both(a, b).map(|x| x.count_ones()).sum()
+    }
+    fn weight(&self, a: u32, b: u32) -> f32 {
+        self.both(a, b).enumerate().flat_map(|(i, x)| bits(x).map(move |b| i * 64 + b)).map(|s| self.weights[s]).sum()
+    }
+}
+
+/// Pairs of words, to be found from either side, each with something small.
+#[derive(Default)]
+pub struct Pairs<T> {
+    at: Vec<u32>,
+    to: Vec<u32>,
+    with: Vec<T>,
+}
+impl<T: Copy + Default> Pairs<T> {
+    /// `all`: the lesser word first, in order, each pair once.
+    pub fn new<I: Iterator<Item = (u32, u32, T)>>(words: usize, all: impl Fn() -> I) -> Self {
+        let mut at = vec![0u32; words + 1];
+        for (a, b, _) in all() {
+            at[a as usize + 1] += 1;
+            at[b as usize + 1] += 1;
+        }
+        (0..words).for_each(|i| at[i + 1] += at[i]);
+        let mut next = at.clone();
+        let n = at[words] as usize;
+        let (mut to, mut with) = (vec![0u32; n], vec![T::default(); n]);
+        let mut put = |x: u32, y: u32, t: T| {
+            let i = next[x as usize] as usize;
+            next[x as usize] += 1;
+            (to[i], with[i]) = (y, t);
+        };
+        // All lesser ones come before the greater ones, and so everything is in order.
+        all().for_each(|(a, b, t)| put(b, a, t));
+        all().for_each(|(a, b, t)| put(a, b, t));
+        Pairs { at, to, with }
+    }
+    fn range(&self, w: u32) -> Range<usize> {
+        self.at[w as usize] as usize..self.at[w as usize + 1] as usize
+    }
+    pub fn of(&self, w: u32) -> impl Iterator<Item = (u32, T)> + '_ {
+        self.range(w).map(|i| (self.to[i], self.with[i]))
+    }
+    pub fn get(&self, a: u32, b: u32) -> Option<T> {
+        let r = self.range(a);
+        self.to[r.clone()].binary_search(&b).ok().map(|i| self.with[r.start + i])
+    }
+    pub fn len(&self) -> usize {
+        self.to.len() / 2
+    }
+    pub fn is_empty(&self) -> bool {
+        self.to.is_empty()
+    }
+}
+/// How many dictionaries give each pair a rare text in common.
+pub fn joined(words: usize, mut all: Vec<u64>) -> Pairs<u8> {
+    all.sort_unstable();
+    Pairs::new(words, || all.chunk_by(|a, b| a == b).map(|r| ((r[0] >> 32) as u32, r[0] as u32, r.len().min(255) as u8)))
+}
+
+/// Endings and roots are not longer than that.
+const REST: usize = 8;
+/// What stands instead of another ending, or of a whole root, behind the same letters: how many pairs of words there
+/// are that both have an article in one dictionary, and how many of them have a rare text in common.
+struct Turn {
+    u: Vec<u16>,
+    v: Vec<u16>,
+    tested: f32,
+    linked: f32,
+}
+/// What may stand instead of an ending.
+#[derive(Clone, Copy)]
+struct Other {
+    hash: u64,
+    /// The shorter one of the two has so many letters.
+    short: u8,
+    /// Often enough also behind other beginnings.
+    often: bool,
+}
+#[derive(Default)]
+pub struct Turns {
+    all: Vec<Turn>,
+    id: Map<u32>,
+    others: Map<Vec<Other>>,
+    /// Usual beginnings, the first one is none at all, and how often they take turns before the same root.
+    starts: HashMap<Vec<u16>, u8>,
+    beside: Vec<(f32, f32)>,
+    /// Words by what is behind such a beginning: 35 bits of the hash, the number of the word, that of the beginning.
+    roots: Vec<u64>,
+    index: Vec<u32>,
+}
+/// Beginnings beside "none".
+const STARTS: usize = 120;
+const START: u32 = 7;
+fn turn(u: &[u16], v: &[u16]) -> u64 {
+    let (a, b) = if u < v { (u, v) } else { (v, u) };
+    let side = |x: &[u16]| mix(sum(x).wrapping_add(x.len() as u64));
+    mix(side(a) ^ side(b).wrapping_mul(BASE))
+}
+impl Turns {
+    fn learn(t: &Tongue, threads: usize) -> Turns {
+        let words = &t.words;
+        let mut seen: Vec<(u64, u32, u32)> = gather(share(threads, words.len(), 1024, Vec::new, |out, a| {
+            let x = words.get(a);
+            for (b, _) in t.links.of(a as u32).filter(|b| b.0 as usize > a) {
+                let y = words.get(b as usize);
+                let p = common(x, y);
+                if p > 0 && x.len() - p <= REST && y.len() - p <= REST {
+                    out.push((turn(&x[p..], &y[p..]), a as u32, b));
+                }
+            }
+        }));
+        seen.sort_unstable();
+        let mut out = Turns::default();
+        for run in seen.chunk_by(|a, b| a.0 == b.0).filter(|r| r.len() > 1) {
+            let (x, y) = (words.get(run[0].1 as usize), words.get(run[0].2 as usize));
+            let p = common(x, y);
+            let (u, v) = if x[p..] < y[p..] { (&x[p..], &y[p..]) } else { (&y[p..], &x[p..]) };
+            out.id.insert(run[0].0, out.all.len() as u32);
+            out.all.push(Turn { u: u.to_vec(), v: v.to_vec(), tested: 0.0, linked: 0.0 });
+        }
+        drop(seen);
+        // How often each would hold. Of the two endings the one that fewer words have is gone through.
+        let up = &powers()[0];
+        let counts = share(threads, out.all.len(), 8, Vec::new, |found, i| {
+            let r = &out.all[i];
+            let (u, v) = (t.ending(&r.u), t.ending(&r.v));
+            let (range, own, other) = if u.len() <= v.len() { (u, &r.u, &r.v) } else { (v, &r.v, &r.u) };
+            let other = sum(other);
+            let (mut tested, mut linked) = (0u32, 0u32);
+            for a in t.back[range].iter().copied() {
+                let x = words.get(a as usize);
+                let k = x.len() - own.len();
+                if k == 0 {
+                    continue;
+                }
+                let Some(b) = t.table.get(sum(&x[..k]).wrapping_add(up[k].wrapping_mul(other))) else { continue };
+                if t.masks.any(a, b) {
+                    tested += 1;
+                    linked += t.links.get(a, b).is_some() as u32;
+                }
+            }
+            found.push((i, tested as f32, linked as f32));
+        });
+        for (i, tested, linked) in counts.into_iter().flatten() {
+            (out.all[i].tested, out.all[i].linked) = (tested, linked);
+        }
+        for r in out.all.iter().filter(|r| r.linked >= 2.0 && r.linked >= 0.12 * r.tested) {
+            let (short, often) = (r.u.len().min(r.v.len()) as u8, r.linked >= 3.0 && r.linked >= 0.2 * r.tested);
+            for (own, other) in [(&r.u, &r.v), (&r.v, &r.u)] {
+                out.others.entry(sum(own).wrapping_add(own.len() as u64)).or_default().push(Other { hash: sum(other), short, often });
+            }
+        }
+        out.beginnings(t, threads);
+        out
+    }
+    fn beginnings(&mut self, t: &Tongue, threads: usize) {
+        let words = &t.words;
+        let mut count: HashMap<&[u16], u32> = HashMap::new();
+        for i in 0..words.len() {
+            lengths(t.strips[i]).for_each(|k| *count.entry(&words.get(i)[..k]).or_default() += 1);
+        }
+        let mut most: Vec<_> = count.into_iter().collect();
+        most.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        self.starts = most.iter().take(STARTS).enumerate().map(|(i, s)| (s.0.to_vec(), i as u8 + 1)).collect();
+        self.starts.insert(vec![], 0);
+        let mut roots: Vec<u64> = gather(share(threads, words.len(), 4096, Vec::new, |out, i| {
+            let x = words.get(i);
+            for k in std::iter::once(0).chain(lengths(t.strips[i])) {
+                if let Some(s) = self.starts.get(&x[..k]) {
+                    out.push(root(sum(&x[k..])) << (ID + START) | (i as u64) << START | *s as u64);
+                }
+            }
+        }));
+        roots.sort_unstable();
+        // By the first sixteen bits.
+        self.index = vec![0; (1 << 16) + 1];
+        roots.iter().for_each(|r| self.index[(r >> 48) as usize + 1] += 1);
+        (0..1 << 16).for_each(|i| self.index[i + 1] += self.index[i]);
+        let n = STARTS + 1;
+        self.beside = vec![(0.0, 0.0); n * n];
+        for g in roots.chunk_by(|a, b| a >> (ID + START) == b >> (ID + START)).filter(|g| (2..=300).contains(&g.len())) {
+            for (i, x) in g.iter().enumerate() {
+                for y in &g[i + 1..] {
+                    let ((a, s), (b, r)) = (parts(*x), parts(*y));
+                    if s != r && a != b && t.masks.any(a, b) {
+                        let e = &mut self.beside[s.min(r) as usize * n + s.max(r) as usize];
+                        e.0 += 1.0;
+                        e.1 += t.links.get(a, b).is_some() as u32 as f32;
+                    }
+                }
+            }
+        }
+        self.roots = roots;
+    }
+    /// Words that have this root behind some usual beginning or behind none, with the number of that.
+    fn with_root(&self, hash: u64) -> impl Iterator<Item = (u32, u8)> + '_ {
+        let k = root(hash);
+        let shard = (k >> (35 - 16)) as usize;
+        let part = &self.roots[self.index[shard] as usize..self.index[shard + 1] as usize];
+        let from = part.partition_point(|r| r >> (ID + START) < k);
+        part[from..].iter().take_while(move |r| **r >> (ID + START) == k).map(|r| parts(*r))
+    }
+    /// How many times two words differ as these do, and how many of those have a text in common; `own`: what this
+    /// pair itself has added to that.
+    fn hit(&self, x: &[u16], y: &[u16], own: (f32, f32)) -> (f32, f32) {
+        let p = common(x, y);
+        if x.len() - p > REST || y.len() - p > REST {
+            return (0.0, 0.0);
+        }
+        self.id.get(&turn(&x[p..], &y[p..])).map_or((0.0, 0.0), |i| {
+            let r = &self.all[*i as usize];
+            ((r.tested - own.0).max(0.0), (r.linked - own.1).max(0.0))
+        })
+    }
+    fn beginning(&self, a: &[u16], b: &[u16]) -> (f32, f32) {
+        match (self.starts.get(a), self.starts.get(b)) {
+            (Some(a), Some(b)) if a != b => self.beside[*a.min(b) as usize * (STARTS + 1) + *a.max(b) as usize],
+            _ => (0.0, 0.0),
+        }
+    }
+    pub fn len(&self) -> usize {
+        self.all.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+}
+fn root(hash: u64) -> u64 {
+    mix(hash) >> (64 - 35)
+}
+fn parts(root: u64) -> (u32, u8) {
+    ((root >> START) as u32 & ((1 << ID) - 1), (root & ((1 << START) - 1)) as u8)
+}
+/// Lengths of beginnings: the lowest bit stands for two letters.
+fn lengths(strips: u8) -> impl Iterator<Item = usize> {
+    bits(strips as u64).map(|i| i + 2)
+}
+
+/// Which letters take turns, learned from pairs with common translations as the tables of amino acids are learned from
+/// related proteins: the score of two letters is the logarithm of how much oftener they stand side by side than by
+/// chance. Words are laid side by side from the beginnings of their roots, what is left at the ends costs nothing.
+#[derive(Default)]
+pub struct Letters {
+    size: usize,
+    codes: HashMap<u16, u8>,
+    /// All words in such codes.
+    coded: Vec<u8>,
+    inside: Vec<f32>,
+    first: Vec<f32>,
+    gap: Vec<f32>,
+    /// For each tenth of a score how surprising it is.
+    chance: Vec<f32>,
+}
+/// Letters of a root that are looked at.
+const CUT: usize = 12;
+impl Letters {
+    fn code<'a>(&'a self, t: &Tongue, w: u32) -> &'a [u8] {
+        let to = t.words.at.get(w as usize + 1).map_or(self.coded.len(), |x| *x as usize);
+        &self.coded[t.words.at[w as usize] as usize..to]
+    }
+    fn pair(&self, i: usize, j: usize, x: u8, y: u8) -> f32 {
+        let of = if i == 1 && j == 1 { &self.first } else { &self.inside };
+        of[x as usize * self.size + y as usize]
+    }
+    fn gap(&self, first: bool, x: u8) -> f32 {
+        self.gap[x as usize] - if first { 1.0 } else { 0.0 }
+    }
+    /// The best score of two roots laid side by side.
+    fn run(&self, x: &[u8], y: &[u8]) -> f32 {
+        let (x, y) = (&x[..x.len().min(CUT)], &y[..y.len().min(CUT)]);
+        let mut row = [0f32; CUT + 1];
+        let mut best = 0f32;
+        for j in 1..=y.len() {
+            row[j] = row[j - 1] + self.gap(j == 1, y[j - 1]);
+        }
+        for i in 1..=x.len() {
+            let down = self.gap(i == 1, x[i - 1]);
+            let mut corner = row[0];
+            row[0] += down;
+            for j in 1..=y.len() {
+                let v = (corner + self.pair(i, j, x[i - 1], y[j - 1])).max(row[j] + down).max(row[j - 1] + self.gap(j == 1, y[j - 1]));
+                corner = row[j];
+                row[j] = v;
+                best = best.max(v);
+            }
+        }
+        best
+    }
+    /// The same with the letters that stand side by side, 0 where there is none.
+    fn path(&self, x: &[u8], y: &[u8]) -> Vec<(u8, u8)> {
+        let (x, y) = (&x[..x.len().min(CUT)], &y[..y.len().min(CUT)]);
+        let mut d = [[0f32; CUT + 1]; CUT + 1];
+        let mut way = [[0u8; CUT + 1]; CUT + 1];
+        let mut best = (0f32, 0, 0);
+        for i in 0..=x.len() {
+            for j in 0..=y.len() {
+                if i + j == 0 {
+                    continue;
+                }
+                let mut top = (f32::MIN, 0u8);
+                let mut one = |v: f32, w: u8| {
+                    if v > top.0 {
+                        top = (v, w);
+                    }
+                };
+                if i > 0 && j > 0 {
+                    one(d[i - 1][j - 1] + self.pair(i, j, x[i - 1], y[j - 1]), 1);
+                }
+                if i > 0 {
+                    one(d[i - 1][j] + self.gap(i == 1, x[i - 1]), 2);
+                }
+                if j > 0 {
+                    one(d[i][j - 1] + self.gap(j == 1, y[j - 1]), 3);
+                }
+                (d[i][j], way[i][j]) = top;
+                if top.0 > best.0 {
+                    best = (top.0, i, j);
+                }
+            }
+        }
+        let (mut i, mut j) = (best.1, best.2);
+        let mut out = Vec::new();
+        while i + j > 0 {
+            let w = way[i][j];
+            out.push((if w == 3 { 0 } else { x[i - 1] }, if w == 2 { 0 } else { y[j - 1] }));
+            i -= (w != 3) as usize;
+            j -= (w != 2) as usize;
+        }
+        out.reverse();
+        out
+    }
+    /// The score of two words, and how many letters of a usual beginning are left out of each.
+    fn of(&self, t: &Tongue, a: u32, b: u32) -> (f32, usize, usize) {
+        let p = common(t.words.get(a as usize), t.words.get(b as usize));
+        let (x, y) = (self.code(t, a), self.code(t, b));
+        let (s, r) = (t.strips[a as usize], t.strips[b as usize]);
+        let mut top = (-1f32, 0, 0);
+        let mut one = |i: usize, j: usize, cost: f32| {
+            let v = self.run(&x[i..], &y[j..]) - cost;
+            if v > top.0 {
+                top = (v, i, j);
+            }
+        };
+        let same = lengths(s & r).take_while(|k| *k <= p).last().unwrap_or(0);
+        one(same, same, 0.0);
+        for k in lengths(s).filter(|k| *k > p) {
+            one(k, 0, 1.0);
+            lengths(r).filter(|l| *l > p).for_each(|l| one(k, l, 1.5));
+        }
+        lengths(r).filter(|l| *l > p).for_each(|l| one(0, l, 1.0));
+        (top.0.max(0.0), top.1, top.2)
+    }
+    /// How surprising a score is, as minus the logarithm of how often unrelated words get it.
+    fn surprise(&self, score: f32) -> f32 {
+        self.chance[((score * 10.0) as usize).min(self.chance.len() - 1)]
+    }
+    fn learn(t: &Tongue, threads: usize) -> Letters {
+        const LETTERS: usize = 50;
+        const ROUNDS: usize = 5;
+        const SAMPLE: usize = 30_000;
+        let words = &t.words;
+        let (mut n, mut n0) = (HashMap::<u16, f64>::new(), HashMap::<u16, f64>::new());
+        for i in 0..words.len() {
+            let w = words.get(i);
+            *n0.entry(w[0]).or_default() += 1.0;
+            w[1..].iter().for_each(|c| *n.entry(*c).or_default() += 1.0);
+        }
+        let mut most: Vec<(u16, f64)> = n.iter().map(|(c, k)| (*c, k + n0.get(c).unwrap_or(&0.0))).collect();
+        most.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        most.truncate(LETTERS);
+        let size = most.len() + 1;
+        let part = |of: &HashMap<u16, f64>| -> Vec<f64> {
+            let all: f64 = of.values().sum::<f64>().max(1.0);
+            std::iter::once(1e-5).chain(most.iter().map(|(c, _)| (of.get(c).unwrap_or(&0.0) / all).max(1e-5))).collect()
+        };
+        let (q, q0) = (part(&n), part(&n0));
+        let mut l = Letters { size, codes: most.iter().enumerate().map(|(i, c)| (c.0, i as u8 + 1)).collect(), inside: vec![-2.5; size * size], first: vec![-4.0; size * size], gap: vec![-1.6; size], ..Default::default() };
+        l.coded = words.text.iter().map(|c| l.codes.get(c).copied().unwrap_or(0)).collect();
+        for i in 1..size {
+            for j in 1..size {
+                if is_vowel(most[i - 1].0) && is_vowel(most[j - 1].0) {
+                    l.inside[i * size + j] = -0.5;
+                }
+            }
+            l.inside[i * size + i] = (-q[i].ln() - 0.3).min(5.0) as f32;
+            l.first[i * size + i] = (-q0[i].ln() - 0.3).min(5.0) as f32;
+        }
+        // Pairs that two dictionaries give a common text, or one where there are few such.
+        let pairs = |least: u8, most: u8| -> Vec<(u32, u32)> {
+            (0..words.len() as u32).flat_map(|a| t.links.of(a).filter(move |(b, n)| *b > a && (least..=most).contains(n)).map(move |(b, _)| (a, b))).collect()
+        };
+        let mut akin = pairs(2, 255);
+        if akin.len() < 20_000 {
+            akin.extend(pairs(1, 1));
+        }
+        akin.sort_by_cached_key(|(a, b)| mix((*a as u64) << 32 | *b as u64));
+        akin.truncate(SAMPLE);
+        let other: Vec<(u32, u32)> = (0..akin.len()).map(|i| (akin[i].0, akin[(i + 1) % akin.len()].1)).filter(|(a, b)| a != b && t.links.get(*a, *b).is_none()).collect();
+        if other.len() < 100 {
+            l.chance = (0..400).map(|k| k as f32 / 10.0).collect();
+            return l;
+        }
+        for round in 0.. {
+            let far: Vec<f32> = fill(threads, other.len(), |i| l.of(t, other[i].0, other[i].1).0);
+            l.chance = chance(&far);
+            if round == ROUNDS {
+                break;
+            }
+            let near: Vec<f32> = fill(threads, akin.len(), |i| l.of(t, akin[i].0, akin[i].1).0);
+            // How many of the pairs with such a score are more than chance.
+            let half = |of: &[f32]| {
+                let mut h = [0f64; 41];
+                of.iter().for_each(|v| h[((v * 2.0) as usize).min(40)] += 1.0 / of.len() as f64);
+                h
+            };
+            let (hp, hn) = (half(&near), half(&far));
+            let noise = (hp[..3].iter().sum::<f64>() / hn[..3].iter().sum::<f64>().max(1e-9)).min(1.0);
+            let mut sure = [0f64; 41];
+            let mut last = 0f64;
+            for k in 0..41 {
+                let around = k.saturating_sub(1)..(k + 2).min(41);
+                let (a, b) = (hp[around.clone()].iter().sum::<f64>(), hn[around].iter().sum::<f64>());
+                if a > 0.0 {
+                    last = last.max(1.0 - noise * b / a).min(1.0);
+                }
+                sure[k] = last;
+            }
+            let counted = share(threads, akin.len(), 64, || (vec![0f64; size * size], vec![0f64; size * size], vec![0f64; size]), |(inside, first, gap), i| {
+                let g = sure[((near[i] * 2.0) as usize).min(40)];
+                if g < 0.05 {
+                    return;
+                }
+                let (a, b) = akin[i];
+                let (_, s, r) = l.of(t, a, b);
+                for (k, (x, y)) in l.path(&l.code(t, a)[s..], &l.code(t, b)[r..]).into_iter().enumerate() {
+                    let (x, y) = (x as usize, y as usize);
+                    if x > 0 && y > 0 {
+                        let to = if k == 0 { &mut *first } else { &mut *inside };
+                        to[x * size + y] += g / 2.0;
+                        to[y * size + x] += g / 2.0;
+                    } else {
+                        gap[x + y] += g;
+                    }
+                }
+            });
+            let add = |of: &dyn Fn(&(Vec<f64>, Vec<f64>, Vec<f64>)) -> &Vec<f64>| -> Vec<f64> {
+                (0..of(&counted[0]).len()).map(|i| counted.iter().map(|c| of(c)[i]).sum()).collect()
+            };
+            let (inside, first, gap) = (add(&|c| &c.0), add(&|c| &c.1), add(&|c| &c.2));
+            let all: f64 = inside.iter().sum::<f64>() + gap.iter().sum::<f64>();
+            let all0: f64 = first.iter().sum();
+            const M: f64 = 3000.0;
+            for x in 1..size {
+                for y in 1..size {
+                    let (i, same) = (x * size + y, (x == y) as u8 as f64);
+                    l.inside[i] = ((inside[i] + M * 0.12 * q[x] * q[y] + same * M * 0.02 * q[x]) / (all + M * 0.14) / (q[x] * q[y])).ln().clamp(-4.5, 5.0) as f32;
+                    l.first[i] = ((first[i] + M * 0.1 * q0[x] * q0[y] + same * M * 0.1 * q0[x]) / (all0 + M * 0.2) / (q0[x] * q0[y])).ln().clamp(-4.5, 5.5) as f32;
+                }
+                l.gap[x] = (((gap[x] + 10.0 * q[x]) / (all + 20.0) / (q[x] * 0.5)).ln() - 0.7).clamp(-4.0, -0.2) as f32;
+            }
+        }
+        l
+    }
+}
+/// How surprising each tenth of a score is, by what unrelated words get.
+fn chance(far: &[f32]) -> Vec<f32> {
+    const N: usize = 400;
+    let mut h = [0f64; N];
+    far.iter().for_each(|v| h[((v * 10.0) as usize).min(N - 1)] += 1.0);
+    let all = far.len() as f64;
+    let (mut sum, mut out) = (0.0, vec![0f32; N]);
+    for k in (0..N).rev() {
+        sum += h[k];
+        out[k] = -((sum + 0.5) / (all + 1.0)).ln() as f32;
+    }
+    // Where there are too few of them the line goes on as before.
+    let end = (0..N).rev().find(|k| out[*k] <= (all / 30.0).ln() as f32).unwrap_or(0);
+    let from = end.saturating_sub(30);
+    let slope = if end > from { (out[end] - out[from]) / (end - from) as f32 } else { 0.1 };
+    (end + 1..N).for_each(|k| out[k] = out[end] + slope * (k - end) as f32);
+    out
+}
+
+/// One list of words out of many, and how many of them have each.
+pub fn merge(lists: &[Words]) -> (Words, Vec<u8>) {
+    let mut heap: BinaryHeap<Reverse<(&[u16], usize, usize)>> = lists.iter().enumerate().filter(|l| !l.1.is_empty()).map(|(i, l)| Reverse((l.get(0), i, 0))).collect();
+    let (mut words, mut known) = (Words::default(), Vec::new());
+    while let Some(mut top) = heap.peek_mut() {
+        let Reverse((w, i, n)) = *top;
+        if words.push(w) {
+            known.push(0u8);
+        }
+        let k = known.last_mut().unwrap();
+        *k = k.saturating_add(1);
+        if n + 1 < lists[i].len() {
+            *top = Reverse((lists[i].get(n + 1), i, n + 1));
+        } else {
+            PeekMut::pop(top);
+        }
+    }
+    (words, known)
+}
+
+/// All that is known of the words of one language.
+pub struct Tongue {
+    pub words: Words,
+    /// How many dictionaries have each word, and how many there are.
+    known: Vec<u8>,
+    dicts: f32,
+    /// Numbers of words in their order from the ends.
+    back: Vec<u32>,
+    rules: Rules,
+    table: Table,
+    /// Usual beginnings of each word, see [`lengths`].
+    strips: Vec<u8>,
+    /// Where each word may be cut so that a word is left, and how many words end with it.
+    tails: Vec<u64>,
+    ends: Vec<u32>,
+    /// How many letters each word has in common with the one before it.
+    next: Vec<u8>,
+    pub masks: Masks,
+    pub links: Pairs<u8>,
+    /// What articles state of two words: 4 a relation, 2 that one explains the other, 1 that it is its form.
+    pub stated: Pairs<u8>,
+    pub turns: Turns,
+    letters: Letters,
+    /// First letters of the roots of a word, and those that may take turns with them, as bits.
+    heads: Vec<u64>,
+    likes: Vec<u64>,
+}
+/// How a pair came to be looked at.
+const LETTERS: u8 = 1;
+const TEXTS: u8 = 2;
+const STATED: u8 = 8;
+const TURNED: u8 = 16;
+const ROOT: u8 = 32;
+const START_ONLY: u8 = 64;
+#[derive(Clone, Copy)]
+struct Candidate {
+    word: u32,
+    from: u8,
+    sure: f32,
+    way: Way,
+    compound: bool,
+}
+const NEVER: f32 = -9.0;
+
+impl Tongue {
+    pub fn new(words: Words, known: Vec<u8>, dicts: usize, threads: usize) -> Tongue {
+        let mut learner = family::Learner::new(words);
+        while learner.step() < 1.0 {}
+        let (words, rules, back) = learner.finish();
+        let n = words.len();
+        let mut table = Table::new(n);
+        (0..n).for_each(|i| table.put(sum(words.get(i)), i as u32));
+        let strips = fill(threads, n, |i| {
+            let w = words.get(i);
+            (2..=7.min(w.len().saturating_sub(SHORT))).filter(|k| is_usual(&rules, &w[..*k], w.len() - k, 0.1)).fold(0u8, |b, k| b | 1 << (k - 2))
+        });
+        let ends: Vec<AtomicU32> = (0..n).map(|_| AtomicU32::new(1)).collect();
+        let tails = fill(threads, n, |i| {
+            let w = words.get(i);
+            let (mut h, mut out) = (0u64, 0u64);
+            for k in (1..w.len()).rev() {
+                h = h.wrapping_mul(BASE).wrapping_add(w[k] as u64 + 1);
+                if w.len() - k >= SHORT {
+                    if let Some(c) = table.get(h) {
+                        ends[c as usize].fetch_add(1, Relaxed);
+                        out |= 1 << k;
+                    }
+                }
+            }
+            out
+        });
+        let next = fill(threads, n, |i| if i == 0 { 0 } else { common(words.get(i - 1), words.get(i)) as u8 });
+        let ends = ends.into_iter().map(|x| x.into_inner()).collect();
+        Tongue { words, known, dicts: dicts.max(1) as f32, back, rules, table, strips, tails, ends, next, masks: Masks::default(), links: Pairs::default(), stated: Pairs::default(), turns: Turns::default(), letters: Letters::default(), heads: vec![], likes: vec![] }
+    }
+    /// The masks and the links have to be there.
+    pub fn learn(&mut self, threads: usize) {
+        /// Letters that take turns as seldom as that are not laid side by side.
+        const SELDOM: f32 = -2.5;
+        self.turns = Turns::learn(self, threads);
+        self.letters = Letters::learn(self, threads);
+        let l = &self.letters;
+        let like: Vec<u64> = (0..l.size).map(|x| (0..l.size).filter(|y| x == *y || l.first[x * l.size + y] >= SELDOM).fold(0, |b, y| b | 1 << y)).collect();
+        let heads: Vec<u64> = fill(threads, self.words.len(), |w| {
+            let code = l.code(self, w as u32);
+            std::iter::once(0).chain(lengths(self.strips[w])).fold(0, |b, k| b | 1 << code[k])
+        });
+        self.likes = heads.iter().map(|h| bits(*h).fold(0, |b, x| b | like[x])).collect();
+        self.heads = heads;
+    }
+    pub fn text(&self, w: u32) -> String {
+        String::from_utf16_lossy(self.words.get(w as usize))
+    }
+    /// By the hash that [`hashed`] gives.
+    pub fn by_hash(&self, h: u64) -> Option<u32> {
+        self.table.get(h)
+    }
+    pub fn find(&self, word: &[u16]) -> Option<u32> {
+        self.table.get(sum(word)).filter(|i| self.words.get(*i as usize) == word)
+    }
+    /// Places in the order from the ends of the words that end with these letters.
+    fn ending(&self, with: &[u16]) -> Range<usize> {
+        let word = |i: usize| self.words.get(self.back[i] as usize);
+        let from = first(0, self.back.len(), |i| word(i).iter().rev().cmp(with.iter().rev()) == Ordering::Less);
+        from..first(from, self.back.len(), |i| word(i).ends_with(with))
+    }
+
+    /// The logarithm of the odds that two words are akin, quickly.
+    fn kin(&self, a: u32, b: u32) -> f32 {
+        let (score, pa, pb) = self.letters.of(self, a, b);
+        let surprise = self.letters.surprise(score);
+        if surprise < 1.2 {
+            return -5.0;
+        }
+        let (x, y) = (self.words.get(a as usize), self.words.get(b as usize));
+        let (both, times) = (self.masks.count(a, b) as f32, self.links.get(a, b).unwrap_or(0) as f32);
+        let own = ((both > 0.0) as u8 as f32, (times > 0.0) as u8 as f32);
+        let whole = self.turns.hit(x, y, own);
+        let part = if pa + pb > 0 { self.turns.hit(&x[pa..], &y[pb..], if pa == pb { own } else { (0.0, 0.0) }) } else { whole };
+        let rate = |(t, l): (f32, f32)| (l + 0.12) / (t + 4.0);
+        let r = rate(whole).max(rate(part));
+        let least = x.len().min(y.len()) as f32;
+        -1.7762 + 0.4486 * surprise - 0.5240 * surprise.min(3.0) + 0.2869 * score / least + 0.4095 * (r / (1.0 - r)).ln() + 0.0205 * whole.1.max(part.1).ln_1p() - 0.1031 * both.min(6.0)
+            + 1.2795 * times.ln_1p() - 1.1927 * times / (both + 1.0) + if times > 0.0 { 0.0 } else { 0.0739 * both.min(6.0) } + 0.0438 * (pa != pb) as u8 as f32
+            + 0.4567 * common(x, y) as f32 / least + 0.0211 * least.min(8.0)
+    }
+    /// Words that have something else instead of an ending of this one.
+    fn by_turns(&self, w: u32, f: &mut impl FnMut(u32)) {
+        let x = self.words.get(w as usize);
+        let n = x.len();
+        let up = &powers()[0];
+        for k in n.saturating_sub(REST).max(1)..=n {
+            let Some(others) = self.turns.others.get(&sum(&x[k..]).wrapping_add((n - k) as u64)) else { continue };
+            let stem = sum(&x[..k]);
+            others.iter().filter_map(|o| self.table.get(stem.wrapping_add(up[k].wrapping_mul(o.hash)))).filter(|c| *c != w).for_each(&mut *f);
+        }
+    }
+    /// The nearest relatives of the words that `used` has, for the sake of other languages: the lesser one first.
+    pub fn kins(&self, used: &[u64], threads: usize) -> Vec<(u32, u32, f32)> {
+        const MOST: usize = 8;
+        const LEAST: f32 = -1.1;
+        let mut all = gather(share(threads, self.words.len(), 256, Vec::new, |out: &mut Vec<(u32, u32, f32)>, w| {
+            if used.get(w / 64).is_none_or(|x| x >> (w % 64) & 1 == 0) {
+                return;
+            }
+            let w = w as u32;
+            let mut found: Vec<u32> = self.links.of(w).map(|x| x.0).collect();
+            self.by_turns(w, &mut |c| found.push(c));
+            found.sort_unstable();
+            found.dedup();
+            let mut sure: Vec<(f32, u32)> = found.into_iter().map(|c| (self.kin(w, c), c)).filter(|x| x.0 >= LEAST).collect();
+            sure.sort_by(|a, b| b.0.total_cmp(&a.0));
+            out.extend(sure.into_iter().take(MOST).map(|(z, c)| (w.min(c), w.max(c), 1.0 / (1.0 + (-z).exp()))));
+        }));
+        all.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(b.2.total_cmp(&a.2)));
+        all.dedup_by_key(|x| (x.0, x.1));
+        all
+    }
+}
+
+/// Pairs of texts whose words are akin in their own language, in order.
+pub type Kins = Vec<(u64, u64, f32)>;
+
+/// What one dictionary has for a pair of words, in tenths.
+#[derive(Clone, Copy)]
+pub struct Hint {
+    pair: u64,
+    source: u16,
+    /// How rare the texts are that both have.
+    text: u8,
+    /// How rare texts are that are akin, and how likely these are that.
+    kin: u8,
+    likely: u8,
+    surprise: u8,
+}
+/// More words than that have a text that says little of them.
+const CROWD: usize = 40;
+/// From here on a dictionary speaks for a pair.
+const SAID: f32 = 3.0;
+const KIN: f32 = 1.5;
+pub fn hints(t: &Tongue, s: &Voice, number: usize, kins: &[&Kins]) -> Vec<Hint> {
+    let mut all: Vec<(u64, f32, f32)> = Vec::new();
+    let near = |a: u32, b: u32| t.likes[a as usize] & t.heads[b as usize] != 0;
+    let pair = |a: u32, b: u32| (a.min(b) as u64) << 32 | a.max(b) as u64;
+    for g in s.groups().filter(|g| (2..=CROWD).contains(&g.len())) {
+        let rare = (s.n / g.len() as f32).ln();
+        for (i, a) in g.iter().map(|f| word_of(*f)).enumerate() {
+            all.extend(g[i + 1..].iter().map(|f| word_of(*f)).filter(|b| near(a, *b)).map(|b| (pair(a, b), rare, 0.0)));
+        }
+    }
+    for kins in kins {
+        let mut at = 0;
+        for run in kins.chunk_by(|a, b| a.0 == b.0) {
+            at += s.facts[at..].partition_point(|f| text_of(*f) < run[0].0);
+            let one = s.group(at, run[0].0);
+            if one.is_empty() || one.len() > CROWD {
+                continue;
+            }
+            for (_, text, likely) in run {
+                let other = s.group(at, *text);
+                let rare = (s.n / (one.len() + other.len()) as f32).ln() * likely;
+                if other.is_empty() || other.len() > CROWD || rare < 1.0 {
+                    continue;
+                }
+                let has = |g: &[u64], w: u32| g.iter().any(|f| word_of(*f) == w);
+                for a in one.iter().map(|f| word_of(*f)).filter(|a| !has(other, *a)) {
+                    all.extend(other.iter().map(|f| word_of(*f)).filter(|b| near(a, *b) && !has(one, *b)).map(|b| (pair(a, b), rare, *likely)));
+                }
+            }
+        }
+    }
+    all.sort_unstable_by_key(|x| x.0);
+    let tenth = |x: f32| (x * 10.0).round().clamp(0.0, 255.0) as u8;
+    let mut out = Vec::new();
+    for run in all.chunk_by(|a, b| a.0 == b.0) {
+        let (mut text, mut kin) = ([0f32; 2], (0f32, 0f32));
+        for (_, rare, likely) in run {
+            if *likely > 0.0 {
+                if *rare > kin.0 {
+                    kin = (*rare, *likely);
+                }
+            } else if *rare > text[0] {
+                text = [*rare, text[0]];
+            } else {
+                text[1] = text[1].max(*rare);
+            }
+        }
+        let text = text[0] + 0.5 * text[1];
+        if text < 2.0 && kin.0 < 1.0 {
+            continue;
+        }
+        let surprise = t.letters.surprise(t.letters.of(t, (run[0].0 >> 32) as u32, run[0].0 as u32).0);
+        if surprise >= 1.2 {
+            out.push(Hint { pair: run[0].0, source: number as u16, text: tenth(text), kin: tenth(kin.0), likely: (kin.1 * 255.0) as u8, surprise: tenth(surprise) });
+        }
+    }
+    out
+}
+
+/// What all dictionaries have for a pair, each by its weight. The numbers take a byte each.
+#[derive(Clone, Copy, Default)]
+pub struct Told([u8; 11]);
+/// What the bytes stand for: how many say it, the sum of what they say, the best and the next one; the same through
+/// kins with how likely those are; how many say either; languages; surprise.
+const STEPS: [f32; 11] = [0.05, 0.5, 0.1, 0.1, 0.05, 0.5, 0.1, 1.0 / 255.0, 0.05, 1.0, 0.1];
+impl Told {
+    fn get(&self, i: usize) -> f32 {
+        self.0[i] as f32 * STEPS[i]
+    }
+}
+/// `sources`: the weight of each and the number of the language that it leads to.
+pub fn told(words: usize, mut hints: Vec<Hint>, sources: &[(f32, usize)]) -> Pairs<Told> {
+    hints.sort_unstable_by_key(|h| h.pair);
+    let sum = |run: &[Hint]| {
+        let mut x = [0f32; 11];
+        let mut langs = 0u64;
+        for h in run {
+            let (weight, to) = sources[h.source as usize];
+            let (text, kin) = (h.text as f32 / 10.0, h.kin as f32 / 10.0);
+            let (said, akin) = (text >= SAID, kin >= KIN);
+            x[0] += if said { weight } else { 0.0 };
+            x[1] += weight * text;
+            if text > x[2] {
+                (x[2], x[3]) = (text, x[2]);
+            } else {
+                x[3] = x[3].max(text);
+            }
+            x[4] += if akin { weight } else { 0.0 };
+            x[5] += weight * kin;
+            x[6] = x[6].max(kin);
+            x[7] = x[7].max(h.likely as f32 / 255.0);
+            if said || akin {
+                x[8] += weight;
+                langs |= 1 << (to % 64);
+            }
+        }
+        (x[9], x[10]) = (langs.count_ones() as f32, run[0].surprise as f32 / 10.0);
+        Told(std::array::from_fn(|i| (x[i] / STEPS[i]).round().clamp(0.0, 255.0) as u8))
+    };
+    let runs = hints.chunk_by(|a, b| a.pair == b.pair).map(|r| ((r[0].pair >> 32) as u32, r[0].pair as u32, sum(r)));
+    // Gone through several times, but added up once.
+    let all: Vec<(u32, u32, Told)> = runs.collect();
+    drop(hints);
+    Pairs::new(words, || all.iter().copied())
+}
+
+/// What a pair of words is judged by.
+pub const NAMES: [&str; 42] = [
+    "none", "z", "after", "before", "turn", "front", "comp", "least", "gap", "start", "dfw", "dfc", "su", "al", "pa", "pb", "samep", "t1", "r1", "l1", "t2", "r2", "l2", "tt", "rt", "nb", "nw", "fw", "aw",
+    "mw", "mw2", "nk", "fk", "ak", "mk", "pk", "any", "none_of", "langs", "named", "example", "form",
+];
+pub struct Item {
+    pub word: u32,
+    pub from: u8,
+    pub x: [f32; 42],
+}
+
+impl Tongue {
+    /// What may be akin to a word, once each. Longer words that a word begins or ends are found from their side.
+    fn candidates(&self, w: u32, told: &Pairs<Told>, out: &mut Vec<Candidate>) {
+        /// Neighbours in the list that are looked at on each side.
+        const NEAR: usize = 150;
+        const LEAST: f32 = -2.0;
+        out.clear();
+        let [up, down] = powers();
+        let x = self.words.get(w as usize);
+        let n = x.len();
+        let tails = self.tails[w as usize];
+        let (mut pre, mut suf) = ([0u64; LONG + 1], [0u64; LONG + 1]);
+        let mut heads = 0u64;
+        for k in 0..n {
+            pre[k + 1] = pre[k].wrapping_add((x[k] as u64 + 1).wrapping_mul(up[k]));
+            if (SHORT..n).contains(&(k + 1)) && self.table.get(pre[k + 1]).is_some() {
+                heads |= 1 << (k + 1);
+            }
+        }
+        for k in (0..n).rev() {
+            suf[k] = suf[k + 1].wrapping_mul(BASE).wrapping_add(x[k] as u64 + 1);
+        }
+        // Of two words, one of which begins or ends the other, the longer one judges both.
+        let over = |word: u32| {
+            let c = self.words.get(word as usize);
+            c.len() > n && (c.starts_with(x) || c.ends_with(x))
+        };
+        let push = |out: &mut Vec<Candidate>, word: u32, from: u8| {
+            if !over(word) {
+                out.push(Candidate { word, from, sure: NEVER, way: Way::Front, compound: false });
+            }
+        };
+
+        // How many words begin with the same letters, and how many would by chance.
+        let crowd = self.rules.crowds(x, false);
+        let mut many = [1usize; LONG + 1];
+        let mut range = 0..self.words.len();
+        for p in SHORT..=n {
+            let from = first(range.start, range.end, |i| self.words.get(i) < &x[..p]);
+            range = from..first(from, range.end, |i| self.words.get(i).starts_with(&x[..p]));
+            many[p] = range.len();
+            if range.len() < 2 {
+                break;
+            }
+        }
+
+        // Neighbours in the list. `seen`: with so many letters in common all were looked at.
+        let mut seen = SHORT;
+        let mut inner: Vec<(usize, usize)> = Vec::new();
+        for back in [false, true] {
+            let (mut p, mut i) = (n, w as usize);
+            for k in 0.. {
+                if back {
+                    p = p.min(self.next[i] as usize);
+                    i = i.wrapping_sub(1);
+                } else {
+                    i += 1;
+                    p = p.min(self.next.get(i).map_or(0, |x| *x as usize));
+                }
+                if p < SHORT {
+                    break;
+                }
+                if k == NEAR {
+                    seen = seen.max(p + 1);
+                    break;
+                }
+                let c = self.words.get(i);
+                let m = c.len();
+                if p == n || p == m || n - p > 9 || m - p > 9 || p * 100 < 45 * n.min(m) {
+                    continue;
+                }
+                // Words that share only a part of a compound or a beginning are not akin.
+                let apart = |i: usize| p - i < SHORT || (p - i) * 100 < 45 * (n - i).min(m - i);
+                let sure = if bits(tails & self.tails[i] & ((1 << p) - 1)).any(apart) { NEVER } else { turned(n, m, p, self.rules.end(p, &x[p..], &c[p..]), many[p], heads >> p & 1 != 0, crowd[p]) };
+                if sure >= family::SURE && m < n {
+                    inner.push((p, i));
+                }
+                if sure >= LEAST {
+                    out.push(Candidate { word: i as u32, from: LETTERS, sure, way: Way::Turn, compound: false });
+                }
+                let (tested, linked) = self.turns.hit(x, c, (0.0, 0.0));
+                if linked >= 2.0 && linked >= 0.12 * tested {
+                    push(out, i as u32, TURNED);
+                }
+            }
+        }
+        // Where too many begin alike, only what is known to take turns.
+        for k in n.saturating_sub(REST).max(1)..seen.min(n + 1) {
+            let others = self.turns.others.get(&suf[k].wrapping_add((n - k) as u64));
+            for c in others.into_iter().flatten().filter_map(|o| self.table.get(pre[k].wrapping_add(up[k].wrapping_mul(o.hash)))).filter(|c| *c != w) {
+                push(out, c, TURNED);
+            }
+        }
+
+        // Words that this one begins or ends with.
+        let joints = &self.rules.joints;
+        let elsewhere = |at: usize| heads & tails & !(1 << at) != 0;
+        let add = |out: &mut Vec<Candidate>, word: u32, sure: f32, way: Way, compound: bool| {
+            if sure >= LEAST {
+                out.push(Candidate { word, from: LETTERS, sure, way, compound });
+            }
+            let (tested, linked) = self.turns.hit(x, self.words.get(word as usize), (0.0, 0.0));
+            if linked >= 2.0 && linked >= 0.12 * tested {
+                push(out, word, TURNED);
+            }
+        };
+        for p in bits(heads) {
+            let Some(c) = self.table.get(pre[p]) else { continue };
+            let rest = &x[p..];
+            let (mut tail, mut whole) = (p, tails >> p & 1 != 0);
+            if !whole && p >= PART {
+                if let Some(j) = joints.iter().find(|j| rest.starts_with(j) && rest.len() >= j.len() + PART && tails >> (p + j.len()) & 1 != 0) {
+                    (tail, whole) = (p + j.len(), true);
+                }
+            }
+            let other = whole.then(|| (n - tail, self.rules.start(&x[..p], n - tail)));
+            let z = grown(p, n - p, self.rules.end(p, &[], rest), other, many[p], crowd[p], &AFTER);
+            let nearer = || inner.iter().any(|(q, i)| *q > p && self.tails[*i] >> p & 1 == 0);
+            let sure = weighed(z, p, if whole { n - tail } else { 0 }, true, self.rules.compounds, || elsewhere(p) || nearer());
+            add(out, c, sure, Way::After, whole);
+        }
+        let ends = if tails != 0 { self.rules.crowds(x, true) } else { [0.0; LONG + 1] };
+        for i in bits(tails) {
+            let Some(c) = self.table.get(suf[i]) else { continue };
+            let short = n - i;
+            let (mut pre, mut whole) = (i, i >= SHORT && heads >> i & 1 != 0);
+            let seen = self.rules.start(&x[..i], short);
+            if !whole && short >= PART {
+                if let Some(j) = joints.iter().find(|j| x[..i].ends_with(j) && i >= j.len() + PART && heads >> (i - j.len()) & 1 != 0) {
+                    (pre, whole) = (i - j.len(), true);
+                }
+            }
+            let other = whole.then(|| (pre, self.rules.end(pre, &[], &x[i..])));
+            let z = grown(short, i, seen, other, self.ends[c as usize] as usize, ends[short], &BEFORE);
+            let sure = weighed(z, short, if whole { pre } else { 0 }, false, self.rules.compounds, || elsewhere(i));
+            add(out, c, sure, Way::Before, whole);
+        }
+
+        // The same root, or one that takes turns with it, behind another beginning.
+        for a in std::iter::once(0).chain(lengths(self.strips[w as usize])) {
+            let own = self.turns.starts.get(&x[..a]).copied().unwrap_or(u8::MAX);
+            if a > 0 {
+                for (c, _) in self.turns.with_root(suf[a]).filter(|(c, s)| *s != 0 && *s != own && *c != w) {
+                    push(out, c, START_ONLY);
+                }
+            }
+            for k in n.saturating_sub(REST).max(a + 1)..=n {
+                let Some(others) = self.turns.others.get(&suf[k].wrapping_add((n - k) as u64)) else { continue };
+                let middle = pre[k].wrapping_sub(pre[a]).wrapping_mul(down[a]);
+                for o in others.iter().filter(|o| o.often && k - a + o.short as usize >= SHORT) {
+                    for (c, _) in self.turns.with_root(middle.wrapping_add(up[k - a].wrapping_mul(o.hash))).filter(|(c, s)| *s != own && *c != w) {
+                        push(out, c, ROOT);
+                    }
+                }
+            }
+        }
+        // What the texts say.
+        for (c, t) in told.of(w) {
+            let (text, kin) = (t.get(2), t.get(6));
+            if (text >= SAID || kin >= KIN) && t.get(10) >= 1.6 && t.get(10) + 0.35 * text.max(kin) + t.get(8).ln_1p() >= 5.5 {
+                push(out, c, TEXTS);
+            }
+        }
+        self.stated.of(w).for_each(|(c, _)| push(out, c, STATED));
+
+        out.sort_unstable_by(|a, b| a.word.cmp(&b.word).then(b.sure.total_cmp(&a.sure)));
+        out.dedup_by(|b, a| {
+            let same = a.word == b.word;
+            if same {
+                a.from |= b.from;
+            }
+            same
+        });
+    }
+
+    /// Everything that may be akin to a word, with what is known of each.
+    pub fn look(&self, w: u32, told: &Pairs<Told>, f: &mut impl FnMut(Item)) {
+        let mut all = Vec::new();
+        self.candidates(w, told, &mut all);
+        let x = self.words.get(w as usize);
+        for c in &all {
+            let (score, pa, pb) = self.letters.of(self, w, c.word);
+            let surprise = self.letters.surprise(score);
+            let t = told.get(w, c.word);
+            let y = self.words.get(c.word as usize);
+            // Those that only a beginning, an ending or a relation speaks for.
+            if t.is_none() && c.sure < -1.0 {
+                if c.from & (START_ONLY | STATED) == 0 {
+                    if surprise < 1.6 {
+                        continue;
+                    }
+                    let (tested, linked) = self.turns.hit(&x[pa..], &y[pb..], (0.0, 0.0));
+                    if linked < 3.0 || linked < 0.25 * tested {
+                        continue;
+                    }
+                } else if c.from & (START_ONLY | TURNED | ROOT) == 0 && surprise < 1.2 {
+                    continue;
+                }
+            }
+            f(self.item(w, c, score, pa, pb, surprise, t.unwrap_or_default()));
+        }
+    }
+    /// The same of a pair that no look has found.
+    pub fn judge(&self, w: u32, c: u32, told: &Pairs<Told>) -> Item {
+        let (score, pa, pb) = self.letters.of(self, w, c);
+        let c = Candidate { word: c, from: 128, sure: NEVER, way: Way::Front, compound: false };
+        self.item(w, &c, score, pa, pb, self.letters.surprise(score), told.get(w, c.word).unwrap_or_default())
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn item(&self, w: u32, c: &Candidate, score: f32, pa: usize, pb: usize, surprise: f32, t: Told) -> Item {
+        let (x, y) = (self.words.get(w as usize), self.words.get(c.word as usize));
+        let least = x.len().min(y.len()) as f32;
+        let yes = |b: bool| b as u8 as f32;
+        let none = c.sure <= -8.0;
+        let same = pa == pb && x[..pa] == y[..pb];
+        let part = |w: u32| self.known[w as usize] as f32 / self.dicts;
+        let (one, two) = (part(w), part(c.word));
+        let own = (yes(self.masks.any(w, c.word)), yes(self.links.get(w, c.word).is_some()));
+        let whole = self.turns.hit(x, y, own);
+        let inner = if pa + pb > 0 { self.turns.hit(&x[pa..], &y[pb..], if pa == pb { own } else { (0.0, 0.0) }) } else { whole };
+        let starts = if same { (0.0, 0.0) } else { self.turns.beginning(&x[..pa], &y[..pb]) };
+        let rate = |(t, l): (f32, f32)| (l + 0.3) / (t + 3.0);
+        let both = self.masks.weight(w, c.word);
+        let d = both + 1.0;
+        let stated = self.stated.get(w, c.word).unwrap_or(0);
+        let way = |w: Way| yes(!none && c.way == w);
+        #[rustfmt::skip]
+        let x = [
+            yes(none), if none { -2.0 } else { c.sure }, way(Way::After), way(Way::Before), way(Way::Turn), 0.0, yes(c.compound), least, x.len().abs_diff(y.len()) as f32, common(x, y) as f32 / least,
+            one.min(two), one.max(two), surprise, score / least, yes(pa.max(pb) > 0), yes(pa.min(pb) > 0), yes(same),
+            whole.0.ln_1p(), rate(whole), whole.1.min(20.0), inner.0.ln_1p(), rate(inner), inner.1.min(20.0), starts.0.ln_1p(), rate(starts),
+            both.min(12.0), t.get(0).min(6.0), t.get(0) / d, t.get(1) / d, t.get(2), t.get(3), t.get(4).min(6.0), t.get(4) / d, t.get(5) / d, t.get(6), t.get(7), t.get(8) / d, (both - t.get(8)).min(12.0), t.get(9).min(8.0),
+            yes(stated & 4 != 0), yes(stated & 2 != 0), yes(stated & 1 != 0),
+        ];
+        Item { word: c.word, from: c.from, x }
+    }
+}
+
+/// Boosted trees as research/shared/learn.py writes them.
+pub struct Trees {
+    base: f32,
+    roots: Vec<u32>,
+    nodes: Vec<Node>,
+}
+struct Node {
+    /// What is asked, or less than 0 for a leaf.
+    of: i32,
+    /// Up to which value it goes to the left, or what the leaf adds.
+    value: f32,
+    next: [u32; 2],
+}
+impl Trees {
+    pub fn read(text: &str) -> Option<Trees> {
+        let mut parts = text.split_ascii_whitespace();
+        let mut num = || parts.next()?.parse::<f32>().ok();
+        let (base, n) = (num()?, num()?);
+        let (mut roots, mut nodes) = (Vec::new(), Vec::<Node>::new());
+        for _ in 0..n as usize {
+            let at = nodes.len() as u32;
+            roots.push(at);
+            for _ in 0..num()? as usize {
+                let [of, up_to, left, right, leaf] = [num()?, num()?, num()?, num()?, num()?];
+                nodes.push(Node { of: of as i32, value: if of < 0.0 { leaf } else { up_to }, next: [at + left as u32, at + right as u32] });
+            }
+        }
+        Some(Trees { base, roots, nodes })
+    }
+    /// The logarithm of the odds.
+    pub fn odds(&self, x: &[f32]) -> f32 {
+        let mut sum = self.base;
+        for root in &self.roots {
+            let mut n = &self.nodes[*root as usize];
+            while n.of >= 0 {
+                n = &self.nodes[n.next[(x[n.of as usize] > n.value) as usize] as usize];
+            }
+            sum += n.value;
+        }
+        sum
+    }
+    pub fn part(&self, x: &[f32]) -> f32 {
+        1.0 / (1.0 + (-self.odds(x)).exp())
+    }
+}
+
+/// Relatives of each word, the likeliest first: how unlikely in 255 parts, and the number of the word.
+pub struct Rows {
+    at: Vec<u32>,
+    to: Vec<u32>,
+}
+impl Rows {
+    /// `all`: pairs with the lesser word first, 22 bits for each word and 8 for how likely they are akin.
+    pub fn new(words: usize, mut all: Vec<u64>, most: usize, threads: usize) -> Rows {
+        all.sort_unstable_by_key(|x| x ^ 255);
+        all.dedup_by_key(|x| *x >> 8);
+        let mut at = vec![0u32; words + 1];
+        let ends = |x: u64| ((x >> 30) as u32, (x >> 8) as u32 & (WORDS as u32 - 1));
+        for x in &all {
+            let (a, b) = ends(*x);
+            at[a as usize + 1] += 1;
+            at[b as usize + 1] += 1;
+        }
+        (0..words).for_each(|i| at[i + 1] += at[i]);
+        let mut next = at.clone();
+        let mut to = vec![0u32; at[words] as usize];
+        for x in all {
+            let (a, b) = ends(x);
+            let less = (255 - (x & 255) as u32) << ID;
+            for (w, c) in [(a, b), (b, a)] {
+                to[next[w as usize] as usize] = less | c;
+                next[w as usize] += 1;
+            }
+        }
+        // Each by itself: sorted and cut.
+        let mut rows: Vec<&mut [u32]> = Vec::with_capacity(words);
+        let mut rest = &mut to[..];
+        for w in 0..words {
+            let (row, more) = rest.split_at_mut((at[w + 1] - at[w]) as usize);
+            rows.push(row);
+            rest = more;
+        }
+        let pieces = Mutex::new(rows.chunks_mut(4096));
+        let work = || loop {
+            let next = pieces.lock().unwrap().next();
+            let Some(piece) = next else { return };
+            piece.iter_mut().for_each(|r| r.sort_unstable());
+        };
+        std::thread::scope(|s| (0..threads.max(1)).for_each(|_| _ = s.spawn(&work)));
+        drop(pieces);
+        drop(rows);
+        let (mut cut, mut end) = (vec![0u32; words + 1], 0usize);
+        for w in 0..words {
+            let n = ((at[w + 1] - at[w]) as usize).min(most);
+            to.copy_within(at[w] as usize..at[w] as usize + n, end);
+            end += n;
+            cut[w + 1] = end as u32;
+        }
+        to.truncate(end);
+        to.shrink_to_fit();
+        Rows { at: cut, to }
+    }
+    /// Words and how likely each is akin.
+    pub fn of(&self, w: u32) -> impl Iterator<Item = (u32, f32)> + '_ {
+        self.to[self.at[w as usize] as usize..self.at[w as usize + 1] as usize].iter().map(|x| (x & (WORDS as u32 - 1), (255 - (x >> ID)) as f32 / 255.0))
+    }
+    pub fn len(&self) -> usize {
+        self.to.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.to.is_empty()
+    }
+    pub fn pack(a: u32, b: u32, likely: f32) -> u64 {
+        (a.min(b) as u64) << 30 | (a.max(b) as u64) << 8 | (likely * 255.0).round().clamp(0.0, 255.0) as u64
+    }
+}
+
+/// What is known of a pair when the relatives of relatives are known: how likely it was, the best way through a third
+/// word, the next one, all of them together, how many there are, whether the third word is in both.
+pub const WAYS: [&str; 6] = ["p1", "best", "second", "sum", "ways", "inside"];
+pub struct Far {
+    pub word: u32,
+    pub x: [f32; 6],
+}
+/// So many relatives are asked for theirs.
+const ASKED: usize = 16;
+impl Tongue {
+    pub fn further(&self, w: u32, rows: &Rows, ways: &mut Map<([f32; 3], u32, u32)>, f: &mut impl FnMut(Far)) {
+        /// Those that are likely enough by themselves, and new ones by the best way to them.
+        const LIKELY: f32 = 0.3;
+        const NEW: f32 = 0.25;
+        ways.clear();
+        for (m, p) in rows.of(w).take(ASKED).take_while(|x| x.1 >= LIKELY) {
+            for (c, q) in rows.of(m).filter(|x| x.0 != w) {
+                let v = p * q;
+                let e = ways.entry(c as u64).or_insert(([0.0; 3], 0, m));
+                if v > e.0[0] {
+                    (e.0[1], e.0[0], e.2) = (e.0[0], v, m);
+                } else {
+                    e.0[1] = e.0[1].max(v);
+                }
+                e.0[2] += v;
+                e.1 += (v >= LIKELY) as u32;
+            }
+        }
+        let x = self.words.get(w as usize);
+        let has = |long: &[u16], short: &[u16]| long.windows(short.len()).any(|s| s == short);
+        let far = |c: u32, p: f32, e: Option<&([f32; 3], u32, u32)>| {
+            let ([best, second, sum], n, by) = e.copied().unwrap_or_default();
+            let third = self.words.get(by as usize);
+            let inside = if best > 0.0 { has(x, third) as u8 + has(self.words.get(c as usize), third) as u8 } else { 0 };
+            Far { word: c, x: [p, best, second, sum.min(6.0), n.min(10) as f32, inside as f32] }
+        };
+        for (c, p) in rows.of(w) {
+            f(far(c, p, ways.remove(&(c as u64)).as_ref()));
+        }
+        for (c, e) in ways.iter().filter(|(_, e)| e.0[0] >= NEW) {
+            f(far(*c as u32, 0.03, Some(e)));
+        }
+    }
+    /// What the place of a relative in the list depends on besides how likely it is.
+    pub fn shape(&self, w: u32, c: u32) -> [f32; 6] {
+        let (x, y) = (self.words.get(w as usize), self.words.get(c as usize));
+        let has = |long: &[u16], short: &[u16]| long.windows(short.len()).any(|s| s == short);
+        let least = x.len().min(y.len()) as f32;
+        let inside = if has(y, x) { 2.0 } else if has(x, y) { 1.0 } else { 0.0 };
+        [self.known[c as usize] as f32 / self.dicts, self.known[w as usize] as f32 / self.dicts, y.len() as f32 - x.len() as f32, inside, common(x, y) as f32 / least, least]
+    }
+}
+
+/// Words in a block of a file.
+const BLOCK: usize = 32;
+const MAGIC: &[u8; 8] = b"DICTWEB1";
+fn put_var(out: &mut Vec<u8>, mut n: u32) {
+    while n >= 128 {
+        out.push(n as u8 | 128);
+        n >>= 7;
+    }
+    out.push(n as u8);
+}
+fn var(data: &mut &[u8]) -> Option<u32> {
+    let (mut n, mut shift) = (0u32, 0);
+    loop {
+        let (b, rest) = data.split_first()?;
+        *data = rest;
+        n |= ((b & 127) as u32).checked_shl(shift)?;
+        shift += 7;
+        if b & 128 == 0 {
+            return Some(n);
+        }
+    }
+}
+/// A file with all words of a language and their relatives in the order of the list, each with how likely it is.
+///
+/// ```text
+/// magic | u32 words | u32 firsts | (u32 place of the first word, u32 place of the block)* | first words | blocks
+/// block: words without what they share with the one before | for each word: how many, and for each a number: how far
+///        it is from the word, twice, one more when it stands before it; and a byte
+/// ```
+pub fn save(words: &Words, rows: &[Vec<(u32, f32)>]) -> Vec<u8> {
+    let (mut table, mut firsts, mut blocks) = (Vec::<u32>::new(), Vec::<u8>::new(), Vec::<u8>::new());
+    for from in (0..words.len()).step_by(BLOCK) {
+        table.extend([firsts.len() as u32, blocks.len() as u32]);
+        let some = from..(from + BLOCK).min(words.len());
+        let mut last = String::from_utf16_lossy(words.get(from));
+        firsts.extend(last.as_bytes());
+        for i in some.clone().skip(1) {
+            let now = String::from_utf16_lossy(words.get(i));
+            let same = last.bytes().zip(now.bytes()).take_while(|(a, b)| a == b).count();
+            blocks.extend([same as u8, (now.len() - same) as u8]);
+            blocks.extend(&now.as_bytes()[same..]);
+            last = now;
+        }
+        for i in some {
+            put_var(&mut blocks, rows[i].len() as u32);
+            for (c, p) in &rows[i] {
+                let (i, c) = (i as u32, *c);
+                put_var(&mut blocks, if c > i { (c - i) << 1 } else { (i - c) << 1 | 1 });
+                blocks.push((p * 255.0) as u8);
+            }
+        }
+    }
+    let mut out = MAGIC.to_vec();
+    out.extend((words.len() as u32).to_le_bytes());
+    out.extend((firsts.len() as u32).to_le_bytes());
+    table.iter().for_each(|x| out.extend(x.to_le_bytes()));
+    out.extend(firsts);
+    out.extend(blocks);
+    out
+}
+/// Such a file. What finds the blocks is kept in memory.
+pub struct Web {
+    src: Source,
+    words: usize,
+    table: Vec<(u32, u32)>,
+    firsts: Vec<u8>,
+    blocks: u64,
+}
+impl Web {
+    pub fn open(src: Source) -> Result<Web> {
+        let head = read_vec(&*src, 0, 16)?;
+        let num = |d: &[u8]| u32::from_le_bytes(d[..4].try_into().unwrap());
+        if &head[..8] != MAGIC {
+            return bad("the web has another version");
+        }
+        let (words, firsts) = (num(&head[8..]) as usize, num(&head[12..]) as u64);
+        let rows = words.div_ceil(BLOCK) as u64;
+        let table = read_vec(&*src, 16, rows * 8)?.chunks_exact(8).map(|c| (num(c), num(&c[4..]))).collect();
+        let firsts = read_vec(&*src, 16 + rows * 8, firsts)?;
+        let blocks = 16 + rows * 8 + firsts.len() as u64;
+        Ok(Web { src, words, table, firsts, blocks })
+    }
+    fn first(&self, block: usize) -> &[u8] {
+        let to = self.table.get(block + 1).map_or(self.firsts.len(), |t| t.0 as usize);
+        &self.firsts[self.table[block].0 as usize..to]
+    }
+    /// The words of a block and what comes after them.
+    fn block(&self, block: usize) -> Option<(Vec<String>, Vec<u8>)> {
+        let from = self.table[block].1 as u64;
+        let to = self.table.get(block + 1).map_or(self.src.len() - self.blocks, |t| t.1 as u64);
+        let data = read_vec(&*self.src, self.blocks + from, to - from).ok()?;
+        let mut words = vec![String::from_utf8(self.first(block).to_vec()).ok()?];
+        let mut rest = &data[..];
+        while words.len() < BLOCK.min(self.words - block * BLOCK) {
+            let [same, more, tail @ ..] = rest else { return None };
+            let (own, tail) = tail.split_at_checked(*more as usize)?;
+            let word = [words.last()?.as_bytes().get(..*same as usize)?, own].concat();
+            words.push(String::from_utf8(word).ok()?);
+            rest = tail;
+        }
+        let rest = rest.to_vec();
+        Some((words, rest))
+    }
+    /// Relatives of a folded word.
+    pub fn of(&self, word: &str) -> Option<Vec<(String, f32)>> {
+        let block = first(0, self.table.len(), |i| self.first(i) <= word.as_bytes()).checked_sub(1)?;
+        let (words, rows) = self.block(block)?;
+        let at = words.iter().position(|w| w == word)?;
+        let mut rows = &rows[..];
+        for _ in 0..at {
+            for _ in 0..var(&mut rows)? {
+                var(&mut rows)?;
+                rows = rows.get(1..)?;
+            }
+        }
+        let own = (block * BLOCK + at) as u32;
+        let row: Vec<(u32, f32)> = (0..var(&mut rows)?).map_while(|_| {
+            let far = var(&mut rows)?;
+            let (p, rest) = rows.split_first()?;
+            rows = rest;
+            Some((if far & 1 == 0 { own + (far >> 1) } else { own - (far >> 1) }, *p as f32 / 255.0))
+        }).collect();
+        let mut blocks: HashMap<usize, Vec<String>> = HashMap::new();
+        row.into_iter().map(|(c, p)| {
+            let b = c as usize / BLOCK;
+            if !blocks.contains_key(&b) {
+                blocks.insert(b, self.block(b)?.0);
+            }
+            Some((blocks[&b].get(c as usize % BLOCK)?.clone(), p))
+        }).collect()
+    }
+}

@@ -12,6 +12,7 @@
 pub mod family;
 mod labels;
 pub mod roots;
+pub mod shared;
 pub mod ties;
 
 use crate::{

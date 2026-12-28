@@ -556,6 +556,7 @@ impl Engine {
             "related_ready" => Ok(self.related_ready()),
             // For experiments.
             "dump" => self.dump(s("id"), s("path")),
+            "web" => self.web(args),
             "said" => Ok(json!(related::SAID.lock().unwrap().replace(vec![]))),
             "relate" if args["keep"] == true => self.relate_later(),
             "relate" if args["id"].is_null() => self.relate_next(),
