@@ -692,20 +692,21 @@ pub fn consonants(w: &[u16]) -> usize {
 
 /// Words with another vowel in the root: "befund" beside "befinden", "song" beside "sing". There are
 /// far more of them by chance, so the articles have to say something for each.
-pub fn vowels(list: &dyn Headwords, w: &[u16]) -> Vec<Kin> {
+pub fn vowels(rules: &Rules, list: &dyn Headwords, w: &[u16]) -> Vec<Kin> {
     /// Endings on both sides, "en" and "ung", and how long they are together: with two of three
     /// letters a short root is too little, as in Finnish surnames.
     const TAIL: usize = 3;
     const BOTH: usize = 5;
     let n = w.len();
-    let mut out: Vec<Kin> = Vec::new();
+    let mut out: Vec<(f32, Kin)> = Vec::new();
     // The last vowels of which more than an ending is left behind them: "find" of "befinden".
     let until = |i: usize, vowel: bool| (i..n).find(|i| is_vowel(w[*i]) != vowel).unwrap_or(n);
     let solid = |end: usize| w[..end].iter().filter(|c| !is_vowel(**c)).count() >= 3;
     let mut groups = (1..n).filter(|i| is_vowel(w[*i]) && !is_vowel(w[*i - 1]))
         .map(|i| (i, until(i, true), until(until(i, true), false)));
-    let Some((from, to, end)) = groups.find(|(_, to, end)| to < end && n - end <= TAIL && solid(*end)) else { return out };
-    let long = consonants(&w[..end]) >= 4;
+    let Some((from, to, end)) = groups.find(|(_, to, end)| to < end && n - end <= TAIL && solid(*end)) else { return vec![] };
+    // "Geburt" beside "gebären", "Griff" beside "greifen": the last consonant may be an ending, or there twice.
+    let ends = [Some(end), Some(end - 1).filter(|e| *e > to && n - e <= TAIL && (solid(*e) || w[*e] == w[*e - 1]))];
     let mut others: Vec<u16> = Vec::new();
     for c in "aeiouyаеиоуыэюяіїєαεηιουω".encode_utf16() {
         // One alphabet.
@@ -716,18 +717,26 @@ pub fn vowels(list: &dyn Headwords, w: &[u16]) -> Vec<Kin> {
     let one = others.iter().map(|c| vec![*c]);
     let two = others.iter().flat_map(|a| others.iter().map(|b| vec![*a, *b]));
     for vowels in one.chain(two).filter(|v| v[..] != w[from..to]) {
-        let stem = [&w[..from], &vowels, &w[to..end]].concat();
+        // All that begin with the shorter one are asked for once.
+        let least = ends[1].unwrap_or(end);
+        let stem = [&w[..from], &vowels, &w[to..least]].concat();
         list.under(&stem, &mut |c| {
-            let tail = &c[stem.len()..];
-            // "Sprachbit" and "Fundort" are more than another vowel.
-            let short = tail.len() <= TAIL && (long || tail.len() + n - end <= BOTH);
-            if short && (tail.len() <= 1 || is_vowel(tail[0])) {
-                out.push(Kin { word: c.to_vec(), sure: 0.0, way: Way::Vowel, compound: false });
+            let often = ends.iter().flatten().filter_map(|end| {
+                let tail = c[stem.len()..].strip_prefix(&w[least..*end])?;
+                // "Verschliffen" beside "verschleifen".
+                let tail = tail.strip_prefix(&w[*end - 1..*end]).unwrap_or(tail);
+                // "Sprachbit" and "Fundort" are more than another vowel.
+                let short = tail.len() <= TAIL && (consonants(&w[..*end]) >= 4 || tail.len() + n - end <= BOTH);
+                (short && (tail.len() <= 1 || is_vowel(tail[0]))).then(|| rules.end(*end, &w[*end..], tail).times)
+            }).reduce(f32::max);
+            if let Some(often) = often {
+                out.push((often, Kin { word: c.to_vec(), sure: 0.0, way: Way::Vowel, compound: false }));
             }
         });
     }
-    out.sort_by_key(|k| k.word.len().abs_diff(n));
-    out
+    // "Brechen" is more likely beside "Bruch" than "Brachs": many words take turns with one that has "en" after it.
+    out.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.word.len().abs_diff(n).cmp(&b.1.word.len().abs_diff(n))));
+    out.into_iter().map(|k| k.1).collect()
 }
 
 /// Words of one root with the given one, the surest first.
@@ -738,8 +747,9 @@ pub fn family(rules: &Rules, list: &dyn Headwords, word: &[u16], least: f32) -> 
     let through: Vec<Kin> = out.iter().filter(|k| !k.compound && k.sure >= SURE + 0.3).take(24).cloned().collect();
     let mut there: HashSet<Vec<u16>> = out.iter().map(|k| k.word.clone()).collect();
     for k in through {
-        for mut far in direct(rules, list, &k.word, SURE + 0.5) {
-            if far.word == word || far.compound || !there.insert(far.word.clone()) {
+        // The same from both ends: one of the steps is surer.
+        for mut far in direct(rules, list, &k.word, SURE + 0.3) {
+            if far.word == word || far.compound || far.sure.max(k.sure) < SURE + 0.5 || !there.insert(far.word.clone()) {
                 continue;
             }
             // Both steps have to be right.
@@ -816,6 +826,7 @@ pub fn root(rules: &Rules, list: &dyn Headwords, w: &[u16], enough: f32) -> Opti
     (2..w.len().saturating_sub(3)).filter(|i| is_usual(rules, &w[..*i], w.len() - i, OFTEN) && list.has(&w[*i..])).take(2).find_map(|i| {
         let base = &w[i..];
         let mut of = direct(rules, list, base, enough);
+        of.retain(|k| k.word != w);
         usual(rules, list, base, &mut of, enough).contains(w).then(|| base.to_vec())
     })
 }
