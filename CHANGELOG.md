@@ -9,6 +9,9 @@
 **Updates**
 - The app can check GitHub for new versions once a day and tell you when there is one. It asks once whether you want this; you can change it in Settings → History and data → "Check for new versions", or check by hand there.
 - You can download and install a new version right in the app. Nothing is downloaded until you tap "Update". The app checks the file before installing it, and Android asks you to confirm. The first time, it also asks you to allow installs from notadict.
+**Tabs**
+- Swipe across the buttons below an article to switch tabs. A preview above them shows where you will land: a quick swipe goes to the next tab, a longer one skips several, and going back to where you started cancels. Turn it off in Settings → Tabs and bars.
+- The tab overview can be a list instead of cards. Switch with the button at the top of that screen.
 
 ## 0.8.2
 
