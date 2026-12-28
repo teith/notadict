@@ -9,7 +9,7 @@
   import { cut, cutParts, FEW, groupNames, grow, PARTS, rootsFirst, type Shown } from './related.svelte.ts';
   import { prefs } from './settings.svelte.ts';
 
-  let { dict, word, along = $bindable(false), sizing = false, once = false, bases = [], corner, onopen, onapart, onfail }: {
+  let { dict, word, along = $bindable(false), sizing = false, once = false, half = false, bases = [], corner, onopen, onapart, onfail }: {
     dict: string;
     /** The one being read, as this dictionary writes it. */
     word: string;
@@ -19,6 +19,8 @@
     sizing?: boolean;
     /** In the popup: words of one root come first, and the list goes away with the word that is chosen. */
     once?: boolean;
+    /** With that: it is not out, at most a part of it under a finger. */
+    half?: boolean;
     /** With that: what the word may be a form of, as the files with forms say. */
     bases?: string[];
     /** Something for the corner beside the first name. */
@@ -36,8 +38,13 @@
   const REST = ['phrase', 'card', 'see', 'link'];
 
   // svelte-ignore state_referenced_locally
-  if (once) metApart();
-  else met();
+  if (!once) met();
+  /** A finger may bring the list in by a little and take it back: that is no wish for related words yet. */
+  $effect(() => {
+    if (!once || half) return;
+    metApart();
+    untrack(() => got && lacks(got) && prepare(dict));
+  });
 
   let box = $state<HTMLElement>()!;
   /** The word that the list belongs to. It stays while words of the list are read one by one. */
@@ -79,13 +86,14 @@
   let wanted = '';
   let coming = false;
 
+  const lacks = (r: Related) => !r.roots || !r.ties;
   async function show(to: string, anew: boolean) {
     const mine = ++asked;
     [wanted, coming] = [to, anew];
     let r = await backend.call('related', { id: dict, word: to }).catch(onfail);
     if (r && once) r = await mainOf(r, to);
     if (mine !== asked || !r) return;
-    if (!r.roots || !r.ties) prepare(dict);
+    if (lacks(r) && !half) prepare(dict);
     if (anew && !r.roots && !failed.has(dict)) {
       await wait(HOLD);
       // The list with those words has come, or another word was tapped.

@@ -5,6 +5,9 @@
 **Audio**
 - Pronunciations in dictionaries made from DWDS play again. The site moved its recordings, and the old links in the dictionaries stopped working.
 
+**Pop-up window**
+- Swipe right on an article to open “Related”, and left to go back to the article, just as with the side panel in the main window. The swipe follows the settings of the side panel: where it may start, how far to swipe, or off.
+
 ## 0.8.1
 
 **New formats**

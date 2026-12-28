@@ -410,6 +410,7 @@
       return true;
     }
     if (listing) {
+      still();
       listing = false;
       return true;
     }
@@ -695,6 +696,10 @@
     untrack(() => has.length && !has.some((d) => d.id === panelDict) && unfold());
   });
   let stage = $state<HTMLElement>()!;
+  /** The popup has related words instead, over the whole article: how far a list goes, and whether it is out. */
+  let reach = $derived.by(() => (popup ? width : panelWidth));
+  let unrolled = $derived(popup ? listing : leafing);
+  let tiedBox = $state<HTMLElement>();
   /** A finger moves the article now. */
   let led = $state(false);
   let glide = 0;
@@ -705,19 +710,21 @@
     clearTimeout(glide);
     gliding = led = false;
     pulled = undefined;
+    if (undo) [tied, undo] = [undo, undefined];
   }
   /**
    * Opens or closes the list, from where a finger has left it. Articles get their new width
    * on the way, out of sight, see Page.svelte.
    */
   function settle(open: boolean, speed?: number) {
-    const to = open ? panelWidth : 0;
-    if (wide || prefs.reader || (pulled ?? (leafing ? panelWidth : 0)) === to) {
-      unfolded = open;
+    const to = open ? reach : 0;
+    const set = () => (popup ? (listing = open) : (unfolded = open));
+    if (wide || prefs.reader || (pulled ?? (unrolled ? reach : 0)) === to) {
+      set();
       return still();
     }
     if (pulled === undefined) {
-      pulled = leafing ? panelWidth : 0;
+      pulled = unrolled ? reach : 0;
       flushSync();
       // Drawn where it is, or there would be nothing to start from.
       void stage.offsetWidth;
@@ -727,7 +734,7 @@
     const time = Math.round(speed === undefined ? 280 : Math.max(160, Math.min(280, (2 * way) / Math.max(speed, 0.01))));
     const first = speed === undefined ? 2 : (speed * time) / way;
     pace = `${time}ms cubic-bezier(0.3, ${Math.min(1, 0.3 * first).toFixed(2)}, 0.2, 1)`;
-    unfolded = open;
+    set();
     led = false;
     gliding = true;
     pulled = to;
@@ -746,32 +753,47 @@
   let sure = $derived(SURE[prefs.swipeFar] ?? SURE[1]);
   /** Screens of electronic ink cannot keep up with a finger. */
   let swipes = $derived.by((): Rules | undefined => {
-    if (!panelOn() || !prefs.swipe || prefs.reader || popup || overlay || !(leafing || reading)) return;
-    const zone = prefs.swipe === 'edge' && !leafing ? Math.round(width / 3) : 0;
-    return { dir: leafing === language.rtl ? 1 : -1, start: sure.start, lean: sure.lean, zone };
+    if (!paired || !prefs.swipe || prefs.reader || overlay || !(unrolled || reading)) return;
+    const zone = prefs.swipe === 'edge' && !unrolled ? Math.round(width / 3) : 0;
+    return { dir: unrolled === language.rtl ? 1 : -1, start: sure.start, lean: sure.lean, zone };
   });
   /** Where articles are the wrong place to begin, the bar at the bottom is the right one. */
-  let onPage = $derived(prefs.swipe === 'bar' && !leafing ? undefined : swipes);
+  let onPage = $derived(prefs.swipe === 'bar' && !unrolled ? undefined : swipes);
   /** Where the article was when a finger took it. */
   let base = 0;
+  /** What was in the popup's list before the finger came, for when it thinks better of it. */
+  let before: typeof tied, undo: typeof tied;
+  /** How much of the list is out at this moment. */
+  function reached() {
+    if (pulled === undefined) return unrolled ? reach : 0;
+    const from = stage.parentElement!.getBoundingClientRect().left;
+    if (popup) return tiedBox ? reach - Math.abs(tiedBox.getBoundingClientRect().left - from) : pulled;
+    return Math.abs(stage.getBoundingClientRect().left - from);
+  }
   function swipe(s: Swipe, id?: string) {
     const turned = language.rtl ? -1 : 1;
     const x = s.x * turned, speed = s.speed * turned;
     if (!led) {
-      if (s.end || !swipes || (!leafing && !unfoldAnew(id))) return;
+      if (s.end || !swipes) return;
       // It may be caught on its way.
-      base = pulled === undefined ? (leafing ? panelWidth : 0) : Math.abs(stage.getBoundingClientRect().left - stage.parentElement!.getBoundingClientRect().left);
+      base = reached();
+      before = tied;
+      if (!unrolled && !(popup ? tie(id) : unfoldAnew(id))) return;
       still();
       led = true;
       pulled = base;
     }
-    if (!s.end) return void (pulled = Math.max(0, Math.min(panelWidth, base + x)));
-    const far = leafing ? -x : x, fast = leafing ? -speed : speed;
+    if (!s.end) return void (pulled = Math.max(0, Math.min(reach, base + x)));
+    const far = unrolled ? -x : x, fast = unrolled ? -speed : speed;
     // A finger that goes back at the end has thought better of it. A short jerk is not a swipe.
-    const enough = fast > -0.2 && (far > panelWidth * sure.part || (fast > sure.fast && far > 40));
-    const opens = enough && !leafing;
-    settle(leafing !== enough, Math.max(0, enough ? fast : -fast));
-    if (opens && !prefs.swipeTold) {
+    const enough = fast > -0.2 && (far > Math.min(reach, panelWidth) * sure.part || (fast > sure.fast && far > 40));
+    const opens = enough && !unrolled;
+    if (popup) {
+      if (opens) bars = true;
+      else if (!unrolled) undo = before;
+    }
+    settle(unrolled !== enough, Math.max(0, enough ? fast : -fast));
+    if (opens && !popup && !prefs.swipeTold) {
       prefs.swipeTold = true;
       say(t('swipeTold'), { label: t('swipeSet'), run: () => go({ at: 'setting', part: 'panel' }) }, 8000);
     }
@@ -799,17 +821,24 @@
 
   // ---- related words in the popup: there is no room beside the article, so they take its place
 
-  function unroll(id = page?.reached || page?.current || shown[0]?.id) {
-    if (!id) return;
+  function unroll(id?: string) {
+    if (!tie(id)) return;
+    still();
     overlay = '';
-    release();
     bars = true;
-    tied = { dict: id, word: wordIn(id), bases: found?.bases.map((b) => b.word) };
     listing = true;
+  }
+  /** What the list is to show, before it is seen. */
+  function tie(id = page?.reached || page?.current || shown[0]?.id) {
+    if (!id) return false;
+    release();
+    tied = { dict: id, word: wordIn(id), bases: found?.bases.map((b) => b.word) };
+    return true;
   }
   function pickTied(word: string) {
     if (!now || !tied) return;
     const { dict } = tied;
+    still();
     listing = false;
     if (word === now.word) return;
     tied = { ...tied, chosen: word };
@@ -1208,7 +1237,7 @@
   /** On a wide screen nothing moves: the list has a place of its own. */
   let moving = $derived((pulled !== undefined || edging) && !wide);
   /** How much of the list is out, from 0 to 1. */
-  let out = $derived(moving && !edging ? pulled! / panelWidth : leafing ? 1 : 0);
+  let out = $derived(moving && !edging ? pulled! / reach : unrolled ? 1 : 0);
   const across = (by: number) => `translateX(${language.rtl ? -by : by}px)`;
   /** Without groups there is nothing to choose from. */
   let choosable = $derived(!!prefs.groups.length || !!muted.ids.length);
@@ -1298,7 +1327,7 @@
     switch (id) {
       case 'search': return { run: type };
       case 'toc': return { run: () => (coming ? undefined : raise('toc')), hold: then(() => page?.view?.sweep()), off: off && !muted.ids.length };
-      case 'words': if (popup) return { run: then(() => (listing ? (listing = false) : unroll())), off, on: listing, label: t('related'), caption: t('related') };
+      case 'words': if (popup) return { run: then(() => { if (!listing) return unroll(); still(); listing = false; }), off, on: listing, label: t('related'), caption: t('related') };
       return { run: () => (leafing ? settle(false) : reading && unfoldAnew() && settle(true)), off: off && !leafing, on: leafing };
       case 'speak': return { run: then(speak), off };
       case 'prev': case 'next': {
@@ -1361,6 +1390,7 @@
     if (!start.popup) return;
     popup = true;
     side = start.side;
+    still();
     [tied, listing] = [undefined, false];
     tabs = [];
     tab = 0;
@@ -1651,16 +1681,16 @@
   </div>
 
   <div class="panes" {@attach sideways(swipe, () => onPage)}>
-    {#if leafing || moving}
+    {#if leafing || (moving && !popup)}
       <div class={['leaves', { still: !moving }]} style:width={`${edging ? sizing : panelWidth}px`} style:transition={gliding ? `transform ${pace}, opacity ${pace}` : null}
         style:transform={moving ? across((out - 1) * 32) : null} style:opacity={moving ? 0.3 + 0.7 * out : null}>
         <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} reached={page?.reached ?? ''} width={panelWidth} {sizing} {most} {lined} {dark} {below} onsize={resize} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict, stays(panelDict)); }} onfail={fail} />
       </div>
     {/if}
     {#if showList && !leafing}<nav class="list" bind:this={list} {onscroll}>{@render words()}</nav>{/if}
-    <div class={['stage', { gone: showList && !wide, moving }]} bind:this={stage} style:transform={moving ? across(edging ? sizing! : pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
+    <div class={['stage', { gone: showList && !wide, moving: moving && !popup }]} bind:this={stage} style:transform={moving && !popup ? across(edging ? sizing! : pulled!) : null} style:transition={gliding ? `transform ${pace}` : null}>
       {#each pages as p (p.key)}
-        <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} tall={tallest} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (leafing ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
+        <Page page={p} active={p === page && screen.at === 'word'} {dark} {looks} tall={tallest} above={around.above} below={around.below} aside={panel && !wide ? panelWidth : 0} dim={p === page && moving ? 0.5 * Math.abs(out - (unrolled ? 1 : 0)) : 0} {led} swipes={p === page ? onPage : undefined} finding={p === page ? finding : ''} mark={p === page ? mark : undefined}
           onmessage={(m) => onmessage(p, m)} ontwice={() => { if (prefs.doubleTap && muted.only && p === page) void all(p.current); }} onmove={(by) => { if (by) bars = by < 0; if (now && p === page) [now.scroll, now.spot] = [p.scroll, p.spot]; }} onwhole={seen || (found && !found.dicts.length && !suggestions) ? undefined : whole} onopen={open}
           onall={() => { unmute(); choose(''); }} onnote={() => note(found?.word ?? p.word)}
           onmenu={(id) => { menuOf = id; raise('article'); }} similar={wide ? undefined : words} />
@@ -1693,9 +1723,9 @@
         </main>
       {/if}
       {#if tied && RelatedWords}
-        <div class={['tied', { gone: !listing }]}>
+        <div class={['tied', { gone: !listing && !moving, moving }]} bind:this={tiedBox} style:transform={moving ? across(pulled! - reach) : null} style:transition={gliding ? `transform ${pace}` : null}>
           {#key tied.dict + tied.word}
-            <RelatedWords bind:this={tiedList} dict={tied.dict} word={tied.word} once bases={tied.bases} corner={shown.length > 1 ? whose : undefined} onopen={pickTied} onapart={(word, e) => { e.preventDefault(); pickTied(word); }} onfail={fail} />
+            <RelatedWords bind:this={tiedList} dict={tied.dict} word={tied.word} once half={!listing} bases={tied.bases} corner={shown.length > 1 ? whose : undefined} onopen={pickTied} onapart={(word, e) => { e.preventDefault(); pickTied(word); }} onfail={fail} />
           {/key}
         </div>
       {/if}
@@ -2003,7 +2033,8 @@
   /* Where the system shows no movement the list is there at once, and only text fades. */
   @media (prefers-reduced-motion) {
     .stage,
-    .leaves {
+    .leaves,
+    .tied {
       transition: none !important;
     }
   }
@@ -2060,6 +2091,10 @@
   }
   .tied.gone {
     visibility: hidden;
+  }
+  .tied.moving {
+    will-change: transform;
+    box-shadow: 0 0 18px rgba(0, 0, 0, 0.2);
   }
   /* In the line of the first name, so that it takes no room from the words. */
   .whose {
