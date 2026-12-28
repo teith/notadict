@@ -242,7 +242,8 @@
 
   // ---- A tap on a word looks it up.
   const letter = known("[\\p{L}\\p{M}\\p{N}'’-]", 'u', /[^\s\u0000-\u0026\u0028-\u002c\u002e\u002f\u003a-\u0040\u005b-\u0060\u007b-\u00bf\u2000-\u2018\u201a-\u206f\u3000-\u3003]/);
-  function wordAt(x, y) {
+  /** `found` gets the range where the word is. */
+  function wordAt(x, y, found) {
     const r = document.caretRangeFromPoint && document.caretRangeFromPoint(x, y);
     const p = !r && document.caretPositionFromPoint && document.caretPositionFromPoint(x, y);
     const node = r ? r.startContainer : p && p.offsetNode;
@@ -272,7 +273,9 @@
     };
     range.setStart(...edge(-1));
     range.setEnd(...edge(1));
-    if (![].some.call(range.getClientRects(), (b) => x >= b.left - 3 && x <= b.right + 3 && y >= b.top - 3 && y <= b.bottom + 3)) return '';
+    // With another text size older browsers tell where the word is in other units than the finger.
+    const k = unit();
+    if (![].some.call(range.getClientRects(), (b) => x >= b.left * k - 3 && x <= b.right * k + 3 && y >= b.top * k - 3 && y <= b.bottom * k + 3)) return '';
     let word = String(range);
     // Languages without spaces need a dictionary of the browser to find words.
     if (window.Intl && Intl.Segmenter && /[\u0e00-\u0eff\u3040-\u30ff\u3400-\u9fff]/.test(word)) {
@@ -281,9 +284,24 @@
       before.setEnd(node, at);
       const n = Math.min(String(before).length, word.length - 1);
       const part = new Intl.Segmenter(undefined, { granularity: 'word' }).segment(word).containing(n);
-      if (part) word = part.segment;
+      if (part) {
+        word = part.segment;
+        if (range.startContainer === range.endContainer) {
+          const from = range.startOffset + part.index;
+          range.setStart(range.startContainer, from);
+          range.setEnd(range.startContainer, from + word.length);
+        }
+      }
     }
+    if (found) found.range = range;
     return word.replace(/\u0301/g, '').replace(/^[-'’]+|[-'’]+$/g, '');
+  }
+  /** Positions inside a zoomed body are in its own units: what those on the screen are divided by, and where the body is. */
+  function inBody() {
+    const k = (parseFloat(document.body.style.zoom) || 100) / 100;
+    const page = document.body.getBoundingClientRect();
+    const real = page.width / (document.body.offsetWidth || 1);
+    return { k, page, scale: Math.abs(real - k) < 0.02 ? k : 1 };
   }
   // What an abbreviation means. There is no mouse to hover with on a phone.
   function tip(el) {
@@ -291,12 +309,8 @@
     b.className = 'notadict-tip';
     b.textContent = el.title;
     document.body.appendChild(b);
-    // Positions inside a zoomed body are in its own units.
-    const k = (parseFloat(document.body.style.zoom) || 100) / 100;
+    const { k, page, scale } = inBody();
     const r = el.getBoundingClientRect();
-    const page = document.body.getBoundingClientRect();
-    const real = page.width / (document.body.offsetWidth || 1);
-    const scale = Math.abs(real - k) < 0.02 ? k : 1;
     const left = Math.max(8, Math.min(r.left / scale, root.clientWidth / k - b.offsetWidth - 8));
     b.style.left = `${left - page.left / scale}px`;
     const below = r.bottom / scale + 6;
@@ -338,10 +352,11 @@
   });
 
   /** The word under a finger, or the one that a link there leads to, as the app is told about it. */
-  function apart(el, x, y) {
+  function apart(el, x, y, found) {
     const a = el.closest && el.closest('a[href]');
     const to = a && target(a.getAttribute('href').trim());
-    const word = a ? to && to.word : wordAt(x, y);
+    const word = a ? to && to.word : wordAt(x, y, found);
+    if (a && found) found.range = a;
     return word ? { type: 'lookup', word, place: a ? to.place : undefined, apart: true } : null;
   }
 
@@ -544,7 +559,7 @@
       const more = el.scrollWidth - el.clientWidth;
       // The whole article scrolls with its table, but text beside the table that fits has nothing to show.
       if (el.localName === 'article' && !wide) return false;
-      const { left, right } = el.getBoundingClientRect();
+      const box = el.getBoundingClientRect(), left = box.left * unit(), right = box.right * unit();
       wide = wide || (by > 0 ? left < -1 : right > innerWidth + 1) || (el.clientWidth > 0 && more > 1);
       if (more < 2 || !/auto|scroll/.test(getComputedStyle(el).overflowX)) continue;
       const at = getComputedStyle(el).direction === 'rtl' ? el.scrollLeft + more : el.scrollLeft;
@@ -599,9 +614,28 @@
   {
     /** Where the finger must go: 1 to the right, -1 to the left, 0 for nowhere. */
     let way = 0;
+    const FAR = 48;
     let off = null;
+    /** Shows which word it is, darker once lifting the finger opens it. */
+    let shown = [];
+    const show = (range) => {
+      const { page, scale } = inBody();
+      shown = [].map.call(range.getClientRects(), (r) => {
+        const b = document.createElement('div');
+        b.className = 'notadict-word';
+        b.style.left = `${(r.left - page.left) / scale - 3}px`;
+        b.style.top = `${(r.top - page.top) / scale - 1}px`;
+        b.style.width = `${r.width / scale + 6}px`;
+        b.style.height = `${r.height / scale + 2}px`;
+        return document.body.appendChild(b);
+      });
+    };
     addEventListener('message', (e) => { if (e.source === parent && e.data.type === 'wordSwipe') way = e.data.way; });
-    const drop = () => (off = null);
+    const drop = () => {
+      off = null;
+      for (const b of shown) b.remove();
+      shown = [];
+    };
     addEventListener('touchstart', (e) => {
       drop();
       const t = e.touches[0];
@@ -617,18 +651,21 @@
       if (!off.word) {
         if (Math.abs(x) < 6 && y < 6) return;
         if (e.defaultPrevented || held || !getSelection().isCollapsed || x < y * 1.2 || scrolls(e.target, way)) return drop();
-        off.word = apart(...off.at);
+        const found = {};
+        off.word = apart(...off.at, found);
         if (!off.word) return drop();
+        show(found.range);
       }
       // It turns up or down after all: from here on the page scrolls.
       if (y > 8 && y * 2 > x) return drop();
       if (e.cancelable) e.preventDefault();
       off.far = x;
+      for (const b of shown) b.classList.toggle('ready', x >= FAR);
     }, { passive: false });
     addEventListener('touchcancel', drop);
     // Not before the finger is lifted: one that has gone back by then has thought better of it.
     addEventListener('touchend', () => {
-      if (off && off.word && off.far >= 48) post(off.word);
+      if (off && off.word && off.far >= FAR) post(off.word);
       drop();
     });
   }

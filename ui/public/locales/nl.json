@@ -100,7 +100,7 @@
  "iconReset": "Oorspronkelijke herstellen",
  "iconBad": "Deze afbeelding kan niet worden gebruikt",
  "setSwipeTab": "Vegen vanaf een woord opent het in een nieuw tabblad",
- "setSwipeTabAbout": "Zet uw vinger op het woord en veeg naar links",
+ "setSwipeTabAbout": "Zet uw vinger op een willekeurig woord in het artikel, niet alleen op een link, en veeg naar links. Het woord wordt gemarkeerd en opent zodra u uw vinger optilt.",
  "setEachTab": "Elk woord in een eigen tabblad",
  "setEachTabAbout": "Anders vervangt een nieuw woord het vorige in hetzelfde tabblad",
  "setBehind": "Tabbladen op de achtergrond openen",

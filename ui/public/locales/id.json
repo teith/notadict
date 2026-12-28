@@ -100,7 +100,7 @@
  "iconReset": "Kembalikan yang asli",
  "iconBad": "Gambar ini tidak dapat digunakan",
  "setSwipeTab": "Geser dari kata untuk membukanya di tab baru",
- "setSwipeTabAbout": "Letakkan jari pada kata, lalu geser ke kiri",
+ "setSwipeTabAbout": "Letakkan jari pada kata mana pun di artikel, bukan hanya tautan, lalu geser ke kiri. Kata itu disorot dan terbuka saat jari diangkat.",
  "setEachTab": "Setiap kata di tabnya sendiri",
  "setEachTabAbout": "Jika tidak, kata baru menggantikan kata sebelumnya di tab yang sama",
  "setBehind": "Buka tab di latar belakang",

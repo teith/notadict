@@ -100,7 +100,7 @@
  "iconReset": "Ursprüngliches wiederherstellen",
  "iconBad": "Dieses Bild kann nicht verwendet werden",
  "setSwipeTab": "Wischen ab einem Wort öffnet es in neuem Tab",
- "setSwipeTabAbout": "Finger auf das Wort legen und nach links wischen",
+ "setSwipeTabAbout": "Finger auf ein beliebiges Wort im Artikel legen, nicht nur auf einen Link, und nach links wischen. Das Wort wird hervorgehoben und öffnet sich beim Loslassen.",
  "setEachTab": "Jedes Wort in eigenem Tab",
  "setEachTabAbout": "Sonst ersetzt ein neues Wort das vorige im selben Tab",
  "setBehind": "Tabs im Hintergrund öffnen",

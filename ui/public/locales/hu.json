@@ -100,7 +100,7 @@
  "iconReset": "Eredeti visszaállítása",
  "iconBad": "Ez a kép nem használható",
  "setSwipeTab": "A szóról induló húzás új lapon nyitja meg",
- "setSwipeTabAbout": "Tegye az ujját a szóra, és húzza balra",
+ "setSwipeTabAbout": "Tegye az ujját a szócikk bármelyik szavára, nem csak hivatkozásra, és húzza balra. A szó kiemelve látszik, és az ujja felemelésekor nyílik meg.",
  "setEachTab": "Minden szó saját lapon",
  "setEachTabAbout": "Egyébként az új szó ugyanazon a lapon felváltja az előzőt",
  "setBehind": "Lapok megnyitása a háttérben",

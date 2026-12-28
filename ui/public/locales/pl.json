@@ -100,7 +100,7 @@
  "iconReset": "Przywróć poprzednią",
  "iconBad": "Nie można użyć tego obrazu",
  "setSwipeTab": "Przesunięcie od słowa otwiera je w nowej karcie",
- "setSwipeTabAbout": "Połóż palec na słowie i przesuń w lewo",
+ "setSwipeTabAbout": "Połóż palec na dowolnym słowie w artykule, nie tylko na linku, i przesuń w lewo. Słowo zostanie podświetlone i otworzy się po podniesieniu palca.",
  "setEachTab": "Każde słowo w osobnej karcie",
  "setEachTabAbout": "W przeciwnym razie nowe słowo zastępuje poprzednie w tej samej karcie",
  "setBehind": "Otwieraj karty w tle",

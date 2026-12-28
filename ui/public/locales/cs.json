@@ -100,7 +100,7 @@
  "iconReset": "Obnovit původní",
  "iconBad": "Tento obrázek nelze použít",
  "setSwipeTab": "Přejetí od slova ho otevře na nové kartě",
- "setSwipeTabAbout": "Položte prst na slovo a přejeďte doleva",
+ "setSwipeTabAbout": "Položte prst na libovolné slovo v hesle, nejen na odkaz, a přejeďte doleva. Slovo se zvýrazní a otevře se, až prst zvednete.",
  "setEachTab": "Každé slovo na vlastní kartě",
  "setEachTabAbout": "Jinak nové slovo nahradí předchozí na téže kartě",
  "setBehind": "Otevírat karty na pozadí",

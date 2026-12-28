@@ -100,7 +100,7 @@
  "iconReset": "Eskisine dön",
  "iconBad": "Bu resim kullanılamıyor",
  "setSwipeTab": "Sözcükten kaydırınca yeni sekmede açılsın",
- "setSwipeTabAbout": "Parmağınızı sözcüğe koyup sola kaydırın",
+ "setSwipeTabAbout": "Parmağınızı yalnızca bağlantılara değil, maddedeki herhangi bir sözcüğe koyup sola kaydırın. Sözcük vurgulanır ve parmağınızı kaldırınca açılır.",
  "setEachTab": "Her sözcük kendi sekmesinde",
  "setEachTabAbout": "Yoksa yeni sözcük aynı sekmede öncekinin yerini alır",
  "setBehind": "Sekmeleri arka planda aç",
