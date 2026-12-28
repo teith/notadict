@@ -131,7 +131,7 @@
     <div class={['all', { still: prefs.reader }]}>
       {#each groups as g (g.kind)}
         <section data-kind={g.kind}>
-          <h2><button aria-expanded={g.open} onclick={() => flip(g.kind)}><span>{t(groupNames[g.kind])}</span><small>{number(g.count)}</small><i class={{ open: g.open }}><Icon name="down" /></i></button></h2>
+          <h2><button aria-expanded={g.open} onclick={() => flip(g.kind)}><span>{t(groupNames[g.kind])}</span> <small>{number(g.count)}<i class={{ open: g.open }}><Icon name="down" /></i></small></button></h2>
           {#each g.parts as p (p.by)}
             {#if p.by}<h3 dir="auto">{p.by}</h3>{/if}
             <div class="words">
@@ -209,7 +209,10 @@
     overflow-wrap: anywhere;
   }
   h2 small {
-    margin: 0 2px 0 4px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: 4px;
     color: var(--dim);
     font-size: 12px;
     font-weight: 400;
@@ -226,6 +229,16 @@
   h2 .open {
     transform: rotate(180deg);
   }
+  /* A narrow panel has no room beside the name, and the number follows its last word. */
+  :global(.narrow) h2 button {
+    display: block;
+    padding: 9px 0 9px 12px;
+  }
+  :global(.narrow) h2 small {
+    display: inline-flex;
+    margin-left: 0;
+    vertical-align: bottom;
+  }
   h3 {
     margin: 8px 6px 4px 12px;
     color: var(--dim);
@@ -237,7 +250,8 @@
   .words {
     display: flex;
     flex-wrap: wrap;
-    margin: 0 -9px 4px 3px;
+    /* The word being read is a little wider than it was, and has to end before the edge. */
+    margin: 0 0 4px 3px;
   }
   .words button,
   .more {

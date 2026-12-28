@@ -99,8 +99,8 @@ const defaults = {
   /** The side panel shows related words, not all words of the dictionary. */
   panelRelated: false,
   /** Each of the two lists is that of all dictionaries that have the word, not of one. */
-  panelAllWords: false,
-  panelAllTied: false,
+  panelAllWords: true,
+  panelAllTied: true,
   /** A word of such a list first shows the dictionaries that have it. */
   panelAsk: false,
   /** Groups of related words that are open in it. */

@@ -15,7 +15,7 @@
 - Some dictionaries list every form of a word ("befindest", "befindendem"). In the shared list these don't bury the real relatives of the word.
 - "Words" can also be one alphabetical list from all of these dictionaries.
 - Tapping a word opens it in all dictionaries. If you'd rather choose, turn on "Show dictionaries first": a tap then shows which dictionaries have the word, another one opens it there, and "Back" returns to the list.
-- All of this is off by default. Tap the dictionary's name at the top of the panel and choose "All dictionaries", or go to Settings → Side panel. The pop-up window still shows one dictionary at a time.
+- Both lists now cover all dictionaries by default. To see just one, tap "All dictionaries" at the top of the panel and choose it, or go to Settings → Side panel. The pop-up window still shows one dictionary at a time.
 
 ## 0.8.1
 
