@@ -29,6 +29,9 @@ impl Store for Mem {
     fn remove(&self, name: &str) {
         self.0.lock().unwrap().remove(name);
     }
+    fn names(&self) -> Vec<String> {
+        self.0.lock().unwrap().keys().cloned().collect()
+    }
 }
 
 struct Book {

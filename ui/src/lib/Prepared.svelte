@@ -10,15 +10,15 @@
 
   let ready = $derived(dicts.filter((d) => d.enabled && d.state === 'ready'));
   // Whatever is indexed anew has lost what was prepared.
-  let state = $derived(ready.map((d) => `${d.id} ${d.words}`).join());
+  let known = $derived(ready.map((d) => `${d.id} ${d.words}`).join());
   $effect(() => {
-    void state;
+    void known;
     void learnRead();
   });
 
   /** What the files take. It grows with each dictionary that gets ready. */
   let room = $state.raw<Room>();
-  let grows = $derived(`${state} ${read.size} ${dicts.filter((d) => d.texts).length}`);
+  let grows = $derived(`${known} ${read.size} ${dicts.filter((d) => d.texts).length}`);
   $effect(() => {
     void grows;
     let gone = false;
