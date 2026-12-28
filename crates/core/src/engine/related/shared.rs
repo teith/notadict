@@ -13,9 +13,10 @@ const COUNTS: f32 = 0.3;
 /// From here on the first look believes in a pair, and a list has a word.
 const FIRST: f32 = 0.1;
 const LAST: f32 = 0.2;
-/// Relatives of a word that are kept between the two looks, and at the end.
+/// Relatives of a word that are kept between the two looks, those that are put in order, and those that are written down.
 const KEEP: usize = 150;
-const LISTED: usize = 80;
+const LISTED: f32 = 200.0;
+const WRITTEN: f32 = 100.0;
 /// Relatives of a word, and how likely they are, that other languages are told of when a web is there.
 const TOLD: usize = 16;
 const LIKELY: f32 = 0.3;
@@ -364,7 +365,7 @@ impl Engine {
         asked.sort_unstable();
         if one.is_none() || two.is_none() {
             if let Some(out) = out.filter(|_| parts == 1) {
-                sheets(t, lang, &told, &first, one.is_some(), sheet, &asked, out)?;
+                sheets(t, lang, &told, &first, one.is_some(), sheet, &asked, out, threads)?;
             }
             return Ok((json!({ "first": first.len() }), None));
         }
@@ -380,7 +381,7 @@ impl Engine {
                 }
             });
         });
-        let last = Rows::new(n, gather(pairs.into_iter().map(|p| p.0).collect()), LISTED, threads);
+        let last = Rows::new(n, gather(pairs.into_iter().map(|p| p.0).collect()), net::knob("listed", LISTED) as usize, threads);
         done(&format!("{lang}: {} relatives after the second look", last.len()));
         let Some(out) = out else { return Ok((Value::Null, Some(last))) };
         // Their order, and how it is written down.
@@ -394,7 +395,8 @@ impl Engine {
             row.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
             row
         };
-        let rows: Vec<Vec<(u32, f32)>> = fill(threads, n, |w| ordered(w as u32).into_iter().map(|x| (x.0, x.2[0])).collect());
+        let written = net::knob("written", WRITTEN) as usize;
+        let rows: Vec<Vec<(u32, f32)>> = fill(threads, n, |w| ordered(w as u32).into_iter().take(written).map(|x| (x.0, x.2[0])).collect());
         done(&format!("{lang}: put in order"));
         let file = net::save(&t.words, &rows);
         std::fs::write(out.join(format!("{lang}.web")), &file)?;
@@ -414,35 +416,57 @@ impl Engine {
 
 /// What the trees learn from: a line for each pair of a word asked for, with numbers beside it.
 #[allow(clippy::too_many_arguments)]
-fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, first: &Rows, ways: bool, mut sheet: HashMap<u64, Item>, asked: &[u32], out: &Path) -> Result<()> {
+fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, first: &Rows, ways: bool, sheet: HashMap<u64, Item>, asked: &[u32], out: &Path, threads: usize) -> Result<()> {
+    /// Those that no list has are not believed in.
+    const NOWHERE: [f32; 7] = [0.03, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
     let mut by: HashMap<u32, Vec<u32>> = HashMap::new();
     for key in sheet.keys() {
         let (a, b) = ((key >> 32) as u32, *key as u32);
         by.entry(a).or_default().push(b);
         by.entry(b).or_default().push(a);
     }
-    let (mut lines, mut numbers) = (String::new(), Vec::<u8>::new());
-    for w in asked {
+    let parts = share(threads, asked.len(), 1, || (vec![], Default::default()), |(parts, kept), i| {
+        let w = asked[i];
         let mut far: HashMap<u32, [f32; 7]> = HashMap::new();
         if ways {
-            t.further(*w, first, &mut Default::default(), &mut |f: Far| _ = far.insert(f.word, f.x));
+            t.further(w, first, kept, &mut |f: Far| _ = far.insert(f.word, f.x));
         }
-        let mut all = by.remove(w).unwrap_or_default();
+        let mut all = by.get(&w).cloned().unwrap_or_default();
         all.extend(far.keys());
         all.sort_unstable();
         all.dedup();
+        // The list of a word with many relatives is cut, but they still have it in theirs.
+        let cut = first.of(w).count() >= KEEP;
+        let (mut lines, mut numbers) = (String::new(), Vec::<u8>::new());
         for c in all {
-            let item = sheet.entry(pair(*w, c)).or_insert_with(|| t.judge(*w, c, told));
-            let _ = writeln!(lines, "{}\t{}\t{}", t.text(*w), t.text(c), item.from);
+            let new;
+            let item = match sheet.get(&pair(w, c)) {
+                Some(x) => x,
+                None => {
+                    new = t.judge(w, c, told);
+                    &new
+                }
+            };
+            let _ = writeln!(lines, "{}\t{}\t{}", t.text(w), t.text(c), item.from);
             item.x.iter().for_each(|x| numbers.extend(x.to_le_bytes()));
             if ways {
-                // Those that no list has are not believed in.
-                far.get(&c).unwrap_or(&[0.03, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]).iter().for_each(|x| numbers.extend(x.to_le_bytes()));
+                let mut x = far.get(&c).copied();
+                if x.is_none() && cut {
+                    t.further(c, first, kept, &mut |f: Far| {
+                        if f.word == w {
+                            x = Some(f.x);
+                        }
+                    });
+                }
+                x.unwrap_or(NOWHERE).iter().for_each(|x| numbers.extend(x.to_le_bytes()));
             }
         }
-    }
-    std::fs::write(out.join(format!("{lang}.tsv")), lines)?;
-    std::fs::write(out.join(format!("{lang}.x")), numbers)?;
+        parts.push((i, lines, numbers));
+    });
+    let mut parts: Vec<(usize, String, Vec<u8>)> = parts.into_iter().flat_map(|p| p.0).collect();
+    parts.sort_by_key(|p| p.0);
+    std::fs::write(out.join(format!("{lang}.tsv")), parts.iter().map(|p| &p.1[..]).collect::<String>())?;
+    std::fs::write(out.join(format!("{lang}.x")), parts.iter().map(|p| &p.2[..]).collect::<Vec<_>>().concat())?;
     let names = net::NAMES.iter().chain(net::WAYS.iter().filter(|_| ways)).fold(String::new(), |all, n| all + n + "\n");
     Ok(std::fs::write(out.join("names"), names)?)
 }

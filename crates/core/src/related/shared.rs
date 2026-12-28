@@ -5,7 +5,7 @@
 //! which dictionaries are copies of one another, and what other languages do with the same meanings.
 
 use crate::{bad, io::read_vec, Result, Source};
-use super::family::{self, common, grown, is_usual, is_vowel, mix, sum, turned, weighed, Map, Rules, Way, Words, AFTER, BASE, BEFORE, LONG, PART, SHORT};
+use super::family::{self, common, grown, is_usual, is_vowel, mix, sum, turned, weighed, Map, Rules, Seen, Way, Words, AFTER, BASE, BEFORE, LONG, PART, SHORT};
 use std::{
     cmp::{Ordering, Reverse},
     collections::{binary_heap::PeekMut, BinaryHeap, HashMap},
@@ -860,6 +860,8 @@ const STATED: u8 = 8;
 const TURNED: u8 = 16;
 const ROOT: u8 = 32;
 const START_ONLY: u8 = 64;
+/// One word is a part of the other, and the rest is a word or usual in such a place.
+const FITS: u8 = 4;
 #[derive(Clone, Copy)]
 struct Candidate {
     word: u32,
@@ -867,8 +869,12 @@ struct Candidate {
     sure: f32,
     way: Way,
     compound: bool,
+    /// How often what the two do not share takes such a place, and how often it would by chance.
+    seen: [f32; 2],
 }
 const NEVER: f32 = -9.0;
+/// The least that is told of a pair that the letters speak for.
+const WORST: f32 = -7.0;
 
 impl Tongue {
     pub fn new(words: Words, known: Vec<u8>, dicts: usize, threads: usize) -> Tongue {
@@ -1110,14 +1116,14 @@ pub fn told(words: usize, mut hints: Vec<Hint>, sources: &[(f32, usize)]) -> Pai
 }
 
 /// What a pair of words is judged by.
-pub const NAMES: [&str; 42] = [
+pub const NAMES: [&str; 44] = [
     "none", "z", "after", "before", "turn", "front", "comp", "least", "gap", "start", "dfw", "dfc", "su", "al", "pa", "pb", "samep", "t1", "r1", "l1", "t2", "r2", "l2", "tt", "rt", "nb", "nw", "fw", "aw",
-    "mw", "mw2", "nk", "fk", "ak", "mk", "pk", "any", "none_of", "langs", "named", "example", "form",
+    "mw", "mw2", "nk", "fk", "ak", "mk", "pk", "any", "none_of", "langs", "named", "example", "form", "often", "odds",
 ];
 pub struct Item {
     pub word: u32,
     pub from: u8,
-    pub x: [f32; 42],
+    pub x: [f32; 44],
 }
 
 impl Tongue {
@@ -1126,6 +1132,9 @@ impl Tongue {
         /// Neighbours in the list that are looked at on each side.
         const NEAR: usize = 150;
         const LEAST: f32 = -2.0;
+        /// A beginning or an ending is usual from here on: three times, and a tenth of the words that could have it.
+        const OFTEN: f32 = 1.1;
+        const CHANCE: f32 = -2.3;
         let [clear, enough] = self.wanted;
         out.clear();
         let [up, down] = powers();
@@ -1150,7 +1159,7 @@ impl Tongue {
         };
         let push = |out: &mut Vec<Candidate>, word: u32, from: u8| {
             if !over(word) {
-                out.push(Candidate { word, from, sure: NEVER, way: Way::Front, compound: false });
+                out.push(Candidate { word, from, sure: NEVER, way: Way::Front, compound: false, seen: [0.0; 2] });
             }
         };
 
@@ -1194,12 +1203,13 @@ impl Tongue {
                 }
                 // Words that share only a part of a compound or a beginning are not akin.
                 let apart = |i: usize| p - i < SHORT || (p - i) * 100 < 45 * (n - i).min(m - i);
-                let sure = if bits(tails & self.tails[i] & ((1 << p) - 1)).any(apart) { NEVER } else { turned(n, m, p, self.rules.end(p, &x[p..], &c[p..]), many[p], heads >> p & 1 != 0, crowd[p]) };
+                let ends = self.rules.end(p, &x[p..], &c[p..]);
+                let sure = if bits(tails & self.tails[i] & ((1 << p) - 1)).any(apart) { NEVER } else { turned(n, m, p, ends, many[p], heads >> p & 1 != 0, crowd[p]) };
                 if sure >= family::SURE && m < n {
                     inner.push((p, i));
                 }
                 if sure >= LEAST {
-                    out.push(Candidate { word: i as u32, from: LETTERS, sure, way: Way::Turn, compound: false });
+                    out.push(Candidate { word: i as u32, from: LETTERS, sure, way: Way::Turn, compound: false, seen: [ends.times, ends.times - ends.chance] });
                 }
                 let (tested, linked) = self.turns.hit(x, c, (0.0, 0.0));
                 if linked >= 2.0 && linked >= 0.12 * tested {
@@ -1218,9 +1228,11 @@ impl Tongue {
         // Words that this one begins or ends with.
         let joints = &self.rules.joints;
         let elsewhere = |at: usize| heads & tails & !(1 << at) != 0;
-        let add = |out: &mut Vec<Candidate>, word: u32, sure: f32, way: Way, compound: bool| {
-            if sure >= LEAST {
-                out.push(Candidate { word, from: LETTERS, sure, way, compound });
+        let add = |out: &mut Vec<Candidate>, word: u32, sure: f32, way: Way, compound: bool, rest: Seen| {
+            let usual = rest.times >= OFTEN && rest.times - rest.chance >= CHANCE;
+            if sure >= LEAST || compound || usual {
+                let from = if compound || usual { LETTERS | FITS } else { LETTERS };
+                out.push(Candidate { word, from, sure: sure.max(WORST), way, compound, seen: [rest.times, rest.times - rest.chance] });
             }
             let (tested, linked) = self.turns.hit(x, self.words.get(word as usize), (0.0, 0.0));
             if linked >= 2.0 && linked >= 0.12 * tested {
@@ -1237,10 +1249,11 @@ impl Tongue {
                 }
             }
             let other = whole.then(|| (n - tail, self.rules.start(&x[..p], n - tail)));
-            let z = grown(p, n - p, self.rules.end(p, &[], rest), other, many[p], crowd[p], &AFTER);
+            let seen = self.rules.end(p, &[], rest);
+            let z = grown(p, n - p, seen, other, many[p], crowd[p], &AFTER);
             let nearer = || inner.iter().any(|(q, i)| *q > p && self.tails[*i] >> p & 1 == 0);
             let sure = weighed(z, p, if whole { n - tail } else { 0 }, true, self.rules.compounds, || elsewhere(p) || nearer());
-            add(out, c, sure, Way::After, whole);
+            add(out, c, sure, Way::After, whole, seen);
         }
         let ends = if tails != 0 { self.rules.crowds(x, true) } else { [0.0; LONG + 1] };
         for i in bits(tails) {
@@ -1256,7 +1269,7 @@ impl Tongue {
             let other = whole.then(|| (pre, self.rules.end(pre, &[], &x[i..])));
             let z = grown(short, i, seen, other, self.ends[c as usize] as usize, ends[short], &BEFORE);
             let sure = weighed(z, short, if whole { pre } else { 0 }, false, self.rules.compounds, || elsewhere(i));
-            add(out, c, sure, Way::Before, whole);
+            add(out, c, sure, Way::Before, whole, seen);
         }
 
         // The same root, or one that takes turns with it, behind another beginning.
@@ -1307,7 +1320,7 @@ impl Tongue {
             let t = told.get(w, c.word);
             let y = self.words.get(c.word as usize);
             // Those that only a beginning, an ending or a relation speaks for.
-            if t.is_none() && c.sure < -1.0 {
+            if t.is_none() && c.sure < -1.0 && c.from & FITS == 0 {
                 if c.from & (START_ONLY | STATED) == 0 {
                     if surprise < 1.6 {
                         continue;
@@ -1326,7 +1339,7 @@ impl Tongue {
     /// The same of a pair that no look has found.
     pub fn judge(&self, w: u32, c: u32, told: &Pairs<Told>) -> Item {
         let (score, pa, pb) = self.letters.of(self, w, c);
-        let c = Candidate { word: c, from: 128, sure: NEVER, way: Way::Front, compound: false };
+        let c = Candidate { word: c, from: 128, sure: NEVER, way: Way::Front, compound: false, seen: [0.0; 2] };
         self.item(w, &c, score, pa, pb, self.letters.surprise(score), told.get(w, c.word).unwrap_or_default())
     }
     #[allow(clippy::too_many_arguments)]
@@ -1349,11 +1362,11 @@ impl Tongue {
         let way = |w: Way| yes(!none && c.way == w);
         #[rustfmt::skip]
         let x = [
-            yes(none), if none { -2.0 } else { c.sure }, way(Way::After), way(Way::Before), way(Way::Turn), 0.0, yes(c.compound), least, x.len().abs_diff(y.len()) as f32, common(x, y) as f32 / least,
+            yes(none), if none { NEVER } else { c.sure }, way(Way::After), way(Way::Before), way(Way::Turn), 0.0, yes(c.compound), least, x.len().abs_diff(y.len()) as f32, common(x, y) as f32 / least,
             one.min(two), one.max(two), surprise, score / least, yes(pa.max(pb) > 0), yes(pa.min(pb) > 0), yes(same),
             whole.0.ln_1p(), rate(whole), whole.1.min(20.0), inner.0.ln_1p(), rate(inner), inner.1.min(20.0), starts.0.ln_1p(), rate(starts),
             both.min(12.0), t.get(0).min(6.0), t.get(0) / d, t.get(1) / d, t.get(2), t.get(3), t.get(4).min(6.0), t.get(4) / d, t.get(5) / d, t.get(6), t.get(7), t.get(8) / d, (both - t.get(8)).min(12.0), t.get(9).min(8.0),
-            yes(stated & 4 != 0), yes(stated & 2 != 0), yes(stated & 1 != 0),
+            yes(stated & 4 != 0), yes(stated & 2 != 0), yes(stated & 1 != 0), c.seen[0], c.seen[1],
         ];
         Item { word: c.word, from: c.from, x }
     }
