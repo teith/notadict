@@ -21,7 +21,7 @@ WAYS = "p1 best second sum ways inside over".split()
 ORDER = "p p1 dc own ln inside start least voices rel pop vop".split()
 # More of these never makes a pair less likely, more of those never makes it more likely. In how many dictionaries and
 # languages two words have a common translation is not among them: synonyms have it in nearly all, relatives in some.
-UP = set("z front start su al whole rare r1 l1 r2 l2 rt nw fw aw mw mw2 nk fk ak mk pk family p1 best second sum ways over".split())
+UP = set("z front start su al whole rare trust r1 l1 r2 l2 rt nw fw aw mw mw2 nk fk ak mk pk family p1 best second sum ways over".split())
 DOWN = set("none none_of".split())
 # How common the words are and how they begin helps inside of a language and misleads in the next one. That an article
 # names the other word says little as long as it is not known why.
@@ -61,6 +61,12 @@ class Taught:
         if "cut" in self.sheet.names:
             cut, surprise = self.sheet["cut"] > 0, self.sheet["su"]
             self.kind = np.where(cut & (surprise < 4), 2, np.where(~cut & (surprise < 5.5) & (self.sheet["mw"] >= 6), 3, self.kind))
+            # And three that no text speaks for, where letters agree by chance most often: one word ends or begins with the other
+            # behind something unknown, a beginning is left out of one of them, both have the same beginning.
+            alone = (self.sheet["langs"] == 0) & (self.sheet["nk"] == 0) & (self.sheet["nw"] == 0)
+            odd = self.holds & (self.sheet["comp"] == 0) & (self.sheet["front"] == 0)
+            left = ~self.holds & (self.sheet["pa"] > 0) & (self.sheet["samep"] == 0) & (self.sheet["none_of"] >= 1)
+            self.kind = np.where(alone & odd, 4, np.where(alone & left, 5, np.where(alone & ~self.holds & cut & (surprise >= 4), 6, self.kind)))
 
     def weigh(self, belief, far=False, most=150.0):
         """Lists do not have everything, so pairs without them count as the judged ones of the same belief say."""
