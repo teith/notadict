@@ -812,6 +812,30 @@ fn another_vowel_in_the_root() {
     assert_eq!(family(&english, "Hölle"), "");
 }
 
+/// What is shown at the one word is shown at the other, and before the compounds, which can be many.
+#[test]
+fn another_vowel_from_both_ends() {
+    let one = |w: &str, text: &str| format!("{w}\n\t[m1]{text}[/m]\n");
+    let mut all: Vec<String> = [
+        ("Bruch", "break"), ("brechen", "to break"), ("Griff", "grip; grasp"), ("greifen", "to grasp"),
+        ("Geburt", "childbirth"), ("Gebaren", "behaviour"), ("gebären", "to give birth, childbirth"),
+        ("verschliffen", "polished"), ("verschleifen", "to polish"),
+    ].map(|(w, text)| one(w, text)).into();
+    all.extend([("Ab", "demolition"), ("Auf", "departure"), ("Aus", "eruption"), ("Ein", "burglary"), ("Um", "upheaval"), ("Stein", "quarry")]
+        .map(|(start, text)| one(&format!("{start}bruch"), text)));
+    let b = Book::new("de-en.dsl", &dsl("German", "English", &all.concat())).ready();
+    let family = |w: &str| -> Vec<String> {
+        let of = b.of(w);
+        let group = of.split("; ").find_map(|g| g.strip_prefix("family: ")).unwrap_or("");
+        group.split(", ").map(String::from).collect()
+    };
+    assert_eq!(family("Bruch")[0], "brechen");
+    for (a, b) in [("brechen", "Bruch"), ("Griff", "greifen"), ("Geburt", "gebären"), ("verschliffen", "verschleifen")] {
+        assert!(family(a).contains(&b.to_string()), "{a}: {:?}", family(a));
+        assert!(family(b).contains(&a.to_string()), "{b}: {:?}", family(b));
+    }
+}
+
 /// "Befinden" and "Befund" have nothing in common in Russian, but "finden" and "Fund" have. And words with
 /// other beginnings stand under the word that all of them have.
 #[test]

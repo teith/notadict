@@ -2097,6 +2097,8 @@ impl Near<'_> {
         const ALIKE: f32 = 1.9;
         const HELP: f32 = 1.4;
         const SHORTER: usize = 12;
+        /// So many words with another vowel stand first in the list.
+        const FIRST: usize = 3;
         /// Shorter words end others by chance.
         const ROOT: usize = 4;
         // With their help it may be less, but a small dictionary has not taught much.
@@ -2133,7 +2135,7 @@ impl Near<'_> {
             }
         }
         // "Befund" beside "befinden": here only the articles can tell.
-        let mut turned = family::vowels(self, &w);
+        let mut turned = family::vowels(rules, self, &w);
         turned.retain(|k| !found.iter().any(|f| f.word == k.word));
         turned.dedup_by(|a, b| a.word == b.word);
         turned.truncate(VOWELS);
@@ -2142,7 +2144,7 @@ impl Near<'_> {
             let said = mine.echoes(other, family::common(k, w)) * if own_language { 0.6 } else { 1.0 };
             let near = || other.names(k, w).max(mine.names(w, k)) > 0.0;
             // "Hello" and "hell" are translations of "hallo" and "Hölle".
-            let alike = match family::consonants(k) {
+            let alike = match family::consonants(k).min(family::consonants(w)) {
                 0..=2 => false,
                 3 => said >= short || said >= HELP && near(),
                 _ => said >= HELP,
@@ -2179,9 +2181,11 @@ impl Near<'_> {
         let apart: Vec<&Vec<u16>> = doubtful.iter().zip(self.speeches(&words, habits)?)
             .filter(|(k, other)| mine.echoes(other, family::common(k, &w)) <= 0.0).map(|(k, _)| k).collect();
         found.retain(|k| !apart.contains(&&k.word));
-        // Compounds come after the words made of this one alone: there can be hundreds.
-        let compound = |k: &family::Kin| k.compound && k.word.len() > w.len();
-        found.sort_by(|a, b| compound(a).cmp(&compound(b)).then(b.sure.total_cmp(&a.sure)));
+        // Compounds come after the words made of this one alone: there can be hundreds. "Brechen" stands before
+        // "Abbruch" and "Ausbruch", and not where nobody looks.
+        let first: Vec<Vec<u16>> = found.iter().filter(|k| k.way == family::Way::Vowel).take(FIRST).map(|k| k.word.clone()).collect();
+        let place = |k: &family::Kin| (k.compound && k.word.len() > w.len(), first.iter().position(|f| *f == k.word).unwrap_or(FIRST));
+        found.sort_by(|a, b| place(a).cmp(&place(b)).then(b.sure.total_cmp(&a.sure)));
         found.truncate(SHOWN);
         let keys: Vec<String> = found.iter().map(|k| String::from_utf16_lossy(&k.word)).collect();
         let entries: Vec<Vec<(u32, Entry)>> = keys.iter().map(|k| self.entries_of(k).unwrap_or_default()).collect();
@@ -2193,9 +2197,18 @@ impl Near<'_> {
             let back = back(k);
             let large = |w: &str| w.starts_with(char::is_uppercase);
             // "Rostand" and "stand", "Haltestellen" and "stellen". "Absehen" may have "absehen" beside it.
-            let alike: Vec<(u32, Entry)>;
+            let mut alike: Vec<(u32, Entry)>;
             let entries = if usual.contains(&k.word) {
                 alike = entries.iter().filter(|e| large(&e.1.word) == large(shown)).cloned().collect();
+                &alike
+            } else if k.compound && back {
+                // "Grün" may stand before "grün", which is in "tiefgrün".
+                alike = entries.clone();
+                alike.sort_by_key(|e| large(&e.1.word) != large(shown));
+                &alike
+            } else if k.way == family::Way::Vowel && entries.iter().any(|e| marks(&e.1.word) != marks(&entries[0].1.word)) {
+                // "Gebären" beside "Geburt", and not "Gebaren".
+                alike = self.nearest(entries, &mine, &w, k, habits);
                 &alike
             } else {
                 entries
@@ -2234,19 +2247,34 @@ impl Near<'_> {
         Ok(())
     }
 
+    /// The entry of a folded word whose article has most in common with that of `w`.
+    fn nearest(&self, entries: &[(u32, Entry)], mine: &Speech, w: &[u16], k: &family::Kin, habits: &Habits) -> Vec<(u32, Entry)> {
+        const READ: usize = 4;
+        let near = |e: &Entry| {
+            let Ok(Article::Html(html)) = self.live.dict().and_then(|d| d.article(&e.word, e.loc)) else { return 0.0 };
+            let mut other = Speech::default();
+            other.add(&html, &rel::read(short(&html), &e.fold, Custom::default(), &mut |_| false), &e.fold, habits);
+            mine.echoes(&other, family::common(&k.word, w)) + other.names(&k.word, w)
+        };
+        let best = entries.iter().filter(|e| self.main(e.0)).take(READ).map(|e| (near(&e.1), e)).reduce(|a, b| if b.0 > a.0 { b } else { a });
+        best.map(|b| b.1.clone()).into_iter().collect()
+    }
+
     /// What articles of folded words say, those of the first ones: reading is the slowest part
     /// of an answer.
     fn speeches(&self, words: &[String], habits: &Habits) -> Result<Vec<Speech>> {
-        const ASKED: usize = 32;
+        const ASKED: usize = 96;
         const PIECES: usize = 5;
         const BYTES: usize = 800_000;
+        /// Words that are read before those that come after them, if unpacking is quick.
+        const FIRST: usize = 24;
         let mut all: Vec<Speech> = words.iter().map(|_| Speech::default()).collect();
         let (mut places, mut pieces) = (Vec::new(), HashSet::new());
         let heavy = self.live.dict()?.heavy();
-        for (i, w) in words.iter().enumerate().take(if heavy { ASKED * 2 } else { ASKED }) {
+        for (i, w) in words.iter().enumerate().take(ASKED) {
             let mut entries = self.entries_of(w)?;
             entries.retain(|e| self.main(e.0));
-            for (_, e) in entries.into_iter().take(4) {
+            for (_, e) in entries.into_iter().take(ARTICLES) {
                 // Where unpacking takes long, only words in the pieces that the first ones need.
                 if !heavy || pieces.len() < PIECES || pieces.contains(&e.loc.0) {
                     pieces.insert(e.loc.0);
@@ -2255,7 +2283,7 @@ impl Near<'_> {
             }
         }
         // Neighbours in the file are unpacked together.
-        places.sort_by_key(|p| (p.0, p.1));
+        places.sort_by_key(|p| (if heavy { 0 } else { p.1 / FIRST }, p.0, p.1));
         let mut read = 0;
         for (_, i, e) in places {
             if read > BYTES {
