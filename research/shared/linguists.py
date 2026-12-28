@@ -5,6 +5,8 @@ linguists.py families <folder> <language>…: these and Universal Derivations 1.
     families, <folder>/<language>.families, the words that the editors name at a word, <folder>/<language>.editors, and those
     that a word is made of, <folder>/<language>.made
 linguists.py made <folder> <words.tsv> <out.tsv.gz> <language>…: the last ones for single words (language and word in a line)
+linguists.py akin <folder> <words.tsv> <out.tsv.gz> <language>…: everything that the lists hold together with single words, for
+    wordless.py
 """
 import collections, glob, gzip, json, os, pickle, re, sys, unicodedata, urllib.request
 
@@ -218,6 +220,27 @@ class Judge:
                 return 1
         return 0 if a in self.known and b in self.known else None
 
+    def akin(self, a):
+        """All words that this holds together with one."""
+        if not hasattr(self, "within"):
+            # Who is in a family, and which compounds have a word in them.
+            self.within = [collections.defaultdict(set) for _ in self.fams]
+            for f, of in zip(self.fams, self.within):
+                for w, keys in f.items():
+                    for k in keys:
+                        of[k].add(w)
+            self.into, self.back, self.lines = (collections.defaultdict(set) for _ in range(3))
+            for to, from_ in ((self.into, self.parts), (self.back, self.rel), (self.lines, self.hard)):
+                for w, of in from_.items():
+                    for x in of:
+                        to[x].add(w)
+        none = frozenset()
+        family = lambda w: {w}.union(*(of[k] for f, of in zip(self.fams, self.within) for k in f.get(w, none)))
+        parts = self.parts.get(a, none)
+        near = family(a).union(parts, *(family(p) for p in parts))
+        maybe = near.union(self.rel.get(a, none), self.back.get(a, none), *(self.into.get(w, none) for w in near), *(self.lines[i] for i in self.hard.get(a, none)))
+        return {b for b in maybe if b != a and self(a, b)}
+
 
 if __name__ == "__main__":
     if sys.argv[1] == "wiktionary":
@@ -230,6 +253,13 @@ if __name__ == "__main__":
                 with open(os.path.join(folder, f"{lang}.made"), "rb") as g:
                     base = pickle.load(g)
                 f.writelines(f"{lang}\t{w}\t{'|'.join(sorted(base[w]))}\n" for l, w in asked if l == lang and w in base)
+    elif sys.argv[1] == "akin":
+        folder, words, out, *langs = sys.argv[2:]
+        asked = sorted({tuple(line.rstrip("\n").split("\t")[:2]) for line in open(words, encoding="utf-8")})
+        with gzip.open(out, "wt", encoding="utf-8") as f:
+            for lang in langs:
+                judge = Judge(folder, lang, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hard"))
+                f.writelines(f"{lang}\t{w}\t{'|'.join(sorted(judge.akin(w)))}\n" for l, w in asked if l == lang)
     else:
         for lang in sys.argv[3:]:
             families(sys.argv[2], lang)
