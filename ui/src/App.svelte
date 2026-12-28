@@ -54,7 +54,7 @@
    */
   let more = $state.raw<Partial<typeof import('./lib/more')>>({});
   let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, DictInfo, Dicts, Ends, Favorites, Film, goOn, GroupPick, Headwords, Help, NoteEdit,
-    Progress, Reading, RelatedWords, Review, Settings, Sheet, TabCards, Texts, wish, WordPanel } = $derived(more);
+    Progress, Reading, RelatedWords, Review, Settings, Sheet, TabCards, TabPeek, Texts, wish, WordPanel } = $derived(more);
   const read = () => import('./lib/more').then((all) => void (more = all), () => {});
 
   /** What has come with the page; for one that waits for its word, see Spare.kt, once more with that. */
@@ -193,10 +193,47 @@
   }
   function showTabs() {
     go({ at: 'tabs' });
-    for (const x of tabs) {
-      if (x.gist !== undefined) continue;
-      void backend.call('gist', { word: x.word, ...within(dicts) }).then((g) => Object.assign(x, { gist: g.text, dict: g.name }), () => {});
+    tabs.forEach(sum);
+  }
+  /** How the first article of a tab begins. */
+  function sum(x: Tab) {
+    if (x.gist === undefined) void backend.call('gist', { word: x.word, ...within(dicts) }).then((g) => Object.assign(x, { gist: g.text, dict: g.name }), () => {});
+  }
+
+  /**
+   * A finger goes over the buttons under an article: tabs pass by above them, and the one in the middle
+   * opens when it is lifted. A short quick swipe leads to the next one, as in browsers.
+   */
+  let peek = $state<number>();
+  /** The finger is gone, and the choice is seen for a moment longer. */
+  let peeked = $state(false);
+  let peeking = 0;
+  /** So far a finger goes from one tab to the next. */
+  const APART = 76;
+  let tabSwipes = $derived.by((): Rules | undefined =>
+    prefs.swipeTabs && !popup && !overlay && screen.at === 'word' && tabs.length > 1 && tab ? { dir: 0, start: 16, lean: 1.5, zone: 0 } : undefined);
+  function passTabs({ x, speed, end }: Swipe) {
+    const here = tabs.findIndex((y) => y.id === tab), last = tabs.length - 1;
+    if (here < 0 || (end && (peek === undefined || peeked))) return;
+    // Tabs go with the finger: the next one comes from the side where it is in the strip.
+    const turned = language.rtl ? 1 : -1;
+    const to = here + (x * turned) / APART;
+    let near = Math.max(0, Math.min(last, Math.round(to)));
+    clearTimeout(peeking);
+    if (!end) {
+      if (!x && peek === undefined) return;
+      const other = peek === undefined || near !== Math.round(peek);
+      peeked = false;
+      // Beyond the last one it gives way a little.
+      peek = prefs.reader ? near : Math.max(-0.25, Math.min(last + 0.25, to));
+      if (other) for (const y of tabs.slice(Math.max(0, near - 1), near + 2)) sum(y);
+      return;
     }
+    if (near === here && Math.abs(speed) > 0.35 && speed * x > 0) near = Math.max(0, Math.min(last, here + Math.sign(x) * turned));
+    peek = near;
+    peeked = true;
+    peeking = window.setTimeout(() => (peek = undefined), prefs.reader ? 0 : 220);
+    if (near !== here) openTab(tabs[near].id);
   }
   /** To the word read before this one in the same tab, or back again. */
   function walk(by: -1 | 1) {
@@ -1379,6 +1416,8 @@
   const apart: ButtonId[] = ['newTab', 'tabs', 'note', 'favorites', 'progress', 'dicts', 'settings'];
   /** The side panel, or its related words in the popup. */
   let paired = $derived(popup ? tiedMay() : panelOn());
+  /** The bar at the bottom belongs to the side panel then, and not to tabs. */
+  let barPulls = $derived(prefs.swipe === 'bar' && paired);
   /** In the popup nothing else leads to them, no swipe either, so their button is there without being asked for. */
   function barHere(at: Place) {
     const ids = bar(at);
@@ -1706,6 +1745,7 @@
     {:else if head === 'title'}
       <div class="title">
         {@render leave()}<h1 dir="auto">{title}</h1>
+        {#if screen.at === 'tabs'}<button class="icon" aria-label={`${t('setTabsList')}: ${t(prefs.tabsAll === 'list' ? 'tabsAsCards' : 'tabsAsList')}`} onclick={() => (prefs.tabsAll = prefs.tabsAll === 'list' ? 'cards' : 'list')}><Icon name={prefs.tabsAll === 'list' ? 'grid' : 'contents'} /></button>{/if}
         {#if screen.at === 'tabs' && tabs.length > 1}<button onclick={() => { tabs = []; tab = 0; pages = []; section('home'); }}>{t('tabsCloseAll')}</button>{/if}
       </div>
     {:else}
@@ -1858,6 +1898,7 @@
   {#if edges.buttons}<div class="fade buttons"></div>{/if}
   {#if prefs.reader && footed}<div class="fade paper"></div>{/if}
   <div class={['foot', { alone: !footed }]} {@attach tall((h) => footed && cover('below', h), at, stripAt, iconsAt, edges.bottom)}>
+    {#if peek !== undefined && TabPeek}<TabPeek {tabs} at={peek} gone={peeked} />{/if}
     <div class={{ dock: docked }} bind:this={dock} style:transform={shift ? `translateY(${-shift}px)` : null}
       onfocusin={guess} onfocusout={fallBack}>
       {#if iconsAt === 'bottom'}{@render dictIcons()}{/if}
@@ -1865,7 +1906,7 @@
       {#if low}{@render exactness()}{@render kindsOf()}{@render field()}{/if}
       {#if footed}
         {#if screen.at === 'word'}
-          <footer {@attach fitted} {@attach sideways(swipe, () => (prefs.swipe === 'bar' ? swipes : undefined))} class={['tools', { bold: !prefs.captions }]}>{#each fitting('bottom') as id (id)}{@render button(id)}{/each}</footer>
+          <footer {@attach fitted} {@attach sideways((s) => (barPulls ? swipe(s) : passTabs(s)), () => (barPulls ? swipes : tabSwipes))} class={['tools', { bold: !prefs.captions }]}>{#each fitting('bottom') as id (id)}{@render button(id)}{/each}</footer>
         {:else}
           <footer {@attach fitted} class={['sections', { bold: !prefs.captions }]}>{#each bar('main') as id (id)}{@render button(id)}{/each}</footer>
         {/if}

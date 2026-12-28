@@ -108,6 +108,8 @@ export const options: Option[] = [
   { part: 'bars', head: 'headBars', name: 'setSearchLow', about: 'setSearchLowAbout', kind: 'toggle', key: 'searchLow' },
   { part: 'bars', head: 'headBars', name: 'setHideBars', about: 'setHideBarsAbout', find: 'findHideBars', kind: 'toggle', key: 'hideBars' },
   { part: 'bars', head: 'tabs', name: 'setTabs', about: 'setTabsAbout', kind: 'choose', key: 'tabs', choices: () => [['strip', t('tabsStrip')], ['low', t('tabsLow')], ['cards', t('tabsCards')]] },
+  { part: 'bars', head: 'tabs', name: 'setTabsList', about: 'setTabsListAbout', kind: 'choose', key: 'tabsAll', choices: () => [['cards', t('tabsAsCards')], ['list', t('tabsAsList')]] },
+  { part: 'bars', head: 'tabs', name: 'setSwipeTabs', about: 'setSwipeTabsAbout', find: 'findSwipe', kind: 'toggle', key: 'swipeTabs' },
   { part: 'bars', head: 'tabs', name: 'setEachTab', about: 'setEachTabAbout', kind: 'toggle', key: 'eachTab' },
   { part: 'bars', head: 'tabs', name: 'setBehind', about: 'setBehindAbout', kind: 'toggle', key: 'tabsBehind' },
   { part: 'bars', head: 'headStrip', name: 'setDictIcons', about: 'setDictIconsAbout', kind: 'choose', key: 'dictIcons', choices: () => [['', t('off')], ['top', t('tabsStrip')], ['low', t('tabsLow')]] },

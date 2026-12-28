@@ -20,5 +20,6 @@ export { default as Review } from './Review.svelte';
 export { default as Settings } from './Settings.svelte';
 export { default as Sheet } from './Sheet.svelte';
 export { default as TabCards } from './TabCards.svelte';
+export { default as TabPeek } from './TabPeek.svelte';
 export { default as Texts } from './Texts.svelte';
 export { default as WordPanel } from './WordPanel.svelte';
