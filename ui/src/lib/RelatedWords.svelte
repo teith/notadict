@@ -39,11 +39,13 @@
 
   // svelte-ignore state_referenced_locally
   if (!once) met();
+  /** The dictionary is not ready, and is to be prepared as soon as the list is out. */
+  let due = $state(false);
   /** A finger may bring the list in by a little and take it back: that is no wish for related words yet. */
   $effect(() => {
     if (!once || half) return;
     metApart();
-    untrack(() => got && lacks(got) && prepare(dict));
+    if (due) untrack(() => ((due = false), prepare(dict)));
   });
 
   let box = $state<HTMLElement>()!;
@@ -86,14 +88,16 @@
   let wanted = '';
   let coming = false;
 
-  const lacks = (r: Related) => !r.roots || !r.ties;
   async function show(to: string, anew: boolean) {
     const mine = ++asked;
     [wanted, coming] = [to, anew];
     let r = await backend.call('related', { id: dict, word: to }).catch(onfail);
     if (r && once) r = await mainOf(r, to);
     if (mine !== asked || !r) return;
-    if (lacks(r) && !half) prepare(dict);
+    if (!r.roots || !r.ties) {
+      if (half) due = true;
+      else prepare(dict);
+    }
     if (anew && !r.roots && !failed.has(dict)) {
       await wait(HOLD);
       // The list with those words has come, or another word was tapped.
