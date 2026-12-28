@@ -140,7 +140,7 @@ impl Table {
 }
 
 /// A text, a word that goes with it, and the kind of the note: 37 bits of the hash of the text, 22 of the number, 5.
-const KIND: u32 = 5;
+pub(super) const KIND: u32 = 5;
 const ID: u32 = 22;
 /// More words than that are too many.
 pub const WORDS: usize = 1 << ID;

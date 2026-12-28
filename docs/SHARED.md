@@ -1,6 +1,6 @@
 # One web of related words for all dictionaries
 
-This is about an experiment on the branch `claude/project-thread-edcffq`. Nothing of it is in the app. The code: [the web of a language](../crates/core/src/related/shared.rs), [out of which files it is made](../crates/core/src/engine/related/shared.rs), [files that keep the texts](../crates/core/src/related/says.rs), [the program for trials](../crates/core/examples/shared.rs), [its scripts](../research/shared).
+This is about an experiment on the branch `claude/project-thread-edcffq`. Nothing of it is in the app. The code: [the web of a language](../crates/core/src/related/shared.rs), [its file](../crates/core/src/related/web.rs), [what tells forms from words](../crates/core/src/related/forms.rs), [out of which files it is made](../crates/core/src/engine/related/shared.rs), [files that keep the texts](../crates/core/src/related/says.rs), [the program for trials](../crates/core/examples/shared.rs), [its scripts](../research/shared).
 
 ## Why
 
@@ -10,26 +10,63 @@ In 0.8.2 each dictionary finds the family of a word by itself, and the lists are
 
 For one language, out of the files that each dictionary has already (`.words`, `.kin`, `.ties`) or out of the new ones (`.says`). No article is read.
 
-1. **One list of words.** Headwords of all dictionaries of the language, folded. If there are more than four million, those that only one dictionary has are left out, then those of two, and so on.
+1. **One list of words.** Headwords of all dictionaries of the language, folded. Dictionaries whose lists are nearly the same (four fifths of their words) count as one. If there are more than four million words, those that only one dictionary has are left out, then those of two, and so on. A dictionary that does not say its language gets it from the words that it shares with the others (`tell_languages`): the one that has at least half of its words.
 2. **Facts.** A fact is a word and a text that goes with it: a translation, or a word that the article names. Dictionaries that lead *to* the language are turned around: there the word is the translation, and the headword is the text.
 3. **Copies** (`weigh`). Of the facts of each dictionary a sixteenth is kept as a sketch. If a share *s* of a sketch is in that of a larger dictionary that leads to the same language, the dictionary counts for `1 − (s − 0.55) / 0.3`, at least 0.05 and at most 1. Those below 0.3 are not asked at all.
 4. **Links.** Two words that have a rare text in common in one dictionary (`ln(words / words with that text) ≥ 4.5`).
-5. **What takes turns** (`Turns`). Each linked pair with a common beginning shows two remainders of at most eight letters: `ießen` and `uss`. For each such pair of remainders all words are looked through: how many pairs differ like that and are in one dictionary, and how many of these are linked. The same for usual beginnings before one root. German has some 22,000 such rules, all learned.
+5. **What takes turns** (`Turns`). Each linked pair with a common beginning shows two remainders of at most eight letters: `ießen` and `uss`. For each such pair of remainders all words are looked through: how many pairs differ like that and are in one dictionary, and how many of these are linked. The same for usual beginnings before one root. German has some 22,000 such rules, all learned. What a usual beginning is, is learned before that (`beginnings`): taken away it leaves a word far oftener than other letters do. Short rests are words by chance more often than long ones, so each length has its own chance, and what all lengths say is put together as Mantel and Haenszel do it with strata. Without that the prefixes of short roots are not seen in long lists, and `refuse`, `reject`, `revolt` pass for relatives of `repel`.
 6. **Letters** (`Letters`). From linked pairs a table is learned of how much oftener two letters stand side by side than by chance, in turns with laying the words side by side (EM), as the tables of amino acids are learned from related proteins. Words are laid side by side from the beginnings of their roots. What random pairs reach gives the *surprise* of a score.
 7. **The mirror** (`Akin`). Words of other languages that are already known to be akin (`fly` and `flight`) are looked up in the dictionaries between the two languages: `fliegen` has the one and `Flug` has the other. Words inside of translations of several words count too. At first the relatives of the other language are guessed from 5 and 6 alone; once its web is there, they come from the web.
-8. **The first look.** For each word its candidates: neighbours in the list, words that it begins or ends with, the same root behind another beginning, whatever takes turns with a part of it, and words with a common text or a mirror text whose letters are not too far apart. 44 numbers are known of each pair, and boosted trees (150 of them, 77 KB) turn them into a belief. Up to 80 relatives of each word are kept, those with a belief of 0.2 and more.
+8. **The first look.** For each word its candidates: neighbours in the list, words that it begins or ends with, the same root behind another beginning, whatever takes turns with a part of it, and words with a common text or a mirror text whose letters are not too far apart. 50 numbers are known of each pair, and boosted trees (150 of them, 77 KB) turn them into a belief. Up to 300 relatives of each word are kept, those with a belief of 0.2 and more; with 80 the file is a tenth smaller, but words with hundreds of compounds lose a third of what editors name.
 9. **The second look** (`further`). Up to 16 relatives are asked for theirs. Seven numbers: the first belief, the best way through a third word, the next best, the sum of all ways, how many there are, whether the third word is inside of both, and how many letters of the third word both have in the same place. The last one keeps `Haus` and `Tür` apart, which are both in `Haustür`: biologists do the same when they join two proteins through a third one. Another 80 small trees.
-10. **The order.** 200 trees with nine numbers (beliefs, in how many dictionaries the word is, how long it is) learned from which words the editors of Wiktionary name, times the belief to the power of four: a stranger among the first words does more harm than a relative further down. Then relatives are of four kinds: the word is in them (`abfliegen`), its beginning is (`flieger`), they are in the word, or they have another form of the root (`Flug`). Each further one of a kind counts for 0.85 of what it would, so that dozens of verbs with a beginning do not keep `Flug` from the front of the list. For 75 % of the words one with another form of the root is among the first 12 (74 % with the trees alone, 70 % with the power alone), and 1.2 of these 12 are strangers instead of 1.7.
+10. **The order.** 200 trees with twelve numbers learned from which words the editors of Wiktionary name: the beliefs, how long the words are and how they begin, and how common the word is. The last one is told as the part of the dictionaries that have it, against that of the word asked for, and as its rank among the others of the list, because collections are of all sizes; a more common word never stands lower for that. Their belief is taken times that of the second look to the power of four: a stranger among the first words does more harm than a relative further down. Then relatives are of four kinds: the word is in them (`abfliegen`), its beginning is (`flieger`), they are in the word, or they have another form of the root (`Flug`). Each further one of a kind counts for 0.85 of what it would, so that dozens of verbs with a beginning do not keep `Flug` from the front of the list. For 75 % of the words one with another form of the root is among the first 12 (74 % with the trees alone, 70 % with the power alone), and 1.2 of these 12 are strangers instead of 1.7.
 
 Nothing in it is about any language. The trees have been taught on German, French, Polish, Finnish, English, Spanish and Dutch, and are used for all languages.
+
+## Forms
+
+A dictionary that lists all forms fills the family of a verb with a hundred of them. Hunspell files know forms, but not every reader has them, and there should be no rules for languages in the app. The dictionaries themselves show it:
+
+> Whether a dictionary has a *form* depends on the dictionary. Whether it has a *derived word* depends on the word.
+
+The German dictionaries that list all forms have nearly all words in `-st`, and the others none of them. Words in `-ung` are in many dictionaries or in few, as they are common or rare. So for each change of the end (`en` → `st`), with all words that begin like one of the 5,000 most common ones, it is counted in how many dictionaries each such word is. If each dictionary had them by its own part of them and nothing else mattered, these numbers would vary by Σ r(1−r). Forms do vary like that, derived words two to ten times as much:
+
+| | forms | derived words |
+| --- | --- | --- |
+| German | -t 1.2, -st 1.2, -en → -te 1.3, -s 1.5, -es 1.5 | -ung 6.5, -lich 6.1, -isch 5.0, -in 4.2, -chen 3.3 |
+| French | -s 1.0, -ais 1.0, -e → -ons 1.0 | -e → -age 3.1, -tte 3.6, -ment 3.6, -e → -ier 6.4 |
+| Polish, Finnish, Dutch (lists without forms) | none | 1.9 to 10, but for one rare rule each |
+
+A rule of forms has less than 1.5, is in at least 80 % of the cases in one dictionary, and goes one way (`fliegen` → `fliegst`, not back). At least three others come with it wherever it is: forms come in tables. The tables show which dictionaries list all forms (they have at least half of them). A rule holds if the other dictionaries, all together, have such words no more than ten times for each hundred of them. A word is a form if a rule leads to it from a word that is at least as common, most of its table is there, and no dictionary without forms has it. So `betäubt`, which a bilingual dictionary lists as an adjective, stays a word.
+
+The rules are learned from all headwords (`forms.rs`). Most forms are not among the words of the web at all, as their entries only lead to others: these get the relatives of the word that the rules lead to. Of those that have an article of their own the file knows whose form they are, and in a list they stand under their word, if it is there. They do not leave the web: a rule may be wrong (`vinzellois` is no form of `vinzel`), and so nothing is lost.
+
+Of 1,335,000 German headwords of the 287 free dictionaries 440,000 are told to be forms, of 1,568,000 French ones 1,197,000, of 2,041,000 Spanish ones 1,868,000. Of the words that editors name as relatives 0.6 %, 1.2 % and 4.1 % are among them, in Spanish mostly verbs in `-arse` and diminutives. In English nothing is a form: its two giant lists have `-like` and `-ness` of any word, but these do not come in tables. The usual way to tell inflection from derivation looks at how words are used in texts ([Haley, Ponti and Goldwater 2024](https://jlm.ipipan.waw.pl/index.php/JLM/article/view/351): right for 89 % of the constructions of 26 languages); this one needs nothing but the lists of words of several dictionaries.
+
+## Words of the same meaning
+
+0.8.2 shows words with the same translation in one dictionary. Where most dictionaries of a language lead to English, English decides: `Umzug` gets `Schachzug`, `Schritt` and `Spielzug`, as all are *move*. No other language makes that mistake with them. So the web (`same.rs`) asks in how many *languages* two words are one, and only then how rare the translations are that they share. That is simpler than all else that was tried, and as good or better: than the number of dictionaries, than the cosine of the translations, and than trees that were taught on the synonyms of other languages.
+
+| Synonyms that editors name, nDCG of the first 20 | German | French | Spanish | English |
+| --- | --- | --- | --- | --- |
+| number of dictionaries | 0.364 | 0.348 | 0.324 | 0.407 |
+| trees with ten numbers, taught on the other languages | 0.435 | 0.372 | 0.345 | 0.418 |
+| **number of languages** | **0.434** | **0.373** | **0.353** | **0.439** |
+| the same out of the files that are there already | 0.432 | 0.367 | 0.353 | 0.438 |
+
+Ten words of each language, chosen by chance, the first ten of 0.8.2 and of the web mixed and judged by eye: right were 27 % and 60 % in German, 40 % and 69 % in French, 39 % and 77 % in Spanish, 70 % and 91 % in English (words that could not be decided are left out, a seventh of all). The idea is that of the semantic mirrors of [Dyvik](https://clara.w.uib.no/files/2011/06/semmirrors.pdf); [van der Plas and Tiedemann](https://aclanthology.org/www.mt-archive.info/Coling-ACL-2006-vanderPlas.pdf) found the same with translated texts, where the translations into several languages gave better synonyms than the neighbours of a word did (F-score 10.0 against 3.9).
+
+A collection whose dictionaries all lead to one language gains nothing by it.
 
 ## The file
 
 `<language>.web` (`related/web.rs`) keeps what the first look has found, not the finished lists. The second look needs no more than the rows of sixteen relatives, so it is taken when a word is asked for. Done beforehand for all words it took 4.5 GB for English and gave a file of 308 MB.
 
 - the scores of the letters;
-- all words in blocks of 32 without what they share with the one before; beside each word how many dictionaries have it and which part of the sources tell something of it;
-- the rows in packed blocks of 32 words: the relatives by their numbers in the list, a step of belief for each (64 of them, even in the logarithm of the odds), and which piece of the word it has too.
+- the rules of forms, to find the word of a form that has no article;
+- all words in blocks of 32 without what they share with the one before; beside each word how many dictionaries have it, which part of the sources tell something of it, and whose form it is;
+- the rows in packed blocks of 32 words: the relatives by their numbers in the list, a step of belief for each (64 of them, even in the logarithm of the odds), and which piece of the word it has too;
+- up to 40 words of the same meaning for each, with the number of languages that say so.
 
 A question reads the row of the word, those of its sixteen nearest relatives, and the texts of the words it finds (`Web::near`).
 
@@ -45,7 +82,7 @@ A question reads the row of the word, those of its sixteen nearest relatives, an
 
 - **Dictionaries:** 287 free ones of 43 languages (FreeDict, Wiktionaries of reader.dict, WordNet, GCIDE, DPD and others), all prepared by the app itself. A small collection of 69 of them (`small.tsv`) stands for a reader with two to six dictionaries a language.
 - **Words:** 8,099 of 16 languages: hard families that linguists list, common words, rare words.
-- **Who is right:** the families of [Universal Derivations 1.1](https://ufal.mff.cuni.cz/universal-derivations) (DErivBase, CatVar, Démonette, DeriNet and others), etymologies and derived terms of the English Wiktionary, and 645 families of hard cases written down by hand (“ziehen: Zug Bezug …”). They say of some pairs that they are right, but are not complete. So what they do not have was judged by eye: 3,856 pairs, picked at random by belief, with weights that make up for how they were picked.
+- **Who is right:** the families of [Universal Derivations 1.1](https://ufal.mff.cuni.cz/universal-derivations) (DErivBase, CatVar, Démonette, DeriNet and others), etymologies and derived terms of the English Wiktionary, and 645 families of hard cases written down by hand (“ziehen: Zug Bezug …”). They say of some pairs that they are right, but are not complete. So what they do not have was judged by eye: 4,606 pairs, picked at random by belief, with weights that make up for how they were picked.
 - **Apart:** the numbers for a language always come from trees that have not seen it. Russian, Italian, Swedish, Greek and Portuguese were not looked at before everything was fixed.
 - **Lists:** how many of the words that the editors of the English Wiktionary name as derived or related stand among the first 10, 20, 40 and 80, and nDCG of the first 20. Then the lists of 0.8.2 and of the web mixed, shuffled and judged by eye without knowing whose they are.
 

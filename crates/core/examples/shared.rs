@@ -398,7 +398,10 @@ fn near(file: &str, models: &str, words: &[&str]) {
         let since = Instant::now();
         let row = web.near(&dict_core::fold(word), &two, three.as_ref(), 0.25);
         let took = since.elapsed();
-        let row: Vec<String> = row.unwrap_or_default().iter().map(|r| format!("{} {:.2}", r.word, r.likely)).collect();
+        let under = |forms: &[String]| if forms.is_empty() { String::new() } else { format!(" ({})", forms.join(" ")) };
+        let row: Vec<String> = row.unwrap_or_default().iter().map(|r| format!("{} {:.2}{}", r.word, r.likely, under(&r.forms))).collect();
         println!("{word} ({took:.0?}): {}", row.join(", "));
+        let same: Vec<String> = web.same(&dict_core::fold(word)).unwrap_or_default().iter().map(|(w, n)| format!("{w} {n}")).collect();
+        println!("  the same meaning: {}", same.join(", "));
     }
 }

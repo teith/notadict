@@ -85,7 +85,7 @@ fn change(from: &[u16], to: &[u16]) -> u64 {
 fn like<'a>(words: &'a Words, a: &'a [u16]) -> impl Iterator<Item = u32> + 'a {
     let stem = &a[..a.len().saturating_sub(LEFT).max(3)];
     let from = first(0, words.len(), |i| words.get(i) < stem);
-    (from..words.len()).take_while(|i| words.get(*i).starts_with(stem)).filter(|i| words.get(*i).len() <= a.len() + RIGHT && words.get(*i) != a).map(|i| i as u32)
+    (from..words.len()).take_while(|i| words.get(*i).starts_with(stem)).filter(move |i| words.get(*i).len() <= a.len() + RIGHT && words.get(*i) != a).map(|i| i as u32)
 }
 /// Whether a dictionary has a word, see [`sets`].
 pub fn has(list: &[u64], w: u32) -> bool {

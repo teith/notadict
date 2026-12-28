@@ -10,7 +10,7 @@ cargo build --release -p dict-core --example shared 2>&1 | tail -30
 [ "${PIPESTATUS[0]}" = 0 ] || exit 1
 rm -rf $W/in/$1
 tar xzf $W/in/models-$1.tar.gz -C $W/in
-export LANGS=deu,fra,pol,fin,eng,spa,nld,ces,hun,lat,tur,rus,ita,swe,ell,por,ara
+export LANGS=${LANGS:-deu,fra,pol,fin,eng,spa,nld,ces,hun,lat,tur,rus,ita,swe,ell,por,ara}
 export PARTS=${PARTS:-all small 0.5-1 0.25-1 0.25-2 0.12-1 0.12-2}
 bash research/shared/sheets.sh anew-2 $2 --models=$W/in/$1
 ls -la $W/$2/all/*.web $W/$2/small/*.web | awk '{ print $5, $9 }'

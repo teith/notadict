@@ -91,6 +91,15 @@ impl Words {
         let to = self.at.get(i + 1).map_or(self.text.len(), |x| *x as usize);
         &self.text[self.at[i] as usize..to]
     }
+    /// The number of a word.
+    pub fn find(&self, word: &[u16]) -> Option<usize> {
+        let (mut from, mut to) = (0, self.len());
+        while from < to {
+            let mid = (from + to) / 2;
+            if self.get(mid) < word { from = mid + 1 } else { to = mid }
+        }
+        (from < self.len() && self.get(from) == word).then_some(from)
+    }
 }
 
 /// All headwords by their hashes: is there such a word?
