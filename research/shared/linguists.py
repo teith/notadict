@@ -2,7 +2,9 @@
 
 linguists.py wiktionary <folder>: what the English Wiktionary (as wiktextract has it) tells of families, one file a language
 linguists.py families <folder> <language>…: these and Universal Derivations 1.1 (<folder>/uder/UDer-1.1-*.tsv.gz) joined to
-    families, <folder>/<language>.families, and the words that the editors name at a word, <folder>/<language>.editors
+    families, <folder>/<language>.families, the words that the editors name at a word, <folder>/<language>.editors, and those
+    that a word is made of, <folder>/<language>.made
+linguists.py made <folder> <words.tsv> <out.tsv.gz> <language>…: the last ones for single words (language and word in a line)
 """
 import collections, glob, gzip, json, os, pickle, re, sys, unicodedata, urllib.request
 
@@ -117,15 +119,21 @@ def bases(name, args, code):
 def families(folder, lang):
     code = CODE[lang]
     made, listed = Union(), Union()
-    parts, direct, editors = (collections.defaultdict(set) for _ in range(3))
+    parts, direct, editors, base = (collections.defaultdict(set) for _ in range(4))
     known = set()
     for path in glob.glob(os.path.join(folder, "uder", f"UDer-1.1-{code}-*.tsv.gz")):
-        first = {}
+        first, names, above = {}, {}, []
         for line in gzip.open(path, "rt", encoding="utf-8"):
             f = line.rstrip("\n").split("\t")
             if len(f) < 4 or not WORD.match(w := written(f[2], lang)):
                 continue
             listed.join(w, first.setdefault(f[0].split(".")[0], w))
+            names[f[0]] = fold(w)
+            if len(f) > 6 and f[6]:
+                above.append((f[0], f[6]))
+        for x, y in above:
+            if y in names and names[x] != names[y]:
+                base[names[x]].add(names[y])
     for line in gzip.open(os.path.join(folder, f"wiktionary-{code}.jsonl.gz"), "rt", encoding="utf-8"):
         d = json.loads(line)
         w = written(d["w"], lang)
@@ -145,6 +153,7 @@ def families(folder, lang):
             of = [x for x in (written(x, lang) for x in of) if WORD.match(x) and x != w]
             if of:
                 known.add(w)
+                base[fold(w)] |= {fold(x) for x in of if fold(x) != fold(w)}
             if len(of) == 1 and not compound:
                 made.join(w, of[0])
             elif len(of) > 1:
@@ -157,6 +166,8 @@ def families(folder, lang):
         pickle.dump(dict(fams=all_, sizes=sizes, parts=dict(parts), rel=dict(direct), known=known), f)
     with open(os.path.join(folder, f"{lang}.editors"), "wb") as f:
         pickle.dump({w: x for w, x in editors.items() if x}, f)
+    with open(os.path.join(folder, f"{lang}.made"), "wb") as f:
+        pickle.dump({w: x for w, x in base.items() if x}, f)
 
 
 def common(a, b):
@@ -211,6 +222,14 @@ class Judge:
 if __name__ == "__main__":
     if sys.argv[1] == "wiktionary":
         wiktionary(sys.argv[2])
+    elif sys.argv[1] == "made":
+        folder, words, out, *langs = sys.argv[2:]
+        asked = sorted({tuple(line.rstrip("\n").split("\t")[:2]) for line in open(words, encoding="utf-8")})
+        with gzip.open(out, "wt", encoding="utf-8") as f:
+            for lang in langs:
+                with open(os.path.join(folder, f"{lang}.made"), "rb") as g:
+                    base = pickle.load(g)
+                f.writelines(f"{lang}\t{w}\t{'|'.join(sorted(base[w]))}\n" for l, w in asked if l == lang and w in base)
     else:
         for lang in sys.argv[3:]:
             families(sys.argv[2], lang)

@@ -4,7 +4,8 @@ measure.py <lists.tsv.gz of the app> <set> <folder of the web> <editors.tsv.gz> 
 Prints shares among the first 10, 20, 40 and 80, and nDCG of the first 20, also for the web with what the app has more behind it,
 and for the words apart that have few and many relatives in the web; then the first words of both for single words. For languages
 with hard families (folder `hard`): how many of their pairs are among the first 20, 40 and anywhere, and how often a
-word with another form of the root is among the first 12.
+word with another form of the root is among the first 12. If made.tsv.gz of linguists.py lies beside the editors: how often the
+word that a word is made of is the first one, and among the first 3, 5 and 10.
 """
 import collections, gzip, math, os, sys, unicodedata
 
@@ -47,13 +48,18 @@ if __name__ == "__main__":
         lang, word, words = line.rstrip("\n").split("\t")
         if lang in langs:
             named[lang, word] = set(words.split("|"))
+    made = {}
+    if os.path.exists(parts := os.path.join(os.path.dirname(editors), "made.tsv.gz")):
+        for line in gzip.open(parts, "rt", encoding="utf-8"):
+            lang, word, words = line.rstrip("\n").split("\t")
+            made[lang, word] = set(words.split("|"))
 
     def score(row, right):
         hits, n = [w in right for w in row], len(right)
         best = sum(1 / math.log2(i + 2) for i in range(min(20, n)))
         return [sum(hits[:k]) / min(k, n) for k in (10, 20, 40, 80)] + [sum(1 / math.log2(i + 2) for i, h in enumerate(hits[:20]) if h) / best]
 
-    both, hard = collections.defaultdict(list), collections.defaultdict(list)
+    both, hard, base = (collections.defaultdict(list) for _ in range(3))
     for lang in langs:
         rows, many = collections.defaultdict(list), collections.Counter()
         for line in open(os.path.join(web, lang + ".top.tsv"), encoding="utf-8"):
@@ -77,6 +83,13 @@ if __name__ == "__main__":
             if len(some) >= 20:
                 of = [[sum(x) / len(some) for x in zip(*(score(at(w), named[lang, w]) for w in some))] for _, at in ways[:2]]
                 print(f"{lang} {len(some):4d} words with {a} relatives and more: first 10 and nDCG {of[0][0]:.3f} {of[0][4]:.3f} -> {of[1][0]:.3f} {of[1][4]:.3f}")
+        # Only words that one of the two lists has: many are in no dictionary.
+        from_ = [(w, m) for w in rows if (lang, w) in app and (m := made.get((lang, w), set()) & {*rows[w], *app[lang, w]})]
+        if len(from_) >= 20:
+            of = [[sum(any(x in m for x in at(w)[:k]) for w, m in from_) / len(from_) for k in (1, 3, 5, 10)] for _, at in ways[:2]]
+            for (name, _), m in zip(ways, of):
+                base[name].append(m)
+            print(f"{lang} {len(from_):4d} words made of another one, that first, among 3, 5, 10:", " -> ".join(" ".join(f"{x:.2f}" for x in m) for m in of))
         t = sorted(took[lang])
         print(f"{lang} words among the first 40 of the web that no group of 0.8.2 has: {new:.1f}; 0.8.2 took {t[len(t) // 2]:.0f} ms, {t[len(t) * 9 // 10]:.0f} ms for one of ten")
         for w in show:
@@ -100,5 +113,7 @@ if __name__ == "__main__":
                     print(f"{lang} {name:6s} {len(of):4d} words of hard families:", " ".join(f"{x:.3f}" for x in m))
     for name, m in both.items():
         print(f"all {name:6s}            ", " ".join(f"{sum(x) / len(m):.3f}" for x in zip(*m)))
+    for name, m in base.items():
+        print(f"made {name:6s}           ", " ".join(f"{sum(x) / len(m):.3f}" for x in zip(*m)))
     for name, m in hard.items():
         print(f"hard {name:6s}           ", " ".join(f"{sum(x) / len(m):.3f}" for x in zip(*m)))

@@ -26,6 +26,8 @@ DOWN = set("none none_of".split())
 # How common the words are and how they begin helps inside of a language and misleads in the next one. That an article
 # names the other word says little as long as it is not known why.
 LEFT_OUT = set("dfw dfc pa pb samep named".split())
+# What a word is made of counts so much more than what the editors name beside it.
+BASE = 2
 BELIEFS = np.array([0, 0.03, 0.1, 0.25, 0.5, 0.75, 1.01])
 
 
@@ -171,36 +173,45 @@ def decide(step, linguists, out, folder, smaller):
 
 
 class Lists:
-    """Lists of a language, and which words of them the editors of the English Wiktionary name."""
+    """Lists of a language, and which words of them should stand first: those that the editors of the English Wiktionary name,
+    and above all the one that the word is made of."""
 
-    def __init__(self, folder, lang, editors):
-        x, y, self.of = [], [], collections.defaultdict(list)
+    def __init__(self, folder, lang, editors, made):
+        x, of, (named, base) = [], collections.defaultdict(list), ([], [])
         for line in open(f"{folder}/{lang}.top.tsv", encoding="utf-8"):
             f = line.rstrip("\n").split("\t")
-            if len(editors.get(f[0], ())) >= 3 and float(f[2]) >= 0.2:
-                self.of[f[0]].append(len(y))
+            if float(f[2]) >= 0.2 and (len(editors.get(f[0], ())) >= 3 or f[0] in made):
+                of[f[0]].append(len(x))
                 x.append([float(f[2]), *map(float, f[4:])])
-                y.append(f[1] in editors[f[0]])
-        self.x, self.y = np.array(x, dtype=np.float32), np.array(y, dtype=int)
-        self.weight = np.zeros(len(y))
-        for i in self.of.values():
-            self.weight[i] = 1 / np.sqrt(max(1, self.y[i].sum()))
-        self.weight *= 1e4 / self.weight.sum()
+                named.append(f[1] in editors.get(f[0], ()))
+                base.append(f[1] in made.get(f[0], ()))
+        named, base = np.array(named, dtype=int), np.array(base, dtype=int)
+        weights = np.zeros((2, len(x)))
+        for w, i in of.items():
+            if len(editors.get(w, ())) >= 3:
+                weights[0, i] = 1 / np.sqrt(max(1, named[i].sum()))
+            if base[i].any():
+                weights[1, i] = 1 / np.sqrt(len(i))
+        weights *= np.array([[1e4], [BASE * 1e4]]) / np.maximum(weights.sum(1, keepdims=True), 1e-9)
+        # Each list is there twice, once for each question.
+        self.x = np.tile(np.array(x, dtype=np.float32).reshape(len(x), -1), (2, 1))
+        self.y, self.weight = np.concatenate([named, base]), weights.ravel()
+        k = self.weight > 0
+        self.x, self.y, self.weight = self.x[k], self.y[k], self.weight[k]
 
 
 def order(linguists, out, folders):
     """The third step: which relatives stand first."""
     lists = {}
     for l in LANGS + MORE:
-        with open(os.path.join(linguists, f"{l}.editors"), "rb") as f:
-            editors = pickle.load(f)
+        editors, made = (pickle.load(open(os.path.join(linguists, f"{l}.{what}"), "rb")) for what in ("editors", "made"))
         for folder in folders:
             if os.path.exists(f"{folder}/{l}.top.tsv"):
-                lists[folder, l] = Lists(folder, l, editors)
+                lists[folder, l] = Lists(folder, l, editors, made)
     for l in [*LANGS, *MORE, "all"]:
         t = [x for (_, o), x in lists.items() if o != l and len(x.y)]
         model = trees(ORDER, 200, 15, 0.06, 5.0, 60)
-        model.set_params(monotonic_cst=[n in ("p", "p1", "dc", "voices", "rel", "pop", "vop") for n in ORDER])
+        model.set_params(monotonic_cst=[n in ("p", "p1") for n in ORDER])
         export(model.fit(np.vstack([x.x for x in t]), np.concatenate([x.y for x in t]), sample_weight=np.concatenate([x.weight for x in t])), f"{out}/{l}.3.txt")
 
 
