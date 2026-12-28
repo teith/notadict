@@ -8,6 +8,7 @@
   import { failed, grown, leave, met, metApart, part, prepare, works } from './prepare.svelte.ts';
   import { cut, cutParts, FEW, groupNames, grow, PARTS, rootsFirst, type Shown } from './related.svelte.ts';
   import { prefs } from './settings.svelte.ts';
+  import Variants from './Variants.svelte';
 
   let { dict, word, names, meant = false, along = $bindable(false), sizing = false, once = false, bases = [], corner, onname, onopen, onapart, onfail }: {
     dict: string;
@@ -204,7 +205,6 @@
   }
   /** One tap, as nothing is opened: the articles of all of them are on the page. */
   function choose(name: string) {
-    if (name === centre) return;
     // The word being read may be another one by now, and that stays as it is.
     if (names?.includes(name)) {
       stands = target(name);
@@ -236,11 +236,7 @@
 
 <div class={['box', { waits: work?.waits, cornered: corner }]} bind:this={box}>
   {@render corner?.()}
-  {#if others.length > 1}
-    <div class="others">
-      {#each others as name (name)}<button dir="auto" aria-pressed={name === centre} data-name={name} onclick={() => choose(name)}>{written[target(name)] ?? name}</button>{/each}
-    </div>
-  {/if}
+  {#if others.length > 1}<Variants names={others} chosen={centre} label={(name) => written[target(name)] ?? name} onchoose={choose} />{/if}
   {#key turn}
     <div class={['all', { still: prefs.reader }]}>
       {#if got && centre}
@@ -322,29 +318,6 @@
   }
   h2 + h3 {
     margin-top: 0;
-  }
-  /* What the word may be. */
-  .others {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin: 2px 0 12px;
-  }
-  .others button {
-    max-width: 100%;
-    min-height: 36px;
-    padding: 5px 12px;
-    border: 1px solid var(--line);
-    border-radius: 18px;
-    font-size: var(--letters);
-    line-height: 1.25;
-    text-align: left;
-    overflow-wrap: anywhere;
-  }
-  .others button[aria-pressed='true'] {
-    border-color: transparent;
-    background: var(--m3-secondary-container);
-    color: var(--m3-on-secondary-container);
   }
   /* They stand like the words of a printed thesaurus: more of them are seen at once. */
   .words {
