@@ -10,7 +10,7 @@ use std::{
     collections::{binary_heap::PeekMut, BinaryHeap, HashMap},
     ops::Range,
     sync::{
-        atomic::{AtomicU32, AtomicU8, AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed},
         Mutex, OnceLock,
     },
 };
@@ -558,10 +558,6 @@ impl Piece {
     pub(super) fn over(self, other: Piece) -> u32 {
         let (from, to) = (self.from.max(other.from), (self.from + self.n).min(other.from + other.n));
         to.saturating_sub(from) as u32
-    }
-    /// Whether both have letters in common, and each has some of its own: "korupcyjny" and "antyk" in "antykorupcyjny".
-    pub(super) fn crosses(self, other: Piece) -> bool {
-        self.over(other) > 0 && (self.from < other.from) != (self.from + self.n > other.from + other.n) && self.from != other.from && self.from + self.n != other.from + other.n
     }
 }
 /// Letters of a root that are looked at.
@@ -1459,9 +1455,8 @@ pub(super) fn likely(step: u8) -> f32 {
 pub struct Rows {
     at: Vec<u32>,
     to: Vec<u32>,
-    /// Which piece of the word each of them has too, once [`Rows::mark`] has been there, and what speaks against it.
+    /// Which piece of the word each of them has too, once [`Rows::mark`] has been there.
     marks: Vec<Piece>,
-    against: Vec<AtomicU8>,
 }
 impl Rows {
     /// `all`: pairs as [`Rows::pack`] makes them. Words that more dictionaries have come first among those as likely.
@@ -1513,7 +1508,7 @@ impl Rows {
         }
         to.truncate(end);
         to.shrink_to_fit();
-        Rows { at: cut, to, marks: vec![], against: vec![] }
+        Rows { at: cut, to, marks: vec![] }
     }
     pub fn mark(&mut self, t: &Tongue, threads: usize) {
         let l = &t.letters;
@@ -1521,24 +1516,6 @@ impl Rows {
             let w = self.at.partition_point(|x| *x as usize <= i) - 1;
             l.piece(l.code(t, w as u32), l.code(t, self.to[i] & (WORDS as u32 - 1)))
         });
-        self.against = (0..self.to.len()).map(|_| AtomicU8::new(0)).collect();
-        share(threads, t.words.len(), 256, || (), |_, w| {
-            let all: Vec<(u32, f32, Piece)> = self.marked(w as u32).collect();
-            for (i, (c, _, piece)) in all.iter().enumerate() {
-                let less = (self.opposed(&all, *c, *piece) * 255.0) as u8;
-                if less > 0 {
-                    self.against[self.at[w] as usize + i].fetch_max(less, Relaxed);
-                    let there = self.places(*c).find(|j| self.to[*j] & (WORDS as u32 - 1) == w as u32);
-                    there.into_iter().for_each(|j| _ = self.against[j].fetch_max(less, Relaxed));
-                }
-            }
-        });
-    }
-    /// How much the nearest relatives of a word, `all` of them with their pieces, speak against one more that has this
-    /// piece: a word is to be cut in one way only, so that those who cross one another in it have to be akin.
-    pub(super) fn opposed(&self, all: &[(u32, f32, Piece)], c: u32, piece: Piece) -> f32 {
-        let likely = |z: u32| self.of(z).find(|x| x.0 == c).map_or(0.0, |x| x.1);
-        all.iter().take(ASKED).filter(|z| z.0 != c && z.1 >= LIKELY && z.2.crosses(piece)).map(|z| z.1 * (1.0 - likely(z.0))).fold(0.0, f32::max)
     }
     fn places(&self, w: u32) -> Range<usize> {
         self.at[w as usize] as usize..self.at[w as usize + 1] as usize
@@ -1546,10 +1523,6 @@ impl Rows {
     /// The same with the pieces of the word that they have.
     pub(super) fn marked(&self, w: u32) -> impl Iterator<Item = (u32, f32, Piece)> + '_ {
         self.of(w).zip(&self.marks[self.places(w)]).map(|((c, p), m)| (c, p, *m))
-    }
-    /// What speaks against each of them, in 255 parts.
-    pub(super) fn against(&self, w: u32) -> impl Iterator<Item = u8> + '_ {
-        self.against[self.places(w)].iter().map(|x| x.load(Relaxed))
     }
     /// Words and how likely each is akin.
     pub fn of(&self, w: u32) -> impl Iterator<Item = (u32, f32)> + '_ {
@@ -1569,11 +1542,12 @@ impl Rows {
 
 /// What is known of a pair when the relatives of relatives are known: how likely it was, the best way through a third
 /// word, the next one, all of them together, how many there are, whether the third word is in both, and how many of its
-/// letters both have ("Haus" and "Tür" are both in "Haustür", but not in the same place), and what speaks against it.
-pub const WAYS: [&str; 8] = ["p1", "best", "second", "sum", "ways", "inside", "over", "against"];
+/// letters both have: "Haus" and "Tür" are both in "Haustür", but not in the same place. Then how much of the family of
+/// the third word is known to the first one, how big that family is, and all ways and the best one weighed by that.
+pub const WAYS: [&str; 11] = ["p1", "best", "second", "sum", "ways", "inside", "over", "trust", "wide", "trusted", "top"];
 pub struct Far {
     pub word: u32,
-    pub x: [f32; 8],
+    pub x: [f32; 11],
 }
 /// The ways from one word to another.
 #[derive(Clone, Copy, Default)]
@@ -1584,21 +1558,52 @@ pub struct Ways {
     many: u32,
     pub(super) by: u32,
     over: u32,
+    trust: f32,
+    wide: f32,
+    trusted: f32,
+    top: f32,
+}
+/// A third word: how likely it is akin to the first one, and how much of its family that one has. "Entre" has hundreds of
+/// relatives, and "entracte" knows hardly any of them, so those that it leads to are strangers.
+#[derive(Clone, Copy)]
+pub(super) struct Third {
+    pub word: u32,
+    pub likely: f32,
+    known: f32,
+    all: f32,
+}
+impl Third {
+    /// `own`: the relatives of the first word, `theirs`: those of the third one without the first.
+    pub fn new(word: u32, likely: f32, own: &Map<f32>, theirs: impl Iterator<Item = (u32, f32)>) -> Third {
+        let mut third = Third { word, likely, known: 0.0, all: 0.0 };
+        for (c, q) in theirs {
+            third.known += q * own.get(&(c as u64)).unwrap_or(&0.0);
+            third.all += q;
+        }
+        third
+    }
 }
 impl Ways {
-    /// Through the word `by`, of which both have so many letters in common.
-    pub(super) fn add(&mut self, likely: f32, by: u32, over: impl FnOnce() -> u32) {
-        if likely > self.best {
-            (self.second, self.best, self.by, self.over) = (self.best, likely, by, over());
+    /// Through a third word that is so likely akin to the other one, of which both have so many letters in common.
+    /// `own`: how likely the two are akin by themselves.
+    pub(super) fn add(&mut self, third: &Third, likely: f32, own: f32, over: impl FnOnce() -> u32) {
+        let way = third.likely * likely;
+        // What it knows of this one says nothing here.
+        let trust = (third.known - likely * own + 0.5) / (third.all - likely + 1.0);
+        if way > self.best {
+            (self.second, self.best, self.by, self.over) = (self.best, way, third.word, over());
+            (self.trust, self.wide) = (trust, third.all);
         } else {
-            self.second = self.second.max(likely);
+            self.second = self.second.max(way);
         }
-        self.sum += likely;
-        self.many += (likely >= LIKELY) as u32;
+        self.sum += way;
+        self.many += (way >= LIKELY) as u32;
+        self.trusted += way * trust;
+        self.top = self.top.max(way * trust);
     }
     /// [`WAYS`]. `p`: how likely the two were by themselves, `inside`: in how many of them the third word is.
-    pub(super) fn numbers(&self, p: f32, inside: u8, against: f32) -> [f32; 8] {
-        [p, self.best, self.second, self.sum.min(6.0), self.many.min(10) as f32, inside as f32, self.over as f32, against]
+    pub(super) fn numbers(&self, p: f32, inside: u8) -> [f32; 11] {
+        [p, self.best, self.second, self.sum.min(6.0), self.many.min(10) as f32, inside as f32, self.over as f32, self.trust, self.wide, self.trusted.min(6.0), self.top]
     }
 }
 /// So many relatives are asked for theirs, those that are likely enough by themselves; and the best way to new ones.
@@ -1615,25 +1620,25 @@ impl Tongue {
     pub fn further(&self, w: u32, rows: &Rows, ways: &mut Map<Ways>, f: &mut impl FnMut(Far)) {
         ways.clear();
         let l = &self.letters;
-        for (m, p) in rows.of(w).take(knob("asked", ASKED as f32) as usize).take_while(|x| x.1 >= LIKELY) {
+        let own: Map<f32> = rows.of(w).map(|(c, p)| (c as u64, p)).collect();
+        for (m, p) in rows.of(w).take(ASKED).take_while(|x| x.1 >= LIKELY) {
             let mine = l.piece(l.code(self, m), l.code(self, w));
+            let third = Third::new(m, p, &own, rows.of(m).filter(|c| c.0 != w));
             for (c, q, piece) in rows.marked(m).filter(|x| x.0 != w) {
-                ways.entry(c as u64).or_default().add(p * q, m, || mine.over(piece));
+                ways.entry(c as u64).or_default().add(&third, q, own.get(&(c as u64)).copied().unwrap_or(0.0), || mine.over(piece));
             }
         }
         let x = self.words.get(w as usize);
-        let far = |c: u32, p: f32, e: Ways, against: f32| {
+        let far = |c: u32, p: f32, e: Ways| {
             let third = self.words.get(e.by as usize);
             let inside = if e.best > 0.0 { has(x, third) as u8 + has(self.words.get(c as usize), third) as u8 } else { 0 };
-            Far { word: c, x: e.numbers(p, inside, against) }
+            Far { word: c, x: e.numbers(p, inside) }
         };
-        let all: Vec<(u32, f32, Piece)> = rows.marked(w).collect();
-        for ((c, p, _), less) in all.iter().zip(rows.against(w)) {
-            f(far(*c, *p, ways.remove(&(*c as u64)).unwrap_or_default(), less as f32 / 255.0));
+        for (c, p) in rows.of(w) {
+            f(far(c, p, ways.remove(&(c as u64)).unwrap_or_default()));
         }
         for (c, e) in ways.iter().filter(|(_, e)| e.best >= NEW) {
-            let c = *c as u32;
-            f(far(c, UNSEEN, *e, rows.opposed(&all, c, l.piece(l.code(self, w), l.code(self, c)))));
+            f(far(*c as u32, UNSEEN, *e));
         }
     }
     /// In how many of the dictionaries a word is, and how many of the sources say something of it, both as parts.

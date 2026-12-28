@@ -12,10 +12,10 @@ use std::{collections::BTreeSet, fmt::Write as _, path::Path, time::Instant};
 /// Dictionaries that say what others say count for less, and from here on not at all.
 const COUNTS: f32 = 0.3;
 /// From here on the first look believes in a pair, and a list has a word.
-const FIRST: f32 = 0.1;
+const FIRST: f32 = 0.2;
 const LAST: f32 = 0.2;
 /// Relatives of a word that the first look keeps.
-const KEEP: f32 = 150.0;
+const KEEP: f32 = 80.0;
 /// Relatives of a word, and how likely they are, that other languages are told of when a web is there.
 const TOLD: usize = 16;
 const LIKELY: f32 = 0.3;
@@ -407,7 +407,7 @@ impl Engine {
 #[allow(clippy::too_many_arguments)]
 fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, first: &Rows, ways: bool, sheet: HashMap<u64, Item>, asked: &[u32], out: &Path, threads: usize) -> Result<()> {
     /// Those that no list has are not believed in.
-    const NOWHERE: [f32; 8] = [0.03, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    const NOWHERE: [f32; 11] = [0.03, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
     let mut by: HashMap<u32, Vec<u32>> = HashMap::new();
     for key in sheet.keys() {
         let (a, b) = ((key >> 32) as u32, *key as u32);
@@ -416,7 +416,7 @@ fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, first: &Rows, ways: b
     }
     let parts = share(threads, asked.len(), 1, || (vec![], Default::default()), |(parts, kept), i| {
         let w = asked[i];
-        let mut far: HashMap<u32, [f32; 8]> = HashMap::new();
+        let mut far: HashMap<u32, [f32; 11]> = HashMap::new();
         if ways {
             t.further(w, first, kept, &mut |f: Far| _ = far.insert(f.word, f.x));
         }

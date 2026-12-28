@@ -12,11 +12,11 @@
 //! texts: 32 words each without what they have in common with the one before; for each two bytes: how many dictionaries
 //!        have it, which part of the sources say something of it
 //! table of the rows: u32 place of the block | blocks, packed: how many relatives each word has | how far they are from
-//!        one another in the list | how likely | where the piece begins | how long it is | what speaks against it
+//!        one another in the list | how likely | where the piece begins | how long it is
 //! ```
 
 use super::family::Map;
-use super::shared::{has, likely, put_var, shape, step, var, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, LIKELY, NEW, UNSEEN};
+use super::shared::{has, likely, put_var, shape, step, var, Letters, Piece, Rows, Third, Tongue, Trees, Ways, ASKED, LIKELY, NEW, UNSEEN};
 use crate::{bad, io::read_vec, Result, Source};
 use flate2::{read::DeflateDecoder, write::DeflateEncoder, Compression};
 use std::{
@@ -64,19 +64,18 @@ pub fn save(t: &Tongue, rows: &Rows) -> Vec<u8> {
         for i in some.clone() {
             texts.extend([t.known[i], (t.heard_of(i as u32)[1] * 255.0).round() as u8]);
         }
-        let mut columns: [Vec<u8>; 6] = Default::default();
+        let mut columns: [Vec<u8>; 5] = Default::default();
         for i in some {
-            let mut row: Vec<((u32, f32, Piece), u8)> = rows.marked(i as u32).zip(rows.against(i as u32)).collect();
-            row.sort_unstable_by_key(|r| r.0.0);
+            let mut row: Vec<(u32, f32, Piece)> = rows.marked(i as u32).collect();
+            row.sort_unstable_by_key(|r| r.0);
             put_var(&mut columns[0], row.len() as u32);
             let mut last = None;
-            for ((c, p, piece), against) in row {
+            for (c, p, piece) in row {
                 put_var(&mut columns[1], last.map_or_else(|| zigzag(c as i64 - i as i64), |l: u32| c - l - 1));
                 last = Some(c);
                 columns[2].push(step(p));
                 columns[3].push(piece.from);
                 columns[4].push(piece.n);
-                columns[5].push(against);
             }
         }
         places.push(blocks.len() as u32);
@@ -106,14 +105,6 @@ struct Relative {
     word: u32,
     likely: f32,
     piece: Piece,
-    against: f32,
-}
-/// A relative that was asked for its own ones.
-struct Third {
-    text: Vec<u16>,
-    likely: f32,
-    piece: Piece,
-    knows: Vec<Relative>,
 }
 /// A relative of a word: how likely it is, its place in the list, and what that place depends on.
 pub struct Near {
@@ -205,14 +196,13 @@ impl Web {
         for _ in 0..before {
             var(&mut rest)?;
         }
-        let bytes = data.get(data.len().checked_sub(4 * all)?..)?;
-        let of = |i: usize| Relative { word: 0, likely: likely(bytes[i]), piece: Piece { from: bytes[all + i], n: bytes[2 * all + i] }, against: bytes[3 * all + i] as f32 / 255.0 };
+        let bytes = data.get(data.len().checked_sub(3 * all)?..)?;
         let mut last = None;
         (before..before + counts[at]).map(|i| {
             let n = var(&mut rest)?;
             let word = last.map_or_else(|| (w as i64 + back(n)) as u32, |l: u32| l + n + 1);
             last = Some(word);
-            Some(Relative { word, ..of(i) })
+            Some(Relative { word, likely: likely(bytes[i]), piece: Piece { from: bytes[all + i], n: bytes[2 * all + i] } })
         }).collect()
     }
     /// The number of a folded word.
@@ -252,33 +242,28 @@ impl Web {
         // In the order that [`Rows`] has.
         let mut row: Vec<(Relative, f32)> = row_of(w)?.into_iter().map(|r| text(r.word).map(|t| (r, t.heard[0]))).collect::<Option<_>>()?;
         row.sort_by(|(a, x), (b, y)| b.likely.total_cmp(&a.likely).then(y.total_cmp(x)).then(a.word.cmp(&b.word)));
-        let own_code = self.code(word);
-        let mut thirds: Map<Third> = Map::default();
+        let mine: Map<f32> = row.iter().map(|(r, _)| (r.word as u64, r.likely)).collect();
+        let mut thirds: HashMap<u32, Vec<u16>> = HashMap::new();
         let mut ways: Map<Ways> = Map::default();
         for (m, _) in row.iter().take(ASKED).take_while(|r| r.0.likely >= LIKELY) {
-            let third = text(m.word)?.word;
-            let knows = row_of(m.word)?;
-            let mine = knows.iter().find(|r| r.word == w).map_or_else(|| self.letters.piece(&self.code(&third), &own_code), |r| r.piece);
-            for c in knows.iter().filter(|c| c.word != w) {
-                ways.entry(c.word as u64).or_default().add(m.likely * c.likely, m.word, || mine.over(c.piece));
+            let written = text(m.word)?.word;
+            let theirs = row_of(m.word)?;
+            let piece = theirs.iter().find(|r| r.word == w).map_or_else(|| self.letters.piece(&self.code(&written), &self.code(word)), |r| r.piece);
+            let third = Third::new(m.word, m.likely, &mine, theirs.iter().filter(|c| c.word != w).map(|c| (c.word, c.likely)));
+            for c in theirs.iter().filter(|c| c.word != w) {
+                ways.entry(c.word as u64).or_default().add(&third, c.likely, mine.get(&(c.word as u64)).copied().unwrap_or(0.0), || piece.over(c.piece));
             }
-            thirds.insert(m.word as u64, Third { text: third.encode_utf16().collect(), likely: m.likely, piece: m.piece, knows });
+            thirds.insert(m.word, written.encode_utf16().collect());
         }
-        // The same as [`Rows::opposed`] for those that only a third word has brought.
-        let opposed = |c: u32, piece: Piece| {
-            let likely = |z: &Third| z.knows.iter().find(|r| r.word == c).map_or(0.0, |r| r.likely);
-            thirds.values().filter(|z| z.piece.crosses(piece)).map(|z| z.likely * (1.0 - likely(z))).fold(0.0, f32::max)
-        };
         let x: Vec<u16> = word.encode_utf16().collect();
-        let mut all: Vec<(u32, Option<&Relative>, Ways)> = row.iter().map(|(r, _)| (r.word, Some(r), ways.remove(&(r.word as u64)).unwrap_or_default())).collect();
-        all.extend(ways.iter().filter(|(_, e)| e.best >= NEW).map(|(c, e)| (*c as u32, None, *e)));
+        let mut all: Vec<(u32, f32, Ways)> = row.iter().map(|(r, _)| (r.word, r.likely, ways.remove(&(r.word as u64)).unwrap_or_default())).collect();
+        all.extend(ways.iter().filter(|(_, e)| e.best >= NEW).map(|(c, e)| (*c as u32, UNSEEN, *e)));
         let mut out = Vec::new();
-        for (c, known, e) in all {
+        for (c, before, e) in all {
             let other = text(c)?;
             let y: Vec<u16> = other.word.encode_utf16().collect();
-            let inside = thirds.get(&(e.by as u64)).filter(|_| e.best > 0.0).map_or(0, |t| has(&x, &t.text) as u8 + has(&y, &t.text) as u8);
-            let (before, against) = known.map_or_else(|| (UNSEEN, opposed(c, self.letters.piece(&own_code, &self.code(&other.word)))), |r| (r.likely, r.against));
-            let p = two.part(&e.numbers(before, inside, against));
+            let inside = thirds.get(&e.by).filter(|_| e.best > 0.0).map_or(0, |t| has(&x, t) as u8 + has(&y, t) as u8);
+            let p = two.part(&e.numbers(before, inside));
             if p >= least {
                 let s = shape(&x, &y, own.heard, other.heard);
                 let x = [p, before, s[0], s[1], s[2], s[3], s[4], s[5], s[6]];
@@ -304,9 +289,6 @@ mod tests {
         for n in [0, 1, -1, 77, -4_000_000, 4_000_000] {
             assert_eq!(back(zigzag(n)), n);
         }
-        let piece = |from: u8, to: u8| Piece { from, n: to - from };
-        assert!(piece(4, 14).crosses(piece(0, 5)) && piece(0, 5).crosses(piece(4, 14)));
-        assert!(!piece(0, 14).crosses(piece(4, 6)) && !piece(0, 4).crosses(piece(4, 9)) && !piece(0, 4).crosses(piece(0, 9)));
     }
 
     #[test]
@@ -329,10 +311,10 @@ mod tests {
         let web = Web::open(Arc::new(save(&t, &rows))).unwrap();
         for (i, w) in names.iter().enumerate() {
             assert_eq!(web.find(w), Some(i as u32), "{w}");
-            let mut own: Vec<_> = rows.marked(i as u32).zip(rows.against(i as u32)).map(|((w, p, piece), less)| (w, p, piece, less as f32 / 255.0)).collect();
+            let mut own: Vec<_> = rows.marked(i as u32).collect();
             own.sort_by_key(|r| r.0);
             let read = web.row(&web.rows(i / BLOCK).unwrap(), i as u32).unwrap();
-            assert_eq!(read.iter().map(|r| (r.word, r.likely, r.piece, r.against)).collect::<Vec<_>>(), own, "{w}");
+            assert_eq!(read.iter().map(|r| (r.word, r.likely, r.piece)).collect::<Vec<_>>(), own, "{w}");
         }
         // Likely where the first look says so, less so where only a third word does.
         let two = Trees::read("0 1 5  0 0.3 1 2 0  1 0.3 3 4 0  -1 0 0 0 3  -1 0 0 0 -3  -1 0 0 0 1").unwrap();
