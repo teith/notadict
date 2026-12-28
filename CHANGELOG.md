@@ -12,6 +12,10 @@
 **Tabs**
 - Swipe across the buttons below an article to switch tabs. A preview above them shows where you will land: a quick swipe goes to the next tab, a longer one skips several, and going back to where you started cancels. Turn it off in Settings → Tabs and bars.
 - The tab overview can be a list instead of cards. Switch with the button at the top of that screen.
+- Turning on "Related words" on the Dictionaries screen no longer turns the side panel back on if you have turned it off. The pop-up window can then still show related words.
+- "Search in articles" no longer says that it will take up 1 MB when all dictionaries are ready, and the estimate is now right for StarDict, DICT and EPWING dictionaries.
+- The Dictionaries screen now shows how much space the indexes take up. "Related words" and "Search in articles" can each be deleted for all dictionaries with one tap. This turns the feature off; turn it back on to prepare the dictionaries again.
+- Indexes take up much less space. The part that finds words inside phrases now goes only as deep as "Search inside phrases" is set to, and is compressed. Your existing indexes are converted in the background after the update; dictionaries don't need to be indexed again. If you raise that setting, longer phrases appear in results once the indexes have been updated.
 
 ## 0.8.2
 

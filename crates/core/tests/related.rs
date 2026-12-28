@@ -29,6 +29,9 @@ impl Store for Mem {
     fn remove(&self, name: &str) {
         self.0.lock().unwrap().remove(name);
     }
+    fn names(&self) -> Vec<String> {
+        self.0.lock().unwrap().keys().cloned().collect()
+    }
 }
 
 struct Book {
@@ -193,6 +196,11 @@ fn files_go_with_their_dictionary() {
     assert_eq!((b.of("glad").as_str(), files(&b)), ("same: [радостный] merry", 3));
     // Asked again, there is nothing to do.
     assert_eq!(b.engine.call("relate", &json!({ "id": b.id })).unwrap()["stage"], "ready");
+    // All of it can go apart from the words, and be made again.
+    let room = b.engine.call("clear", &json!({ "kind": "related" })).unwrap();
+    assert_eq!((files(&b), &room["related"], room["words"].as_u64() > Some(0)), (0, &json!(0), true));
+    let b = b.ready();
+    assert_eq!((b.of("glad").as_str(), files(&b)), ("same: [радостный] merry", 3));
     b.engine.call("forget", &json!({ "id": b.id })).unwrap();
     assert_eq!(files(&b), 0);
 }

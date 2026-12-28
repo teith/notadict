@@ -57,6 +57,9 @@ impl Store for Cache {
     fn names(&self) -> Vec<String> {
         std::fs::read_dir(&self.0).into_iter().flatten().filter_map(|e| e.ok()?.file_name().into_string().ok()).collect()
     }
+    fn size(&self, name: &str) -> u64 {
+        std::fs::metadata(self.0.join(name)).map_or(0, |m| m.len())
+    }
     /// Desktops have swap files, and they close nothing.
     #[cfg(target_os = "android")]
     fn free(&self) -> Option<u64> {

@@ -135,6 +135,8 @@ const defaults = {
   /** There is a side panel, and it has a list of related words. */
   panel: true,
   panelTied: true,
+  /** Related words are wanted without the side panel: the popup has them too. */
+  tiedApart: false,
   /** The reader has opened that list, or asked for it. Before that no dictionary is read for it. */
   tiedUsed: false,
   /** The search in the text of articles is prepared for all dictionaries, but for those with these ids. */
@@ -240,18 +242,21 @@ if ((kept.version ?? 0) < 9) kept.tiedUsed = !!kept.panelRelated;
 export const prefs: Prefs & { version: number } = $state({ ...defaults, theme: load('theme', ''), ...kept, version: VERSION });
 /** Whether all dictionaries are to be read for related words. */
 export const tiedOn = () => tiedMay() && prefs.tiedUsed;
+/** A side panel that the reader has turned off stays so. */
 export function setTied(on: boolean) {
-  prefs.panelTied = on;
-  if (on) prefs.panel = prefs.tiedUsed = true;
+  if (on) prefs.tiedUsed = true;
+  if (!prefs.panel) prefs.tiedApart = on;
+  if (prefs.panel || on) prefs.panelTied = on;
 }
 /** Whether there is a side panel. Without any list it would be empty. */
 export const panelOn = () => prefs.panel && (prefs.panelWords || prefs.panelTied);
 export function setPanel(on: boolean) {
   prefs.panel = on;
+  prefs.tiedApart = false;
   if (on && !panelOn()) prefs.panelWords = true;
 }
 /** Whether related words are shown anywhere: in the side panel, and in the popup, which has a button for them. */
-export const tiedMay = () => prefs.panel && prefs.panelTied;
+export const tiedMay = () => (prefs.panel || prefs.tiedApart) && prefs.panelTied;
 /** Turns one of its lists on or off. With the last one the panel goes, and comes back with it. */
 export function setList(name: 'panelWords' | 'panelTied', on: boolean) {
   if (!on && !prefs[name === 'panelWords' ? 'panelTied' : 'panelWords']) prefs.panel = false;

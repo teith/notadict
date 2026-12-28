@@ -26,6 +26,7 @@ mod alike;
 mod leaf;
 mod card;
 mod packed;
+mod phrases;
 mod pictures;
 mod related;
 mod sounds;
@@ -74,6 +75,10 @@ pub trait Store: Send + Sync {
     /// The names of all files. Nothing is cleared away where nobody can tell them.
     fn names(&self) -> Vec<String> {
         vec![]
+    }
+    /// How large a file is.
+    fn size(&self, name: &str) -> u64 {
+        self.get(name).map_or(0, |file| file.len())
     }
 
     /// `put` for a file that is too large to be made in the memory first.
@@ -144,6 +149,10 @@ struct Info {
     id: String,
     path: String,
     size: u64,
+    /// The size of the files with its articles. The main one of some formats only tells about the others. 0 when that
+    /// was not looked at yet.
+    #[serde(default)]
+    body: u64,
     #[serde(flatten)]
     meta: Meta,
     words: u32,
@@ -286,7 +295,8 @@ struct Live {
     dict: OnceLock<Box<dyn Dictionary>>,
     opening: Mutex<()>,
     words: OnceLock<Option<Index>>,
-    inner: OnceLock<Option<Index>>,
+    /// Another one takes its place when it goes deeper into phrases or less deep, see `fit`.
+    inner: Mutex<Option<Option<Arc<Index>>>>,
     resources: OnceLock<Option<Index>>,
     texts: OnceLock<Option<Vec<fulltext::Part>>>,
     /// `name.dsl.files.zip` or `name.dsl.dz.files.zip` next to the dictionary, those that there are.
@@ -328,6 +338,8 @@ pub struct Engine {
     /// Several windows may look for dictionaries at once.
     looking: Mutex<()>,
     works: Works,
+    /// Whoever makes indexes over to another depth, see `fit`.
+    fitting: Mutex<()>,
     job: Mutex<Option<texts::Job>>,
     related: related::State,
     /// Files that `serve` gave last.
@@ -361,14 +373,16 @@ struct Builders {
     inner: IndexBuilder,
     resources: IndexBuilder,
     has_resources: bool,
+    /// How many words may stand before the one by which a phrase is found.
+    deep: u8,
     store: Arc<dyn Store>,
     least: usize,
     /// At what size to look at the memory again: other apps want it too.
     look: usize,
 }
 impl Builders {
-    fn new(store: Arc<dyn Store>, least: usize) -> Self {
-        Builders { words: Default::default(), inner: Default::default(), resources: Default::default(), has_resources: false, store, least, look: least }
+    fn new(store: Arc<dyn Store>, least: usize, deep: u8) -> Self {
+        Builders { words: Default::default(), inner: Default::default(), resources: Default::default(), has_resources: false, deep, store, least, look: least }
     }
 
     fn make_room(&mut self) {
@@ -385,17 +399,21 @@ impl Builders {
         // Without room on the disk the memory is all there is.
         self.look = if done.is_ok() { self.least } else { usize::MAX };
     }
+    /// A phrase is found by the words inside, too.
+    fn phrase(&mut self, key: &str, word: &str) {
+        let mut rest = key;
+        for n in 1..=self.deep as u64 {
+            let Some((_, tail)) = rest.split_once(' ') else { break };
+            self.inner.add_as(tail, word, (n, 0));
+            rest = tail;
+        }
+    }
 }
 impl Sink for Builders {
     fn word(&mut self, word: &str, loc: (u64, u64)) {
         let key = fold(word);
         self.words.add_as(&key, word, loc);
-        let mut rest = key.as_str();
-        for n in 1..=DEEPEST as u64 {
-            let Some((_, tail)) = rest.split_once(' ') else { break };
-            self.inner.add_as(tail, word, (n, 0));
-            rest = tail;
-        }
+        self.phrase(&key, word);
         self.make_room();
     }
     fn resource(&mut self, path: &str, loc: (u64, u64)) {
@@ -476,6 +494,17 @@ fn hash(s: &str) -> String {
 const AWAY: &str = "away.json";
 const AWAY_FOR: u64 = 30 * 24 * 60 * 60;
 
+/// What a file of a dictionary is for, by the end of its name: "words", without which it cannot be used, or one of the
+/// two things that are prepared apart. None for the small rest.
+fn purpose(kind: &str) -> Option<&'static str> {
+    match kind.trim_end_matches(|c: char| c.is_ascii_digit()) {
+        "words" | "inner" | "files" => Some("words"),
+        "kin" | "ties" | "tiesat" | "tries" => Some("related"),
+        "texts" | "text" | "list" => Some("texts"),
+        _ => None,
+    }
+}
+
 /// Whether a name begins as those of `cache_name` and `Speller::saved` do, up to the dot.
 fn is_own(name: &str) -> bool {
     let mut parts = name.trim_end_matches('.').split('-');
@@ -502,6 +531,7 @@ impl Engine {
             start: start::Start::default(),
             looking: Mutex::default(),
             works: Works::default(),
+            fitting: Mutex::default(),
             job: Mutex::default(),
             related: Default::default(),
             served: Mutex::default(),
@@ -552,6 +582,13 @@ impl Engine {
             "texts" => self.texts(s("query"), &self.chosen(args), &args["from"], args["limit"].as_u64().unwrap_or(40) as usize),
             "index_text" => self.index_text(s("id"), args["again"].as_bool().unwrap_or(false)),
             "forget_text" => self.forget_text(s("id")),
+            "fit" => {
+                self.go_deep(args["deep"].as_u64().unwrap_or(1));
+                self.fit();
+                Ok(Value::Null)
+            }
+            "room" => Ok(self.room()),
+            "clear" => self.clear(s("kind")),
             "text" => self.text(s("id"), s("word")),
             "gist" => self.gist(s("word"), &self.chosen(args), args["whole"].as_bool().unwrap_or(false)),
             "card" => self.card(s("word"), &self.chosen(args)),
@@ -625,6 +662,7 @@ impl Engine {
         let slots = each(paths, |(path, size)| {
             let id = hash(&path);
             let picture = formats::icon_paths(&path).find_map(|p| files.real().get(&p)).cloned();
+            let body = Self::body(&files, &path, size);
             let known = old.get(&id).filter(|s| {
                 s.info.size == size
                     && match s.info.state {
@@ -635,11 +673,12 @@ impl Engine {
                     }
             });
             if let Some(slot) = known {
-                return Slot { info: Info { picture, ..slot.info.clone() }, live: slot.live.clone() };
+                return Slot { info: Info { picture, body, ..slot.info.clone() }, live: slot.live.clone() };
             }
             let mut info = Info {
                 id,
                 size,
+                body,
                 meta: Meta::default(),
                 words: 0,
                 own: None,
@@ -736,6 +775,24 @@ impl Engine {
         speller.morph.get_or_init(open).as_ref()
     }
 
+    /// How large the files with the articles are. Asked for by name: going through all files for each dictionary takes long.
+    fn body(files: &Files, main: &str, size: u64) -> u64 {
+        if formats::is_book_list(main) {
+            let dir = formats::stem(main).to_lowercase();
+            return files.real().iter().filter(|(name, _)| name.strip_prefix(&dir).is_some_and(formats::is_of_book)).map(|(_, f)| f.1).sum();
+        }
+        let main = main.to_lowercase();
+        let of = |name: String| files.real().get(&name).map(|f| f.1);
+        if let Some(base) = main.strip_suffix(".ifo").or(main.strip_suffix(".index")) {
+            return [".dict", ".dict.dz"].iter().find_map(|e| of(format!("{base}{e}"))).unwrap_or(size);
+        }
+        if let Some(base) = main.strip_suffix(".zimaa") {
+            let tails = (b'a'..=b'z').flat_map(|a| (b'a'..=b'z').map(move |b| [a, b].map(char::from)));
+            return tails.map_while(|[a, b]| of(format!("{base}.zim{a}{b}"))).sum();
+        }
+        size
+    }
+
     /// The files of a dictionary besides the main one.
     fn companions(files: &Files, main: &str) -> Vec<(String, u64)> {
         let stem = formats::stem(main).to_lowercase();
@@ -752,6 +809,27 @@ impl Engine {
         info.state = State::Error;
         info.error = error;
         info.failed = Self::beside(files, &info.path);
+    }
+
+    /// The files of all dictionaries that serve one purpose, those of dictionaries out of reach among them.
+    fn files_for(&self, wanted: &str) -> impl Iterator<Item = String> {
+        let is = |name: &String| name.split_once('.').is_some_and(|(own, kind)| is_own(own) && purpose(kind) == Some(wanted));
+        self.store.names().into_iter().filter(is).collect::<Vec<_>>().into_iter()
+    }
+
+    /// How many bytes the files for each purpose take.
+    fn room(&self) -> Value {
+        ["words", "related", "texts"].iter().map(|kind| (kind.to_string(), json!(self.files_for(kind).map(|name| self.store.size(&name)).sum::<u64>()))).collect()
+    }
+
+    /// Deletes for all dictionaries what was prepared apart, and answers what is left as `room` does.
+    fn clear(&self, kind: &str) -> Result<Value> {
+        match kind {
+            "related" => self.clear_related(),
+            "texts" => self.clear_texts(),
+            _ => return bad("nothing else can be cleared"),
+        }
+        Ok(self.room())
     }
 
     fn cache_name(info: &Info, kind: &str) -> String {
@@ -808,12 +886,20 @@ impl Engine {
             dict: OnceLock::new(),
             opening: Mutex::default(),
             words: OnceLock::new(),
-            inner: OnceLock::new(),
+            inner: Mutex::default(),
             resources: OnceLock::new(),
             texts: OnceLock::new(),
             zips: OnceLock::new(),
             dirs,
         }
+    }
+
+    /// The same dictionary with its files opened anew, but for the index of phrases: what `outlines` knew of that one
+    /// may be out of date.
+    fn live_again(&self, info: &Info, old: &Live) -> Live {
+        let live = self.live_as(info, old.outlines.clone());
+        *live.inner.lock().unwrap_or_else(|e| e.into_inner()) = old.inner.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        live
     }
 
     /// Builds the index of one dictionary. Long: up to a minute on a phone.
@@ -828,7 +914,7 @@ impl Engine {
         let files = self.files.read().unwrap().clone();
         let mut run = || -> Result<Option<Arc<Live>>> {
             let dict = self.open_dict(&files, &mut info)?;
-            let mut b = Shared { lists: Builders::new(self.store.clone(), LEAST), work: &mut work };
+            let mut b = Shared { lists: Builders::new(self.store.clone(), LEAST, self.deep()), work: &mut work };
             dict.scan(&mut b)?;
             let b = b.lists;
             // They refer to entries by their numbers.
@@ -840,7 +926,7 @@ impl Engine {
             if b.has_resources {
                 save("files", b.resources)?;
             }
-            save("inner", b.inner)?;
+            self.store.write(&Self::cache_name(&info, "inner"), &mut |out| b.inner.pack(out, b.deep))?;
             // Written last: its presence means the index is complete.
             save("words", b.words)?;
             Ok(self.open_indexed(&mut info, dict))
@@ -1636,12 +1722,12 @@ impl Live {
     }
 
     fn index<'a>(&self, cell: &'a OnceLock<Option<Index>>, kind: &str) -> Option<&'a Index> {
-        let open = || {
-            let file = self.store.get(&format!("{}{kind}", self.own))?;
-            let known = self.outlines.as_ref().and_then(|o| o.recall(&*self.store, kind, &self.own, &file));
-            known.or_else(|| Index::open(file).ok())
-        };
-        cell.get_or_init(open).as_ref()
+        cell.get_or_init(|| self.open_index(kind)).as_ref()
+    }
+    fn open_index(&self, kind: &str) -> Option<Index> {
+        let file = self.store.get(&format!("{}{kind}", self.own))?;
+        let known = self.outlines.as_ref().and_then(|o| o.recall(&*self.store, kind, &self.own, &file));
+        known.or_else(|| Index::open(file).ok())
     }
     /// When its index is lost, there are none until somebody asks whether it is there.
     fn words(&self) -> &Index {
@@ -1652,8 +1738,8 @@ impl Live {
         self.index(&self.words, "words").is_some()
     }
     /// Phrases by their second, third and further words.
-    fn inner(&self) -> Option<&Index> {
-        self.index(&self.inner, "inner")
+    fn inner(&self) -> Option<Arc<Index>> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| self.open_index("inner").map(Arc::new)).clone()
     }
     fn resources(&self) -> Option<&Index> {
         self.index(&self.resources, "files")
@@ -1817,7 +1903,7 @@ mod tests {
     fn the_disk_helps_only_where_memory_is_short() {
         let index = |free: Option<u64>| {
             let phone = Arc::new(Phone(free, AtomicUsize::new(0)));
-            let mut b = Builders::new(phone.clone(), 10_000);
+            let mut b = Builders::new(phone.clone(), 10_000, DEEPEST as u8);
             for i in 0..5000u64 {
                 b.word(&format!("Word {} of {i}", i * 7919 % 5000), (i, 1));
                 b.resource(&format!("{}.png", i * 7919 % 5000), (i, 1));

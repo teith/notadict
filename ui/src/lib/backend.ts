@@ -6,6 +6,9 @@ import type { Edges } from './edges.svelte.ts';
 import type { Look } from './settings.svelte.ts';
 import type { SystemDynamicColors, SystemFontInfo } from './theme';
 
+/** How many bytes the files for each purpose take. */
+export type Room = Record<'words' | 'related' | 'texts', number>;
+
 export interface Dict {
   id: string;
   name: string;
@@ -19,6 +22,8 @@ export interface Dict {
   title: string | null;
   path: string;
   size: number;
+  /** The size of the files with its articles: the main one may only tell about them. 0 when nobody knows yet. */
+  body: number;
   words: number;
   enabled: boolean;
   state: 'new' | 'ready' | 'error';
@@ -112,6 +117,12 @@ interface Methods {
   /** Does a part of the work and tells how much is done, 1 when all. */
   index_text: [{ id: string; again?: boolean }, { done: number }];
   forget_text: [{ id: string }, Dict[]];
+  /** The reader searches so deep into phrases from now on, and the indexes are made over for that. May take minutes. */
+  fit: [{ deep: number }, null];
+  /** How many bytes our files take, by what they are for. All 0 where nobody can tell. */
+  room: [{}, Room];
+  /** Deletes what was prepared for all dictionaries. */
+  clear: [{ kind: 'related' | 'texts' }, Room];
   /** Articles of one dictionary without their markup. */
   text: [{ id: string; word: string }, string];
   headwords: [{ id: string; filter?: string; from?: number; limit?: number }, { words: string[]; next: number | null }];

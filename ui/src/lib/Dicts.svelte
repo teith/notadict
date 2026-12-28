@@ -12,7 +12,7 @@
   import { languageName, pairCodes, pairName } from './lang';
   import { language } from './language.svelte';
   import { opened } from './opened';
-  import { ask, isAsked } from './prepare.svelte.ts';
+  import { ask, isAsked, roomOf } from './prepare.svelte.ts';
   import Prepared from './Prepared.svelte';
   import { prefs, type Group } from './settings.svelte.ts';
   import Pull from './Pull.svelte';
@@ -261,9 +261,8 @@
   function readTexts() {
     const again = !unread.length;
     const them = again ? readable : unread;
-    const size = String(Math.max(1, Math.round(them.reduce((n, d) => n + d.size, 0) / 2e6)));
     // Doing it anew takes no more space than before.
-    if (confirm(again ? t('textsAgain') : `${count('textsMissing', them.length)}\n\n${t('textsWhy', size)}`)) ask(them.map((d) => d.id), again);
+    if (confirm(again ? t('textsAgain') : `${count('textsMissing', them.length)}\n\n${t('textsWhy', roomOf(them))}`)) ask(them.map((d) => d.id), again);
   }
 
   const taken = (e: Event) => {
@@ -358,7 +357,7 @@
       {#if working}<span class="bar"></span>{:else}<button class="primary" onclick={onindex}>{t('index')}</button>{/if}
     </div>
   {/if}
-  {#if !group && !lang && dicts.some((d) => d.enabled && d.state === 'ready')}<Prepared {dicts} />{/if}
+  {#if !group && !lang && dicts.some((d) => d.enabled && d.state === 'ready')}<Prepared {dicts} {onsay} />{/if}
   {#if dicts.length > 1}
     <div class="find">
       {#if dicts.length > 9}<input class="filter" bind:value={filter} type="text" placeholder={t('dictsFilter')} aria-label={t('dictsFilter')} autocomplete="off" autocapitalize="off" spellcheck="false" />{/if}
