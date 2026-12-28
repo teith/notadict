@@ -162,6 +162,11 @@ impl<R: Runtime> Host<R> {
         Err("not on this system".into())
     }
 
+    /// Only on Android.
+    pub fn update(&self, _: &WebviewWindow<R>, _: &str) -> Result<serde_json::Value, String> {
+        Err("not on this system".into())
+    }
+
     pub fn paste(&self, _: &WebviewWindow<R>) -> Result<String, String> {
         arboard::Clipboard::new().and_then(|mut c| c.get_text()).map_err(|e| e.to_string())
     }
