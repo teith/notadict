@@ -606,8 +606,6 @@
  "updateReady": "Versiunea {0} este gata de instalare",
  "updateInstall": "Instalează",
  "updateFailed": "Aplicația nu a putut fi actualizată: {0}",
- "updatesOffer": "Cauți versiuni noi pe GitHub o dată pe zi?",
- "updatesAllow": "Activează",
  "badNet": "Serverul nu poate fi contactat",
  "findUpdates": "actualizare descărcare versiune github internet",
  "aboutApp": "Despre aplicație",

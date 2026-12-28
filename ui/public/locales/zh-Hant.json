@@ -606,8 +606,6 @@
  "updateReady": "{0} 版可以安裝了",
  "updateInstall": "安裝",
  "updateFailed": "無法更新應用程式：{0}",
- "updatesOffer": "每天在 GitHub 上檢查一次新版本？",
- "updatesAllow": "開啟",
  "badNet": "無法連線到伺服器",
  "findUpdates": "更新 升級 下載 版本 github 網路",
  "aboutApp": "關於應用程式",

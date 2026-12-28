@@ -1,4 +1,4 @@
-// New versions of the app itself: looked for once a day if the reader wants that, loaded and installed
+// New versions of the app itself: looked for once a day unless the reader has turned that off, loaded and installed
 // only by a tap. See Update.kt for where they come from.
 import { backend, type Newer } from './backend';
 import { load, prefs, store } from './settings.svelte.ts';

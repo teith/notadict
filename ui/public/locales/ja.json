@@ -606,8 +606,6 @@
  "updateReady": "バージョン{0}をインストールできます",
  "updateInstall": "インストール",
  "updateFailed": "アプリをアップデートできませんでした: {0}",
- "updatesOffer": "1日1回GitHubで新しいバージョンを確認しますか？",
- "updatesAllow": "オンにする",
  "badNet": "サーバーに接続できません",
  "findUpdates": "アップデート 更新 ダウンロード バージョン github インターネット",
  "aboutApp": "このアプリについて",

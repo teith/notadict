@@ -10,7 +10,7 @@ The aim is a beautiful and convenient offline dictionary with open source that r
 | Interface | Svelte, web | Articles of dictionaries are HTML anyway; one interface for all platforms |
 | Shell | Tauri 2 | Android, iOS, Windows, macOS, Linux; the browser does not need it. Tauri 3 is still an alpha and is not used yet |
 | Articles | An isolated frame for each dictionary | Styles and scripts of dictionaries do not collide and have no network |
-| Internet | Only for pictures and recordings of an article and for new versions of the app, when the reader asks or has allowed it | Dictionaries made from wikis have only links to them. The app loads them itself, so articles stay without the network |
+| Internet | For pictures and recordings of an article, when the reader asks or has allowed it, and for a look for new versions of the app once a day, which can be turned off | Dictionaries made from wikis have only links to them. The app loads them itself, so articles stay without the network |
 | Speed | Articles, styles and pictures are served by address, open words stay in memory | Large dictionaries used to carry all their CSS and hidden pictures in every article |
 | Start | Android draws the first screen from a description that the page has made of it | The browser needs up to a second on slow phones, and nothing may jump when the page comes |
 | Files on Android | A folder chosen in the system dialog | No permission for the whole storage, nothing is copied |
