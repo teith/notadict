@@ -22,6 +22,7 @@ for part in ${PARTS:-all 0.5-1 0.25-1 0.25-2 0.12-1 0.12-2}; do
   echo "$part $(date +%T): $(wc -l < $out/dicts.txt) dictionaries, $(cat $out/???.tsv $out/*.top.tsv 2>/dev/null | wc -l) lines, $(tail -2 $out/log.txt | head -1 | cut -c1-60)"
 done
 rm -rf $W/own-$name-n
+[ -e $W/in/akin.tsv.gz ] || exit 0
 if ls $W/own-$name/all/*.top.tsv > /dev/null 2>&1; then
   for part in $W/own-$name/*/; do
     python3 $R/wordless.py lists $part $W/in/words-fold.tsv $W/in/editors.tsv.gz $W/in/made.tsv.gz $W/own-$name-n/$(basename $part)
