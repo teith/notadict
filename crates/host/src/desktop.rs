@@ -1,10 +1,11 @@
 use serde::de::DeserializeOwned;
-use std::{fs::File, io, marker::PhantomData, path::{Path, PathBuf}, sync::{Arc, RwLock}};
+use std::{fs::File, io, marker::PhantomData, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering}, Arc, RwLock}};
 use tauri::{plugin::PluginApi, AppHandle, Manager, Runtime, WebviewWindow};
 
 /// The files of the user.
 pub struct Files {
     folders: RwLock<Vec<PathBuf>>,
+    whole: AtomicBool,
 }
 impl Files {
     pub fn known(&self) -> Vec<(String, u64)> {
@@ -12,8 +13,19 @@ impl Files {
     }
     pub fn look(&self, _all: bool) -> Vec<(String, u64)> {
         let mut out = Vec::new();
-        self.folders.read().unwrap().iter().for_each(|f| walk(f, &mut out));
+        let folders = self.folders.read().unwrap();
+        let mut whole = !folders.is_empty();
+        for f in folders.iter() {
+            let before = out.len();
+            // Where a disk was mounted there may be an empty folder.
+            whole &= walk(f, &mut out) && out.len() > before;
+        }
+        self.whole.store(whole, Ordering::Relaxed);
         out
+    }
+    /// See `Vfs` in the core.
+    pub fn whole(&self) -> bool {
+        self.whole.load(Ordering::Relaxed)
     }
 
     pub fn find(&self, _path: &str) -> Option<Option<(String, u64)>> {
@@ -39,15 +51,24 @@ impl Files {
     }
 }
 
-fn walk(dir: &Path, out: &mut Vec<(String, u64)>) {
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let Ok(kind) = e.file_type() else { continue };
+/// False when something could not be read.
+fn walk(dir: &Path, out: &mut Vec<(String, u64)>) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    let mut whole = true;
+    for e in entries {
+        let Ok((e, kind)) = e.and_then(|e| e.file_type().map(|kind| (e, kind))) else {
+            whole = false;
+            continue;
+        };
         if kind.is_dir() {
-            walk(&e.path(), out);
+            whole &= walk(&e.path(), out);
         } else if let Ok(m) = e.metadata() {
             out.push((e.path().to_string_lossy().replace('\\', "/"), m.len()));
+        } else {
+            whole = false;
         }
     }
+    whole
 }
 
 pub struct Host<R: Runtime> {
@@ -67,7 +88,7 @@ pub fn start<R: Runtime, C: DeserializeOwned>(app: &AppHandle<R>, _: PluginApi<R
     std::fs::create_dir_all(&dir)?;
     let config = dir.join("folders.txt");
     let folders = std::fs::read_to_string(&config).unwrap_or_default().lines().map(PathBuf::from).collect();
-    Ok(Host { config, files: Arc::new(Files { folders: RwLock::new(folders) }), _r: PhantomData })
+    Ok(Host { config, files: Arc::new(Files { folders: RwLock::new(folders), whole: AtomicBool::new(false) }), _r: PhantomData })
 }
 
 impl<R: Runtime> Host<R> {

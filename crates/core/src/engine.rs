@@ -59,6 +59,11 @@ pub trait Vfs: Send + Sync {
     fn changed(&self, _path: &str) -> Option<i64> {
         None
     }
+    /// Whether the last look saw everything there is, so that what is not in the list was deleted. False when a card is
+    /// out, a folder could not be read, or one is no longer among the chosen ones.
+    fn whole(&self) -> bool {
+        false
+    }
 }
 
 /// Our own files: indexes and settings.
@@ -66,6 +71,10 @@ pub trait Store: Send + Sync {
     fn get(&self, name: &str) -> Option<Source>;
     fn put(&self, name: &str, data: &[u8]) -> Result<()>;
     fn remove(&self, name: &str);
+    /// The names of all files. Nothing is cleared away where nobody can tell them.
+    fn names(&self) -> Vec<String> {
+        vec![]
+    }
 
     /// `put` for a file that is too large to be made in the memory first.
     fn write(&self, name: &str, fill: &mut dyn FnMut(&mut dyn Draft) -> Result<()>) -> Result<()> {
@@ -457,6 +466,17 @@ fn hash(s: &str) -> String {
     format!("{h:016x}")
 }
 
+/// Dictionaries that are out of reach, and since when, in seconds.
+const AWAY: &str = "away.json";
+const AWAY_FOR: u64 = 30 * 24 * 60 * 60;
+
+/// Whether a name begins as those of `cache_name` and `Speller::saved` do, up to the dot.
+fn is_own(name: &str) -> bool {
+    let mut parts = name.trim_end_matches('.').split('-');
+    let hex = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_hexdigit());
+    parts.next().is_some_and(|id| id.len() == 16 && hex(id)) && (1..=2).contains(&parts.clone().count()) && parts.all(hex)
+}
+
 impl Engine {
     pub fn new(vfs: Arc<dyn Vfs>, store: Arc<dyn Store>) -> Self {
         let settings = store
@@ -633,13 +653,49 @@ impl Engine {
             };
             Slot { info, live }
         });
-        *self.slots.write().unwrap() = slots;
+        let before = std::mem::replace(&mut *self.slots.write().unwrap(), slots);
         self.served.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.start.forget();
         self.apply_settings();
         self.save_catalogue();
         self.save_outlines();
+        // A browser has neither names nor a clock.
+        if !quick && !cfg!(target_family = "wasm") {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs());
+            self.sweep(before.into_iter().map(|s| s.info.id), now);
+        }
         Ok(self.dicts())
+    }
+
+    /// Clears away what was made for files that are no longer there, or that are others now. `before` are the
+    /// dictionaries of the last time.
+    fn sweep(&self, before: impl Iterator<Item = String>, now: u64) {
+        let whole = self.vfs.whole();
+        let (mut ids, mut used) = (HashSet::new(), HashSet::new());
+        for s in self.slots.read().unwrap().iter() {
+            ids.insert(s.info.id.clone());
+            used.insert(Self::cache_name(&s.info, ""));
+        }
+        // Those that are only out of reach may come back, and to index them again takes long.
+        let known: BTreeMap<String, u64> = self.store.get(AWAY).and_then(|s| serde_json::from_slice(&io::read_all(&*s).ok()?).ok()).unwrap_or_default();
+        let mut away = known.clone();
+        if !whole {
+            before.for_each(|id| _ = away.entry(id).or_insert(now));
+        }
+        // With a clock that was wrong they are kept too long rather than too short.
+        away.retain(|id, since| !ids.contains(id) && now.saturating_sub(*since) < AWAY_FOR);
+        if away != known && self.store.put(AWAY, &serde_json::to_vec(&away).unwrap()).is_err() || !whole {
+            return;
+        }
+        used.extend(self.spellers.read().unwrap().iter().map(|s| s.saved().replace("morph", "")));
+        for name in self.store.names() {
+            let Some(own) = name.find('.').map(|n| &name[..=n]) else { continue };
+            if is_own(own) && !used.contains(own) && !away.contains_key(&own[..16]) {
+                self.store.remove(&name);
+            }
+        }
+        ids.extend(away.into_keys());
+        self.keep_pictures_of(&ids);
     }
 
     /// Hunspell dictionaries among the files. Those that are the same stay open.

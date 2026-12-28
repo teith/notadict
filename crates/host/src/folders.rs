@@ -4,7 +4,7 @@
 //! kept in a form that a start need not take apart to find a few files.
 
 use serde::{Deserialize, Serialize};
-use std::{cmp::Ordering, time::Instant};
+use std::{cell::Cell, cmp::Ordering, time::Instant};
 
 /// Whoever knows the folders. In milliseconds are all times here.
 pub trait System {
@@ -15,6 +15,8 @@ pub trait System {
     fn look(&self, folder: &str) -> Result<Vec<Entry>, String>;
     /// Whether a folder is where nothing changes without such a time.
     fn is_exact(&self, folder: &str) -> bool;
+    /// Whether everything in a folder is told at once.
+    fn is_told_whole(&self, folder: &str) -> bool;
 }
 
 /// A file or a folder in a folder.
@@ -174,8 +176,10 @@ impl Folders {
         look(path, true).or_else(|| look(&path.to_lowercase(), false)).or_else(|| old(path))
     }
 
-    /// What there is now. With `all` folders that seem to be the same are looked into too.
-    pub fn look(&self, system: &dyn System, all: bool, now: i64) -> Result<Folders, String> {
+    /// What there is now. With `all` folders that seem to be the same are looked into too. Beside it is whether that is
+    /// everything: only then has a file been deleted that is not there any more.
+    pub fn look(&self, system: &dyn System, all: bool, now: i64) -> Result<(Folders, bool), String> {
+        let failed = Cell::new(false);
         let root = |(name, uri): (String, String)| {
             let known = self.roots.iter().find(|r| r.folder.uri == uri);
             let same = known.filter(|r| {
@@ -184,7 +188,7 @@ impl Folders {
             });
             let begun = Instant::now();
             let changed = system.changed(&uri).ok()?;
-            let folder = Walk { system, now }.look(name, uri, changed, same.map(|r| &r.folder)).ok()?;
+            let folder = Walk { system, now, failed: &failed }.look(name, uri, changed, same.map(|r| &r.folder)).ok()?;
             let took = begun.elapsed().as_millis() as i64;
             Some(match same {
                 Some(r) => Root { folder, looked: r.looked, took: r.took.max(took) },
@@ -192,13 +196,24 @@ impl Folders {
             })
         };
         // A folder may be deleted, and a memory card taken out. The others are still there.
-        Ok(Folders { roots: system.roots()?.into_iter().filter_map(root).collect(), files: vec![] })
+        let wanted = system.roots()?;
+        let count = wanted.len();
+        let wanted_uris: Vec<_> = wanted.iter().map(|r| r.1.clone()).collect();
+        let roots: Vec<_> = wanted.into_iter().filter_map(root).collect();
+        // A card that is being taken out may look empty.
+        let sure = |f: &Folder| system.is_told_whole(&f.uri) && (system.is_exact(&f.uri) || !f.files.is_empty() || !f.folders.is_empty());
+        // One that the reader has let go of, or the system has: its files are where they were.
+        let left = self.roots.iter().any(|r| !wanted_uris.contains(&r.folder.uri));
+        let whole = count > 0 && !left && roots.len() == count && !failed.get() && roots.iter().all(|r| sure(&r.folder));
+        Ok((Folders { roots, files: vec![] }, whole))
     }
 }
 
 struct Walk<'a> {
     system: &'a dyn System,
     now: i64,
+    /// A folder in another one could not be read.
+    failed: &'a Cell<bool>,
 }
 impl Walk<'_> {
     /// `changed` was asked for before anything else: what comes meanwhile is found the next time.
@@ -233,7 +248,10 @@ impl Walk<'_> {
             match changed.and_then(|changed| self.look(name, uri, changed, known)) {
                 Ok(f) => folder.folders.push(f),
                 // Nobody knows why, so it is worth another try.
-                Err(_) => folder.changed = 0,
+                Err(_) => {
+                    folder.changed = 0;
+                    self.failed.set(true);
+                }
             }
         }
         Ok(folder)
@@ -262,7 +280,7 @@ mod tests {
         /// What is found, and which questions that takes.
         fn look(&self, known: &mut Folders, all: bool, now: i64) -> (Vec<String>, Vec<String>) {
             // As it is after another start.
-            *known = serde_json::from_slice::<Folders>(&serde_json::to_vec(known).unwrap()).unwrap().look(self, all, now).unwrap();
+            *known = serde_json::from_slice::<Folders>(&serde_json::to_vec(known).unwrap()).unwrap().look(self, all, now).unwrap().0;
             let files = known.list();
             // Whoever knows only the path finds the same.
             for (path, size) in &files {
@@ -292,6 +310,9 @@ mod tests {
         }
         fn is_exact(&self, _: &str) -> bool {
             !self.card
+        }
+        fn is_told_whole(&self, _: &str) -> bool {
+            true
         }
     }
     const HOUR: i64 = 60 * 60 * 1000;
@@ -337,6 +358,53 @@ mod tests {
         disk.all.borrow_mut().retain(|path, _| !path.starts_with("d/b/"));
         disk.put("d/a.dsl", 1, 5 * HOUR);
         assert_eq!(disk.look(&mut known, false, 6 * HOUR).0, ["d/a.dsl 1"]);
+    }
+
+    #[test]
+    fn a_card_that_is_out_is_not_a_deleted_file() {
+        struct Phone(Disk, Vec<&'static str>, Cell<&'static str>);
+        impl System for Phone {
+            fn roots(&self) -> Result<Vec<(String, String)>, String> {
+                Ok(self.1.iter().map(|r| (r.trim_end_matches('/').into(), r.to_string())).collect())
+            }
+            fn changed(&self, folder: &str) -> Result<i64, String> {
+                self.0.changed(folder)
+            }
+            fn look(&self, folder: &str) -> Result<Vec<Entry>, String> {
+                if folder == self.2.get() { Err("no".into()) } else { System::look(&self.0, folder) }
+            }
+            fn is_exact(&self, _: &str) -> bool {
+                !self.0.card
+            }
+            fn is_told_whole(&self, _: &str) -> bool {
+                true
+            }
+        }
+        let mut phone = Phone(disk().0, vec!["d/"], Cell::new(""));
+        let whole = |phone: &Phone| Folders::default().look(phone, false, HOUR).unwrap().1;
+        assert!(whole(&phone));
+        // One folder in it cannot be read.
+        phone.2.set("d/b/res/");
+        assert!(!whole(&phone));
+        phone.2.set("");
+        phone.0.all.borrow_mut().remove("d/a.dsl");
+        assert!(whole(&phone));
+        // Another folder is not there at all.
+        phone.1.push("card/");
+        assert!(!whole(&phone));
+        phone.0.all.borrow_mut().insert("card/".into(), (1, 1));
+        assert!(whole(&phone));
+        phone.0.card = true;
+        assert!(!whole(&phone));
+        // One of them is not wanted any more. Whoever looks at that time is told, and later there is nothing to tell.
+        phone.0.card = false;
+        let known = Folders::default().look(&phone, false, HOUR).unwrap().0;
+        phone.1.pop();
+        let (known, first) = known.look(&phone, false, HOUR).unwrap();
+        assert!(!first && known.look(&phone, false, HOUR).unwrap().1);
+        // The system has forgotten which ones were chosen.
+        phone.1.clear();
+        assert!(!whole(&phone));
     }
 
     #[test]
@@ -389,9 +457,12 @@ mod tests {
             fn is_exact(&self, _: &str) -> bool {
                 true
             }
+            fn is_told_whole(&self, _: &str) -> bool {
+                true
+            }
         }
         let entries = || names.iter().enumerate().map(|(i, name)| Entry { name: name.clone(), address: address(i), size: Some(i as u64), changed: 1 }).collect();
-        let known = Folders::default().look(&Sounds(entries), false, HOUR).unwrap();
+        let known = Folders::default().look(&Sounds(entries), false, HOUR).unwrap().0;
         assert_eq!(known.list().len(), names.len());
         for name in &names {
             let found = known.find(&format!("d/{}", name.to_uppercase())).unwrap();
@@ -445,8 +516,11 @@ mod tests {
             fn is_exact(&self, folder: &str) -> bool {
                 self.0.is_exact(folder)
             }
+            fn is_told_whole(&self, _: &str) -> bool {
+                false
+            }
         }
-        let known = known.look(&Cloud(&disk), true, HOUR).unwrap();
+        let known = known.look(&Cloud(&disk), true, HOUR).unwrap().0;
         assert_eq!(known.find("d/en_ru_1.dsl"), Some(File { path: "d/En_Ru_1.dsl".into(), uri: "cloud/7".into(), size: 7 }));
         assert_eq!(known.find("d/a.dsl").unwrap().size, 1);
     }
@@ -458,6 +532,6 @@ mod tests {
         assert_eq!(known.list(), [("d/a.dsl".into(), 3)]);
         assert_eq!(known.find("D/A.dsl"), Some(File { path: "d/a.dsl".into(), uri: "content://a".into(), size: 3 }));
         let (disk, _) = disk();
-        assert_eq!(known.look(&disk, false, HOUR).unwrap().list().len(), 4);
+        assert_eq!(known.look(&disk, false, HOUR).unwrap().0.list().len(), 4);
     }
 }

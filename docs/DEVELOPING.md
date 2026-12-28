@@ -77,6 +77,10 @@ cargo run --release --example related -p dict-core -- <folder> <cache> --new 300
 
 `cargo test --workspace` also builds the desktop app and needs GTK on Linux.
 
+## Indexes of dictionaries that are gone
+
+Each look into the folders also clears away the files that were made for dictionaries that are not there any more, or that have another size now (`sweep` in `engine.rs`), also those that versions up to 0.8.1 have left behind. It happens only when everything could be read (`Vfs::whole`): with a card out nothing is deleted. Dictionaries that went missing in such a look, or together with a folder that is no longer chosen, are written down in `away.json` and keep their files for 30 days, for to index them again may take long.
+
 ## The index and the memory of the phone
 
 A dictionary of 12 million words needs several hundred megabytes while its words are sorted (`index.rs`). On a phone that has them, all of it stays in the memory. `Builders` in `engine.rs` asks the system every 4 MB how much is free (`Store::free`, `/proc/meminfo` on Android), and when the index has more than a third of that and of its own part together, the words so far are sorted and go to a file without a name (`Store::scratch`); at the end all parts are read side by side. 32 MB are always allowed, 256 MB are the most for a process of 32 bits, and when the disk is full everything stays in the memory. The files of the index are the same byte for byte in every case, so an index never has to be made anew because of this.
