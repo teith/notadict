@@ -7,7 +7,14 @@ with hard families (folder `hard`): how many of their pairs are among the first 
 word with another form of the root is among the first 12. If made.tsv.gz of linguists.py lies beside the editors: how often the
 word that a word is made of is the first one, and among the first 3, 5 and 10.
 """
-import collections, gzip, math, os, sys, unicodedata
+import collections, gzip, math, os, random, sys, unicodedata
+
+
+def surely(gains):
+    """Between what the mean of such numbers lies in 95 of 100 cases, if the words had been others (bootstrap)."""
+    rng = random.Random(1)
+    means = sorted(sum(rng.choices(gains, k=len(gains))) / len(gains) for _ in range(1000))
+    return f"{sum(gains) / len(gains):+.3f} ({means[25]:+.3f} to {means[974]:+.3f})"
 
 
 def fold(s):
@@ -71,12 +78,14 @@ if __name__ == "__main__":
         if not words:
             continue
         ways = (("0.8.2", lambda w: app[lang, w]), ("web", lambda w: rows[w]), ("web+", lambda w: rows[w] + [c for c in app[lang, w] if c not in rows[w]]))
+        of = {}
         for name, at in ways:
-            all_ = [score(at(w), named[lang, w]) for w in words]
+            all_ = of[name] = [score(at(w), named[lang, w]) for w in words]
             mean = [sum(x) / len(words) for x in zip(*all_)]
             both[name].append(mean)
             long = sum(len(at(w)) for w in words) / len(words)
             print(f"{lang} {name:6s} {len(words):4d} words ", " ".join(f"{x:.3f}" for x in mean), f" {long:.0f} words in a list")
+        print(f"{lang} gain among the first 10 {surely([b[0] - a[0] for a, b in zip(of['0.8.2'], of['web'])])}, nDCG {surely([b[4] - a[4] for a, b in zip(of['0.8.2'], of['web'])])}")
         new = sum(len(set(rows[w][:40]) - every[lang, w]) for w in words) / len(words)
         for a, b in (0, 60), (60, 200), (200, 10**9):
             some = [w for w in words if a <= many[w] < b]

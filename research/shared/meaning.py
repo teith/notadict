@@ -6,7 +6,7 @@ For words with three synonyms or more: shares among the first 5, 10, 20 and 40, 
 how many are right by the number of languages that say so. Then the first words of both for single words.
 """
 import collections, gzip, math, os, sys
-from measure import fold
+from measure import fold, surely
 
 lists, which, web, thesauri = sys.argv[1:5]
 langs = sys.argv[5].split(",") if len(sys.argv) > 5 else sorted(f[:3] for f in os.listdir(web) if f.endswith(".same.tsv"))
@@ -68,15 +68,18 @@ for lang in langs:
         continue
     right = {w: set().union(*truth[lang][w]) for w in words}
     print(f"== {lang}: {len(words)} words with {sum(map(len, right.values())) / len(words):.1f} synonyms; first 5, 10, 20, 40, nDCG, right of 5, of 10")
+    of = {}
     for name, at in (
         ("0.8.2 same translation", lambda w: app[lang, w]["same"]),
         ("0.8.2 synonyms, then these", lambda w: list(dict.fromkeys(app[lang, w]["syn"] + app[lang, w]["near"] + app[lang, w]["same"]))),
         ("web", lambda w: [r[0] for r in rows[w]]),
         ("web without unsure ones", lambda w: [r[0] for r in rows[w] if r[1] > 1 or r[2]]),
     ):
-        m = mean([score(at(w), right[w]) for w in words])
+        of[name] = [score(at(w), right[w]) for w in words]
+        m = mean(of[name])
         over[name].append(m)
         print(f"  {name:28s}", " ".join(f"{x:.3f}" for x in m), f" {sum(len(at(w)) for w in words) / len(words):.0f} words in a list")
+    print("  gain of the web among the first 5", *(f"over {name}: {surely([b[0] - a[0] for a, b in zip(rows_, of['web'])])}" for name, rows_ in of.items() if name.startswith("0.8.2")))
     for name, group in (("meanings of the web", lambda r: r[3]), ("all in one", lambda r: 0)):
         found = [x for w in words if (x := parted(rows[w], truth[lang][w], group))]
         if found:
