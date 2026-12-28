@@ -18,12 +18,12 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    margin: 2px 0 12px;
+    margin: 2px 0 12px var(--indent, 0);
   }
   button {
     max-width: 100%;
     min-height: 36px;
-    padding: 5px 12px;
+    padding: 5px 10px;
     border: 1px solid var(--line);
     border-radius: 18px;
     font-size: var(--letters);
