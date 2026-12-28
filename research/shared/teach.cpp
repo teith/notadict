@@ -5,11 +5,14 @@
 // teach order <lists> <eye> <out> <lists of words>…
 //
 // <lists> has akin.tsv, editors.tsv, made.tsv and common.tsv (language, word, "word|word", see linguists.py): the words that belong together,
-// those that the editors of Wiktionary name with a word, those that a word is made of, and those of the first ones that are common. <eye>: pairs judged by eye (word, other word, 1 akin, 0 not,
-// -1 unknown). Sheets are what `shared web` writes without models or with those of the first step alone, lists what it writes with all.
+// those that the editors of Wiktionary name with a word, those that a word is made of, and those of the first ones that are common; and
+// halves.tsv, which puts the words into two halves. <eye>: pairs judged by eye (word, other word, 1 akin, 0 not, -1 unknown). Sheets are
+// what `shared web` writes without models or with those of the first step alone, lists what it writes with all.
 //
-// Each step writes <language>.<step>.txt, taught by the other languages only, and all.<step>.txt. Boosting by histograms with
-// trees that grow where the gain is greatest and constraints that hold them monotone, as in LightGBM and scikit-learn.
+// Each step writes <language>.<step>.txt, taught by the other languages only: so it is for languages that nobody has lists for. half0.<step>.txt
+// and half1.<step>.txt are taught by all languages, but without the words of that half: so it is for words that no list has. all.<step>.txt is
+// taught by everything. Boosting by histograms with trees that grow where the gain is greatest and constraints that hold them monotone, as in
+// LightGBM and scikit-learn.
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -50,8 +53,8 @@ static Strings words(const string& s) {
     return {istream_iterator<string>(in), {}};
 }
 
-const Strings LANGS = words("deu fra pol fin eng spa nld"), MORE = words("ces hun lat tur");
-const Strings WAYS = words("p1 best second sum ways inside over"), ORDER = words("p p1 dc own ln inside start least voices rel pop vop");
+const Strings LANGS = words("deu fra pol fin eng spa nld"), MORE = words("ces hun lat tur"), OTHERS = words("all half0 half1");
+const Strings WAYS = words("p1 best second sum ways inside over"), ORDER = words("p p1 dc own ln inside start least voices rel pop vop called");
 // More of these never makes a pair less likely, more of those never makes it more likely. In how many dictionaries and languages two
 // words have a common translation is not among them: synonyms have it in nearly all, relatives in some.
 const Strings UP = words("z front start su al whole rare trust r1 l1 r2 l2 rt nw fw aw mw mw2 nk fk ak mk pk family p1 best second sum ways over"), DOWN = words("none none_of");
@@ -120,10 +123,10 @@ struct How {
     uint32_t least;
     vector<int> way;  // 1: may only go up with this number, -1: only down
 };
-/// What is learned from: a line for each example.
+/// What is learned from: a line for each example. If several questions were asked about one, `y` is the part of their weight that says yes:
+/// to learn from that is the same as to learn from each of them.
 struct Examples {
-    vector<float> x;
-    vector<uint8_t> y;
+    vector<float> x, y;
     vector<double> weight;
     void add(const Examples& o) {
         x.insert(x.end(), o.x.begin(), o.x.end());
@@ -280,6 +283,15 @@ static Named named(const string& path, const string& lang) {
     return out;
 }
 
+/// The half that a word is in, and the one that a model has not seen, if that is what it is for.
+static int half(const Named& halves, const string& word) {
+    auto h = halves.find(word);
+    return h != halves.end() && h->second.count("1");
+}
+static int without(const string& model) {
+    return model == "half0" ? 0 : model == "half1" ? 1 : -1;
+}
+
 /// Pairs of a language with what the web knows of them.
 struct Sheet {
     Strings names;
@@ -302,19 +314,19 @@ struct Sheet {
 struct Taught {
     string lang;
     unique_ptr<Sheet> sheet;
-    vector<uint8_t> listed, holds, kind, sea;
+    vector<uint8_t> listed, holds, kind, sea, half;
     vector<int8_t> eye, right;
     vector<double> weight;
 
     Taught(const string& lists, const string& judged, const string& folder, const string& lang) : lang(lang), sheet(new Sheet(folder, lang)) {
-        Named akin = named(lists + "/akin.tsv", lang);
+        Named akin = named(lists + "/akin.tsv", lang), halves = named(lists + "/halves.tsv", lang);
         unordered_map<string, int8_t> seen;
         ifstream f(judged + "/" + lang + ".tsv");
         for (Strings s; next(f, s);) {
             seen[min(s[0], s[1]) + "\t" + max(s[0], s[1])] = stoi(s[2]);
         }
         size_t n = sheet->pairs.size();
-        listed.resize(n), eye.resize(n), holds.resize(n), kind.resize(n), sea.resize(n), right.resize(n), weight.resize(n);
+        listed.resize(n), eye.resize(n), holds.resize(n), kind.resize(n), sea.resize(n), half.resize(n), right.resize(n), weight.resize(n);
         auto v = [&](const char* name) { return at(sheet->names, name); };
         size_t after = v("after"), before = v("before"), cut = v("cut"), su = v("su"), mw = v("mw"), langs = v("langs"), nk = v("nk"), nw = v("nw"), comp = v("comp"), front = v("front"), pa = v("pa"), samep = v("samep"), none_of = v("none_of");
         for (size_t i = 0; i < n; i++) {
@@ -323,6 +335,7 @@ struct Taught {
             if (auto w = akin.find(a); w != akin.end()) listed[i] = w->second.count(b);
             auto j = seen.find(min(a, b) + "\t" + max(a, b));
             eye[i] = j == seen.end() ? -2 : j->second;
+            half[i] = ::half(halves, a);
             holds[i] = x(after) > 0 || x(before) > 0;
             // Of what kind the pairs are, for the weights: words that share a usual beginning and little else, and words whose texts agree
             // much better than their letters were judged apart. And three that no text speaks for, where letters agree by chance most often: one
@@ -356,9 +369,11 @@ struct Taught {
     }
 };
 
-/// The pairs to learn from. Every language weighs the same, whatever it has.
-static Examples pick(const Sheet& sheet, const vector<int8_t>& right, vector<double> weight, const vector<uint8_t>& sea, const vector<uint8_t>& listed, const vector<size_t>& of) {
+/// The pairs to learn from, but for those of the half `left`. Every language weighs the same, whatever it has.
+static Examples pick(const Sheet& sheet, const vector<int8_t>& right, vector<double> weight, const vector<uint8_t>& sea, const vector<uint8_t>& listed, const vector<uint8_t>& half, int left, const vector<size_t>& of) {
     mt19937 rng(1);
+    for (size_t i = 0; i < weight.size(); i++)
+        if (half[i] == left) weight[i] = 0;
     for (auto [group, most] : {pair(&sea, 5000), pair(&listed, 3000)}) {
         vector<size_t> all;
         for (size_t i = 0; i < right.size(); i++)
@@ -435,10 +450,10 @@ static void decide(int step, const string& lists, const string& judged, const st
         for (size_t i = 0; i < p.size(); i++) p[i] = far ? t->sheet->get(i, a) : t->sheet->get(i, a) + t->sheet->get(i, b) > 0 ? 0.5 : 0.05;
         t->weigh(p, far);
     }
-    auto picked = [&](const string& without) {
-        return [&, without](Examples& e) {
+    auto picked = [&](const string& model) {
+        return [&, model](Examples& e) {
             for (auto& [_, t] : all)
-                if (t->lang != without) e.add(pick(*t->sheet, t->right, t->weight, t->sea, t->listed, of));
+                if (t->lang != model) e.add(pick(*t->sheet, t->right, t->weight, t->sea, t->listed, t->half, without(model), of));
         };
     };
     for (int turn = 0; turn < (far ? 2 : 3); turn++) {
@@ -449,10 +464,10 @@ static void decide(int step, const string& lists, const string& judged, const st
             t.weigh(believe(models[at(LANGS, t.lang)], *t.sheet), far);
         });
     }
-    // The same pairs seen through smaller collections.
+    // The same pairs seen through smaller collections: all, and without each half.
     struct Part {
         string lang;
-        Examples e;
+        array<Examples, 3> e;
     };
     vector<Part> small;
     vector<pair<string, const Taught*>> parts;
@@ -469,26 +484,34 @@ static void decide(int step, const string& lists, const string& judged, const st
             size_t n = s.pairs.size();
             vector<int8_t> right(n, -1);
             vector<double> weight(n);
-            vector<uint8_t> sea(n), listed(n);
+            vector<uint8_t> sea(n), listed(n), half(n);
             for (size_t k = 0; k < n; k++)
-                if (auto j = where.find(s.pairs[k][0] + "\t" + s.pairs[k][1]); j != where.end()) right[k] = t->right[j->second], weight[k] = t->weight[j->second], sea[k] = t->sea[j->second], listed[k] = t->listed[j->second];
-            small[from + i] = {t->lang, pick(s, right, weight, sea, listed, of)};
+                if (auto j = where.find(s.pairs[k][0] + "\t" + s.pairs[k][1]); j != where.end()) right[k] = t->right[j->second], weight[k] = t->weight[j->second], sea[k] = t->sea[j->second], listed[k] = t->listed[j->second], half[k] = t->half[j->second];
+            small[from + i].lang = t->lang;
+            for (int left = -1; left < 2; left++) small[from + i].e[left + 1] = pick(s, right, weight, sea, listed, half, left, of);
         });
     Strings targets = LANGS;
-    targets.push_back("all");
-    vector<string> told(targets.size());
+    for (auto& m : OTHERS) targets.push_back(m);
+    vector<Model> models(targets.size());
     each(targets.size(), [&](size_t i) {
         const string& l = targets[i];
-        Model m = fit([&](Examples& e) {
+        models[i] = fit([&](Examples& e) {
             picked(l)(e);
             for (auto& s : small)
-                if (s.lang != l) e.add(s.e);
+                if (s.lang != l) e.add(s.e[without(l) + 1]);
         });
-        m.save(out + "/" + l + "." + to_string(step) + ".txt", numbers);
-        for (auto& [_, t] : all)
-            if (t->lang == l) told[i] += " " + to_string(precision(*t, believe(m, *t->sheet))).substr(0, 5);
+        models[i].save(out + "/" + l + "." + to_string(step) + ".txt", numbers);
     });
-    for (size_t i = 0; i < LANGS.size(); i++) cout << LANGS[i] << " mean precision" << told[i] << endl;
+    // By models that have not seen the language, and by those that have not seen the word.
+    vector<string> told(all.size());
+    each(all.size(), [&](size_t i) {
+        auto& t = *all[i].second;
+        vector<double> p[] = {believe(models[at(targets, t.lang)], *t.sheet), believe(models[at(targets, "half0")], *t.sheet), believe(models[at(targets, "half1")], *t.sheet)};
+        for (size_t k = 0; k < p[1].size(); k++)
+            if (t.half[k]) p[1][k] = p[2][k];
+        told[i] = t.lang + " mean precision " + to_string(precision(t, p[0])).substr(0, 5) + ", if the language is known " + to_string(precision(t, p[1])).substr(0, 5);
+    });
+    for (auto& t : told) cout << t << endl;
 }
 
 /// The third step: which relatives stand first. Lists of a language, and which words of them should stand first: those that the editors of
@@ -496,66 +519,81 @@ static void decide(int step, const string& lists, const string& judged, const st
 static void order(const string& lists, const string& out, const Strings& folders) {
     struct List {
         string lang;
-        Examples e;
+        array<Examples, 2> e;
     };
     vector<List> all;
     Strings langs = LANGS;
     langs.insert(langs.end(), MORE.begin(), MORE.end());
     for (auto& lang : langs) {
-        Named editors = named(lists + "/editors.tsv", lang), made = named(lists + "/made.tsv", lang), common = named(lists + "/common.tsv", lang);
+        Named editors = named(lists + "/editors.tsv", lang), made = named(lists + "/made.tsv", lang), common = named(lists + "/common.tsv", lang), halves = named(lists + "/halves.tsv", lang);
         for (auto& folder : folders) {
             ifstream f(folder + "/" + lang + ".top.tsv");
             unordered_map<string, vector<size_t>> of;
             Examples one;
             vector<array<bool, 3>> right;
+            vector<uint8_t> half;
             for (Strings s; next(f, s);) {
                 auto n = editors.find(s[0]), m = made.find(s[0]), c = common.find(s[0]);
                 bool enough = n != editors.end() && n->second.size() >= 3;
+                if (s.size() != ORDER.size() + 3) throw runtime_error(folder + " " + lang + " has other numbers");
                 if (stof(s[2]) < 0.2 || (!enough && m == made.end() && c == common.end())) continue;
                 of[s[0]].push_back(right.size());
                 one.x.push_back(stof(s[2]));
                 // The next number is the place that it had.
                 for (size_t i = 4; i < s.size(); i++) one.x.push_back(stof(s[i]));
+                half.push_back(::half(halves, s[0]));
                 right.push_back({n != editors.end() && n->second.count(s[1]), m != made.end() && m->second.count(s[1]), c != common.end() && c->second.count(s[1])});
             }
             if (right.empty()) continue;
-            // Each list is there three times, once for each question.
-            List l{lang, {}};
+            // The three questions about each list.
+            size_t n = right.size();
+            vector<double> yes(n), weight(n);
             for (int what = 0; what < 3; what++) {
-                Examples e;
                 double sum = 0;
+                vector<double> here(n);
                 for (auto& [w, lines] : of) {
                     double hits = 0;
                     for (size_t i : lines) hits += right[i][what];
-                    auto n = editors.find(w);
-                    double weight = 0;
-                    if (what == 0 && n != editors.end() && n->second.size() >= 3) weight = 1 / sqrt(max(1.0, hits));
-                    if (what && hits) weight = 1 / sqrt(what == 1 ? lines.size() : hits);
-                    if (weight == 0) continue;
-                    for (size_t i : lines) {
-                        e.x.insert(e.x.end(), one.x.begin() + i * ORDER.size(), one.x.begin() + (i + 1) * ORDER.size());
-                        e.y.push_back(right[i][what]);
-                        e.weight.push_back(weight);
-                        sum += weight;
-                    }
+                    auto e = editors.find(w);
+                    double much = 0;
+                    if (what == 0 && e != editors.end() && e->second.size() >= 3) much = 1 / sqrt(max(1.0, hits));
+                    if (what && hits) much = 1 / sqrt(what == 1 ? lines.size() : hits);
+                    for (size_t i : lines) here[i] = much, sum += much;
                 }
-                for (auto& w : e.weight) w *= array<double, 3>{1, BASE, COMMON}[what] * 1e4 / sum;
-                l.e.add(e);
+                for (size_t i = 0; i < n; i++) {
+                    here[i] *= array<double, 3>{1, BASE, COMMON}[what] * 1e4 / max(sum, 1e-9);
+                    weight[i] += here[i], yes[i] += here[i] * right[i][what];
+                }
             }
+            List l{lang, {}};
+            for (size_t i = 0; i < n; i++)
+                if (weight[i] > 0) {
+                    Examples& e = l.e[half[i]];
+                    e.x.insert(e.x.end(), one.x.begin() + i * ORDER.size(), one.x.begin() + (i + 1) * ORDER.size());
+                    e.y.push_back(yes[i] / weight[i]);
+                    e.weight.push_back(weight[i]);
+                }
             all.push_back(std::move(l));
         }
     }
-    How how{200, 15, 0.06, 5, 60, vector<int>(ORDER.size())};
-    how.way[0] = how.way[1] = 1;
+    How how{200, 15, 0.06, 5, 30, vector<int>(ORDER.size())};
+    how.way[0] = how.way[1] = how.way[at(ORDER, "called")] = 1;
     vector<int> numbers(ORDER.size());
     iota(numbers.begin(), numbers.end(), 0);
-    langs.push_back("all");
-    each(langs.size(), [&](size_t i) {
-        Examples e;
-        for (auto& l : all)
-            if (l.lang != langs[i]) e.add(l.e);
-        Learner(e, how).learn(e).save(out + "/" + langs[i] + ".3.txt", numbers);
-    });
+    for (auto& m : OTHERS) langs.push_back(m);
+    // Some of them at a time, as millions of lines take much memory.
+    for (size_t from = 0; from < langs.size(); from += 6)
+        each(min<size_t>(6, langs.size() - from), [&](size_t i) {
+            const string& lang = langs[from + i];
+            Examples e;
+            for (auto& l : all)
+                for (int h = 0; h < 2; h++)
+                    if (l.lang != lang && h != without(lang)) e.add(l.e[h]);
+            Learner learner(e, how);
+            // It has them in its own way now.
+            vector<float>().swap(e.x);
+            learner.learn(e).save(out + "/" + lang + ".3.txt", numbers);
+        });
 }
 
 int main(int n, char** v) {

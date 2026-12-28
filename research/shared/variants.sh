@@ -1,7 +1,7 @@
 #!/bin/bash
 # Webs with other numbers side by side, to see which matter: out of the dictionaries that auf has bought and out of the free ones. What comes out of
 # the first stays on the Mac, only numbers and the lists of a few words are printed.
-# variants.sh <models: folder in/x> <name> own|free <languages> <knobs>…       (knobs: "few:12,each:3")
+# variants.sh <models: folder in/x> <name> own|free <languages> <knobs>…       (knobs: "kins:8,crowd:40")
 set -u
 W=/Users/art42/work/notadict-shared
 S=$W/target/release/examples/shared

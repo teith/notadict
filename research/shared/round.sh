@@ -20,7 +20,7 @@ cargo build --release -p dict-core --example shared 2>&1 | tail -30
 c++ -O3 -std=c++17 -pthread $R/teach.cpp -o $W/teach || exit 1
 rm -rf $out $trees
 mkdir -p $out $trees $W/in/lists
-for l in akin editors made common; do gzip -dc $R/lists/$l.tsv.gz > $W/in/lists/$l.tsv; done
+for l in akin editors made common halves; do gzip -dc $R/lists/$l.tsv.gz > $W/in/lists/$l.tsv; done
 cp $R/lists/*.tsv.gz $W/in/
 
 # web <free|own> <part of the dictionaries> <folder> <languages> [options]
@@ -40,7 +40,7 @@ web() {
     0.*) awk -v s=${part#*-} -v q=${part%-*} 'BEGIN { srand(s) } rand() < q' $to/all.txt > $to/dicts.txt ;;
     *) cp $to/all.txt $to/dicts.txt ;;
   esac
-  $S web $from $to/dicts.txt $to --langs=$langs --asked=$W/in/words-fold.tsv "$@" > $to/log.txt 2>&1
+  $S web $from $to/dicts.txt $to --langs=$langs --asked=$W/in/words-fold.tsv "$@" > $to/log.txt 2>&1 || tail -3 $to/log.txt
   rm -f $to/*.web
   echo "$whose $part $(date +%T): $(wc -l < $to/dicts.txt) dictionaries, $(cat $to/???.tsv $to/*.top.tsv 2> /dev/null | wc -l) lines, $(tail -2 $to/log.txt | head -1 | cut -c1-70)"
 }
@@ -59,15 +59,16 @@ echo "order $(date +%T)"
 for part in all 0.25-1 0.25-2 0.12-1 0.12-2; do for whose in free own; do web $whose $part $out/3/$whose-$part $eleven --models=$trees "$@"; done; done
 $W/teach order $W/in/lists $R/eye $trees $out/3/free-* $out/3/own-* || exit 1
 echo "lists $(date +%T)"
-for part in all small; do web free $part $out/free/$part $eleven --models=$trees $([ $part = all ] && echo --why) "$@"; done
+for part in all small; do web free $part $out/free/$part $eleven --models=$trees "$@"; done
 for part in all new; do web own $part $out/own/$part $eleven --models=$trees "$@"; done
+for whose in free own; do bash $R/known.sh $(basename $trees) $whose $(basename $out)/$whose/known "$@"; done
+tar czf $W/in/models-$(basename $trees).tar.gz -C $W/in $(basename $trees) && ls -la $trees/*.txt $W/in/models-$(basename $trees).tar.gz | awk '{ print $5, $9 }'
 for whose in free own; do
   for folder in $out/$whose/*; do
     part=$(basename $folder)
     echo "== $whose $part"
     langs=$(ls $folder/*.top.tsv | sed 's|.*/||; s|\.top\.tsv||' | paste -sd, -)
-    python3 $R/measure.py $W/parts/lists-$whose.tsv.gz $part $folder $W/in/editors.tsv.gz $langs
+    python3 $R/measure.py $W/parts/lists-$whose.tsv.gz ${part/known/all} $folder $W/in/editors.tsv.gz $langs
   done
 done
-tar czf $W/trees.tar.gz -C $trees . && ls -la $trees $W/trees.tar.gz
 echo "end $(date +%T)"

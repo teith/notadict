@@ -273,47 +273,20 @@ pub fn weigh(all: &[(usize, Vec<u64>)]) -> Vec<f32> {
     (0..all.len()).map(of).collect()
 }
 
-/// A pair of words is judged as if no more than so many dictionaries had both, and of those that lead to one language no
-/// more than so many: they say as much as that many of them would on average. Synonyms with a few letters in common have
-/// a common translation in five of a hundred dictionaries just as well as in one of ten, and five voices are not more
-/// than one then. In the science of living things the wealth of two woods is compared so, by samples of one size.
-const FEW: f32 = 12.0;
-const EACH: f32 = 3.0;
-/// Languages that dictionaries lead to have numbers below that.
-const TONGUES: usize = 64;
-
 /// Which dictionaries tell of a word.
 #[derive(Default)]
 pub struct Masks {
     width: usize,
     bits: Vec<u64>,
-    /// The weight of each, and the number of the language that it leads to.
-    sources: Vec<(f32, usize)>,
-    few: f32,
-    /// The most of each language.
-    each: Vec<f32>,
-}
-/// What counts of all that the dictionaries say that have both words of a pair.
-struct Sample {
-    /// Which part of those that lead to each language.
-    of: [f32; TONGUES],
-    /// How many dictionaries it stands for, and which part of all of them that is.
-    both: f32,
-    part: f32,
+    /// How much each of them counts.
+    weights: Vec<f32>,
 }
 impl Masks {
-    /// `all`: the weight of each, the number of the language that it leads to, and the words that it tells of. `own`: the
-    /// number of the language of these words.
-    pub fn new(words: usize, all: &[(f32, usize, &[u64])], own: Option<usize>) -> Masks {
+    /// `all`: the weight of each, and the words that it tells of.
+    pub fn new(words: usize, all: &[(f32, &[u64])]) -> Masks {
         let width = all.len().div_ceil(64).max(1);
-        let most = |name: &str, usual: f32| Some(knob(name, usual)).filter(|n| *n > 0.0).unwrap_or(f32::MAX);
-        let sources = all.iter().map(|x| (x.0, x.1 % TONGUES)).collect();
-        let mut each = vec![most("each", EACH); TONGUES];
-        if let Some(own) = own {
-            each[own % TONGUES] = most("same", knob("each", EACH));
-        }
-        let mut masks = Masks { width, bits: vec![0; words * width], sources, few: most("few", FEW), each };
-        for (s, (_, _, seen)) in all.iter().enumerate() {
+        let mut masks = Masks { width, bits: vec![0; words * width], weights: all.iter().map(|x| x.0).collect() };
+        for (s, (_, seen)) in all.iter().enumerate() {
             for (i, x) in seen.iter().enumerate() {
                 bits(*x).for_each(|b| masks.bits[(i * 64 + b) * width + s / 64] |= 1 << (s % 64));
             }
@@ -330,27 +303,9 @@ impl Masks {
     fn count(&self, a: u32, b: u32) -> u32 {
         self.both(a, b).map(|x| x.count_ones()).sum()
     }
-    fn sample(&self, a: u32, b: u32) -> Sample {
-        let (mut of, mut all) = ([0f32; TONGUES], 0.0);
-        for (i, x) in self.both(a, b).enumerate() {
-            for s in bits(x) {
-                let (weight, to) = self.sources[i * 64 + s];
-                of[to] += weight;
-                all += weight;
-            }
-        }
-        if all <= 1.0 {
-            return Sample { of: [1.0; TONGUES], both: all, part: 1.0 };
-        }
-        let mut both = 0.0;
-        for (x, most) in of.iter_mut().zip(&self.each).filter(|x| *x.0 > 0.0) {
-            let part = (most / *x).min(1.0);
-            both += *x * part;
-            *x = part;
-        }
-        let part = (self.few / both).min(1.0);
-        of.iter_mut().for_each(|x| *x *= part);
-        Sample { of, both: both * part, part: both * part / all }
+    /// How much those count that tell of both.
+    fn weight(&self, a: u32, b: u32) -> f32 {
+        self.both(a, b).enumerate().flat_map(|(i, x)| bits(x).map(move |s| i * 64 + s)).map(|s| self.weights[s]).sum()
     }
 }
 
@@ -793,8 +748,7 @@ impl Letters {
         let pairs = |two: bool| -> Vec<(u32, u32)> {
             gather(share(threads, words.len(), 1024, Vec::new, |out, a| {
                 let a = a as u32;
-                let twice = |b: u32, n: u8| n >= 2 && n as f32 * t.masks.sample(a, b).part >= 2.0;
-                out.extend(t.links.of(a).filter(|(b, n)| *b > a && twice(*b, *n) == two).map(|(b, _)| (a, b)));
+                out.extend(t.links.of(a).filter(|(b, n)| *b > a && (*n >= 2) == two).map(|(b, _)| (a, b)));
             }))
         };
         let mut akin = pairs(true);
@@ -912,20 +866,16 @@ pub const EXPLAINS: u8 = 1;
 pub const FAMILY: u8 = 2;
 pub const MEANING: u8 = 3;
 pub const OTHER: u8 = 4;
-/// How many dictionaries state each of them of a pair, in the steps of [`TIMES`].
+/// Which of them any dictionary states of a pair, a bit for each.
 #[derive(Clone, Copy, Default)]
-pub struct Stated(u16);
-const TIMES: [u32; 8] = [0, 1, 2, 3, 5, 9, 17, 40];
+pub struct Stated(u8);
 impl Stated {
-    /// `all`: a kind for each dictionary that states it.
+    /// `all`: the kinds, each as often as it comes.
     pub fn new(all: impl Iterator<Item = u8>) -> Stated {
-        let mut times = [0; 5];
-        all.for_each(|kind| times[kind as usize] += 1);
-        Stated((0..5).fold(0, |s, kind| s | (TIMES.partition_point(|n| *n <= times[kind]) as u16 - 1) << (3 * kind)))
+        Stated(all.fold(0, |s, kind| s | 1 << kind))
     }
-    /// How likely one of the dictionaries states it when only a part of them is asked.
-    fn by(self, kind: u8, part: f32) -> f32 {
-        1.0 - (1.0 - part).powi(TIMES[(self.0 >> (3 * kind) & 7) as usize] as i32)
+    pub(super) fn says(self, kind: u8) -> bool {
+        self.0 >> kind & 1 != 0
     }
 }
 
@@ -1147,9 +1097,9 @@ impl Tongue {
         from..first(from, self.back.len(), |i| word(i).ends_with(with))
     }
 
-    /// How likely two words get a rare text in common from one of the few dictionaries that a pair is judged by.
+    /// Whether a dictionary gives two words a rare text in common.
     fn linked(&self, a: u32, b: u32) -> f32 {
-        self.links.get(a, b).map_or(0.0, |n| 1.0 - (1.0 - self.masks.sample(a, b).part).powi(n as i32))
+        self.links.get(a, b).is_some() as u8 as f32
     }
 
     /// The logarithm of the odds that two words are akin, quickly.
@@ -1160,8 +1110,7 @@ impl Tongue {
             return -5.0;
         }
         let (x, y) = (self.words.get(a as usize), self.words.get(b as usize));
-        let part = self.masks.sample(a, b).part;
-        let (both, times) = (self.masks.count(a, b) as f32 * part, self.links.get(a, b).unwrap_or(0) as f32 * part);
+        let (both, times) = (self.masks.count(a, b) as f32, self.links.get(a, b).unwrap_or(0) as f32);
         let own = ((both > 0.0) as u8 as f32, self.linked(a, b));
         let whole = self.turns.hit(x, y, own);
         let part = if pa + pb > 0 { self.turns.hit(&x[pa..], &y[pb..], if pa == pb { own } else { (0.0, 0.0) }) } else { whole };
@@ -1293,50 +1242,30 @@ impl Told {
         self.0[i] as f32 * STEPS[i]
     }
 }
-/// The greatest of some numbers and the next one, on average, when each of them is taken only so often.
-fn greatest(all: &mut [(f32, f32)]) -> (f32, f32) {
-    all.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
-    let (mut best, mut next) = (0.0, 0.0);
-    // How likely none of those before was taken, and just one of them.
-    let (mut none, mut one) = (1.0, 0.0);
-    for (x, part) in all.iter() {
-        best += x * part * none;
-        next += x * part * one;
-        (none, one) = (none * (1.0 - part), one * (1.0 - part) + none * part);
-    }
-    (best, next)
-}
 /// `sources`: the weight of each and the number of the language that it leads to.
 pub fn told(t: &Tongue, mut hints: Vec<Hint>, sources: &[(f32, usize)], threads: usize) -> Pairs<Told> {
     /// So many hints for a thread at a time, and the rest of the last pair.
     const AT_ONCE: usize = 100_000;
-    type Heard = [Vec<(f32, f32)>; 3];
     type Pieces = Vec<(usize, Vec<(u32, u32, Told)>)>;
     hints.sort_unstable_by_key(|h| h.pair);
-    let sum = |run: &[Hint], all: &mut Heard| {
-        let counts = t.masks.sample((run[0].pair >> 32) as u32, run[0].pair as u32);
-        let mut x = [0f32; 11];
-        let mut silent = [1f32; TONGUES];
-        all.iter_mut().for_each(Vec::clear);
+    let sum = |run: &[Hint]| {
+        let (mut x, mut languages) = ([0f32; 11], 0u64);
         for h in run {
             let (weight, to) = sources[h.source as usize];
-            let part = counts.of[to % TONGUES];
-            let weight = weight * part;
             let (text, kin) = (h.text as f32 / 10.0, h.kin as f32 / 10.0);
             let (said, akin) = (text >= SAID, kin >= KIN);
             x[0] += if said { weight } else { 0.0 };
             x[1] += weight * text;
+            (x[2], x[3]) = if text > x[2] { (text, x[2]) } else { (x[2], x[3].max(text)) };
             x[4] += if akin { weight } else { 0.0 };
             x[5] += weight * kin;
+            (x[6], x[7]) = (x[6].max(kin), x[7].max(h.likely as f32 / 255.0));
             if said || akin {
                 x[8] += weight;
-                silent[to % TONGUES] *= 1.0 - part;
+                languages |= 1 << (to % 64);
             }
-            all.iter_mut().zip([text, kin, h.likely as f32 / 255.0]).for_each(|(all, x)| all.push((x, part)));
         }
-        (x[2], x[3]) = greatest(&mut all[0]);
-        (x[6], x[7]) = (greatest(&mut all[1]).0, greatest(&mut all[2]).0);
-        (x[9], x[10]) = (silent.iter().map(|s| 1.0 - s).sum(), run[0].surprise as f32 / 10.0);
+        (x[9], x[10]) = (languages.count_ones() as f32, run[0].surprise as f32 / 10.0);
         Told(std::array::from_fn(|i| (x[i] / STEPS[i]).round().clamp(0.0, 255.0) as u8))
     };
     let mut cuts = vec![0];
@@ -1347,13 +1276,13 @@ pub fn told(t: &Tongue, mut hints: Vec<Hint>, sources: &[(f32, usize)], threads:
         }
         cuts.push(to);
     }
-    let parts = share(threads, cuts.len() - 1, 1, || (Pieces::new(), Heard::default()), |(out, all), i| {
+    let parts = share(threads, cuts.len() - 1, 1, Pieces::new, |out, i| {
         let runs = hints[cuts[i]..cuts[i + 1]].chunk_by(|a, b| a.pair == b.pair);
-        out.push((i, runs.map(|r| ((r[0].pair >> 32) as u32, r[0].pair as u32, sum(r, all))).collect()));
+        out.push((i, runs.map(|r| ((r[0].pair >> 32) as u32, r[0].pair as u32, sum(r))).collect()));
     });
     drop(hints);
     // Gone through several times, but added up once.
-    let mut all = gather(parts.into_iter().map(|p| p.0).collect());
+    let mut all = gather(parts);
     all.sort_unstable_by_key(|p| p.0);
     Pairs::new(t.words.len(), || all.iter().flat_map(|p| p.1.iter().copied()))
 }
@@ -1606,11 +1535,11 @@ impl Tongue {
         let inner = if pa + pb > 0 { self.turns.hit(&x[pa..], &y[pb..], if pa == pb { own } else { (0.0, 0.0) }) } else { whole };
         let starts = if same { (0.0, 0.0) } else { self.turns.beginning(&x[..pa], &y[..pb]) };
         let rate = |(t, l): (f32, f32)| (l + 0.3) / (t + 3.0);
-        let counts = self.masks.sample(w, c.word);
-        let (both, d) = (counts.both, counts.both + 1.0);
+        let both = self.masks.weight(w, c.word);
+        let d = both + 1.0;
         let stated = self.stated.get(w, c.word).unwrap_or_default();
         // That one word is a form of the other, or of one family, is said by few dictionaries, and these know it.
-        let said = |kinds: &[u8]| kinds.iter().map(|k| stated.by(*k, 1.0)).fold(0.0, f32::max);
+        let said = |kinds: &[u8]| yes(kinds.iter().any(|k| stated.says(*k)));
         let way = |w: Way| yes(!none && c.way == w);
         // What one word has before the other, and what both begin with but do not owe to a common root.
         let (long, short) = if x.len() > y.len() { (x, y) } else { (y, x) };
@@ -1629,8 +1558,8 @@ impl Tongue {
             one.min(two), one.max(two), surprise, score / least, yes(pa.max(pb) > 0), yes(pa.min(pb) > 0), yes(same),
             whole.0.ln_1p(), rate(whole), whole.1.min(20.0), inner.0.ln_1p(), rate(inner), inner.1.min(20.0), starts.0.ln_1p(), rate(starts),
             both.min(12.0), t.get(0).min(6.0), t.get(0) / d, t.get(1) / d, t.get(2), t.get(3), t.get(4).min(6.0), t.get(4) / d, t.get(5) / d, t.get(6), t.get(7), t.get(8) / d, (both - t.get(8)).min(12.0), t.get(9).min(8.0),
-            said(&[FAMILY, MEANING, OTHER]), stated.by(EXPLAINS, counts.part), said(&[FORM]), c.seen[0], c.seen[1], entire, cut as f32, support, rare,
-            said(&[FAMILY]), stated.by(MEANING, counts.part), trust,
+            said(&[FAMILY, MEANING, OTHER]), said(&[EXPLAINS]), said(&[FORM]), c.seen[0], c.seen[1], entire, cut as f32, support, rare,
+            said(&[FAMILY]), said(&[MEANING]), trust,
         ];
         Item { word: c.word, from: c.from, x }
     }
@@ -1884,7 +1813,7 @@ impl Tongue {
     }
     /// In how many of the dictionaries a word is, and how many of the sources say something of it, both as parts.
     pub(super) fn heard_of(&self, w: u32) -> [f32; 2] {
-        [self.known[w as usize] as f32 / self.dicts, self.masks.count(w, w) as f32 / self.masks.sources.len().max(1) as f32]
+        [self.known[w as usize] as f32 / self.dicts, self.masks.count(w, w) as f32 / self.masks.weights.len().max(1) as f32]
     }
 }
 /// What the place of a relative in the list depends on besides how likely it is.
@@ -1919,20 +1848,13 @@ pub(super) fn var(data: &mut &[u8]) -> Option<u32> {
 mod tests {
     use super::*;
 
-    /// Forty dictionaries that lead to ten languages count as twelve.
     #[test]
-    fn many_dictionaries_count_as_few() {
-        let all: Vec<(f32, usize, &[u64])> = (0..40).map(|i| (1.0, i % 10, &[0b11u64][..])).collect();
-        let s = Masks::new(2, &all, None).sample(0, 1);
-        for (is, should) in [(s.both, 12.0), (s.part, 0.3), (s.of[3], 0.3)] {
-            assert!((is - should).abs() < 1e-4, "{is} {should}");
-        }
-        let s = Masks::new(2, &all[..5], None).sample(0, 1);
-        assert_eq!((s.both, s.part), (5.0, 1.0));
-        assert_eq!(greatest(&mut [(3.0, 1.0), (5.0, 1.0), (4.0, 1.0)]), (5.0, 4.0));
-        assert_eq!(greatest(&mut [(2.0, 0.5), (4.0, 0.5)]), (2.5, 0.5));
+    fn what_dictionaries_say_of_a_pair() {
+        let all: [(f32, &[u64]); 3] = [(1.0, &[0b11]), (0.5, &[0b11]), (1.0, &[0b01])];
+        let m = Masks::new(2, &all);
+        assert_eq!((m.weight(0, 1), m.count(0, 1), m.count(0, 0), m.any(0, 1)), (1.5, 2, 3, true));
         let s = Stated::new([MEANING, FAMILY, MEANING].into_iter());
-        assert_eq!((s.by(FAMILY, 1.0), s.by(FORM, 1.0), s.by(MEANING, 0.5)), (1.0, 0.0, 0.75));
+        assert_eq!([FAMILY, MEANING, FORM].map(|k| s.says(k)), [true, true, false]);
     }
 
     /// "un" leaves words when it is taken away, "con" what others leave too, "ve" and "co" do so once in a while.

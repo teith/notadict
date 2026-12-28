@@ -33,6 +33,13 @@ def fold(s):
     return " ".join("".join(out).split())
 
 
+def score(row, right):
+    """Which part of the right words is among the first 10, 20, 40 and 80, and nDCG of the first 20."""
+    hits, n = [w in right for w in row], len(right)
+    best = sum(1 / math.log2(i + 2) for i in range(min(20, n)))
+    return [sum(hits[:k]) / min(k, n) for k in (10, 20, 40, 80)] + [sum(1 / math.log2(i + 2) for i, h in enumerate(hits[:20]) if h) / best]
+
+
 if __name__ == "__main__":
     answers, which, web, editors = sys.argv[1:5]
     langs = sys.argv[5].split(",") if len(sys.argv) > 5 else sorted(f[:3] for f in os.listdir(web) if f.endswith(".top.tsv"))
@@ -64,11 +71,6 @@ if __name__ == "__main__":
             for line in lines(parts):
                 lang, word, words = line.rstrip("\n").split("\t")
                 of[lang, word] = set(words.split("|"))
-
-    def score(row, right):
-        hits, n = [w in right for w in row], len(right)
-        best = sum(1 / math.log2(i + 2) for i in range(min(20, n)))
-        return [sum(hits[:k]) / min(k, n) for k in (10, 20, 40, 80)] + [sum(1 / math.log2(i + 2) for i, h in enumerate(hits[:20]) if h) / best]
 
     both, hard, base, often = (collections.defaultdict(list) for _ in range(4))
     for lang in langs:

@@ -454,9 +454,8 @@ impl Engine {
         }
         let named = [0, 1].map(|i| net::joined(n, all.iter_mut().filter(|a| a.weight >= COUNTS).flat_map(|a| std::mem::take(&mut a.named[i])).collect()));
         stated.extend(all.iter_mut().map(|a| (a.weight, std::mem::take(&mut a.stated))).filter(|a| a.0 >= COUNTS).map(|a| a.1));
-        let number = |l: &str| names.binary_search_by(|n| n[..].cmp(l)).ok();
-        let told: Vec<(f32, usize, &[u64])> = all.iter().filter(|a| a.weight >= COUNTS).map(|a| (a.weight, number(&a.to).unwrap(), &a.voice.seen[..])).collect();
-        t.masks = Masks::new(n, &told, number(lang));
+        let told: Vec<(f32, &[u64])> = all.iter().filter(|a| a.weight >= COUNTS).map(|a| (a.weight, &a.voice.seen[..])).collect();
+        t.masks = Masks::new(n, &told);
         drop(told);
         let links = share(threads, all.len(), 1, Vec::new, |out, i| {
             if all[i].weight >= COUNTS {

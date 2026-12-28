@@ -10,5 +10,6 @@ Each line has a language, a word and others, `word|word`:
 - `made.tsv.gz`: those that it is made of ("decide" for "decision"), for the same.
 - `common.tsv.gz`: those of `akin.tsv.gz` (here of ten languages) that are common words, once in a million or oftener by [wordfreq](https://github.com/rspeer/wordfreq) 3.1 of Robyn Speer. Its data are under CC BY-SA 4.0 too, and stand on the freely available SUBTLEX lists of Marc Brysbaert and others, [OpenSubtitles](http://www.opensubtitles.org/), Wikipedia and [Google Books Ngrams](http://books.google.com/ngrams). The order learns from them.
 - `twins.tsv.gz`: words that only marks tell apart, with a column more for how they are written.
+- `halves.tsv.gz`: the words asked for in two halves, 0 and 1, families together: trees that one half has taught are judged by the other.
 
 The words asked for are those of `words-fold.tsv`, see [docs/SHARED.md](../../../docs/SHARED.md). Nothing of these files is in the app.

@@ -8,12 +8,14 @@ S=$W/target/release/examples/shared
 R=$W/src/research/shared
 models=$W/in/$1
 out=$W/$2
-rm -rf $out
 mkdir -p $out
-python3 $R/sample.py $W/dump-own $W/own $out/own 142 7 > $out/dicts.txt || exit 1
+# Once prepared they stay for the next models.
+if [ ! -d $out/cache-2 ]; then
+  python3 $R/sample.py $W/dump-own $W/own $out/own 142 7 > $out/dicts.txt || exit 1
+  for mode in 0 2; do /usr/bin/time -l $S prepare $out/own $out/cache-$mode --mode=$mode > $out/prepare-$mode.txt 2>&1; done
+fi
 echo "$(wc -l < $out/dicts.txt) dictionaries, $(du -shL $out/own | cut -f1)"
 for mode in 0 2; do
-  /usr/bin/time -l $S prepare $out/own $out/cache-$mode --mode=$mode > $out/prepare-$mode.txt 2>&1
   echo "== prepared, mode $mode"
   grep -E "^in all|maximum resident| real" $out/prepare-$mode.txt
 done

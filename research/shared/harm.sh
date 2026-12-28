@@ -23,5 +23,3 @@ run five-each $W/$name/five.tsv --knobs=copies:0
 sort -u $W/$name/more.tsv | awk -F'\t' '{ print $0 "\t1" }' > $W/$name/wrong.tsv
 cat $D $W/$name/wrong.tsv > $W/$name/shifted.tsv
 run shifted $W/$name/shifted.tsv
-tar czf $W/$name.tar.gz -C $W --exclude='._*' --exclude='*.web' $name
-ls -la $W/$name.tar.gz

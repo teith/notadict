@@ -5,12 +5,15 @@ linguists.py families <folder> <language>…: these and Universal Derivations 1.
     families, <folder>/<language>.families, the words that the editors name at a word, <folder>/<language>.editors, and those
     that a word is made of, <folder>/<language>.made
 linguists.py made <folder> <words.tsv> <out.tsv.gz> <language>…: the last ones for single words (language and word in a line)
-linguists.py akin <folder> <words.tsv> <out.tsv.gz> <language>…: everything that the lists hold together with single words, for
-    wordless.py
+linguists.py akin <folder> <words.tsv> <out.tsv.gz> <language>…: everything that the lists hold together with single words
 linguists.py common <akin.tsv.gz> <out.tsv.gz> <language>…: those of them that are common words, once in a million or oftener, as
     wordfreq counts (pip install wordfreq)
+linguists.py halves <words.tsv> <out.tsv.gz> <akin.tsv.gz>…: puts the words of each language into two halves, 0 and 1, and never two of a
+    family into different ones: trees that one half has taught are judged by the other
 """
-import collections, glob, gzip, json, os, pickle, re, sys, unicodedata, urllib.request
+import collections, glob, gzip, json, os, pickle, re, sys, unicodedata, urllib.request, zlib
+
+from lines import lines
 
 SOURCE = "https://huggingface.co/datasets/DataDock/wiktextract/resolve/main/2026-10-01.jsonl.gz"
 CODE = dict(ara="ar", ces="cs", deu="de", ell="el", eng="en", fin="fi", fra="fr", hun="hu", ita="it", lat="la", nld="nl", pol="pl", por="pt", rus="ru", spa="es", swe="sv", tur="tr")
@@ -275,6 +278,31 @@ if __name__ == "__main__":
                 some = [x for x in all_.split("|") if often.get(lang, {}).get(x, 0) >= 1e-6]
                 if len(some) >= 3:
                     g.write(f"{lang}\t{w}\t{'|'.join(some)}\n")
+    elif sys.argv[1] == "halves":
+        words, out, *lists = sys.argv[2:]
+        head = {tuple(line.rstrip("\n").split("\t")[:2]): None for line in lines(words)}
+
+        def first(w):
+            while head[w]:
+                w = head[w]
+            return w
+
+        for lang, w, all_ in (line.rstrip("\n").split("\t") for path in lists for line in lines(path)):
+            for x in all_.split("|") if (lang, w) in head else ():
+                if (lang, x) in head and (a := first((lang, w))) != (b := first((lang, x))):
+                    head[a] = b
+        of = collections.defaultdict(list)
+        for w in sorted(head):
+            of[first(w)].append(w)
+        # The large ones first, each to the half that has less.
+        size = collections.Counter()
+        with gzip.open(out, "wt", encoding="utf-8") as f:
+            for family in sorted(of.values(), key=lambda all_: (-len(all_), zlib.crc32(all_[0][1].encode()))):
+                lang = family[0][0]
+                half = int(size[lang, 1] < size[lang, 0])
+                size[lang, half] += len(family)
+                f.writelines(f"{lang}\t{w}\t{half}\n" for _, w in family)
+        print(*(f"{lang} {n}" for (lang, half), n in sorted(size.items())))
     else:
         for lang in sys.argv[3:]:
             families(sys.argv[2], lang)

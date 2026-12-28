@@ -14,7 +14,7 @@
 //! texts: 32 words each without what they have in common with the one before; for each two bytes: how many dictionaries
 //!        have it, which part of the sources say something of it; then for each the word that it is a form of
 //! table of the rows: u32 place of the block | blocks, packed: how many relatives each word has | how far they are from
-//!        one another in the list | how likely | where the piece begins | how long it is
+//!        one another in the list | how likely, and whether an article names it | where the piece begins | how long it is
 //! table and blocks of the words of the same meaning: how many each word has | how far they are from it | in how many
 //!        languages the two are one word, and whether a dictionary calls them synonyms | the number of the meaning
 //! words that only marks tell apart, packed, see [`Goes::write`]
@@ -24,7 +24,7 @@ use super::{
     family::{Map, SHORT},
     forms::{Rule, NONE},
     same::Same,
-    shared::{has, likely, put_var, shape, step, sure, var, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, LIKELY, NEW, UNSEEN},
+    shared::{has, likely, put_var, shape, step, sure, var, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, FAMILY, LIKELY, NEW, UNSEEN},
     twins::{Goes, Marks},
 };
 use crate::{bad, io::read_vec, Result, Source};
@@ -35,11 +35,12 @@ use std::{
     sync::Mutex,
 };
 
-const MAGIC: &[u8; 8] = b"DICTWEB6";
+const MAGIC: &[u8; 8] = b"DICTWEB7";
 const HEAD: u64 = 40;
 /// Words in a block.
 const BLOCK: usize = 32;
-/// Set beside the number of languages if a dictionary calls two words synonyms.
+/// Set beside the number of languages if a dictionary calls two words synonyms, and beside how likely a relative is if an article has
+/// the one word among the relatives of the other.
 const NAMED: u8 = 128;
 
 fn zigzag(n: i64) -> u32 {
@@ -111,7 +112,8 @@ pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), goes
             for (c, p, piece) in row {
                 put_var(&mut columns[1], last.map_or_else(|| zigzag(c as i64 - i as i64), |l: u32| c - l - 1));
                 last = Some(c);
-                columns[2].push(step(p));
+                let named = t.stated.get(i as u32, c).is_some_and(|s| s.says(FAMILY));
+                columns[2].push(step(p) | if named { NAMED } else { 0 });
                 columns[3].push(piece.from);
                 columns[4].push(piece.n);
             }
@@ -156,6 +158,8 @@ struct Text {
 struct Relative {
     word: u32,
     likely: f32,
+    /// An article has the one among the relatives of the other.
+    named: bool,
     piece: Piece,
 }
 /// A relative of a word: how likely it is, its place in the list, and what that place depends on.
@@ -163,7 +167,7 @@ pub struct Near {
     pub word: String,
     pub likely: f32,
     pub place: f32,
-    pub x: [f32; 12],
+    pub x: [f32; 13],
     /// Its forms that are relatives too.
     pub forms: Vec<String>,
     /// If marks make several words of it, those of the ones that go with the word asked for.
@@ -322,7 +326,7 @@ impl Web {
             let n = var(&mut rest)?;
             let word = last.map_or_else(|| (w as i64 + back(n)) as u32, |l: u32| l + n + 1);
             last = Some(word);
-            Some(Relative { word, likely: likely(bytes[i]), piece: Piece { from: bytes[all + i], n: bytes[2 * all + i] } })
+            Some(Relative { word, likely: likely(bytes[i] & !NAMED), named: bytes[i] & NAMED != 0, piece: Piece { from: bytes[all + i], n: bytes[2 * all + i] } })
         }).collect()
     }
     /// The number of a folded word.
@@ -428,11 +432,11 @@ impl Web {
             thirds.insert(m.word, third.encode_utf16().collect());
         }
         let x: Vec<u16> = word.encode_utf16().collect();
-        let mut all: Vec<(u32, f32, Ways)> = row.iter().map(|(r, _)| (r.word, r.likely, ways.remove(&(r.word as u64)).unwrap_or_default())).collect();
-        all.extend(ways.iter().filter(|(_, e)| e.best >= NEW).map(|(c, e)| (*c as u32, UNSEEN, *e)));
+        let mut all: Vec<(u32, f32, bool, Ways)> = row.iter().map(|(r, _)| (r.word, r.likely, r.named, ways.remove(&(r.word as u64)).unwrap_or_default())).collect();
+        all.extend(ways.iter().filter(|(_, e)| e.best >= NEW).map(|(c, e)| (*c as u32, UNSEEN, false, *e)));
         let (mut out, mut forms) = (Vec::new(), Vec::new());
         let mut at: HashMap<u32, usize> = HashMap::new();
-        for (c, before, e) in all {
+        for (c, before, named, e) in all {
             let goes = self.goes(w, marks, c);
             if goes == 0 {
                 continue;
@@ -443,7 +447,7 @@ impl Web {
             let p = two.part(&e.numbers(before, inside));
             if p >= least {
                 let (kind, s) = (kind(&x, &y), shape(&x, &y, own.heard, other.heard));
-                let x = [p, before, s[0], s[1], s[2], s[3], s[4], s[5], s[6], ((s[0] + 0.005) / (s[1] + 0.005)).ln(), 0.0, 0.0];
+                let x = [p, before, s[0], s[1], s[2], s[3], s[4], s[5], s[6], ((s[0] + 0.005) / (s[1] + 0.005)).ln(), 0.0, 0.0, named as u8 as f32];
                 at.insert(c, out.len());
                 forms.push(other.main);
                 out.push((kind, Near { word: other.word, place: p, likely: p, x, forms: vec![], ways: self.ways(c, goes) }));
@@ -485,7 +489,7 @@ impl Web {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{family::Words, same, shared::{fact, joined, Masks}};
+    use super::super::{family::Words, same, shared::{fact, joined, Masks, Pairs, Stated}};
     use super::*;
     use std::sync::Arc;
 
@@ -516,9 +520,12 @@ mod tests {
         names.iter().for_each(|w| _ = words.push(&of(w)));
         let known = names.iter().map(|w| if w == "flug" { 2 } else { 1 }).collect();
         let mut t = Tongue::new(words, known, 2, 1);
-        t.masks = Masks::new(names.len(), &[], None);
+        t.masks = Masks::new(names.len(), &[]);
         t.links = joined(names.len(), vec![]);
         t.learn(1);
+        let id = |w: &str| t.find(&of(w)).unwrap();
+        let stated = (id("fliegen"), id("flug"), Stated::new([FAMILY].into_iter()));
+        t.stated = Pairs::new(names.len(), || [stated].into_iter());
         let id = |w: &str| t.find(&of(w)).unwrap();
         let pairs = [("fliegen", "flug", 0.9), ("abflug", "flug", 0.9), ("fliege", "fliegen", 0.5)];
         let mut rows = Rows::new(&t, pairs.map(|(a, b, p)| Rows::pack(id(a), id(b), p)).into(), 10, 1);
@@ -543,6 +550,7 @@ mod tests {
         let row = web.near("fliegen", None, &two, None, 0.5).unwrap();
         assert_eq!(row.iter().map(|r| &r.word[..]).collect::<Vec<_>>(), ["fliege", "flug", "abflug"]);
         assert_eq!((row[2].x[1], row[1].x[2]), (UNSEEN, 1.0));
+        assert_eq!([0, 1, 2].map(|i| row[i].x[12]), [0.0, 1.0, 0.0]);
         assert_eq!((row[0].x[POP], row[1].x[POP]), (1.0 / 3.0, 5.0 / 6.0));
         assert!(web.near("fluss", None, &two, None, 0.5).is_none());
         // Forms have what their words have.
