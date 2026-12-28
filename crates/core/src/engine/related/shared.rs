@@ -21,6 +21,8 @@ const KEEP: f32 = 300.0;
 const TOLD: usize = 16;
 const LIKELY: f32 = 0.3;
 const NONE: u32 = u32::MAX;
+/// To tell a language one word of so many is enough.
+const PART: u64 = 16;
 
 /// A dictionary, the languages it is of, and how much is given for what it says.
 struct Of {
@@ -63,6 +65,59 @@ fn pair(a: u32, b: u32) -> u64 {
 fn parts<'a>(phrase: &'a str, inner: &'a [u64]) -> impl Iterator<Item = u64> + 'a {
     let word = move |w: &&str| !inner.is_empty() && w.len() < phrase.len() && w.chars().count() >= SHORT && w.chars().all(char::is_alphabetic);
     phrase.split(' ').filter(word).map(|w| text(Space::Said, w)).filter(move |k| inner.binary_search(k).is_ok())
+}
+
+/// What is known of each of a few things that take long.
+fn each<T: Send>(threads: usize, n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let mut all = gather(share(threads, n, 1, Vec::new, |out, i| out.push((i, f(i)))));
+    all.sort_by_key(|x| x.0);
+    all.into_iter().map(|x| x.1).collect()
+}
+fn once(mut keys: Vec<u64>) -> Vec<u64> {
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}
+/// The words of all dictionaries whose language is known, with its number, once for each dictionary.
+fn by_language(dicts: &[Of], words: &[Vec<u64>], names: &[String]) -> Vec<(u64, u16)> {
+    let mut all = Vec::new();
+    for (d, keys) in dicts.iter().zip(words) {
+        if let Ok(l) = names.binary_search(&d.from) {
+            all.extend(keys.iter().map(|k| (*k, l as u16)));
+        }
+    }
+    all.sort_unstable();
+    all
+}
+/// The language that has the most of these words, and how many. `own`: what a dictionary has itself says nothing of it.
+fn most(known: &[(u64, u16)], keys: &[u64], names: usize, own: Option<usize>) -> Option<(usize, usize)> {
+    let mut found = vec![0usize; names];
+    for k in keys {
+        let from = known.partition_point(|x| x.0 < *k);
+        let to = from + known[from..].partition_point(|x| x.0 == *k);
+        for same in known[from..to].chunk_by(|a, b| a.1 == b.1) {
+            let l = same[0].1 as usize;
+            found[l] += (same.len() > (own == Some(l)) as usize) as usize;
+        }
+    }
+    found.into_iter().enumerate().max_by_key(|f| f.1).filter(|f| f.1 > 0)
+}
+/// Puts down the languages that were not known, and says how often it would have been right with the others.
+fn tell<'a>(of: &str, names: &[String], all: impl Iterator<Item = (&'a mut String, Option<usize>)>) {
+    let [mut found, mut open, mut right, mut wrong] = [0; 4];
+    for (lang, told) in all {
+        match told {
+            Some(l) if lang.is_empty() => {
+                lang.clone_from(&names[l]);
+                found += 1;
+            }
+            None if lang.is_empty() => open += 1,
+            Some(l) if names[l] == *lang => right += 1,
+            Some(_) => wrong += 1,
+            None => (),
+        }
+    }
+    done(&format!("languages of the {of}: {found} are told, {open} stay open, of those that were known {right} are right and {wrong} wrong"));
 }
 
 impl Engine {
@@ -145,6 +200,51 @@ impl Engine {
             parts.iter().for_each(|t| inside.extend(run.iter().map(|f| t << 27 | low(*f))));
         }
         Some((facts, inside))
+    }
+
+    /// Tells the languages of dictionaries that do not say them, by the words that they share with the others: first of
+    /// their headwords, then of what their articles say. With the knob `languages` all are looked at, to see how often
+    /// it is right.
+    fn languages(&self, dicts: &mut [Of], threads: usize) {
+        let all = net::knob("languages", 0.0) > 0.0;
+        if !all && dicts.iter().all(|d| !d.from.is_empty() && !d.to.is_empty()) {
+            return;
+        }
+        let words: Vec<Vec<u64>> = each(threads, dicts.len(), |i| {
+            let mut keys = Vec::new();
+            let read = dicts[i].live.words().walk(0, |_, e| {
+                let word = letters(bare(e.fold)).map(|w| text(Space::Said, &String::from_utf16_lossy(&w)));
+                keys.extend(word.filter(|k| k % PART == 0));
+                true
+            });
+            if read.is_ok() { once(keys) } else { Vec::new() }
+        });
+        let names: Vec<String> = dicts.iter().map(|d| d.from.clone()).filter(|l| !l.is_empty()).collect::<BTreeSet<_>>().into_iter().collect();
+        let known = by_language(dicts, &words, &names);
+        let told = each(threads, dicts.len(), |i| {
+            let (from, keys) = (&dicts[i].from, &words[i]);
+            if keys.len() < 20 || !(all || from.is_empty()) {
+                return None;
+            }
+            let (best, found) = most(&known, keys, names.len(), names.iter().position(|n| n == from))?;
+            (found * 2 >= keys.len()).then_some(best)
+        });
+        tell("words", &names, dicts.iter_mut().map(|d| &mut d.from).zip(told));
+        let known = by_language(dicts, &words, &names);
+        let told = each(threads, dicts.len(), |i| {
+            let d = &dicts[i];
+            if d.from.is_empty() || !(all || d.to.is_empty()) {
+                return None;
+            }
+            let mut keys = Vec::new();
+            self.heard(d, &[], &mut |text, _, note| {
+                if note.is_some() && text % PART == 0 {
+                    keys.push(text);
+                }
+            })?;
+            most(&known, &once(keys), names.len(), None).filter(|m| m.1 >= 10).map(|m| m.0)
+        });
+        tell("articles", &names, dicts.iter_mut().map(|d| &mut d.to).zip(told));
     }
 
     /// Everything that is known of a language without the others. `akin`: what these will tell, to know what to look for.
@@ -264,7 +364,7 @@ impl Engine {
     /// language what is known of the pairs with the words that are asked for, or their lists where there are models.
     pub(in crate::engine) fn web(&self, args: &Value) -> Result<Value> {
         let name = |v: &Value| v.as_str().unwrap_or("").to_string();
-        let dicts: Vec<Of> = args["dicts"].as_array().into_iter().flatten().filter_map(|d| {
+        let mut dicts: Vec<Of> = args["dicts"].as_array().into_iter().flatten().filter_map(|d| {
             let (info, live) = self.live(d["id"].as_str()?).ok()?;
             let complete = info.words < MOST && self.complete(&info);
             complete.then(|| Of { info, live, from: name(&d["from"]), to: name(&d["to"]), weight: d["weight"].as_f64().unwrap_or(1.0) as f32, shift: d["shift"].as_u64().unwrap_or(0) as u32 })
@@ -277,7 +377,8 @@ impl Engine {
             [lang, "all"].iter().find_map(|l| std::fs::read_to_string(dir.join(format!("{l}.{n}.txt"))).ok()).and_then(|t| Trees::read(&t))
         };
         let words = args["asked"].as_str().map_or(Ok(String::new()), std::fs::read_to_string)?;
-        let langs: BTreeSet<&str> = dicts.iter().map(|d| &d.from[..]).collect();
+        self.languages(&mut dicts, threads);
+        let langs: BTreeSet<&str> = dicts.iter().map(|d| &d.from[..]).filter(|l| !l.is_empty()).collect();
         done(&format!("{} dictionaries of {} languages", dicts.len(), langs.len()));
 
         let mut akin: HashMap<&str, Akin> = HashMap::new();

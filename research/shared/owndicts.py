@@ -1,4 +1,4 @@
-"""Lines of `dicts` for `shared web` out of what the app knows of the dictionaries by itself: those without languages are left out.
+"""Lines of `dicts` for `shared web` out of what the app knows of the dictionaries by itself. Those without languages have empty ones: the web tells them.
 
 owndicts.py <folder of dumps> [<beginning of names>]
 """
@@ -13,11 +13,11 @@ for f in sorted(os.listdir(folder)):
         continue
     with open(os.path.join(folder, f), encoding="utf-8") as m:
         d = json.load(m)
-    a, b = d.get("from"), d.get("to")
-    if not a or not b or "\t" in f:
-        left += 1
+    if "\t" in f:
         continue
+    a, b = d.get("from") or "", d.get("to") or ""
     a, b = THREE.get(a, a), THREE.get(b, b)
-    langs[a] += 1
+    left += not a
+    langs[a or "?"] += 1
     print(f[:-10], a, b, 0, 0, 1, sep="\t")
 print(sum(langs.values()), "dictionaries,", left, "without languages;", ", ".join(f"{k} {n}" for k, n in langs.most_common(24)), file=sys.stderr)
