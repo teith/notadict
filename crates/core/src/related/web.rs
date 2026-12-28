@@ -16,7 +16,7 @@
 //! ```
 
 use super::family::Map;
-use super::shared::{has, likely, put_var, shape, step, var, Letters, Piece, Rows, Third, Tongue, Trees, Ways, ASKED, LIKELY, NEW, UNSEEN};
+use super::shared::{has, likely, put_var, shape, step, var, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, LIKELY, NEW, UNSEEN};
 use crate::{bad, io::read_vec, Result, Source};
 use flate2::{read::DeflateDecoder, write::DeflateEncoder, Compression};
 use std::{
@@ -242,18 +242,16 @@ impl Web {
         // In the order that [`Rows`] has.
         let mut row: Vec<(Relative, f32)> = row_of(w)?.into_iter().map(|r| text(r.word).map(|t| (r, t.heard[0]))).collect::<Option<_>>()?;
         row.sort_by(|(a, x), (b, y)| b.likely.total_cmp(&a.likely).then(y.total_cmp(x)).then(a.word.cmp(&b.word)));
-        let mine: Map<f32> = row.iter().map(|(r, _)| (r.word as u64, r.likely)).collect();
         let mut thirds: HashMap<u32, Vec<u16>> = HashMap::new();
         let mut ways: Map<Ways> = Map::default();
         for (m, _) in row.iter().take(ASKED).take_while(|r| r.0.likely >= LIKELY) {
-            let written = text(m.word)?.word;
+            let third = text(m.word)?.word;
             let theirs = row_of(m.word)?;
-            let piece = theirs.iter().find(|r| r.word == w).map_or_else(|| self.letters.piece(&self.code(&written), &self.code(word)), |r| r.piece);
-            let third = Third::new(m.word, m.likely, &mine, theirs.iter().filter(|c| c.word != w).map(|c| (c.word, c.likely)));
+            let mine = theirs.iter().find(|r| r.word == w).map_or_else(|| self.letters.piece(&self.code(&third), &self.code(word)), |r| r.piece);
             for c in theirs.iter().filter(|c| c.word != w) {
-                ways.entry(c.word as u64).or_default().add(&third, c.likely, mine.get(&(c.word as u64)).copied().unwrap_or(0.0), || piece.over(c.piece));
+                ways.entry(c.word as u64).or_default().add(m.likely * c.likely, m.word, || mine.over(c.piece));
             }
-            thirds.insert(m.word, written.encode_utf16().collect());
+            thirds.insert(m.word, third.encode_utf16().collect());
         }
         let x: Vec<u16> = word.encode_utf16().collect();
         let mut all: Vec<(u32, f32, Ways)> = row.iter().map(|(r, _)| (r.word, r.likely, ways.remove(&(r.word as u64)).unwrap_or_default())).collect();

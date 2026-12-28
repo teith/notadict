@@ -1542,12 +1542,11 @@ impl Rows {
 
 /// What is known of a pair when the relatives of relatives are known: how likely it was, the best way through a third
 /// word, the next one, all of them together, how many there are, whether the third word is in both, and how many of its
-/// letters both have: "Haus" and "Tür" are both in "Haustür", but not in the same place. Then how much of the family of
-/// the third word is known to the first one, how big that family is, and all ways and the best one weighed by that.
-pub const WAYS: [&str; 11] = ["p1", "best", "second", "sum", "ways", "inside", "over", "trust", "wide", "trusted", "top"];
+/// letters both have. "Haus" and "Tür" are both in "Haustür", but not in the same place.
+pub const WAYS: [&str; 7] = ["p1", "best", "second", "sum", "ways", "inside", "over"];
 pub struct Far {
     pub word: u32,
-    pub x: [f32; 11],
+    pub x: [f32; 7],
 }
 /// The ways from one word to another.
 #[derive(Clone, Copy, Default)]
@@ -1558,52 +1557,21 @@ pub struct Ways {
     many: u32,
     pub(super) by: u32,
     over: u32,
-    trust: f32,
-    wide: f32,
-    trusted: f32,
-    top: f32,
-}
-/// A third word: how likely it is akin to the first one, and how much of its family that one has. "Entre" has hundreds of
-/// relatives, and "entracte" knows hardly any of them, so those that it leads to are strangers.
-#[derive(Clone, Copy)]
-pub(super) struct Third {
-    pub word: u32,
-    pub likely: f32,
-    known: f32,
-    all: f32,
-}
-impl Third {
-    /// `own`: the relatives of the first word, `theirs`: those of the third one without the first.
-    pub fn new(word: u32, likely: f32, own: &Map<f32>, theirs: impl Iterator<Item = (u32, f32)>) -> Third {
-        let mut third = Third { word, likely, known: 0.0, all: 0.0 };
-        for (c, q) in theirs {
-            third.known += q * own.get(&(c as u64)).unwrap_or(&0.0);
-            third.all += q;
-        }
-        third
-    }
 }
 impl Ways {
-    /// Through a third word that is so likely akin to the other one, of which both have so many letters in common.
-    /// `own`: how likely the two are akin by themselves.
-    pub(super) fn add(&mut self, third: &Third, likely: f32, own: f32, over: impl FnOnce() -> u32) {
-        let way = third.likely * likely;
-        // What it knows of this one says nothing here.
-        let trust = (third.known - likely * own + 0.5) / (third.all - likely + 1.0);
-        if way > self.best {
-            (self.second, self.best, self.by, self.over) = (self.best, way, third.word, over());
-            (self.trust, self.wide) = (trust, third.all);
+    /// Through the word `by`, of which both have so many letters in common.
+    pub(super) fn add(&mut self, likely: f32, by: u32, over: impl FnOnce() -> u32) {
+        if likely > self.best {
+            (self.second, self.best, self.by, self.over) = (self.best, likely, by, over());
         } else {
-            self.second = self.second.max(way);
+            self.second = self.second.max(likely);
         }
-        self.sum += way;
-        self.many += (way >= LIKELY) as u32;
-        self.trusted += way * trust;
-        self.top = self.top.max(way * trust);
+        self.sum += likely;
+        self.many += (likely >= LIKELY) as u32;
     }
     /// [`WAYS`]. `p`: how likely the two were by themselves, `inside`: in how many of them the third word is.
-    pub(super) fn numbers(&self, p: f32, inside: u8) -> [f32; 11] {
-        [p, self.best, self.second, self.sum.min(6.0), self.many.min(10) as f32, inside as f32, self.over as f32, self.trust, self.wide, self.trusted.min(6.0), self.top]
+    pub(super) fn numbers(&self, p: f32, inside: u8) -> [f32; 7] {
+        [p, self.best, self.second, self.sum.min(6.0), self.many.min(10) as f32, inside as f32, self.over as f32]
     }
 }
 /// So many relatives are asked for theirs, those that are likely enough by themselves; and the best way to new ones.
@@ -1620,12 +1588,10 @@ impl Tongue {
     pub fn further(&self, w: u32, rows: &Rows, ways: &mut Map<Ways>, f: &mut impl FnMut(Far)) {
         ways.clear();
         let l = &self.letters;
-        let own: Map<f32> = rows.of(w).map(|(c, p)| (c as u64, p)).collect();
         for (m, p) in rows.of(w).take(ASKED).take_while(|x| x.1 >= LIKELY) {
             let mine = l.piece(l.code(self, m), l.code(self, w));
-            let third = Third::new(m, p, &own, rows.of(m).filter(|c| c.0 != w));
             for (c, q, piece) in rows.marked(m).filter(|x| x.0 != w) {
-                ways.entry(c as u64).or_default().add(&third, q, own.get(&(c as u64)).copied().unwrap_or(0.0), || mine.over(piece));
+                ways.entry(c as u64).or_default().add(p * q, m, || mine.over(piece));
             }
         }
         let x = self.words.get(w as usize);

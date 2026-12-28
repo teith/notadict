@@ -407,7 +407,7 @@ impl Engine {
 #[allow(clippy::too_many_arguments)]
 fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, first: &Rows, ways: bool, sheet: HashMap<u64, Item>, asked: &[u32], out: &Path, threads: usize) -> Result<()> {
     /// Those that no list has are not believed in.
-    const NOWHERE: [f32; 11] = [0.03, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    const NOWHERE: [f32; 7] = [0.03, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
     let mut by: HashMap<u32, Vec<u32>> = HashMap::new();
     for key in sheet.keys() {
         let (a, b) = ((key >> 32) as u32, *key as u32);
@@ -416,7 +416,7 @@ fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, first: &Rows, ways: b
     }
     let parts = share(threads, asked.len(), 1, || (vec![], Default::default()), |(parts, kept), i| {
         let w = asked[i];
-        let mut far: HashMap<u32, [f32; 11]> = HashMap::new();
+        let mut far: HashMap<u32, [f32; 7]> = HashMap::new();
         if ways {
             t.further(w, first, kept, &mut |f: Far| _ = far.insert(f.word, f.x));
         }
