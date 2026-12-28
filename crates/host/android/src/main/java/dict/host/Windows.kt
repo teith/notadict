@@ -695,7 +695,8 @@ fun shape(activity: Activity) {
         override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, 24 * dp)
     }
     window.decorView.clipToOutline = true
-    if (Build.VERSION.SDK_INT >= 23) window.decorView.foreground = Corners(dp, !top, ColorUtils.calculateLuminance(paper(activity)) < 0.4)
+    // Not on the whole window: with a foreground of its own that asks its background again whether it can be seen through.
+    if (Build.VERSION.SDK_INT >= 23) activity.findViewById<View>(android.R.id.content).foreground = Corners(dp, !top, ColorUtils.calculateLuminance(paper(activity)) < 0.4)
 }
 
 /** Marks the corners by which a popup is pulled higher or lower: those towards the middle of the screen. */
