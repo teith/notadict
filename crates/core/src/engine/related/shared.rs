@@ -2,7 +2,10 @@
 //! has already. No article is read. See [`net`] and docs/SHARED.md.
 
 use super::*;
-use crate::related::shared::{self as net, done, fact, fill, gather, share, text_of, Far, Hint, Item, Keys, Kins, Masks, Pairs, Rows, Tongue, Trees, Voice};
+use crate::related::{
+    says::Says,
+    shared::{self as net, done, fact, fill, gather, share, text_of, Far, Hint, Item, Keys, Kins, Masks, Pairs, Rows, Tongue, Trees, Voice},
+};
 use std::{collections::BTreeSet, fmt::Write as _, path::Path};
 
 /// Dictionaries that say what others say count for less, and from here on not at all.
@@ -13,6 +16,9 @@ const LAST: f32 = 0.2;
 /// Relatives of a word that are kept between the two looks, and at the end.
 const KEEP: usize = 150;
 const LISTED: usize = 80;
+/// Relatives of a word, and how likely they are, that other languages are told of when a web is there.
+const TOLD: usize = 16;
+const LIKELY: f32 = 0.3;
 const NONE: u32 = u32::MAX;
 
 /// A dictionary, the languages it is of, and how much is given for what it says.
@@ -65,41 +71,49 @@ impl Engine {
         }).ok()?;
         Some((words, all))
     }
+    /// All that a dictionary says, whichever files it has: the key of a text as [`text`] makes it, an entry, its note.
+    fn heard(&self, d: &Of, f: &mut dyn FnMut(u64, u32, u16)) -> Option<()> {
+        if let Some(file) = self.store.get(&Self::cache_name(&d.info, "says")) {
+            let says = Says::open(file).ok()?;
+            let mut w = says.walk();
+            while w.step().ok()? {
+                let key = ties::key_of(w.text.iter().copied()) >> 27;
+                w.of.iter().for_each(|(entry, note)| f(key, *entry, *note));
+            }
+            return Some(());
+        }
+        for part in Arc::into_inner(self.open_files(&d.info, &d.live)?)?.ties? {
+            part.all(|key, entry, note| f(key >> 1, entry, note)).ok()?;
+        }
+        Some(())
+    }
     /// All that its articles say of the words, and the pairs of words that they state.
     fn own_facts(&self, d: &Of, t: &Tongue, all: &[u64], named: &Keys) -> (Vec<u64>, Vec<u64>) {
         let ids: Vec<u32> = all.iter().map(|h| if *h == 0 { NONE } else { t.by_hash(*h).unwrap_or(NONE) }).collect();
         let (mut facts, mut stated) = (Vec::new(), Vec::new());
-        let parts = self.open_files(&d.info, &d.live).and_then(|o| Arc::into_inner(o)?.ties).unwrap_or_default();
-        for part in parts {
-            let read = part.all(|key, entry, note| {
-                let Some(&id) = ids.get(entry as usize).filter(|i| **i != NONE) else { return };
-                let (text, note) = (key >> 1, note & 31);
-                facts.push(fact(text, id, note));
-                if let Some(other) = named.get(text).filter(|o| *o != id) {
-                    let kind = match note as u8 {
-                        FORM => 1,
-                        n if near(n) => 2,
-                        _ => 4,
-                    };
-                    stated.push(pair(id, other) << 3 | kind);
-                }
-            });
-            if read.is_err() {
-                break;
+        self.heard(d, &mut |text, entry, note| {
+            let Some(&id) = ids.get(entry as usize).filter(|i| **i != NONE) else { return };
+            let note = note & 31;
+            facts.push(fact(text, id, note));
+            if let Some(other) = named.get(text).filter(|o| *o != id) {
+                let kind = match note as u8 {
+                    FORM => 1,
+                    n if near(n) => 2,
+                    _ => 4,
+                };
+                stated.push(pair(id, other) << 3 | kind);
             }
-        }
+        });
         (facts, stated)
     }
     /// The same of a dictionary that leads to the language: the words are its translations, the texts its headwords.
     fn turned_facts(&self, d: &Of, said: &Keys) -> Option<Vec<u64>> {
         let mut found: Vec<u64> = Vec::new();
-        for part in Arc::into_inner(self.open_files(&d.info, &d.live)?)?.ties? {
-            part.all(|key, entry, note| {
-                if let Some(id) = said.get(key >> 1) {
-                    found.push(fact(entry as u64, id, note & 31));
-                }
-            }).ok()?;
-        }
+        self.heard(d, &mut |text, entry, note| {
+            if let Some(id) = said.get(text) {
+                found.push(fact(entry as u64, id, note & 31));
+            }
+        })?;
         found.sort_unstable();
         let numbers: Vec<u32> = found.chunk_by(|a, b| text_of(*a) == text_of(*b)).map(|r| text_of(r[0]) as u32).collect();
         let mut texts = vec![0u64; numbers.len()];
@@ -187,12 +201,24 @@ impl Engine {
         Some(Ready { tongue: t, all })
     }
 
-    /// What other languages can learn from this one.
+    /// What other languages can learn from this one, before its web is there.
     fn akin(&self, r: &Ready, threads: usize) -> Akin {
         let t = &r.tongue;
         let mut used = vec![0u64; t.words.len().div_ceil(64)];
         r.all.iter().filter(|a| a.weight >= COUNTS).for_each(|a| used.iter_mut().zip(&a.voice.seen).for_each(|(u, s)| *u |= s));
-        let kins = t.kins(&used, threads);
+        self.by_texts(t, t.kins(&used, threads), threads)
+    }
+    /// The same from the web.
+    fn akin_of(&self, t: &Tongue, rows: &Rows, threads: usize) -> Akin {
+        let mut all = gather(share(threads, t.words.len(), 1024, Vec::new, |out, w| {
+            let w = w as u32;
+            out.extend(rows.of(w).take(TOLD).take_while(|x| x.1 >= LIKELY).map(|(c, p)| (w.min(c), w.max(c), p)));
+        }));
+        all.sort_unstable_by_key(|x| (x.0, x.1));
+        all.dedup_by_key(|x| (x.0, x.1));
+        self.by_texts(t, all, threads)
+    }
+    fn by_texts(&self, t: &Tongue, kins: Vec<(u32, u32, f32)>, threads: usize) -> Akin {
         let by = |space: Space| {
             let keys = fill(threads, t.words.len(), |i| text(space, &t.text(i as u32)));
             let mut all: Kins = kins.iter().map(|(a, b, p)| (keys[*a as usize], keys[*b as usize], *p)).map(|(a, b, p)| (a.min(b), a.max(b), p)).collect();
@@ -223,59 +249,80 @@ impl Engine {
         done(&format!("{} dictionaries of {} languages", dicts.len(), langs.len()));
 
         let mut akin: HashMap<&str, Akin> = HashMap::new();
-        for lang in langs {
+        for lang in &langs {
             if let Some(r) = self.prepare(&dicts, lang, threads) {
                 let a = self.akin(&r, threads);
                 done(&format!("{lang}: {} pairs for others", a.said.len()));
-                akin.insert(lang, a);
+                akin.insert(*lang, a);
             }
         }
         done("== first round");
+        // Webs are better teachers than what was guessed at first.
+        for _ in 1..args["rounds"].as_u64().unwrap_or(1) {
+            let mut next = HashMap::new();
+            for lang in langs.iter().filter(|l| akin.contains_key(*l)) {
+                let Some(r) = self.prepare(&dicts, lang, threads) else { continue };
+                if let (_, Some(rows)) = self.weave(&r, lang, &akin, [1, 2, 3].map(|n| models(*lang, n)), &HashSet::new(), None, threads)? {
+                    next.insert(*lang, self.akin_of(&r.tongue, &rows, threads));
+                }
+            }
+            akin = next;
+            done("== next round");
+        }
         let mut told = Vec::new();
         for lang in wanted.into_iter().filter(|l| akin.contains_key(l)) {
             let Some(r) = self.prepare(&dicts, lang, threads) else { continue };
             let asked: HashSet<u32> = words.lines().filter_map(|l| l.split_once('\t')).filter(|l| l.0 == lang).filter_map(|l| r.tongue.find(&letters(l.1.split('\t').next()?)?)).collect();
-            let made = self.weave(&r, lang, &akin, [1, 2, 3].map(|n| models(lang, n)), &asked, out, threads)?;
+            let made = self.weave(&r, lang, &akin, [1, 2, 3].map(|n| models(lang, n)), &asked, Some(out), threads)?.0;
             told.push(json!({ "lang": lang, "words": r.tongue.words.len(), "sources": r.all.len(), "made": made }));
         }
         Ok(json!(told))
     }
 
-    /// Both looks at all words of a language.
+    /// Both looks at all words of a language. Nothing is written without `out`.
     #[allow(clippy::too_many_arguments)]
-    fn weave(&self, r: &Ready, lang: &str, akin: &HashMap<&str, Akin>, [one, two, three]: [Option<Trees>; 3], asked: &HashSet<u32>, out: &Path, threads: usize) -> Result<Value> {
+    fn weave(&self, r: &Ready, lang: &str, akin: &HashMap<&str, Akin>, [one, two, three]: [Option<Trees>; 3], asked: &HashSet<u32>, out: Option<&Path>, threads: usize) -> Result<(Value, Option<Rows>)> {
         let (t, n) = (&r.tongue, r.tongue.words.len());
-        let hints: Vec<Hint> = gather(share(threads, r.all.len(), 1, Vec::new, |out, i| {
-            let a = &r.all[i];
-            if a.weight < COUNTS {
-                return;
-            }
-            let mut of: Vec<&Kins> = akin.get(&a.to[..]).map(|k| &k.said).into_iter().collect();
-            if a.own {
-                of.push(&akin[lang].named);
-            }
-            out.extend(net::hints(t, &a.voice, i, &of));
-        }));
-        done(&format!("{lang}: {} hints", hints.len()));
         let names: Vec<&str> = r.all.iter().map(|a| &a.to[..]).collect::<BTreeSet<_>>().into_iter().collect();
-        let told = net::told(n, hints, &r.all.iter().map(|a| (a.weight, names.binary_search(&&a.to[..]).unwrap())).collect::<Vec<_>>());
-        done(&format!("{lang}: {} pairs told of", told.len()));
-
-        // The first look. A pair with a word asked for may be found by the other one.
+        let sources: Vec<(f32, usize)> = r.all.iter().map(|a| (a.weight, names.binary_search(&&a.to[..]).unwrap())).collect();
+        // A pair with a word asked for may be found by the other one.
         type Seen = (Vec<u64>, Vec<(u64, Item)>);
-        let parts = share(threads, n, 64, Seen::default, |(pairs, sheet), w| {
-            let w = w as u32;
-            t.look(w, &told, &mut |item| {
-                let p = one.as_ref().map(|m| m.part(&item.x));
-                if let Some(p) = p.filter(|p| *p >= FIRST) {
-                    pairs.push(Rows::pack(w, item.word, p));
+        let (mut pairs, mut seen, mut told) = (Vec::new(), Vec::new(), Pairs::default());
+        // Some words at a time, where memory is short.
+        let parts = net::knob("parts", 1.0).max(1.0) as usize;
+        for i in 0..parts {
+            let among = (n * i / parts) as u32..(n * (i + 1) / parts) as u32;
+            let hints: Vec<Hint> = gather(share(threads, r.all.len(), 1, Vec::new, |out, i| {
+                let a = &r.all[i];
+                if a.weight < COUNTS {
+                    return;
                 }
-                if asked.contains(&w) || asked.contains(&item.word) {
-                    sheet.push((pair(w, item.word), item));
+                let mut of: Vec<&Kins> = akin.get(&a.to[..]).map(|k| &k.said).into_iter().collect();
+                if a.own {
+                    of.extend(akin.get(lang).map(|k| &k.named));
                 }
+                out.extend(net::hints(t, &a.voice, i, &of, &among));
+            }));
+            done(&format!("{lang}: {} hints", hints.len()));
+            told = net::told(n, hints, &sources);
+            done(&format!("{lang}: {} pairs told of", told.len()));
+            let found = share(threads, among.len(), 64, Seen::default, |(pairs, sheet), w| {
+                let w = among.start + w as u32;
+                t.look(w, &told, &mut |item| {
+                    let p = one.as_ref().map(|m| m.part(&item.x));
+                    if let Some(p) = p.filter(|p| *p >= FIRST) {
+                        pairs.push(Rows::pack(w, item.word, p));
+                    }
+                    if asked.contains(&w) || asked.contains(&item.word) {
+                        sheet.push((pair(w, item.word), item));
+                    }
+                });
             });
-        });
-        let (pairs, seen): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+            for (p, s) in found {
+                pairs.push(p);
+                seen.push(s);
+            }
+        }
         let mut sheet: HashMap<u64, Item> = HashMap::new();
         for (key, item) in seen.into_iter().flatten() {
             // The one that knows more of the letters.
@@ -288,9 +335,12 @@ impl Engine {
         let mut asked: Vec<u32> = asked.iter().copied().collect();
         asked.sort_unstable();
         if one.is_none() || two.is_none() {
-            sheets(t, lang, &told, &first, one.is_some(), sheet, &asked, out)?;
-            return Ok(json!({ "first": first.len() }));
+            if let Some(out) = out.filter(|_| parts == 1) {
+                sheets(t, lang, &told, &first, one.is_some(), sheet, &asked, out)?;
+            }
+            return Ok((json!({ "first": first.len() }), None));
         }
+        drop(told);
 
         // The second one, through a third word.
         let two = two.unwrap();
@@ -304,31 +354,33 @@ impl Engine {
         });
         let last = Rows::new(n, gather(pairs.into_iter().map(|p| p.0).collect()), LISTED, threads);
         done(&format!("{lang}: {} relatives after the second look", last.len()));
+        let Some(out) = out else { return Ok((Value::Null, Some(last))) };
         // Their order, and how it is written down.
-        let ordered = |w: u32| -> Vec<(u32, f32, f32)> {
-            let mut row: Vec<(u32, f32, f32)> = last.of(w).map(|(c, p)| {
+        let ordered = |w: u32| -> Vec<(u32, f32, [f32; 9])> {
+            let mut row: Vec<(u32, f32, [f32; 9])> = last.of(w).map(|(c, p)| {
                 let shape = t.shape(w, c);
                 let before = first.of(w).find(|x| x.0 == c).map_or(0.03, |x| x.1);
-                let x = [p, before, shape[0], shape[1], shape[2], shape[3], shape[4], shape[5]];
-                (c, p, three.as_ref().map_or(p, |m| m.part(&x)))
+                let x = [p, before, shape[0], shape[1], shape[2], shape[3], shape[4], shape[5], shape[6]];
+                (c, three.as_ref().map_or(p, |m| m.part(&x)), x)
             }).collect();
-            row.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
+            row.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
             row
         };
-        let rows: Vec<Vec<(u32, f32)>> = fill(threads, n, |w| ordered(w as u32).into_iter().map(|x| (x.0, x.1)).collect());
+        let rows: Vec<Vec<(u32, f32)>> = fill(threads, n, |w| ordered(w as u32).into_iter().map(|x| (x.0, x.2[0])).collect());
         done(&format!("{lang}: put in order"));
         let file = net::save(&t.words, &rows);
         std::fs::write(out.join(format!("{lang}.web")), &file)?;
         done(&format!("{lang}: a file of {} bytes", file.len()));
         let mut lines = String::new();
         for w in &asked {
-            for (c, p, place) in ordered(*w) {
-                let before = first.of(*w).find(|x| x.0 == c).map_or(0.0, |x| x.1);
-                let _ = writeln!(lines, "{}\t{}\t{p:.3}\t{before:.3}\t{place:.4}", t.text(*w), t.text(c));
+            for (c, place, x) in ordered(*w) {
+                let _ = write!(lines, "{}\t{}\t{:.3}\t{place:.4}", t.text(*w), t.text(c), x[0]);
+                x[1..].iter().for_each(|x| _ = write!(lines, "\t{x:.4}"));
+                lines.push('\n');
             }
         }
         std::fs::write(out.join(format!("{lang}.top.tsv")), lines)?;
-        Ok(json!({ "first": first.len(), "last": last.len(), "bytes": file.len() }))
+        Ok((json!({ "first": first.len(), "last": last.len(), "bytes": file.len() }), Some(last)))
     }
 }
 

@@ -8,6 +8,7 @@
 //! magic | u32 pairs | u32 bits | u32 number of the first pair for each value of the first bits | u64 pair*
 //! ```
 
+use super::says;
 use crate::{bad, io::read_vec, Result, Source};
 
 /// To be raised when the same dictionary has to get other files.
@@ -36,7 +37,10 @@ pub enum Space {
 }
 
 pub fn key(space: Space, text: &str) -> u64 {
-    let bytes = std::iter::once(space as u8).chain(text.bytes());
+    key_of(std::iter::once(space as u8).chain(text.bytes()))
+}
+/// The first byte is the space.
+pub fn key_of(bytes: impl Iterator<Item = u8>) -> u64 {
     let h = bytes.fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
     let h = (h ^ (h >> 32)).wrapping_mul(0xd6e8_feb8_6659_fd93);
     h ^ (h >> 29)
@@ -52,10 +56,11 @@ pub struct Builder {
     loose: Vec<Vec<u64>>,
     firm: Vec<Vec<u64>>,
     len: usize,
+    pub says: says::Builder,
 }
 impl Default for Builder {
     fn default() -> Self {
-        Builder { loose: vec![vec![]; 1 << TOP], firm: vec![vec![]; 1 << TOP], len: 0 }
+        Builder { loose: vec![vec![]; 1 << TOP], firm: vec![vec![]; 1 << TOP], len: 0, says: Default::default() }
     }
 }
 /// For experiments: whoever listens gets every text that is written down, with its entry, before any is left out.
@@ -64,15 +69,24 @@ pub static LISTEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 fn listened() -> bool {
     LISTEN.load(std::sync::atomic::Ordering::Relaxed)
 }
+/// For experiments: which files are made. 0: these as always; 1: these with texts that a single article has;
+/// 2: one of [`says`](super::says) instead.
+pub static MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub fn mode() -> u8 {
+    MODE.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// Pairs on their way to a [`Builder`]. Several threads have them for one.
 #[derive(Default)]
-pub struct Notes(Vec<(Space, u8, u64)>, Vec<u8>);
+pub struct Notes(Vec<(Space, u8, u64)>, Vec<u8>, says::Builder);
 impl Notes {
     pub fn add(&mut self, space: Space, text: &str, entry: u32, note: u16) {
         if space != Space::Card && listened() {
             use std::io::Write;
             let _ = writeln!(self.1, "{}\t{entry}\t{note}\t{}", space as u8, text.replace(['\t', '\n', '\r'], " "));
+        }
+        if mode() == 2 {
+            return self.2.add(space, text, entry, note);
         }
         let (shard, rest) = cut(key(space, text));
         let pair = rest | (entry as u64 & ((1 << NUMBER) - 1)) << NOTE | (note as u64 & ((1 << NOTE) - 1));
@@ -87,16 +101,17 @@ impl Builder {
                 let _ = out.write_all(&notes.1);
             }
         }
+        self.says.take(notes.2);
         for (space, shard, pair) in notes.0 {
             let to = if space == Space::Said { &mut self.loose } else { &mut self.firm };
             to[shard as usize].push(pair);
         }
     }
     pub fn full(&self) -> bool {
-        self.len >= PART
+        self.len >= PART || self.says.full()
     }
     pub fn is_empty(&self) -> bool {
-        self.len == 0
+        self.len == 0 && self.says.is_empty()
     }
 
     /// All of it as it is, to go on with it another time.

@@ -13,6 +13,7 @@ use crate::related::{
     self as rel,
     family::{self, letters, Headwords, Learner, Words, SHORT},
     roots::{self, Filter, Habits, Mains, Roots},
+    says::{self, Says},
     ties::{self, Space},
     Custom, Facts, Kind, Manner, Pos,
 };
@@ -805,8 +806,12 @@ impl Engine {
 
     /// Puts what was read into a file, and beside it where the reading is.
     fn put_part(&self, info: &Info, r: &mut Reading, end: bool) -> Result<()> {
-        let file = std::mem::take(&mut r.part).build(end && r.parts == 0);
-        self.store.put(&Self::cache_name(info, &format!("ties{}", r.parts)), &file)?;
+        let part = std::mem::take(&mut r.part);
+        let (kind, file) = match ties::mode() {
+            2 => ("says", part.says.build()),
+            mode => ("ties", part.build(end && r.parts == 0 && mode == 0)),
+        };
+        self.store.put(&Self::cache_name(info, &format!("{kind}{}", r.parts)), &file)?;
         r.parts += 1;
         self.got_on(info);
         if end && r.leads.is_none() { Ok(()) } else { self.save(info, r) }
@@ -825,7 +830,15 @@ impl Engine {
         }
     }
 
-    fn finish(&self, info: &Info, parts: usize, large: &[u8]) -> Result<(&'static str, f64)> {
+    fn finish(&self, info: &Info, mut parts: usize, large: &[u8]) -> Result<(&'static str, f64)> {
+        if ties::mode() == 2 {
+            let part = |i: usize| Self::cache_name(info, &format!("says{i}"));
+            let all = (0..parts).map(|i| self.store.get(&part(i)).map_or_else(|| bad("a part is gone"), Says::open)).collect::<Result<Vec<_>>>()?;
+            self.store.put(&Self::cache_name(info, "says"), &says::join(&all)?)?;
+            drop(all);
+            (0..parts).for_each(|i| self.store.remove(&part(i)));
+            parts = 0;
+        }
         let mut file = format!("{}{parts}\n", made()).into_bytes();
         file.extend(large);
         self.store.put(&Self::cache_name(info, "ties"), &file)?;

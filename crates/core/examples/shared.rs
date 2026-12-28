@@ -2,8 +2,10 @@
 //! `shared dump <folder> <cache> <out> [--part=<i>/<n>]`: makes the files of each dictionary anew and writes out all that it says;
 //! `shared ask <folder> <cache> <words> <out> [--sets=<file>] [--part=<i>/<n>]`: what the app answers now, for lines of a language and a word;
 //! `shared letters <dump> <plan> <words> <out>`: what the letters alone tell of pairs of words in a joined list;
-//! `shared web <folder> <cache> <dicts> <out> --langs=deu,fra [--asked=<words>] [--models=<folder>] [--threads=<n>] [--knobs=<name>:<number>,…]`: one web of
-//! all dictionaries for each language, out of the files that they have. `dicts` has lines of a name, the language of its words, that
+//! `shared prepare <folder> <cache> [--mode=<0|1|2>] [--part=<i>/<n>]`: makes the files of all dictionaries and tells what that costs: 0 as the app
+//! does, 1 with texts that a single article has, 2 with the texts themselves;
+//! `shared web <folder> <cache> <dicts> <out> --langs=deu,fra [--asked=<words>] [--models=<folder>] [--rounds=<n>] [--threads=<n>] [--knobs=<name>:<number>,…]`:
+//! one web of all dictionaries for each language, out of the files that they have. `dicts` has lines of a name, the language of its words, that
 //! of its translations, two more columns and a weight. Without models it writes what these are learned from;
 //! `shared near <file of a web> <word>…`: what is in it.
 
@@ -99,10 +101,11 @@ fn main() {
     match rest[..] {
         ["dump", dir, cache, out] => dump(dir, cache, Path::new(out), part_of(flag("--part"))),
         ["ask", dir, cache, words, out] => ask(dir, cache, words, Path::new(out), flag("--sets"), part_of(flag("--part"))),
+        ["prepare", dir, cache] => prepare(dir, cache, flag("--mode").map_or(0, |m| m.parse().unwrap()), part_of(flag("--part"))),
         ["letters", dump, plan, words, out] => letters_of(Path::new(dump), plan, words, Path::new(out)),
         ["web", dir, cache, dicts, out] => web(dir, cache, dicts, out, &flag),
         ["near", file, ..] => near(file, &rest[2..]),
-        _ => panic!("shared dump|ask|letters|web|near …"),
+        _ => panic!("shared dump|ask|prepare|letters|web|near …"),
     }
 }
 
@@ -182,6 +185,41 @@ fn dump(dir: &str, cache: &str, out: &Path, (i, n): (usize, usize)) {
         std::fs::write(out.join(format!("{name}.meta.json")), serde_json::to_vec_pretty(&meta).unwrap()).unwrap();
         println!("== {name}: {} entries, {} main, index {indexed:.2} s, read {took:.2} s {}", meta["entries"], meta["mains"], meta["error"]);
     }
+}
+
+/// Makes the files of all dictionaries one after another, as the app does.
+fn prepare(dir: &str, cache: &str, mode: u8, (i, n): (usize, usize)) {
+    ties::MODE.store(mode, Ordering::Relaxed);
+    let e = engine(dir, cache);
+    let dicts = call(&e, "refresh", Value::Null);
+    let names = names_of(&dicts);
+    let (mut index, mut read, mut entries) = (0.0, 0.0, 0);
+    for d in dicts.as_array().unwrap().iter().skip(i).step_by(n) {
+        let id = d["id"].as_str().unwrap();
+        let name = &names[id];
+        let t = Instant::now();
+        let d = if d["state"] == "ready" { d.clone() } else { call(&e, "index", json!({ "id": id })) };
+        let indexed = t.elapsed().as_secs_f64();
+        let words = d["words"].as_u64().unwrap_or(0);
+        if d["state"] != "ready" || words == 0 {
+            println!("{name}\t{} {}", d["state"], d["error"]);
+            continue;
+        }
+        MOST.store(NOW.load(Ordering::Relaxed), Ordering::Relaxed);
+        let t = Instant::now();
+        while matches!(call(&e, "relate", json!({ "id": id }))["stage"].as_str(), Some("list" | "read")) {}
+        let took = t.elapsed().as_secs_f64();
+        println!("{name}\t{words}\t{indexed:.2}\t{took:.2}\t{}", MOST.load(Ordering::Relaxed) >> 20);
+        (index, read, entries) = (index + indexed, read + took, entries + words);
+    }
+    let mut files = vec![];
+    walk(Path::new(cache), Path::new(cache), &mut files);
+    let mut sizes = std::collections::BTreeMap::<&str, u64>::new();
+    for (name, size) in &files {
+        *sizes.entry(name.rsplit('.').next().unwrap().trim_end_matches(|c: char| c.is_ascii_digit())).or_default() += size;
+    }
+    let sizes: Vec<String> = sizes.iter().map(|(kind, size)| format!("{kind} {:.1} MB", *size as f64 / 1e6)).collect();
+    println!("in all {entries} entries, index {index:.1} s, read {read:.1} s; {}", sizes.join(", "));
 }
 
 /// What the app answers: the common list, and what each dictionary has said of it.
@@ -348,7 +386,7 @@ fn web(dir: &str, cache: &str, dicts: &str, out: &str, flag: &dyn Fn(&str) -> Op
     let of: Vec<Value> = lines.iter().filter_map(|l| Some(json!({ "id": ids.get(l[0])?, "from": l[1], "to": l[2], "weight": l[5].parse::<f64>().unwrap() }))).collect();
     let langs: Vec<String> = flag("--langs").iter().flat_map(|l| l.split(',')).map(String::from).collect();
     let threads: usize = flag("--threads").map_or(std::thread::available_parallelism().map_or(4, |n| n.get()), |n| n.parse().unwrap());
-    let told = call(&e, "web", json!({ "dicts": of, "langs": langs, "asked": flag("--asked"), "models": flag("--models"), "threads": threads, "out": out }));
+    let told = call(&e, "web", json!({ "dicts": of, "langs": langs, "asked": flag("--asked"), "models": flag("--models"), "rounds": flag("--rounds").map_or(1, |n| n.parse::<u64>().unwrap()), "threads": threads, "out": out }));
     println!("{told}");
 }
 fn near(file: &str, words: &[&str]) {

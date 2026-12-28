@@ -965,10 +965,11 @@ const CROWD: f32 = 40.0;
 /// From here on a dictionary speaks for a pair.
 const SAID: f32 = 3.0;
 const KIN: f32 = 1.5;
-pub fn hints(t: &Tongue, s: &Voice, number: usize, kins: &[&Kins]) -> Vec<Hint> {
+/// `among`: only pairs with one of these words, as all of them at once may take too much memory.
+pub fn hints(t: &Tongue, s: &Voice, number: usize, kins: &[&Kins], among: &Range<u32>) -> Vec<Hint> {
     let (crowd, beside) = (knob("crowd", CROWD) as usize, knob("beside", CROWD) as usize);
     let mut all: Vec<(u64, f32, f32)> = Vec::new();
-    let near = |a: u32, b: u32| t.likes[a as usize] & t.heads[b as usize] != 0;
+    let near = |a: u32, b: u32| t.likes[a as usize] & t.heads[b as usize] != 0 && (among.contains(&a) || among.contains(&b));
     let pair = |a: u32, b: u32| (a.min(b) as u64) << 32 | a.max(b) as u64;
     for g in s.groups().filter(|g| (2..=crowd).contains(&g.len())) {
         let rare = (s.n / g.len() as f32).ln();
@@ -1483,26 +1484,28 @@ impl Tongue {
         }
     }
     /// What the place of a relative in the list depends on besides how likely it is.
-    pub fn shape(&self, w: u32, c: u32) -> [f32; 6] {
+    pub fn shape(&self, w: u32, c: u32) -> [f32; 7] {
         let (x, y) = (self.words.get(w as usize), self.words.get(c as usize));
         let has = |long: &[u16], short: &[u16]| long.windows(short.len()).any(|s| s == short);
         let least = x.len().min(y.len()) as f32;
         let inside = if has(y, x) { 2.0 } else if has(x, y) { 1.0 } else { 0.0 };
-        [self.known[c as usize] as f32 / self.dicts, self.known[w as usize] as f32 / self.dicts, y.len() as f32 - x.len() as f32, inside, common(x, y) as f32 / least, least]
+        let part = |w: u32| self.known[w as usize] as f32 / self.dicts;
+        let voices = self.masks.count(c, c) as f32 / self.masks.weights.len().max(1) as f32;
+        [part(c), part(w), y.len() as f32 - x.len() as f32, inside, common(x, y) as f32 / least, least, voices]
     }
 }
 
 /// Words in a block of a file.
 const BLOCK: usize = 32;
 const MAGIC: &[u8; 8] = b"DICTWEB1";
-fn put_var(out: &mut Vec<u8>, mut n: u32) {
+pub(super) fn put_var(out: &mut Vec<u8>, mut n: u32) {
     while n >= 128 {
         out.push(n as u8 | 128);
         n >>= 7;
     }
     out.push(n as u8);
 }
-fn var(data: &mut &[u8]) -> Option<u32> {
+pub(super) fn var(data: &mut &[u8]) -> Option<u32> {
     let (mut n, mut shift) = (0u32, 0);
     loop {
         let (b, rest) = data.split_first()?;
