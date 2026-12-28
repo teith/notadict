@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+**Pop-up window**
+- You can make the pop-up window taller or shorter: drag either of the marked corners, the ones nearer the middle of the screen. The height is kept for the next words. Near the usual height it snaps back to it.
+
 **Audio**
 - Pronunciations in dictionaries made from DWDS play again. The site moved its recordings, and the old links in the dictionaries stopped working.
 
