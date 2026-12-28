@@ -4,12 +4,18 @@
 use super::*;
 use crate::related::{
     forms::{self, NONE},
-    same,
+    same::{self, Same},
     says::Says,
     shared::{self as net, done, fact, fill, gather, share, text_of, Far, Hint, Item, Keys, Kins, Masks, Pairs, Rows, Tongue, Trees, Voice},
+    twins::{self, Goes, Marks, Spelled, Twins},
     web::{self, Web},
 };
-use std::{collections::BTreeSet, fmt::Write as _, path::Path, time::Instant};
+use std::{
+    collections::{BTreeSet, HashSet},
+    fmt::Write as _,
+    path::Path,
+    time::Instant,
+};
 
 /// Dictionaries that say what others say count for less, and from here on not at all.
 const COUNTS: f32 = 0.3;
@@ -44,6 +50,8 @@ struct Voiced {
     voice: Voice,
     weight: f32,
     to: String,
+    /// The number of that language.
+    number: u16,
     own: bool,
     stated: Vec<u64>,
     named: Named,
@@ -59,10 +67,15 @@ struct Heard {
     /// Pairs of words that they state, with the kinds that [`net::FORM`] and the others are, once each.
     stated: Vec<u64>,
     named: Named,
+    /// How words are written where a text stands with them, if only marks tell several apart.
+    twins: Vec<(u64, u8)>,
 }
+/// A word that is asked for: as it was given, without marks, and these if they matter.
+type Asked = (String, String, Option<Marks>);
 struct Ready {
     tongue: Tongue,
     all: Vec<Voiced>,
+    twins: twins::Heard,
     /// How many dictionaries call two words synonyms, and how many call them opposites.
     named: [Pairs<u8>; 2],
 }
@@ -192,12 +205,17 @@ impl Engine {
         }
         Some(())
     }
-    /// All that its articles say of the words. `named`: the keys of words that stand in relations.
-    fn own_facts(&self, d: &Of, t: &Tongue, all: &[u64], named: &Keys, inner: &[u64]) -> Heard {
-        let ids: Vec<u32> = all.iter().map(|h| if *h == 0 { NONE } else { t.by_hash(*h).unwrap_or(NONE) }).collect();
+    /// All that its articles say of the words. `ids`: the word of each entry, `spelled`: how they are written, and the number
+    /// of the language of the texts, `named`: the keys of words that stand in relations.
+    fn own_facts(&self, d: &Of, t: &Tongue, ids: &[u32], spelled: Option<(&Spelled, u16)>, named: &Keys, inner: &[u64]) -> Heard {
         let mut h = Heard::default();
         self.heard(d, inner, &mut |text, entry, note| {
-            let Some(&id) = ids.get((entry + d.shift) as usize).filter(|i| **i != NONE) else { return };
+            let entry = entry + d.shift;
+            let Some(&id) = ids.get(entry as usize).filter(|i| **i != NONE) else { return };
+            if let Some((ways, (list, to))) = t.twins.several(id).zip(spelled) {
+                let marks = list.marked.binary_search_by_key(&entry, |x| x.0).map_or(0, |i| list.marked[i].2);
+                h.twins.extend(ways.iter().position(|w| *w == marks).map(|i| (fact(text, id, to), 1u8 << i)));
+            }
             let Some(note) = note else { return h.inside.push(fact(text, id, 0)) };
             let note = note & 31;
             h.facts.push(fact(text, id, note));
@@ -297,8 +315,30 @@ impl Engine {
         tell("articles", &names, dicts.iter_mut().map(|d| &mut d.to).zip(told));
     }
 
-    /// Everything that is known of a language without the others. `akin`: what these will tell, to know what to look for.
-    fn prepare(&self, dicts: &[Of], lang: &str, akin: &HashMap<&str, Akin>, threads: usize) -> Option<Ready> {
+    /// Words of a language that only marks tell apart, and how each dictionary writes its words.
+    fn twins(&self, own: &[&Of], t: &Tongue, ids: &[Vec<u32>], threads: usize) -> (Twins, Vec<Spelled>) {
+        let lists = each(threads, own.len(), |i| {
+            let mut list = Spelled { marked: vec![], plain: vec![0; t.words.len().div_ceil(64)] };
+            let Some(open) = self.open_files(&own[i].info, &own[i].live) else { return list };
+            // What a file that cannot be read further has told so far is right.
+            let _ = own[i].live.words().walk(0, |n, e| {
+                let w = ids[i][n as usize];
+                if w != NONE && open.roots.mains.has(n) {
+                    match twins::marks(e.word, t.words.get(w as usize)) {
+                        Some(m) if m != 0 => list.marked.push((n, w, m)),
+                        _ => list.plain[w as usize / 64] |= 1 << (w % 64),
+                    }
+                }
+                true
+            });
+            list
+        });
+        (Twins::find(t.words.len(), &lists), lists)
+    }
+
+    /// Everything that is known of a language without the others. `akin`: what these will tell, to know what to look for,
+    /// `marks`: whether to look at those too.
+    fn prepare(&self, dicts: &[Of], lang: &str, akin: &HashMap<&str, Akin>, marks: bool, threads: usize) -> Option<Ready> {
         let mut own: Vec<&Of> = dicts.iter().filter(|d| d.from == lang).collect();
         own.sort_by_key(|d| std::cmp::Reverse(d.live.words().count));
         let mut lists: Vec<(usize, (Words, Vec<u64>))> = gather(share(threads, own.len(), 1, Vec::new, |out, i| out.extend(self.single(own[i], false).map(|l| (i, l)))));
@@ -333,32 +373,44 @@ impl Engine {
             Keys::new(all.iter().copied())
         };
         let (said, named) = (keys(Space::Said), keys(Space::Named));
+        let ids: Vec<Vec<u32>> = each(threads, own.len(), |i| hashes[i].iter().map(|h| if *h == 0 { NONE } else { t.by_hash(*h).unwrap_or(NONE) }).collect());
+        drop(hashes);
+        let mut spelled = vec![];
+        if marks && net::knob("twins", 1.0) > 0.0 {
+            (t.twins, spelled) = self.twins(&own, &t, &ids, threads);
+            done(&format!("{lang}: {} words are several that only marks tell apart", t.twins.len()));
+        }
+        let tongues: Vec<&str> = dicts.iter().flat_map(|d| [&d.from[..], &d.to[..]]).collect::<BTreeSet<_>>().into_iter().collect();
+        let tongue = |l: &str| tongues.binary_search(&l).map_or(0, |i| i as u16);
         let turned: Vec<&Of> = dicts.iter().filter(|d| d.to == lang && d.from != lang).collect();
         let work = own.len() + turned.len();
-        let parts = share(threads, work, 1, || (vec![], vec![]), |(all, stated), i| {
+        let parts = share(threads, work, 1, || (vec![], vec![], vec![]), |(all, stated, stands), i| {
             let d = i.checked_sub(own.len()).map_or_else(|| own[i], |j| turned[j]);
             let inner = akin.get(if i < own.len() { &d.to[..] } else { &d.from[..] }).map_or(&[][..], |a| &a.texts[..]);
             let h = if i < own.len() {
-                self.own_facts(d, &t, &hashes[i], &named, inner)
+                self.own_facts(d, &t, &ids[i], spelled.get(i).map(|s| (s, tongue(&d.to))), &named, inner)
             } else {
                 let (facts, inside) = self.turned_facts(d, &said, inner).unwrap_or_default();
                 Heard { facts, inside, ..Default::default() }
             };
+            stands.push(h.twins);
             let voice = Voice::new(h.facts, h.inside, n);
             // A handful of facts tells nothing of how rare they are.
             if voice.facts.len() >= 50 {
                 let (to, own) = if i < own.len() { (d.to.clone(), true) } else { (d.from.clone(), false) };
-                all.push((i, Voiced { voice, weight: d.weight, to, own, stated: h.stated, named: h.named }));
+                all.push((i, Voiced { voice, weight: d.weight, number: tongue(&to), to, own, stated: h.stated, named: h.named }));
             } else {
                 stated.push(h.stated);
             }
         });
-        drop((said, named, hashes));
-        let (mut all, mut stated) = (vec![], vec![]);
-        for (a, s) in parts {
+        drop((said, named, ids, spelled));
+        let (mut all, mut stated, mut stands) = (vec![], vec![], vec![]);
+        for (a, s, w) in parts {
             all.extend(a);
             stated.extend(s);
+            stands.extend(w);
         }
+        let heard = twins::Heard::new(gather(stands));
         all.sort_by_key(|a: &(usize, Voiced)| a.0);
         let mut all: Vec<Voiced> = all.into_iter().map(|a| a.1).collect();
         done(&format!("{lang}: {} sources with {} facts", all.len(), all.iter().map(|a| a.voice.facts.len()).sum::<usize>()));
@@ -387,7 +439,7 @@ impl Engine {
         done(&format!("{lang}: {} linked pairs, {} stated ones", t.links.len(), t.stated.len()));
         t.learn(threads);
         done(&format!("{lang}: {} rules", t.turns.len()));
-        Some(Ready { tongue: t, all, named })
+        Some(Ready { tongue: t, all, twins: heard, named })
     }
     /// Headwords of a dictionary that only lead to the article of another word, with that word, by their numbers: "resells" and
     /// "resold" are there for the sake of "resell".
@@ -526,7 +578,7 @@ impl Engine {
 
         let mut akin: HashMap<&str, Akin> = HashMap::new();
         for lang in &langs {
-            if let Some(r) = self.prepare(&dicts, lang, &HashMap::new(), threads) {
+            if let Some(r) = self.prepare(&dicts, lang, &HashMap::new(), false, threads) {
                 let a = self.akin(&r, threads);
                 done(&format!("{lang}: {} pairs for others", a.said.len()));
                 akin.insert(*lang, a);
@@ -537,7 +589,7 @@ impl Engine {
         for _ in 1..args["rounds"].as_u64().unwrap_or(1) {
             let mut next = HashMap::new();
             for lang in langs.iter().filter(|l| akin.contains_key(*l)) {
-                let Some(r) = self.prepare(&dicts, lang, &akin, threads) else { continue };
+                let Some(r) = self.prepare(&dicts, lang, &akin, false, threads) else { continue };
                 if let (_, Some(rows)) = self.weave(&r, lang, &akin, [1, 2, 3].map(|n| models(*lang, n)), &[], None, threads)? {
                     next.insert(*lang, self.akin_of(&r.tongue, &rows, threads));
                 }
@@ -547,9 +599,15 @@ impl Engine {
         }
         let mut told = Vec::new();
         for lang in wanted.into_iter().filter(|l| akin.contains_key(l)) {
-            let Some(r) = self.prepare(&dicts, lang, &akin, threads) else { continue };
-            let asked: BTreeSet<Vec<u16>> = words.lines().filter_map(|l| l.split_once('\t')).filter(|l| l.0 == lang).filter_map(|l| letters(l.1.split('\t').next()?)).collect();
-            let asked: Vec<String> = asked.iter().map(|w| String::from_utf16_lossy(w)).collect();
+            let Some(r) = self.prepare(&dicts, lang, &akin, true, threads) else { continue };
+            // A word behind "=" is meant as it is written.
+            let asked: BTreeSet<Asked> = words.lines().filter_map(|l| l.split_once('\t')).filter(|l| l.0 == lang).filter_map(|l| {
+                let word = l.1.split('\t').next()?;
+                let written = word.strip_prefix('=');
+                let of = letters(&written.map_or_else(|| word.to_string(), fold))?;
+                Some((written.unwrap_or(word).to_string(), String::from_utf16_lossy(&of), written.map(|w| twins::marks(w, &of).unwrap_or(0))))
+            }).collect();
+            let asked: Vec<Asked> = asked.into_iter().collect();
             let made = self.weave(&r, lang, &akin, [1, 2, 3].map(|n| models(lang, n)), &asked, Some((&dicts[..], out)), threads)?.0;
             told.push(json!({ "lang": lang, "words": r.tongue.words.len(), "sources": r.all.len(), "made": made }));
         }
@@ -558,9 +616,9 @@ impl Engine {
 
     /// Both looks at all words of a language. Without `to`, all dictionaries and a folder, nothing is written.
     #[allow(clippy::too_many_arguments)]
-    fn weave(&self, r: &Ready, lang: &str, akin: &HashMap<&str, Akin>, [one, two, three]: [Option<Trees>; 3], asked: &[String], to: Option<(&[Of], &Path)>, threads: usize) -> Result<(Value, Option<Rows>)> {
+    fn weave(&self, r: &Ready, lang: &str, akin: &HashMap<&str, Akin>, [one, two, three]: [Option<Trees>; 3], asked: &[Asked], to: Option<(&[Of], &Path)>, threads: usize) -> Result<(Value, Option<Rows>)> {
         let (t, n) = (&r.tongue, r.tongue.words.len());
-        let ids: BTreeSet<u32> = asked.iter().filter_map(|w| t.find(&w.encode_utf16().collect::<Vec<_>>())).collect();
+        let ids: BTreeSet<u32> = asked.iter().filter_map(|w| t.find(&w.1.encode_utf16().collect::<Vec<_>>())).collect();
         let names: Vec<&str> = r.all.iter().map(|a| &a.to[..]).collect::<BTreeSet<_>>().into_iter().collect();
         let sources: Vec<(f32, usize)> = r.all.iter().map(|a| (a.weight, names.binary_search(&&a.to[..]).unwrap())).collect();
         // A pair with a word asked for may be found by the other one.
@@ -630,17 +688,24 @@ impl Engine {
         let same = same::find(n, &voices, &r.named[0], &r.named[1], threads);
         done(&format!("{lang}: {} words of the same meaning out of {} sources", same.len(), voices.len()));
         let (forms, rules) = self.forms(dicts, lang, t, threads);
-        let file = web::save(t, &first, &same, (&forms, &rules));
+        let goes = goes(r, lang, &first, &same, akin, threads);
+        done(&format!("{lang}: it is known with which of them their relatives go"));
+        let file = web::save(t, &first, &same, (&forms, &rules), &goes);
         done(&format!("{lang}: a file of {} bytes", file.len()));
         std::fs::write(out.join(format!("{lang}.web")), &file)?;
         let web = Web::open(Arc::new(file))?;
-        let (mut lines, mut took, mut folded) = (String::new(), Vec::new(), 0);
-        for w in asked {
+        let (mut lines, mut apart, mut took, mut folded) = (String::new(), String::new(), Vec::new(), 0);
+        let written = |word: &str, ways: &[Marks]| ways.iter().map(|m| twins::written(word, *m)).collect::<Vec<_>>().join("|");
+        for (shown, w, marks) in asked {
             let since = Instant::now();
-            let Some(row) = web.near(w, &two, three.as_ref(), LAST) else { continue };
+            let Some(row) = web.near(w, *marks, &two, three.as_ref(), LAST) else { continue };
             took.push(since.elapsed().as_secs_f32() * 1e3);
             for r in row {
                 folded += r.forms.len();
+                if marks.is_some() {
+                    let _ = writeln!(apart, "{shown}\tfamily\t{}\t{}\t{:.4}", r.word, written(&r.word, &r.ways), r.likely);
+                    continue;
+                }
                 let _ = write!(lines, "{w}\t{}\t{:.4}\t{:.4}", r.word, r.likely, r.place);
                 r.x[1..].iter().for_each(|x| _ = write!(lines, "\t{x:.4}"));
                 lines.push('\n');
@@ -656,16 +721,37 @@ impl Engine {
         let n = took.len().max(1);
         done(&format!("{lang}: {}, {} blocks of rows and {} of texts for each, {folded} forms stand under their words", times(took), rows / n, texts / n));
         let (mut lines, mut took) = (String::new(), Vec::new());
-        for w in asked {
+        for (shown, w, marks) in asked {
             let since = Instant::now();
-            let row = web.same(w).unwrap_or_default();
+            let row = web.same(w, *marks).unwrap_or_default();
             took.push(since.elapsed().as_secs_f32() * 1e3);
-            row.iter().for_each(|o| _ = writeln!(lines, "{w}\t{}\t{}\t{}\t{}", o.word, o.languages, o.named as u8, o.sense));
+            for o in row {
+                let _ = match marks {
+                    Some(_) => writeln!(apart, "{shown}\tsame\t{}\t{}\t{}", o.word, written(&o.word, &o.ways), o.languages),
+                    None => writeln!(lines, "{w}\t{}\t{}\t{}\t{}", o.word, o.languages, o.named as u8, o.sense),
+                };
+            }
         }
         std::fs::write(out.join(format!("{lang}.same.tsv")), lines)?;
+        std::fs::write(out.join(format!("{lang}.twins.tsv")), apart)?;
         done(&format!("{lang}: {} for words of the same meaning", times(took)));
         Ok((json!({ "first": first.len() }), Some(first)))
     }
+}
+
+/// With which of the words that only marks tell apart each of their relatives goes.
+fn goes(r: &Ready, lang: &str, rows: &Rows, same: &Same, akin: &HashMap<&str, Akin>, threads: usize) -> Goes {
+    let t = &r.tongue;
+    let near = |w: u32| once(rows.of(w).map(|x| x.0).chain(same.of(w).iter().map(|o| o.word)).collect::<Vec<u32>>());
+    let wanted: HashSet<u64> = t.twins.all().flat_map(|w| near(w).into_iter().map(move |c| twins::pair(w, c))).collect();
+    let votes = share(threads, r.all.len(), 1, Vec::new, |out, i| {
+        let a = &r.all[i];
+        if a.weight >= COUNTS && !t.twins.is_empty() {
+            let of: Vec<&Kins> = akin.get(&a.to[..]).map(|k| &k.said).into_iter().chain(akin.get(lang).filter(|_| a.own).map(|k| &k.named)).collect();
+            out.extend(twins::votes(&t.twins, &r.twins, a.number, &a.voice, &of, &wanted));
+        }
+    });
+    Goes::new(&t.words, &t.twins, near, gather(votes))
 }
 
 /// What the trees learn from: a line for each pair of a word asked for, with numbers beside it.

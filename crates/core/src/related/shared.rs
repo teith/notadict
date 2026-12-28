@@ -4,7 +4,10 @@
 //! which endings and which whole roots go with a common translation ("ießen" and "uss"), which letters take turns,
 //! which dictionaries are copies of one another, and what other languages do with the same meanings.
 
-use super::family::{self, common, grown, is_vowel, mix, sum, turned, weighed, Map, Rules, Seen, Way, Words, AFTER, BASE, BEFORE, LONG, PART, SHORT};
+use super::{
+    family::{self, common, grown, is_vowel, mix, sum, turned, weighed, Map, Rules, Seen, Way, Words, AFTER, BASE, BEFORE, LONG, PART, SHORT},
+    twins::Twins,
+};
 use std::{
     cmp::{Ordering, Reverse},
     collections::{binary_heap::PeekMut, BinaryHeap, HashMap},
@@ -203,11 +206,11 @@ impl Voice {
         let n = seen.iter().map(|x| x.count_ones()).sum::<u32>().max(1) as f32;
         Voice { facts, inner, seen, n }
     }
-    fn groups(&self) -> impl Iterator<Item = &[u64]> {
+    pub(super) fn groups(&self) -> impl Iterator<Item = &[u64]> {
         self.facts.chunk_by(|a, b| text_of(*a) == text_of(*b))
     }
     /// The words that have a text, by itself or inside of a longer one.
-    fn group(&self, text: u64, out: &mut Vec<u32>) {
+    pub(super) fn group(&self, text: u64, out: &mut Vec<u32>) {
         out.clear();
         for facts in [&self.facts, &self.inner] {
             let from = facts.partition_point(|f| text_of(*f) < text);
@@ -1036,6 +1039,8 @@ pub struct Tongue {
     /// What articles state of two words: [`FORM`] and its neighbours.
     pub stated: Pairs<Stated>,
     pub turns: Turns,
+    /// How the words are written, as far as that is known.
+    pub twins: Twins,
     pub(super) letters: Letters,
     /// First letters of the roots of a word, and those that may take turns with them, as bits.
     heads: Vec<u64>,
@@ -1096,7 +1101,7 @@ impl Tongue {
         });
         let next = fill(threads, n, |i| if i == 0 { 0 } else { common(words.get(i - 1), words.get(i)) as u8 });
         let ends = ends.into_iter().map(|x| x.into_inner()).collect();
-        Tongue { words, known, dicts: dicts.max(1) as f32, back, rules, table, usual, strips, tails, ends, next, masks: Masks::default(), links: Pairs::default(), stated: Pairs::default(), turns: Turns::default(), letters: Letters::default(), heads: vec![], likes: vec![], wanted: [knob("clear", 1.6), knob("enough", 5.5)] }
+        Tongue { words, known, dicts: dicts.max(1) as f32, back, rules, table, usual, strips, tails, ends, next, masks: Masks::default(), links: Pairs::default(), stated: Pairs::default(), turns: Turns::default(), twins: Twins::default(), letters: Letters::default(), heads: vec![], likes: vec![], wanted: [knob("clear", 1.6), knob("enough", 5.5)] }
     }
     /// The masks and the links have to be there.
     pub fn learn(&mut self, threads: usize) {
@@ -1564,6 +1569,11 @@ impl Tongue {
                 } else if c.from & (START_ONLY | TURNED | ROOT) == 0 && surprise < 1.2 {
                     continue;
                 }
+            }
+            // Where nothing else speaks for a pair the marks may say that it is none.
+            let silent = c.from & STATED == 0 && t.is_none_or(|t| t.get(8) == 0.0);
+            if silent && self.twins.apart((w, x), (c.word, y), |piece| self.find(piece)) {
+                continue;
             }
             f(self.item(w, c, score, pa, pb, surprise, t.unwrap_or_default()));
         }

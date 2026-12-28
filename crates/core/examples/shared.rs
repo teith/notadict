@@ -11,7 +11,7 @@
 //! it writes what these are learned from;
 //! `shared near <file of a web> <folder of models> <word>…`: the relatives of a word.
 
-use dict_core::{related::{family::{self, letters, Headwords, Learner, Words}, shared, ties, web}, Engine, Error, Look, Result, Source, Store, Vfs};
+use dict_core::{related::{family::{self, letters, Headwords, Learner, Words}, shared, ties, twins, web}, Engine, Error, Look, Result, Source, Store, Vfs};
 use flate2::{write::GzEncoder, Compression};
 use serde_json::{json, Value};
 use std::{
@@ -399,13 +399,15 @@ fn near(file: &str, models: &str, words: &[&str]) {
     let (two, three) = (trees(2).unwrap(), trees(3));
     for word in words {
         let since = Instant::now();
-        let row = web.near(&dict_core::fold(word), &two, three.as_ref(), 0.25);
+        let key = dict_core::fold(word);
+        let marks = twins::marks(word, &key.encode_utf16().collect::<Vec<_>>());
+        let row = web.near(&key, marks, &two, three.as_ref(), 0.25);
         let took = since.elapsed();
         let under = |forms: &[String]| if forms.is_empty() { String::new() } else { format!(" ({})", forms.join(" ")) };
         let row: Vec<String> = row.unwrap_or_default().iter().map(|r| format!("{} {:.2}{}", r.word, r.likely, under(&r.forms))).collect();
         println!("{word} ({took:.0?}): {}", row.join(", "));
         // Meanings one after another, each word with the number of languages, and a star where a dictionary calls it a synonym.
-        let same = web.same(&dict_core::fold(word)).unwrap_or_default();
+        let same = web.same(&key, marks).unwrap_or_default();
         for sense in 0..=same.iter().map(|o| o.sense).max().unwrap_or(0) {
             let some: Vec<String> = same.iter().filter(|o| o.sense == sense).map(|o| format!("{} {}{}", o.word, o.languages, if o.named { "*" } else { "" })).collect();
             println!("  {}", some.join(", "));
