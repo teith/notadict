@@ -1,5 +1,5 @@
 //! Experiments on related words of all dictionaries together, see docs/SHARED.md:
-//! `shared dump <folder> <cache> <out>`: makes the files of each dictionary anew and writes out all that it says;
+//! `shared dump <folder> <cache> <out> [--part=<i>/<n>]`: makes the files of each dictionary anew and writes out all that it says;
 //! `shared ask <folder> <cache> <words> <out> [--sets=<file>] [--part=<i>/<n>]`: what the app answers now, for lines of a language and a word;
 //! `shared letters <dump> <plan> <words> <out>`: what the letters alone tell of pairs of words in a joined list.
 
@@ -58,11 +58,16 @@ fn main() {
     let flag = |name: &str| flags.iter().find_map(|f| f.strip_prefix(name)).map(|v| v.trim_start_matches('=').to_string());
     let rest: Vec<&str> = rest.iter().map(|s| s.as_str()).collect();
     match rest[..] {
-        ["dump", dir, cache, out] => dump(dir, cache, Path::new(out)),
-        ["ask", dir, cache, words, out] => ask(dir, cache, words, Path::new(out), flag("--sets"), flag("--part")),
+        ["dump", dir, cache, out] => dump(dir, cache, Path::new(out), part_of(flag("--part"))),
+        ["ask", dir, cache, words, out] => ask(dir, cache, words, Path::new(out), flag("--sets"), part_of(flag("--part"))),
         ["letters", dump, plan, words, out] => letters_of(Path::new(dump), plan, words, Path::new(out)),
         _ => panic!("shared dump|ask|letters …"),
     }
+}
+
+/// Work shared among several processes: every n-th, from the i-th.
+fn part_of(flag: Option<String>) -> (usize, usize) {
+    flag.as_deref().and_then(|p| p.split_once('/')).map_or((0, 1), |(i, n)| (i.parse().unwrap(), n.parse().unwrap()))
 }
 
 fn engine(dir: &str, cache: &str) -> Engine {
@@ -89,12 +94,12 @@ fn names_of(dicts: &Value) -> HashMap<String, String> {
 }
 
 /// One dictionary after another, so that whatever is heard belongs to the one whose turn it is.
-fn dump(dir: &str, cache: &str, out: &Path) {
+fn dump(dir: &str, cache: &str, out: &Path, (i, n): (usize, usize)) {
     std::fs::create_dir_all(out).unwrap();
     let e = engine(dir, cache);
     let dicts = call(&e, "refresh", Value::Null);
     let names = names_of(&dicts);
-    for d in dicts.as_array().unwrap() {
+    for d in dicts.as_array().unwrap().iter().skip(i).step_by(n) {
         let id = d["id"].as_str().unwrap();
         let name = &names[id];
         if out.join(format!("{name}.meta.json")).exists() {
@@ -139,12 +144,11 @@ fn dump(dir: &str, cache: &str, out: &Path) {
 }
 
 /// What the app answers: the common list, and what each dictionary has said of it.
-fn ask(dir: &str, cache: &str, words: &str, out: &Path, sets: Option<String>, part: Option<String>) {
+fn ask(dir: &str, cache: &str, words: &str, out: &Path, sets: Option<String>, (i, n): (usize, usize)) {
     let e = engine(dir, cache);
     let dicts = call(&e, "refresh", Value::Null);
     let names = names_of(&dicts);
     let sets: Value = sets.map_or(json!({ "all": null }), |f| serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap());
-    let (i, n) = part.as_deref().and_then(|p| p.split_once('/')).map_or((0, 1), |(i, n)| (i.parse::<usize>().unwrap(), n.parse::<usize>().unwrap()));
     let text = std::fs::read_to_string(words).unwrap();
     let mut out = packed(out);
     let (began, mut asked) = (Instant::now(), 0);
