@@ -143,7 +143,7 @@ Requires Android 5 or later. On Android 5 and 6 you'll need to update Android Sy
 | Format | Files | What's supported |
 |---|---|---|
 | DSL | `.dsl`, `.dsl.dz`, `.files.zip` | UTF-8, UTF-16, Windows-125x; headword variants, subentries, images, audio |
-| LSD | `.lsd` | Lingvo 11, 12, x3, x5, x6; embedded images |
+| LSD | `.lsd` | Lingvo 7, 9, 11, 12, x3, x5, x6; embedded images |
 | MDict | `.mdx`, `.mdd` | versions 1.x and 2.x, zlib and LZO, encrypted index; styles, scripts, images, audio |
 | StarDict | `.ifo`, `.idx`, `.dict(.dz)`, `.syn` | text, HTML, XDXF |
 | Babylon | `.bgl` | encodings, word forms, embedded images |

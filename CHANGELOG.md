@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- LSD dictionaries made for Lingvo 7 and 9 now open. Before, the app refused them as unsupported.
+
 ## 0.8.2
 
 **Side panel: all dictionaries together**
