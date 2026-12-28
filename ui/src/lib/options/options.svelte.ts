@@ -119,7 +119,7 @@ export const options: Option[] = [
   { part: 'search', head: 'headResults', name: 'setMatches', about: 'setMatchesAbout', find: 'findMatches', kind: 'choose', key: 'matches', choices: () => numbers(20, 50, 100, 200, 500) },
   { part: 'search', head: 'headField', name: 'setKeyboard', about: 'setKeyboardAbout', find: 'findKeyboard', when: android, kind: 'toggle', key: 'keyboard' },
   { part: 'search', head: 'headField', name: 'setSelectWord', about: 'setSelectWordAbout', kind: 'toggle', key: 'selectWord' },
-  { part: 'search', head: 'headApps', name: 'setPopupFull', about: 'setPopupFullAbout', find: 'findPopup', when: android, kind: 'toggle', key: 'popupFull' },
+  { part: 'search', name: 'setPopupFull', about: 'setPopupFullAbout', find: 'findPopup', when: android, kind: 'toggle', key: 'popupFull' },
   { part: 'search', name: 'sites', about: 'siteAbout', find: 'findSites', kind: 'view', view: SiteList, block: true },
 
   { part: 'data', head: 'history', name: 'setHistory', about: 'setHistoryAbout', kind: 'choose', key: 'historySize', choices: () => [[0, t('off')], ...numbers(50, 100, 250, 500, 1000)] },
