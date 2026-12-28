@@ -1,73 +1,69 @@
 # Changelog
 
-## Unreleased
+## 0.8.2
 
-**Settings**
-- Every settings screen is now divided into named groups, so that options that belong together stand together: for example, the dictionary strip and its names are separate from the tabs and the toolbars.
-- More options have an explanation, and many explanations say more about what changes when you turn an option on or off.
+**Side panel: all dictionaries together**
+- "Related" can show one list from every dictionary that has the word. "Synonyms", "Word family" and the other groups start collapsed, with the number of words beside each name; tap one to expand it. Each word appears once in a group, and words that more dictionaries agree on come first. Groups you expand stay that way for the next words.
+- "Words" can also be one alphabetical list from all of these dictionaries.
+- Both lists now cover all dictionaries by default. To see just one, tap "All dictionaries" at the top of the panel and choose it, or go to Settings → Side panel. The pop-up window still shows one dictionary at a time.
+- Tapping a word opens it in all dictionaries. If you'd rather choose, turn on "Show dictionaries first": a tap then shows which dictionaries have the word, another one opens it there, and "Back" returns to the list.
+- Some dictionaries list every form of a word ("befindest", "befindendem"). In the shared list, these no longer bury the words that are actually related.
+- A wide panel is easier to make narrower. A swipe that begins near its edge now moves the edge; previously, it closed the panel if your finger was slightly off. A swipe that begins farther away still closes it.
 
 **Related words**
 - Word families now include words with the same root and other prefixes, listed under the word they share: "befinden" also shows "finden" with "erfinden", "empfinden" and "vorfinden".
 - "Befund" now appears for "befinden" even if their articles have nothing in common, as long as the dictionary connects "finden" and "Fund", or mentions "Befund" anywhere in the article.
-- Grammar pages ("Infinitiv, substantivierter") and pages of a dictionary's own ("S132", "INDEX | HELP") no longer appear among related words.
-- Words that only look alike are no longer listed as one family because a definition happens to use one of them ("befingern" and "befeinden" for "befinden").
 - If one word lists another as related, the other now lists it back far more often: "greifen" appears for "Griff", and "gebären" for "Geburt". Such words come first, so "brechen" is no longer hidden behind "Abbruch" and "Ausbruch".
-- If a word can be several words in a dictionary ("macht": "machen" or "Macht"), the side panel shows them as buttons above the list. One tap switches the list, and your choice stays when you switch to another dictionary. Main words of inflected forms require Hunspell files for the language.
+- If what you looked up can be several words in a dictionary ("macht": "machen" or "Macht"), the side panel shows them as buttons above the list. One tap switches the list, and your choice stays when you switch to another dictionary. Main words of inflected forms require Hunspell files for the language.
+- Words that only look alike are no longer listed as one family because a definition happens to use one of them ("befingern" and "befeinden" for "befinden").
+- Grammar pages ("Infinitiv, substantivierter") and a dictionary's own service pages ("S132", "INDEX | HELP") no longer appear among related words.
 - Your dictionaries don't need to be processed again for this.
 
-**Side panel: all dictionaries together**
-- "Related" can show one list from every dictionary that has the word: "Synonyms", "Word family" and the other groups start folded, with the number of words beside each name, and a tap opens them. Each word appears once in a group, and words that more dictionaries agree on come first. Groups you open stay open for the next words.
-- Some dictionaries list every form of a word ("befindest", "befindendem"). In the shared list these don't bury the real relatives of the word.
-- "Words" can also be one alphabetical list from all of these dictionaries.
-- Tapping a word opens it in all dictionaries. If you'd rather choose, turn on "Show dictionaries first": a tap then shows which dictionaries have the word, another one opens it there, and "Back" returns to the list.
-- Both lists now cover all dictionaries by default. To see just one, tap "All dictionaries" at the top of the panel and choose it, or go to Settings → Side panel. The pop-up window still shows one dictionary at a time.
-**Dictionaries**
-- Searching the list by languages, such as "ru-ru" or "fr-fr", now finds every dictionary with those languages, not just those with the pair in their name.
-- Selected dictionaries stay selected when you switch groups or search the list, so you can select a group and move it in "All". If some of them aren't in the current group, the bar shows how many are, for example "3 / 74".
-- The Dictionaries screen now shows how many dictionaries you have in total, how many are ready, how many are turned off and how many have errors. In a group, the numbers are for that group.
-- You can sort the list by the number of words, largest dictionaries first. As with the other sorting options, the search order doesn't change.
-- A new button in the selection bar selects all dictionaries on the screen: a whole group or everything your search has found.
+**Pop-up window**
+- Swipe right on an article to open "Related", and left to go back to the article, just as with the side panel in the main window. The swipe follows the settings of the side panel: where it may start, how far to swipe, or off.
+- You can make the pop-up window taller or shorter: drag either of the marked corners, the ones nearer the middle of the screen. The height is kept for the next words. Near the usual height, it snaps back to it.
+
+**Articles**
+- A thin strip can show the icons of all dictionaries that have the word, above the article or at the bottom. Tap an icon to go to that dictionary, long-press it for its menu, and swipe sideways if there are more. Turn it on in Settings → Tabs and toolbars → "Dictionary icons"; "Names next to the icons" adds the dictionaries' names. The pop-up window doesn't have the strip.
+- You can choose your own icon for any dictionary: open the dictionary's page and tap "Choose an icon". Your icons are included in backups.
+- Icons in more formats are picked up automatically: JPEG, WebP and GIF files named like the dictionary, and the icons that come with XDXF dictionaries.
+- You can open a word in a new tab with a swipe: put your finger on it and swipe left. The word is highlighted while you swipe, and a long press still selects text. This is off by default: Settings → Touch and buttons → "Swipe from a word to open it in a new tab".
+- Tapping a word to look it up now works at text sizes other than 100% on phones with an older Android System WebView.
+
 **Text size**
 - Pinching an article now changes the text size of its dictionary only. "Apply to all" in the message that appears makes the new size the general one. If you prefer pinching to change all dictionaries, as before, or to do nothing, choose that in Settings → Touch and buttons.
 - The general size, in the "More" menu and in Settings, scales every dictionary and keeps the sizes you've set for individual ones.
 - A dictionary's own size is now at the top level of its page, with a button to reset it, and goes up to 300%.
 - The line you're reading stays in place while the text size changes.
+
 **Find in articles**
 - Two new buttons below the search field: "Exact word" skips longer words that merely contain what you typed, so "Befund" no longer stops at "befunden", and "schon" no longer finds "schön". "Match case" tells "Befund" from "befund". Both stay as you leave them.
 - You can also type it, as in the other searches: "befund" in quotes finds the exact word, befund* finds words that begin with it, and *fund finds words that end with it.
 - Words that a dictionary splits into syllables, such as "be·fin·den", are now found too.
-- Backups now include the order of your dictionaries, which of them are turned off, and the languages you set for them. You can load a backup before or after choosing the dictionary folder. Backups made in earlier versions don't have this, so save a new one.
-**Tabs**
-- The tab strip can be at the bottom, in one block with the buttons and, if you moved it there, the search bar. It hides while the keyboard is open. Turn it on in Settings → Tabs and bars → “Tab style on phones”. On wide screens the strip stays at the top.
 
-**Articles**
-- A thin strip can show the icons of all dictionaries that have the word, above the article or at the bottom. Tap an icon to go to that dictionary, long-press it for its menu, and swipe sideways if there are more. Turn it on in Settings → Tabs and toolbars → “Dictionary icons”. The pop-up window doesn't have it.
-- “Names next to the icons” adds the dictionaries' names to the strip, which stays just as thin.
-- You can choose your own icon for any dictionary: open the dictionary's page and tap “Choose an icon”. Your icons are included in backups.
-- Icons in more formats are picked up automatically: JPEG, WebP and GIF files named like the dictionary, and the icons that come with XDXF dictionaries.
-**Favourites**
-- In long lists, a button appears while you scroll and takes you straight to the end of the list, or back to the beginning when you scroll up.
-**Favourites**
-- Save your favourites as flashcards for ReWord: the word, its transcription and a short translation. If you've written your own translation in a note, it's used first; otherwise the translation comes from your dictionaries. Open Favourites → “Save flashcards for ReWord”, then import the file in ReWord.
 **Dictionaries**
-- Groups created by language or by folder now pick up new dictionaries automatically. A dictionary you remove from such a group stays out. For groups created earlier, tap “by language” or “by folder” once more to turn this on.
-- The number of dictionaries in a group is now the same on the Dictionaries screen and in the group menu. Previously, the Dictionaries screen also counted dictionaries whose files are no longer there.
-**Pop-up window**
-- You can make the pop-up window taller or shorter: drag either of the marked corners, the ones nearer the middle of the screen. The height is kept for the next words. Near the usual height it snaps back to it.
-**Side panel**
-- A panel that was made wide is easy to make narrower again. A swipe that begins near its edge moves the edge; before, a finger a little beside it closed the panel. A swipe that begins farther away closes it as always.
+- Groups created by language or by folder now pick up new dictionaries automatically. A dictionary you remove from such a group stays out. For groups created earlier, tap "by language" or "by folder" once more to turn this on.
+- When you delete a dictionary with a file manager, the app now deletes its index too, along with indexes left over from dictionaries you deleted earlier. If a memory card is out or a folder can't be read, nothing is deleted. If you stop using a folder, its indexes are kept for 30 days in case you add it again.
+- The Dictionaries screen now shows how many dictionaries you have in total, how many are ready, how many are turned off and how many have errors. In a group, the numbers are for that group and match those in the group menu. Previously, the screen also counted dictionaries whose files are no longer there.
+- You can sort the list by the number of words, largest dictionaries first. As with the other sorting options, the search order doesn't change.
+- Searching the list by languages, such as "ru-ru" or "fr-fr", now finds every dictionary with those languages, not just those with the pair in their name.
+- Selected dictionaries stay selected when you switch groups or search the list, so you can select a group and move it in "All". If some of them aren't in the current group, the bar shows how many are, for example "3 / 74".
+- A new button in the selection bar selects all dictionaries on the screen: a whole group or everything your search has found.
+
+**Favourites**
+- Save your favourites as flashcards for ReWord: the word, its transcription and a short translation. If you've written your own translation in a note, it's used first; otherwise the translation comes from your dictionaries. Open Favourites → "Save flashcards for ReWord", then import the file in ReWord.
+- In long lists, a button appears while you scroll and takes you straight to the end of the list, or back to the beginning when you scroll up.
+
+**Settings**
+- The tab strip can be at the bottom, in one block with the buttons and, if you moved it there, the search bar. It hides while the keyboard is open. Turn it on in Settings → Tabs and toolbars → "Tab style on phones". On wide screens the strip stays at the top.
+- Every settings screen is now divided into named groups, so options that belong together are next to each other.
+- More options have an explanation, and many explanations say more about what changes when you turn an option on or off.
+
+**Backups**
+- Backups now include the order of your dictionaries, which of them are turned off, and the languages you set for them. You can load a backup before or after choosing the dictionary folder. Backups made in earlier versions don't have this, so save a new one.
 
 **Audio**
 - Pronunciations in dictionaries made from DWDS play again. The site moved its recordings, and the old links in the dictionaries stopped working.
-
-**Reading**
-- You can open a word in a new tab with a swipe: put your finger on it and swipe left. A long press can still select text at the same time. This is off by default: Settings → Touch and buttons → “Swipe from a word to open it in a new tab”.
-**Pop-up window**
-- Swipe right on an article to open “Related”, and left to go back to the article, just as with the side panel in the main window. The swipe follows the settings of the side panel: where it may start, how far to swipe, or off.
-**Dictionaries**
-- When you delete a dictionary with a file manager, the app now deletes its index too, along with indexes left over from dictionaries you deleted earlier. If a memory card is out or a folder can't be read, nothing is deleted. If you stop using a folder, its indexes are kept for 30 days in case you add it again.
-- You can open a word in a new tab with a swipe: put your finger on it and swipe left. The word is highlighted while you swipe. A long press can still select text at the same time. This is off by default: Settings → Touch and buttons → “Swipe from a word to open it in a new tab”.
-- Tapping a word to look it up now works at text sizes other than 100% on phones with an older Android System WebView.
 
 ## 0.8.1
 

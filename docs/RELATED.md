@@ -4,7 +4,7 @@
 
 notadict has no built-in thesaurus, no list of prefixes and no tables of word formation. Everything in the “Related” panel is found in your own dictionaries, on your device, without the internet.
 
-This page describes version 0.8.1. The code: [reading an article](../crates/core/src/related.rs), [word families](../crates/core/src/related/family.rs), [putting the answer together](../crates/core/src/engine/related.rs).
+This page describes version 0.8.2. The code: [reading an article](../crates/core/src/related.rs), [word families](../crates/core/src/related/family.rs), [putting the answer together](../crates/core/src/engine/related.rs).
 
 ## What the panel shows
 
@@ -116,13 +116,21 @@ If the articles say nothing, the letters have to be more convincing.
 
 “Unhappiness” is related to “happy” through “happiness”. The second step is taken only if both are reliable.
 
-### Two cases that needed their own solution
+### Three cases that needed their own solution
 
 **Short prefixes.** So many German words begin with “an” that it proves nothing by itself, and “ankommen” was missing under “kommen”. Now, if a word clearly takes three prefixes, others that are common in the same dictionary are added too.
 
 **A different vowel in the root.** By letters alone, “befinden” and “Befund” can't be told from a chance resemblance. The app changes the vowel in the root and looks for matching headwords, but shows them only if the articles confirm the link. This is what the German reader.dict dictionary gave:
 
 > **befinden:** Befindlichkeit, befindlich, finden, befunden, Befund, Wohlbefinden
+
+That list was made with version 0.8.1. Since 0.8.2 there are two more ways to confirm such a pair: the dictionary connects “finden” and “Fund”, or it mentions “Befund” further down in the article. The search also works from both ends more often: if “Griff” is found for “greifen”, “greifen” is found for “Griff”.
+
+**Other prefixes on the same root.** “Befinden” and “erfinden” share “finden”. The app takes the prefix off, looks up the word that remains, and shows its other relatives under it.
+
+## Several dictionaries at once
+
+By default, the side panel joins the answers of all dictionaries that have the word. Each dictionary is still asked separately, by the rules above, and a word appears only once among the words of similar meaning and once in the word family. Words that more dictionaries agree on come first. In word families, a high place in a single dictionary counts too: otherwise “brechen”, which only one dictionary may link to “Bruch”, would end up below dozens of compounds.
 
 ## Word forms
 
