@@ -89,7 +89,7 @@ Several dictionaries are indexed at a time. When their lists have more than 64 M
 
 Formats read their lists of words in pieces (`in_pieces` in `io.rs`), not whole: such a list may have hundreds of megabytes too.
 
-The index of words inside phrases (`.inner`) goes only as deep as the reader searches ("Search inside phrases" in the settings, `Engine::deep`), and its blocks are packed with LZ4: it was larger than all the others together. When the setting changes, or the file is of a version up to 0.8.2, `fit` in `engine/phrases.rs` makes it over, one dictionary after another, some time after a start (`tidy`). A less deep one comes out of the old file and a deeper one out of `.words`, so no dictionary is read. Every new file is written beside the old one and takes its place at the end. The index of words is not packed, for `Index::having` looks through it as it lies in the file.
+The index of words inside phrases (`.inner`) goes only as deep as the reader searches ("Search inside phrases" in the settings, `Engine::deep`), unless related words were prepared for any dictionary: they show all phrases with a word (`phrases` in `engine/related.rs`), so then it has everything. Its blocks are packed with LZ4: it was larger than all the others together. When the setting changes, or the file is of a version up to 0.8.2, `fit` in `engine/phrases.rs` makes it over, one dictionary after another, some time after a start (`tidy`). A less deep one comes out of the old file and a deeper one out of `.words`, so no dictionary is read. Every new file is written beside the old one and takes its place at the end. The index of words is not packed, for `Index::having` looks through it as it lies in the file.
 
 ## What dictionaries are prepared for
 
