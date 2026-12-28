@@ -1383,7 +1383,17 @@ fn names(word: &str, other: bool, mine: &[(usize, String)]) -> Vec<String> {
         _ if small && large(name) => 3,
         _ => 1,
     };
-    let mut all: Vec<_> = mine.iter().filter(|w| w.1 == word || !shouted(&w.1)).collect();
+    // Only capital letters may differ: "ächten" is not "achten", nor is "Macht…" another "Macht".
+    let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+    let fits = |w: &&(usize, String)| {
+        let own = || mine.iter().filter(|m| m.0 == w.0).map(|m| m.1.as_str());
+        let as_asked = w.0 == 0 && own().any(|m| same(m, word));
+        let like = if as_asked { word } else { own().next().unwrap_or(word) };
+        // "Macht" may be "machen", but not "das Machen".
+        let noun = w.0 > 0 && small && large(&w.1) && own().any(|m| same(m, like) && !large(m));
+        w.1 == word || same(&w.1, like) && !shouted(&w.1) && !noun
+    };
+    let mut all: Vec<_> = mine.iter().filter(fits).collect();
     all.sort_by_key(|w| (place(w), w.0));
     let mut out: Vec<String> = Vec::new();
     for (_, name) in if all.is_empty() { mine.iter().collect() } else { all } {

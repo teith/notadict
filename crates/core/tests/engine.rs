@@ -836,9 +836,9 @@ fn a_word_without_the_marks_comes_after_the_base_form() {
 #[test]
 fn a_dictionary_tells_what_a_word_may_be() {
     let files = vec![
-        ("de.dsl", "#NAME \"De\"\n\nMacht\n\tpower\nmachen\n\tto make\nEssen\n\tmeal\nessen\n\tto eat\nset\n\ta\nSET\n\tb\nFahrt\n\tride\nfahren\n\tdrive\n"),
+        ("de.dsl", "#NAME \"De\"\n\nMacht\n\tpower\nMachen\n\tmaking\nmachen\n\tto make\nEssen\n\tmeal\nessen\n\tto eat\nset\n\ta\nSET\n\tb\nFahrt\n\tride\nfahren\n\tdrive\nMacht…\n\tan ending\nacht\n\teight\nachten\n\tto respect\nächten\n\tto ban\n"),
         ("de.aff", "SET UTF-8\n"),
-        ("de.dic", "4\nMacht\nmachen\nmacht st:machen\nfährt st:fahren\n"),
+        ("de.dic", "5\nMacht\nmachen\nmacht st:machen\nfährt st:fahren\nacht st:achten\n"),
     ];
     let e = Engine::new(Arc::new(Texts(files)), Arc::new(Mem::default()));
     let call = |m: &str, a: Value| e.call(m, &a).unwrap();
@@ -847,14 +847,16 @@ fn a_dictionary_tells_what_a_word_may_be() {
     }
     for (asked, names) in [
         ("macht", json!(["machen", "Macht"])),
-        ("Macht", Value::Null),
+        // The start of a sentence, or a noun, and then "Essens" is of "Essen" before "essen".
+        ("Macht", json!(["Macht", "machen", "Machen"])),
         ("Essen", json!(["Essen", "essen"])),
         ("essen", json!(["essen", "Essen"])),
         ("fährt", json!(["fahren", "Fahrt"])),
+        ("acht", Value::Null),
+        ("machen", json!(["machen", "Machen"])),
         // `words` say it all.
-        ("machen", Value::Null),
         ("set", Value::Null),
-        ("MACHEN", json!(["machen"])),
+        ("SET", Value::Null),
     ] {
         assert_eq!(call("lookup", json!({ "word": asked }))["dicts"][0]["names"], names, "{asked}");
     }

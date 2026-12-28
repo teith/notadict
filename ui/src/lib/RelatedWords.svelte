@@ -108,7 +108,7 @@
       if (anew && verb) {
         stands = target(verb);
         onname?.(verb);
-        return void show(verb, true, all);
+        return void show(verb, true, [verb, ...all.filter((w) => w !== verb)]);
       }
     }
     if (!r.roots || !r.ties) prepare(dict);
