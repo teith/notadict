@@ -153,6 +153,7 @@
 
 <style>
   .box {
+    --indent: 6px;
     position: absolute;
     top: calc(var(--head) + 2px);
     bottom: 0;
