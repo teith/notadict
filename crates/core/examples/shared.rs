@@ -2,7 +2,7 @@
 //! `shared dump <folder> <cache> <out> [--part=<i>/<n>]`: makes the files of each dictionary anew and writes out all that it says;
 //! `shared ask <folder> <cache> <words> <out> [--sets=<file>] [--part=<i>/<n>]`: what the app answers now, for lines of a language and a word;
 //! `shared letters <dump> <plan> <words> <out>`: what the letters alone tell of pairs of words in a joined list;
-//! `shared web <folder> <cache> <dicts> <out> --langs=deu,fra [--asked=<words>] [--models=<folder>] [--threads=<n>]`: one web of
+//! `shared web <folder> <cache> <dicts> <out> --langs=deu,fra [--asked=<words>] [--models=<folder>] [--threads=<n>] [--knobs=<name>:<number>,…]`: one web of
 //! all dictionaries for each language, out of the files that they have. `dicts` has lines of a name, the language of its words, that
 //! of its translations, two more columns and a weight. Without models it writes what these are learned from;
 //! `shared near <file of a web> <word>…`: what is in it.
@@ -334,6 +334,8 @@ fn done(what: &str) {
 }
 fn web(dir: &str, cache: &str, dicts: &str, out: &str, flag: &dyn Fn(&str) -> Option<String>) {
     *shared::DONE.lock().unwrap() = Some(done);
+    let knobs = flag("--knobs").unwrap_or_default();
+    *shared::KNOBS.lock().unwrap() = knobs.split(',').filter_map(|k| k.split_once(':')).map(|(k, v)| (k.to_string(), v.parse().unwrap())).collect();
     done("begins");
     std::fs::create_dir_all(out).unwrap();
     let e = engine(dir, cache);

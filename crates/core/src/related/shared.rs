@@ -65,6 +65,11 @@ pub fn done(what: &str) {
     let f = *DONE.lock().unwrap();
     f.into_iter().for_each(|f| f(what));
 }
+/// Numbers that are tried out, by their names.
+pub static KNOBS: Mutex<Vec<(String, f32)>> = Mutex::new(Vec::new());
+pub fn knob(name: &str, usual: f32) -> f32 {
+    KNOBS.lock().unwrap().iter().find(|k| k.0 == name).map_or(usual, |k| k.1)
+}
 /// The first number from which on it is no longer so.
 fn first(mut from: usize, mut to: usize, so: impl Fn(usize) -> bool) -> usize {
     while from < to {
@@ -695,7 +700,7 @@ impl Letters {
             let noise = (hp[..3].iter().sum::<f64>() / hn[..3].iter().sum::<f64>().max(1e-9)).min(1.0);
             let mut sure = [0f64; 41];
             let mut last = 0f64;
-            for k in 0..41 {
+            for k in 0..41usize {
                 let around = k.saturating_sub(1)..(k + 2).min(41);
                 let (a, b) = (hp[around.clone()].iter().sum::<f64>(), hn[around].iter().sum::<f64>());
                 if a > 0.0 {
@@ -805,6 +810,8 @@ pub struct Tongue {
     /// First letters of the roots of a word, and those that may take turns with them, as bits.
     heads: Vec<u64>,
     likes: Vec<u64>,
+    /// How alike two words have to be to be looked at for their texts alone, and how much both have to be together.
+    wanted: [f32; 2],
 }
 /// How a pair came to be looked at.
 const LETTERS: u8 = 1;
@@ -852,16 +859,16 @@ impl Tongue {
         });
         let next = fill(threads, n, |i| if i == 0 { 0 } else { common(words.get(i - 1), words.get(i)) as u8 });
         let ends = ends.into_iter().map(|x| x.into_inner()).collect();
-        Tongue { words, known, dicts: dicts.max(1) as f32, back, rules, table, strips, tails, ends, next, masks: Masks::default(), links: Pairs::default(), stated: Pairs::default(), turns: Turns::default(), letters: Letters::default(), heads: vec![], likes: vec![] }
+        Tongue { words, known, dicts: dicts.max(1) as f32, back, rules, table, strips, tails, ends, next, masks: Masks::default(), links: Pairs::default(), stated: Pairs::default(), turns: Turns::default(), letters: Letters::default(), heads: vec![], likes: vec![], wanted: [knob("clear", 1.6), knob("enough", 5.5)] }
     }
     /// The masks and the links have to be there.
     pub fn learn(&mut self, threads: usize) {
-        /// Letters that take turns as seldom as that are not laid side by side.
-        const SELDOM: f32 = -2.5;
+        // Letters that take turns as seldom as that are not laid side by side.
+        let seldom = knob("seldom", -2.5);
         self.turns = Turns::learn(self, threads);
         self.letters = Letters::learn(self, threads);
         let l = &self.letters;
-        let like: Vec<u64> = (0..l.size).map(|x| (0..l.size).filter(|y| x == *y || l.first[x * l.size + y] >= SELDOM).fold(0, |b, y| b | 1 << y)).collect();
+        let like: Vec<u64> = (0..l.size).map(|x| (0..l.size).filter(|y| x == *y || l.first[x * l.size + y] >= seldom).fold(0, |b, y| b | 1 << y)).collect();
         let heads: Vec<u64> = fill(threads, self.words.len(), |w| {
             let code = l.code(self, w as u32);
             std::iter::once(0).chain(lengths(self.strips[w])).fold(0, |b, k| b | 1 << code[k])
@@ -918,8 +925,7 @@ impl Tongue {
     }
     /// The nearest relatives of the words that `used` has, for the sake of other languages: the lesser one first.
     pub fn kins(&self, used: &[u64], threads: usize) -> Vec<(u32, u32, f32)> {
-        const MOST: usize = 8;
-        const LEAST: f32 = -1.1;
+        let (most, least) = (knob("kins", 8.0) as usize, knob("least", -1.1));
         let mut all = gather(share(threads, self.words.len(), 256, Vec::new, |out: &mut Vec<(u32, u32, f32)>, w| {
             if used.get(w / 64).is_none_or(|x| x >> (w % 64) & 1 == 0) {
                 return;
@@ -929,9 +935,9 @@ impl Tongue {
             self.by_turns(w, &mut |c| found.push(c));
             found.sort_unstable();
             found.dedup();
-            let mut sure: Vec<(f32, u32)> = found.into_iter().map(|c| (self.kin(w, c), c)).filter(|x| x.0 >= LEAST).collect();
+            let mut sure: Vec<(f32, u32)> = found.into_iter().map(|c| (self.kin(w, c), c)).filter(|x| x.0 >= least).collect();
             sure.sort_by(|a, b| b.0.total_cmp(&a.0));
-            out.extend(sure.into_iter().take(MOST).map(|(z, c)| (w.min(c), w.max(c), 1.0 / (1.0 + (-z).exp()))));
+            out.extend(sure.into_iter().take(most).map(|(z, c)| (w.min(c), w.max(c), 1.0 / (1.0 + (-z).exp()))));
         }));
         all.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(b.2.total_cmp(&a.2)));
         all.dedup_by_key(|x| (x.0, x.1));
@@ -955,15 +961,16 @@ pub struct Hint {
     surprise: u8,
 }
 /// More words than that have a text that says little of them.
-const CROWD: usize = 40;
+const CROWD: f32 = 40.0;
 /// From here on a dictionary speaks for a pair.
 const SAID: f32 = 3.0;
 const KIN: f32 = 1.5;
 pub fn hints(t: &Tongue, s: &Voice, number: usize, kins: &[&Kins]) -> Vec<Hint> {
+    let (crowd, beside) = (knob("crowd", CROWD) as usize, knob("beside", CROWD) as usize);
     let mut all: Vec<(u64, f32, f32)> = Vec::new();
     let near = |a: u32, b: u32| t.likes[a as usize] & t.heads[b as usize] != 0;
     let pair = |a: u32, b: u32| (a.min(b) as u64) << 32 | a.max(b) as u64;
-    for g in s.groups().filter(|g| (2..=CROWD).contains(&g.len())) {
+    for g in s.groups().filter(|g| (2..=crowd).contains(&g.len())) {
         let rare = (s.n / g.len() as f32).ln();
         for (i, a) in g.iter().map(|f| word_of(*f)).enumerate() {
             all.extend(g[i + 1..].iter().map(|f| word_of(*f)).filter(|b| near(a, *b)).map(|b| (pair(a, b), rare, 0.0)));
@@ -974,13 +981,13 @@ pub fn hints(t: &Tongue, s: &Voice, number: usize, kins: &[&Kins]) -> Vec<Hint> 
         for run in kins.chunk_by(|a, b| a.0 == b.0) {
             at += s.facts[at..].partition_point(|f| text_of(*f) < run[0].0);
             let one = s.group(at, run[0].0);
-            if one.is_empty() || one.len() > CROWD {
+            if one.is_empty() || one.len() > beside {
                 continue;
             }
             for (_, text, likely) in run {
                 let other = s.group(at, *text);
                 let rare = (s.n / (one.len() + other.len()) as f32).ln() * likely;
-                if other.is_empty() || other.len() > CROWD || rare < 1.0 {
+                if other.is_empty() || other.len() > beside || rare < 1.0 {
                     continue;
                 }
                 let has = |g: &[u64], w: u32| g.iter().any(|f| word_of(*f) == w);
@@ -1082,6 +1089,7 @@ impl Tongue {
         /// Neighbours in the list that are looked at on each side.
         const NEAR: usize = 150;
         const LEAST: f32 = -2.0;
+        let [clear, enough] = self.wanted;
         out.clear();
         let [up, down] = powers();
         let x = self.words.get(w as usize);
@@ -1235,7 +1243,7 @@ impl Tongue {
         // What the texts say.
         for (c, t) in told.of(w) {
             let (text, kin) = (t.get(2), t.get(6));
-            if (text >= SAID || kin >= KIN) && t.get(10) >= 1.6 && t.get(10) + 0.35 * text.max(kin) + t.get(8).ln_1p() >= 5.5 {
+            if (text >= SAID || kin >= KIN) && t.get(10) >= clear && t.get(10) + 0.35 * text.max(kin) + t.get(8).ln_1p() >= enough {
                 push(out, c, TEXTS);
             }
         }

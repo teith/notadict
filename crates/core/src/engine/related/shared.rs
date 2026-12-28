@@ -275,9 +275,9 @@ impl Engine {
                 }
             });
         });
-        let (pairs, sheets): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+        let (pairs, seen): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
         let mut sheet: HashMap<u64, Item> = HashMap::new();
-        for (key, item) in sheets.into_iter().flatten() {
+        for (key, item) in seen.into_iter().flatten() {
             // The one that knows more of the letters.
             if sheet.get(&key).is_none_or(|s| s.x[1] < item.x[1]) {
                 sheet.insert(key, item);
