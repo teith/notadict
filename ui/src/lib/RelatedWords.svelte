@@ -323,7 +323,8 @@
   .words {
     display: flex;
     flex-wrap: wrap;
-    margin: 0 -9px 0 -5px;
+    /* The word being read is a little wider than it was, and has to end before the edge. */
+    margin: 0 0 0 -5px;
   }
   .words button,
   .more {
