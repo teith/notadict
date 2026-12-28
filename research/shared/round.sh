@@ -59,7 +59,7 @@ echo "order $(date +%T)"
 for part in all 0.25-1 0.25-2 0.12-1 0.12-2; do for whose in free own; do web $whose $part $out/3/$whose-$part $eleven --models=$trees "$@"; done; done
 $W/teach order $W/in/lists $R/eye $trees $out/3/free-* $out/3/own-* || exit 1
 echo "lists $(date +%T)"
-for part in all small; do web free $part $out/free/$part $eleven --models=$trees "$@"; done
+for part in all small; do web free $part $out/free/$part $eleven --models=$trees $([ $part = all ] && echo --why) "$@"; done
 for part in all new; do web own $part $out/own/$part $eleven --models=$trees "$@"; done
 for whose in free own; do
   for folder in $out/$whose/*; do

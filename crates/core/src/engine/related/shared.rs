@@ -17,6 +17,8 @@ use std::{
     time::Instant,
 };
 
+mod why;
+
 /// Dictionaries that say what others say count for less, and from here on not at all.
 const COUNTS: f32 = 0.3;
 /// From here on the first look believes in a pair, and a list has a word.
@@ -744,10 +746,16 @@ impl Engine {
         let web = Web::open(Arc::new(file))?;
         let (mut lines, mut apart, mut took, mut folded) = (String::new(), String::new(), Vec::new(), 0);
         let written = |word: &str, ways: &[Marks]| ways.iter().map(|m| twins::written(word, *m)).collect::<Vec<_>>().join("|");
+        // Pairs to be explained.
+        let id = |word: &str| t.find(&word.encode_utf16().collect::<Vec<_>>());
+        let (why, mut pairs) = (net::knob("why", 0.0) > 0.0, Vec::new());
         for (shown, w, marks) in asked {
             let since = Instant::now();
             let Some(row) = web.near(w, *marks, &two, three.as_ref(), LAST) else { continue };
             took.push(since.elapsed().as_secs_f32() * 1e3);
+            if let Some(w) = id(w).filter(|_| why && marks.is_none()) {
+                pairs.extend(row.iter().filter(|r| r.likely >= 0.5).filter_map(|r| Some((w, id(&r.word)?))).take(why::SHOWN));
+            }
             for r in row {
                 folded += r.forms.len();
                 if marks.is_some() {
@@ -773,6 +781,9 @@ impl Engine {
             let since = Instant::now();
             let row = web.same(w, *marks).unwrap_or_default();
             took.push(since.elapsed().as_secs_f32() * 1e3);
+            if let Some(w) = id(w).filter(|_| why && marks.is_none()) {
+                pairs.extend(row.iter().filter_map(|o| Some((w, id(&o.word)?))).take(why::SHOWN));
+            }
             for o in row {
                 let _ = match marks {
                     Some(_) => writeln!(apart, "{shown}\tsame\t{}\t{}\t{}", o.word, written(&o.word, &o.ways), o.languages),
@@ -783,6 +794,11 @@ impl Engine {
         std::fs::write(out.join(format!("{lang}.same.tsv")), lines)?;
         std::fs::write(out.join(format!("{lang}.twins.tsv")), apart)?;
         done(&format!("{lang}: {} for words of the same meaning", times(took)));
+        if why {
+            let pairs = once(pairs);
+            std::fs::write(out.join(format!("{lang}.why.tsv")), self.reasons(r, lang, akin, dicts, &pairs, threads))?;
+            done(&format!("{lang}: {} pairs are explained", pairs.len()));
+        }
         Ok((json!({ "first": first.len() }), Some(first)))
     }
 }

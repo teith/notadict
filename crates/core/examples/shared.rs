@@ -5,10 +5,10 @@
 //! `shared letters <dump> <plan> <words> <out>`: what the letters alone tell of pairs of words in a joined list;
 //! `shared prepare <folder> <cache> [--mode=<0|1|2>] [--part=<i>/<n>]`: makes the files of all dictionaries and tells what that costs: 0 as the app
 //! does, 1 with texts that a single article has, 2 with the texts themselves;
-//! `shared web <folder> <cache> <dicts> <out> --langs=deu,fra [--asked=<words>] [--models=<folder>] [--rounds=<n>] [--threads=<n>] [--knobs=<name>:<number>,…]`:
+//! `shared web <folder> <cache> <dicts> <out> --langs=deu,fra [--asked=<words>] [--models=<folder>] [--rounds=<n>] [--threads=<n>] [--knobs=<name>:<number>,…] [--why]`:
 //! one web of all dictionaries for each language, out of the files that they have. `dicts` has lines of a name, the language of its words, that
 //! of its translations, two more columns and a weight, and for trials how many entries away its articles stand. Without models
-//! it writes what these are learned from;
+//! it writes what these are learned from, with `why` what other languages say for the words in the lists;
 //! `shared near <file of a web> <folder of models> <word>…`: the relatives of a word.
 
 use dict_core::{related::{family::{self, letters, Headwords, Learner, Words}, shared, ties, twins, web}, Engine, Error, Look, Result, Source, Store, Vfs};
@@ -377,7 +377,7 @@ fn done(what: &str) {
 fn web(dir: &str, cache: &str, dicts: &str, out: &str, flag: &dyn Fn(&str) -> Option<String>) {
     *shared::DONE.lock().unwrap() = Some(done);
     let knobs = flag("--knobs").unwrap_or_default();
-    *shared::KNOBS.lock().unwrap() = knobs.split(',').filter_map(|k| k.split_once(':')).map(|(k, v)| (k.to_string(), v.parse().unwrap())).collect();
+    *shared::KNOBS.lock().unwrap() = knobs.split(',').filter_map(|k| k.split_once(':')).map(|(k, v)| (k.to_string(), v.parse().unwrap())).chain(flag("--why").map(|_| ("why".to_string(), 1.0))).collect();
     done("begins");
     std::fs::create_dir_all(out).unwrap();
     let e = engine(dir, cache);
