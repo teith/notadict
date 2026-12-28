@@ -1,6 +1,6 @@
 #!/bin/bash
-# Everything with the finished models in one go: lists of all languages, old files, harm, costs, auf's own dictionaries, and what
-# 142 of these cost.
+# Everything with the finished models in one go: lists of all languages, old files, harm, costs, auf's own dictionaries, small
+# collections of them, and what 142 of them cost.
 # last.sh <models: x of in/models-x.tar.gz> <name>
 set -u
 W=/Users/art42/work/notadict-shared
@@ -15,6 +15,8 @@ bash $R/third.sh $1 $2 || exit 1
 bash $R/fourth.sh $1 $2
 echo "own $(date +%T)"
 bash $R/ownweb.sh $1 $2-own
+echo "readers $(date +%T)"
+bash $R/readers.sh $1 $2-readers
 echo "phone $(date +%T)"
 bash $R/phone.sh $1 $2-phone
 echo "end $(date +%T)"

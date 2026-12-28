@@ -1,6 +1,7 @@
 //! Experiments on related words of all dictionaries together, see docs/SHARED.md:
 //! `shared dump <folder> <cache> <out> [--part=<i>/<n>]`: makes the files of each dictionary anew and writes out all that it says;
-//! `shared ask <folder> <cache> <words> <out> [--sets=<file>] [--part=<i>/<n>]`: what the app answers now, for lines of a language and a word;
+//! `shared ask <folder> <cache> <words> <out> [--sets=<file>] [--plain] [--part=<i>/<n>]`: what the app answers now, for lines of a language and a
+//! word; `plain`: only the common lists, not what each dictionary has by itself;
 //! `shared letters <dump> <plan> <words> <out>`: what the letters alone tell of pairs of words in a joined list;
 //! `shared prepare <folder> <cache> [--mode=<0|1|2>] [--part=<i>/<n>]`: makes the files of all dictionaries and tells what that costs: 0 as the app
 //! does, 1 with texts that a single article has, 2 with the texts themselves;
@@ -101,7 +102,7 @@ fn main() {
     let rest: Vec<&str> = rest.iter().map(|s| s.as_str()).collect();
     match rest[..] {
         ["dump", dir, cache, out] => dump(dir, cache, Path::new(out), part_of(flag("--part"))),
-        ["ask", dir, cache, words, out] => ask(dir, cache, words, Path::new(out), flag("--sets"), part_of(flag("--part"))),
+        ["ask", dir, cache, words, out] => ask(dir, cache, words, Path::new(out), flag("--sets"), flag("--plain").is_none(), part_of(flag("--part"))),
         ["prepare", dir, cache] => prepare(dir, cache, flag("--mode").map_or(0, |m| m.parse().unwrap()), part_of(flag("--part"))),
         ["letters", dump, plan, words, out] => letters_of(Path::new(dump), plan, words, Path::new(out)),
         ["web", dir, cache, dicts, out] => web(dir, cache, dicts, out, &flag),
@@ -224,7 +225,7 @@ fn prepare(dir: &str, cache: &str, mode: u8, (i, n): (usize, usize)) {
 }
 
 /// What the app answers: the common list, and what each dictionary has said of it.
-fn ask(dir: &str, cache: &str, words: &str, out: &Path, sets: Option<String>, (i, n): (usize, usize)) {
+fn ask(dir: &str, cache: &str, words: &str, out: &Path, sets: Option<String>, each: bool, (i, n): (usize, usize)) {
     let e = engine(dir, cache);
     let dicts = call(&e, "refresh", Value::Null);
     let names = names_of(&dicts);
@@ -245,13 +246,15 @@ fn ask(dir: &str, cache: &str, words: &str, out: &Path, sets: Option<String>, (i
             row["sets"][set] = json!({ "n": of.len(), "ms": t.elapsed().as_secs_f64() * 1e3, "groups": all["groups"] });
         }
         // Each by itself, with all that was weighed.
-        call(&e, "said", Value::Null);
-        let mut each = serde_json::Map::new();
-        for d in &of {
-            let r = call(&e, "related", d.clone());
-            each.insert(name(d), json!({ "word": r["word"], "groups": r["groups"], "said": call(&e, "said", Value::Null) }));
+        if each {
+            call(&e, "said", Value::Null);
+            let mut all = serde_json::Map::new();
+            for d in &of {
+                let r = call(&e, "related", d.clone());
+                all.insert(name(d), json!({ "word": r["word"], "groups": r["groups"], "said": call(&e, "said", Value::Null) }));
+            }
+            row["each"] = Value::Object(all);
         }
-        row["each"] = Value::Object(each);
         writeln!(out, "{row}").unwrap();
         asked += 1;
         if asked % 200 == 0 {
