@@ -10,13 +10,17 @@
   import { language } from './language.svelte';
   import { prefs, tiedSeen } from './settings.svelte.ts';
 
-  let { dicts, dict = $bindable(), word, reached, width, sizing, most, lined, dark, below, onsize, onopen, onapart, onfail }: {
+  let { dicts, dict = $bindable(), word, names, meant, reached, width, sizing, most, lined, dark, below, onsize, onname, onopen, onapart, onfail }: {
     /** Those that can be leafed through. */
     dicts: Dict[];
     /** Id of the one whose words are here. */
     dict: string;
     /** The one being read, as this dictionary writes it. */
     word: string;
+    /** What else that may be there, and the word itself; missing while it is looked up. */
+    names?: string[];
+    /** The reader has said which of them it is. */
+    meant: boolean;
     /** Id of the one whose article the reader has scrolled to. */
     reached: string;
     /** Of the panel, in pixels, and what it would be while a finger moves its edge. */
@@ -31,6 +35,8 @@
     below: number;
     /** The edge was moved by so much since it was touched; without a number nothing comes of it. */
     onsize: (by?: number, end?: boolean) => void;
+    /** Another of `names` is meant. */
+    onname: (name: string) => void;
     onopen: (word: string) => void;
     /** In a tab of its own. */
     onapart: (word: string, e: Event) => void;
@@ -312,7 +318,7 @@
     {#each words as w (w[0])}<button class={{ on: w[0] === at }} aria-current={w[0] === at || undefined} dir="auto" onclick={() => open(w)}
         oncontextmenu={(e) => onapart(w[1], e)}>{w[1]}</button>{/each}
   </div>
-  {#if tied && !choosing}<RelatedWords {dict} {word} bind:along sizing={sizing !== undefined} {onopen} {onapart} {onfail} />{/if}
+  {#if tied && !choosing}<RelatedWords {dict} {word} {names} {meant} {onname} bind:along sizing={sizing !== undefined} {onopen} {onapart} {onfail} />{/if}
   {#if choosing}
     <div class="list dicts">
       {#each dicts as d (d.id)}

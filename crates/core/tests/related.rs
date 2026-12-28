@@ -575,6 +575,8 @@ fn small_letters() {
     assert_eq!(book.of("haus"), "same: [house] Heim");
     assert_eq!(book.of("sinn"), "phrase: der Sinn des Lebens");
     assert_eq!(book.of("spieler"), "phrase: DVD-Spieler");
+    // The word that was asked for is told as it is written too, unless it is two of them.
+    assert_eq!(["haus", "existieren", "leben"].map(|w| book.ask(w)["word"].clone()), ["Haus", "existieren", "leben"]);
 }
 
 /// Headwords of one article, and phrases that have articles of their own.

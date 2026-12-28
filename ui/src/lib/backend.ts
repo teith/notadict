@@ -45,8 +45,9 @@ export interface Folder {
 }
 export interface Found {
   word: string;
-  /** `words` have articles there: the word itself, then its base forms. `word` is the first of them. */
-  dicts: { id: string; name: string; format: string; word: string; words: string[] }[];
+  /** `words` have articles there: the word itself, then its base forms. `word` is the first of them.
+      `names`: how the dictionary writes them, where that is something else, and the likeliest first. */
+  dicts: { id: string; name: string; format: string; word: string; words: string[]; names?: string[] }[];
   /** What this word is a form of, and which Hunspell dictionary says so. */
   bases: { word: string; form: string }[];
   /** The phrase cut into pieces when it is in no dictionary. */

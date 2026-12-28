@@ -9,10 +9,15 @@
   import { cut, cutParts, FEW, groupNames, grow, PARTS, rootsFirst, type Shown } from './related.svelte.ts';
   import { prefs } from './settings.svelte.ts';
 
-  let { dict, word, along = $bindable(false), sizing = false, once = false, bases = [], corner, onopen, onapart, onfail }: {
+  let { dict, word, names, meant = false, along = $bindable(false), sizing = false, once = false, bases = [], corner, onname, onopen, onapart, onfail }: {
     dict: string;
     /** The one being read, as this dictionary writes it. */
     word: string;
+    /** What else that may be in this dictionary, and the word itself: "machen" and "Macht" for "macht".
+        Missing while it is looked up. */
+    names?: string[];
+    /** The reader has said which of them it is. */
+    meant?: boolean;
     /** Another word of the list is read, not the one that it belongs to. */
     along?: boolean;
     /** A finger moves the edge of the panel. The list gets its new width after that. */
@@ -23,6 +28,8 @@
     bases?: string[];
     /** Something for the corner beside the first name. */
     corner?: Snippet;
+    /** Another of `names` is meant. */
+    onname?: (name: string) => void;
     onopen: (word: string) => void;
     /** In a tab of its own. */
     onapart: (word: string, e: Event) => void;
@@ -42,6 +49,10 @@
   let box = $state<HTMLElement>()!;
   /** The word that the list belongs to. It stays while words of the list are read one by one. */
   let centre = $state('');
+  /** What it was chosen among. They stay with the list. */
+  let others = $state.raw<string[]>([]);
+  /** How their articles write them, where the list of the dictionary has small letters only. */
+  let written = $state.raw<Record<string, string>>({});
   let got = $state.raw<Related>();
   let list = $state.raw<Shown[]>([]);
   const wished = (g: Shown) => !prefs.relatedOff.includes(g.kind);
@@ -72,19 +83,33 @@
   });
   $effect(() => void (along = list.length > 0 && read !== centre));
   let stands = '';
+  /** The one of this list that was opened last. */
+  let tapped = '';
   /** "Essen" and "essen" are two words, each with a list of its own. */
   const target = (w: string) => `${dict}\n${w}`;
   let asked = 0;
   /** The word that was asked for last, and whether its list is still to come to the screen. */
   let wanted = '';
+  let among: string[] = [];
   let coming = false;
 
-  async function show(to: string, anew: boolean) {
+  async function show(to: string, anew: boolean, all = names?.includes(to) ? names : []) {
     const mine = ++asked;
-    [wanted, coming] = [to, anew];
+    [wanted, coming, among] = [to, anew, all];
     let r = await backend.call('related', { id: dict, word: to }).catch(onfail);
     if (r && once) r = await mainOf(r, to);
     if (mine !== asked || !r) return;
+    const small = (w: string) => w === w.toLowerCase();
+    if (all.length > 1 && r.word && small(to) && !small(r.word)) {
+      written = { ...written, [target(to)]: r.word };
+      // "Macht" after all, and whoever reads "macht" wants the verb.
+      const verb = !meant && to === word && all.find((w) => w !== to && small(w));
+      if (anew && verb) {
+        stands = target(verb);
+        onname?.(verb);
+        return void show(verb, true, all);
+      }
+    }
     if (!r.roots || !r.ties) prepare(dict);
     if (anew && !r.roots && !failed.has(dict)) {
       await wait(HOLD);
@@ -131,7 +156,7 @@
       return void (list = grow(list.filter((g) => seen.includes(g.kind)), r.groups, whole));
     }
     list = once ? rootsFirst(r.groups, r.word ?? to) : r.groups;
-    centre = to;
+    [centre, others, tapped] = [to, among, ''];
     whole = once ? ['family\n'] : [];
     turn++;
     void tick().then(() => box && (box.scrollTop = 0));
@@ -144,11 +169,13 @@
   }
 
   $effect(() => {
-    const to = target(word);
+    const to = target(word), known = once || names;
     untrack(() => {
-      // Opened from here: the list goes on.
-      if (to === stands) return;
+      // Opened from here: the list goes on. Or it is not known yet which word of the dictionary is read.
+      if (to === stands || !known) return;
       stands = to;
+      // The list of all words has "haus" for the "Haus" that was tapped.
+      if (tapped && !names?.includes(tapped) && word.toLowerCase() === tapped.toLowerCase()) return;
       if (word) void show(word, true);
     });
   });
@@ -157,7 +184,7 @@
   $effect(() => {
     const now = { dict, times: grown.get(dict) ?? 0 };
     untrack(() => {
-      if (now.dict === found.dict && now.times > found.times && wanted) void show(wanted, coming);
+      if (now.dict === found.dict && now.times > found.times && wanted) void show(wanted, coming, among);
       found = now;
     });
   });
@@ -171,9 +198,19 @@
   function open(w: string) {
     if (once) return onopen(w);
     // A second tap goes on from this word.
-    if (w === read) return void (w !== centre && show(w, true));
-    stands = target(w);
+    if (w === read) return void (w !== centre && show(word, true));
+    [stands, tapped] = [target(w), w];
     onopen(w);
+  }
+  /** One tap, as nothing is opened: the articles of all of them are on the page. */
+  function choose(name: string) {
+    if (name === centre) return;
+    // The word being read may be another one by now, and that stays as it is.
+    if (names?.includes(name)) {
+      stands = target(name);
+      onname?.(name);
+    }
+    void show(name, true, others);
   }
   /** The word at the top and how high it is: another width puts words into other lines. */
   let top: { el: HTMLElement; y: number } | undefined;
@@ -199,6 +236,11 @@
 
 <div class={['box', { waits: work?.waits, cornered: corner }]} bind:this={box}>
   {@render corner?.()}
+  {#if others.length > 1}
+    <div class="others">
+      {#each others as name (name)}<button dir="auto" aria-pressed={name === centre} data-name={name} onclick={() => choose(name)}>{written[target(name)] ?? name}</button>{/each}
+    </div>
+  {/if}
   {#key turn}
     <div class={['all', { still: prefs.reader }]}>
       {#if got && centre}
@@ -280,6 +322,29 @@
   }
   h2 + h3 {
     margin-top: 0;
+  }
+  /* What the word may be. */
+  .others {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 2px 0 12px;
+  }
+  .others button {
+    max-width: 100%;
+    min-height: 36px;
+    padding: 5px 12px;
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    font-size: var(--letters);
+    line-height: 1.25;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .others button[aria-pressed='true'] {
+    border-color: transparent;
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
   }
   /* They stand like the words of a printed thesaurus: more of them are seen at once. */
   .words {

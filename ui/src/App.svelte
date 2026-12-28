@@ -671,8 +671,21 @@
     const place = (d: Dict) => (first.indexOf(d.id) + 1 || first.length + 1);
     return all.sort((a, b) => place(a) - place(b));
   });
+  /** What the word may be there: a noun or a verb, a form of this one or of that one. Missing while it is looked up. */
+  let leafNames = $derived.by(() => {
+    if (!found) return;
+    const own = found.dicts.find((d) => d.id === panelDict);
+    return own ? (own.names ?? own.words) : [];
+  });
+  /** The one that the reader has chosen for a word, in other dictionaries too. */
+  let leaning = $state.raw<{ of: string; name: string }>();
+  let leaningTo = $derived.by(() => {
+    if (!leafNames || !leaning || leaning.of !== now?.word) return;
+    const { name } = leaning, low = name.toLowerCase();
+    return leafNames.find((n) => n === name) ?? leafNames.find((n) => n.toLowerCase() === low);
+  });
   /** The word as the dictionary of the list writes it, or the one that its article begins with. */
-  let leafWord = $derived(wordIn(panelDict));
+  let leafWord = $derived(leaningTo ?? leafNames?.[0] ?? now?.word ?? '');
   function wordIn(id: string) {
     const own = found?.dicts.find((d) => d.id === id)?.words;
     return !own || own[0] === page!.word ? now?.word ?? '' : own[0];
@@ -1654,7 +1667,7 @@
     {#if leafing || moving}
       <div class={['leaves', { still: !moving }]} style:width={`${edging ? sizing : panelWidth}px`} style:transition={gliding ? `transform ${pace}, opacity ${pace}` : null}
         style:transform={moving ? across((out - 1) * 32) : null} style:opacity={moving ? 0.3 + 0.7 * out : null}>
-        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} reached={page?.reached ?? ''} width={panelWidth} {sizing} {most} {lined} {dark} {below} onsize={resize} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict, stays(panelDict)); }} onfail={fail} />
+        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} names={leafNames} meant={!!leaningTo || !!now && now.word !== now.word.toLowerCase()} onname={(name) => (leaning = { of: now!.word, name })} reached={page?.reached ?? ''} width={panelWidth} {sizing} {most} {lined} {dark} {below} onsize={resize} onopen={leafTo} onapart={(word, e) => { e.preventDefault(); aside(word, undefined, panelDict, stays(panelDict)); }} onfail={fail} />
       </div>
     {/if}
     {#if showList && !leafing}<nav class="list" bind:this={list} {onscroll}>{@render words()}</nav>{/if}

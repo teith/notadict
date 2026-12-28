@@ -834,6 +834,33 @@ fn a_word_without_the_marks_comes_after_the_base_form() {
 }
 
 #[test]
+fn a_dictionary_tells_what_a_word_may_be() {
+    let files = vec![
+        ("de.dsl", "#NAME \"De\"\n\nMacht\n\tpower\nmachen\n\tto make\nEssen\n\tmeal\nessen\n\tto eat\nset\n\ta\nSET\n\tb\nFahrt\n\tride\nfahren\n\tdrive\n"),
+        ("de.aff", "SET UTF-8\n"),
+        ("de.dic", "4\nMacht\nmachen\nmacht st:machen\nfährt st:fahren\n"),
+    ];
+    let e = Engine::new(Arc::new(Texts(files)), Arc::new(Mem::default()));
+    let call = |m: &str, a: Value| e.call(m, &a).unwrap();
+    for d in call("refresh", json!({})).as_array().unwrap() {
+        call("index", json!({ "id": d["id"] }));
+    }
+    for (asked, names) in [
+        ("macht", json!(["machen", "Macht"])),
+        ("Macht", Value::Null),
+        ("Essen", json!(["Essen", "essen"])),
+        ("essen", json!(["essen", "Essen"])),
+        ("fährt", json!(["fahren", "Fahrt"])),
+        // `words` say it all.
+        ("machen", Value::Null),
+        ("set", Value::Null),
+        ("MACHEN", json!(["machen"])),
+    ] {
+        assert_eq!(call("lookup", json!({ "word": asked }))["dicts"][0]["names"], names, "{asked}");
+    }
+}
+
+#[test]
 fn phrases_are_found_by_the_base_forms_of_their_words() {
     let files = vec![
         ("a.dsl", "#NAME \"A\"\n\ntake out\n\tвынимать\nlook out\n\tосторожно\nlet the cat out of the bag\n\tпроболтаться\ncat\n\tкошка\n"),
