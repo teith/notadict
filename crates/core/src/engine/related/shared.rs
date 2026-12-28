@@ -355,7 +355,10 @@ impl Engine {
                 sheet.insert(key, item);
             }
         }
-        let first = Rows::new(n, gather(pairs), KEEP, threads);
+        let mut first = Rows::new(n, gather(pairs), KEEP, threads);
+        if one.is_some() {
+            first.mark(t, threads);
+        }
         done(&format!("{lang}: {} relatives after the first look", first.len()));
         let mut asked: Vec<u32> = asked.iter().copied().collect();
         asked.sort_unstable();
@@ -420,7 +423,7 @@ fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, first: &Rows, ways: b
     }
     let (mut lines, mut numbers) = (String::new(), Vec::<u8>::new());
     for w in asked {
-        let mut far: HashMap<u32, [f32; 6]> = HashMap::new();
+        let mut far: HashMap<u32, [f32; 7]> = HashMap::new();
         if ways {
             t.further(*w, first, &mut Default::default(), &mut |f: Far| _ = far.insert(f.word, f.x));
         }
@@ -434,7 +437,7 @@ fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, first: &Rows, ways: b
             item.x.iter().for_each(|x| numbers.extend(x.to_le_bytes()));
             if ways {
                 // Those that no list has are not believed in.
-                far.get(&c).unwrap_or(&[0.03, 0.0, 0.0, 0.0, 0.0, 0.0]).iter().for_each(|x| numbers.extend(x.to_le_bytes()));
+                far.get(&c).unwrap_or(&[0.03, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]).iter().for_each(|x| numbers.extend(x.to_le_bytes()));
             }
         }
     }

@@ -622,6 +622,36 @@ impl Letters {
         out.reverse();
         out
     }
+    /// Which letters of a word stand beside like ones of another in the best piece that both have, as bits.
+    fn both(&self, x: &[u8], y: &[u8]) -> u32 {
+        const MOST: usize = 32;
+        let (x, y) = (&x[..x.len().min(MOST)], &y[..y.len().min(MOST)]);
+        // The best piece that ends here: its score and its letters.
+        let mut row = [(0f32, 0u32); MOST + 1];
+        let mut best = (0f32, 0u32);
+        for (i, a) in x.iter().enumerate() {
+            let mut corner = (0f32, 0u32);
+            for (j, b) in y.iter().enumerate() {
+                let like = self.inside[*a as usize * self.size + *b as usize];
+                let mut top = (corner.0 + like, corner.1 | ((like > 0.0) as u32) << i);
+                for (one, gap) in [(row[j + 1], *a), (row[j], *b)] {
+                    let v = one.0 + self.gap[gap as usize];
+                    if v > top.0 {
+                        top = (v, one.1);
+                    }
+                }
+                if top.0 <= 0.0 {
+                    top = (0.0, 0);
+                }
+                corner = row[j + 1];
+                row[j + 1] = top;
+                if top.0 > best.0 {
+                    best = top;
+                }
+            }
+        }
+        best.1
+    }
     /// The score of two words, and how many letters of a usual beginning are left out of each.
     fn of(&self, t: &Tongue, a: u32, b: u32) -> (f32, usize, usize) {
         let p = common(t.words.get(a as usize), t.words.get(b as usize));
@@ -1379,6 +1409,8 @@ impl Trees {
 pub struct Rows {
     at: Vec<u32>,
     to: Vec<u32>,
+    /// Which letters of the word each of them has too, once [`Rows::mark`] has been there.
+    marks: Vec<u32>,
 }
 impl Rows {
     /// `all`: pairs with the lesser word first, 22 bits for each word and 8 for how likely they are akin.
@@ -1429,11 +1461,21 @@ impl Rows {
         }
         to.truncate(end);
         to.shrink_to_fit();
-        Rows { at: cut, to }
+        Rows { at: cut, to, marks: vec![] }
+    }
+    pub fn mark(&mut self, t: &Tongue, threads: usize) {
+        let l = &t.letters;
+        self.marks = fill(threads, self.to.len(), |i| {
+            let w = self.at.partition_point(|x| *x as usize <= i) - 1;
+            l.both(l.code(t, w as u32), l.code(t, self.to[i] & (WORDS as u32 - 1)))
+        });
+    }
+    fn places(&self, w: u32) -> Range<usize> {
+        self.at[w as usize] as usize..self.at[w as usize + 1] as usize
     }
     /// Words and how likely each is akin.
     pub fn of(&self, w: u32) -> impl Iterator<Item = (u32, f32)> + '_ {
-        self.to[self.at[w as usize] as usize..self.at[w as usize + 1] as usize].iter().map(|x| (x & (WORDS as u32 - 1), (255 - (x >> ID)) as f32 / 255.0))
+        self.to[self.places(w)].iter().map(|x| (x & (WORDS as u32 - 1), (255 - (x >> ID)) as f32 / 255.0))
     }
     pub fn len(&self) -> usize {
         self.to.len()
@@ -1447,46 +1489,59 @@ impl Rows {
 }
 
 /// What is known of a pair when the relatives of relatives are known: how likely it was, the best way through a third
-/// word, the next one, all of them together, how many there are, whether the third word is in both.
-pub const WAYS: [&str; 6] = ["p1", "best", "second", "sum", "ways", "inside"];
+/// word, the next one, all of them together, how many there are, whether the third word is in both, and how many of its
+/// letters both have. "Haus" and "Tür" are both in "Haustür", but not in the same place.
+pub const WAYS: [&str; 7] = ["p1", "best", "second", "sum", "ways", "inside", "over"];
 pub struct Far {
     pub word: u32,
-    pub x: [f32; 6],
+    pub x: [f32; 7],
+}
+/// The ways from one word to another.
+#[derive(Clone, Copy, Default)]
+pub struct Ways {
+    best: f32,
+    second: f32,
+    sum: f32,
+    many: u32,
+    by: u32,
+    over: u32,
 }
 /// So many relatives are asked for theirs.
 const ASKED: usize = 16;
 impl Tongue {
-    pub fn further(&self, w: u32, rows: &Rows, ways: &mut Map<([f32; 3], u32, u32)>, f: &mut impl FnMut(Far)) {
+    /// `rows` have to be marked.
+    pub fn further(&self, w: u32, rows: &Rows, ways: &mut Map<Ways>, f: &mut impl FnMut(Far)) {
         /// Those that are likely enough by themselves, and new ones by the best way to them.
         const LIKELY: f32 = 0.3;
         const NEW: f32 = 0.25;
         ways.clear();
+        let l = &self.letters;
         for (m, p) in rows.of(w).take(ASKED).take_while(|x| x.1 >= LIKELY) {
-            for (c, q) in rows.of(m).filter(|x| x.0 != w) {
+            let mine = l.both(l.code(self, m), l.code(self, w));
+            for ((c, q), mark) in rows.of(m).zip(&rows.marks[rows.places(m)]).filter(|x| x.0 .0 != w) {
                 let v = p * q;
-                let e = ways.entry(c as u64).or_insert(([0.0; 3], 0, m));
-                if v > e.0[0] {
-                    (e.0[1], e.0[0], e.2) = (e.0[0], v, m);
+                let e = ways.entry(c as u64).or_default();
+                if v > e.best {
+                    (e.second, e.best, e.by, e.over) = (e.best, v, m, (mine & mark).count_ones());
                 } else {
-                    e.0[1] = e.0[1].max(v);
+                    e.second = e.second.max(v);
                 }
-                e.0[2] += v;
-                e.1 += (v >= LIKELY) as u32;
+                e.sum += v;
+                e.many += (v >= LIKELY) as u32;
             }
         }
         let x = self.words.get(w as usize);
         let has = |long: &[u16], short: &[u16]| long.windows(short.len()).any(|s| s == short);
-        let far = |c: u32, p: f32, e: Option<&([f32; 3], u32, u32)>| {
-            let ([best, second, sum], n, by) = e.copied().unwrap_or_default();
-            let third = self.words.get(by as usize);
-            let inside = if best > 0.0 { has(x, third) as u8 + has(self.words.get(c as usize), third) as u8 } else { 0 };
-            Far { word: c, x: [p, best, second, sum.min(6.0), n.min(10) as f32, inside as f32] }
+        let far = |c: u32, p: f32, e: Ways| {
+            let third = self.words.get(e.by as usize);
+            let inside = if e.best > 0.0 { has(x, third) as u8 + has(self.words.get(c as usize), third) as u8 } else { 0 };
+            Far { word: c, x: [p, e.best, e.second, e.sum.min(6.0), e.many.min(10) as f32, inside as f32, e.over as f32] }
         };
         for (c, p) in rows.of(w) {
-            f(far(c, p, ways.remove(&(c as u64)).as_ref()));
+            f(far(c, p, ways.remove(&(c as u64)).unwrap_or_default()));
         }
-        for (c, e) in ways.iter().filter(|(_, e)| e.0[0] >= NEW) {
-            f(far(*c as u32, 0.03, Some(e)));
+        for (c, e) in ways.iter().filter(|(_, e)| e.best >= NEW) {
+            f(far(*c as u32, 0.03, *e));
         }
     }
     /// What the place of a relative in the list depends on besides how likely it is.
