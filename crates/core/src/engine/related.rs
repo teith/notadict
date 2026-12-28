@@ -2424,7 +2424,7 @@ impl Near<'_> {
     /// What articles of folded words say, those of the first ones: reading is the slowest part
     /// of an answer.
     fn speeches(&self, words: &[String], habits: &Habits) -> Result<Vec<Speech>> {
-        const ASKED: usize = 96;
+        const ASKED: usize = 64;
         const PIECES: usize = 5;
         const BYTES: usize = 800_000;
         /// Words that are read before those that come after them, if unpacking is quick.
