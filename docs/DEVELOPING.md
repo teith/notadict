@@ -101,7 +101,7 @@ Out of sight Android would stop the app after a while, so long work (this and th
 
 A dictionary that does not tell its languages gets them from its name or its file (`of_names` in `lang.rs`). Where a name has only one language, only `from` is set, and the interface takes it for both. After a change there raise the number in `VERSION` in `engine/start.rs`, or dictionaries that are known already keep what they had.
 
-The row of languages on the Dictionaries screen is counted by `langsOf` in `groups.svelte.ts` and is only a view of all dictionaries. When one is searched in, its dictionaries are kept in `prefs.inLang`, as a start needs them before the list is there.
+The row of languages on the Dictionaries screen is counted by `langsOf` in `groups.svelte.ts` and is only a view of all dictionaries. So is `lang:?`, the dictionaries that lack one or both languages, which the line of numbers leads to. When one is searched in, its dictionaries are kept in `prefs.inLang`, as a start needs them before the list is there.
 
 A group with conditions has a `rule` (`rules.ts`, `GroupBuild.svelte`). `dicts` holds what came of it, so searching knows nothing of conditions, and `keepRules` looks for new dictionaries after each look into the folders. `own` and `out` are what the reader put in or took out by hand. What a dictionary is about is guessed from its name by the lists of words in `kinds.ts`: a word that is missing goes there.
 
