@@ -12,7 +12,7 @@ with gzip.open(out, "wt", encoding="utf-8") as f:
         for line in gzip.open(path, "rt", encoding="utf-8"):
             row = json.loads(line)
             for name, s in row["sets"].items():
-                groups = [g["kind"] + "=" + "|".join(w.replace("\t", " ") for p in g["parts"] for w in p["words"]) for g in s["groups"] or []]
+                groups = [g["kind"] + "=" + "|".join(" ".join(w.split()) for p in g["parts"] for w in p["words"]) for g in s["groups"] or []]
                 f.write("\t".join([row["lang"], row["word"], name, str(s["n"]), f"{s['ms']:.1f}"] + groups) + "\n")
                 n += 1
 print(n, "lines")

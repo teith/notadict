@@ -5,6 +5,8 @@ set -u
 W=/Users/art42/work/notadict-shared
 S=$W/target/release/examples/shared
 R=$W/src/research/shared
+# Lines of the lists were broken by words with ends of lines in them.
+python3 $R/lists.py $W/ask-own $W/parts/lists-own.tsv.gz
 for which in all new; do
   out=$W/$2/$which
   mkdir -p $out
