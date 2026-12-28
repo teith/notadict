@@ -118,6 +118,25 @@ export function wish(kind: Kind, on: boolean) {
   if (on && kind === 'texts') unreadable.clear();
   goOn();
 }
+/** Deletes one of the two for all dictionaries. It is turned off too, or it would be made anew at once. */
+export async function clear(kind: Kind) {
+  if (kind === 'texts') asked = [];
+  else turns = [];
+  wish(kind, false);
+  // The step that is under way would leave its files behind.
+  while (now.kind === kind) await new Promise((ok) => setTimeout(ok, 50));
+  const room = await backend.call('clear', { kind });
+  if (kind === 'texts') {
+    begun = '';
+    for (const d of host?.dicts() ?? []) d.texts = false;
+  } else {
+    works.clear();
+    spent.clear();
+    failed.clear();
+    await learnRead();
+  }
+  return room;
+}
 /** The reader has opened related words for the first time, so they are wanted. */
 export function met() {
   if (!prefs.tiedUsed) wish('related', true);

@@ -285,7 +285,7 @@
       {#if working}<span class="bar"></span>{:else}<button class="primary" onclick={onindex}>{t('index')}</button>{/if}
     </div>
   {/if}
-  {#if !group && dicts.some((d) => d.enabled && d.state === 'ready')}<Prepared {dicts} />{/if}
+  {#if !group && dicts.some((d) => d.enabled && d.state === 'ready')}<Prepared {dicts} {onsay} />{/if}
   {#if dicts.length > 1}
     <div class="find">
       {#if dicts.length > 9}<input class="filter" bind:value={filter} type="text" placeholder={t('dictsFilter')} aria-label={t('dictsFilter')} autocomplete="off" autocapitalize="off" spellcheck="false" />{/if}

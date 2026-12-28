@@ -75,6 +75,10 @@ pub trait Store: Send + Sync {
     fn names(&self) -> Vec<String> {
         vec![]
     }
+    /// How large a file is.
+    fn size(&self, name: &str) -> u64 {
+        self.get(name).map_or(0, |file| file.len())
+    }
 
     /// `put` for a file that is too large to be made in the memory first.
     fn write(&self, name: &str, fill: &mut dyn FnMut(&mut dyn Draft) -> Result<()>) -> Result<()> {
@@ -474,6 +478,17 @@ fn hash(s: &str) -> String {
 const AWAY: &str = "away.json";
 const AWAY_FOR: u64 = 30 * 24 * 60 * 60;
 
+/// What a file of a dictionary is for, by the end of its name: "words", without which it cannot be used, or one of the
+/// two things that are prepared apart. None for the small rest.
+fn purpose(kind: &str) -> Option<&'static str> {
+    match kind.trim_end_matches(|c: char| c.is_ascii_digit()) {
+        "words" | "inner" | "files" => Some("words"),
+        "kin" | "ties" | "tiesat" | "tries" => Some("related"),
+        "texts" | "text" | "list" => Some("texts"),
+        _ => None,
+    }
+}
+
 /// Whether a name begins as those of `cache_name` and `Speller::saved` do, up to the dot.
 fn is_own(name: &str) -> bool {
     let mut parts = name.trim_end_matches('.').split('-');
@@ -549,6 +564,8 @@ impl Engine {
             "texts" => self.texts(s("query"), &self.chosen(args), &args["from"], args["limit"].as_u64().unwrap_or(40) as usize),
             "index_text" => self.index_text(s("id"), args["again"].as_bool().unwrap_or(false)),
             "forget_text" => self.forget_text(s("id")),
+            "room" => Ok(self.room()),
+            "clear" => self.clear(s("kind")),
             "text" => self.text(s("id"), s("word")),
             "gist" => self.gist(s("word"), &self.chosen(args), args["whole"].as_bool().unwrap_or(false)),
             "card" => self.card(s("word"), &self.chosen(args)),
@@ -768,6 +785,27 @@ impl Engine {
         info.state = State::Error;
         info.error = error;
         info.failed = Self::beside(files, &info.path);
+    }
+
+    /// The files of all dictionaries that serve one purpose, those of dictionaries out of reach among them.
+    fn files_for(&self, wanted: &str) -> impl Iterator<Item = String> {
+        let is = |name: &String| name.split_once('.').is_some_and(|(own, kind)| is_own(own) && purpose(kind) == Some(wanted));
+        self.store.names().into_iter().filter(is).collect::<Vec<_>>().into_iter()
+    }
+
+    /// How many bytes the files for each purpose take.
+    fn room(&self) -> Value {
+        ["words", "related", "texts"].iter().map(|kind| (kind.to_string(), json!(self.files_for(kind).map(|name| self.store.size(&name)).sum::<u64>()))).collect()
+    }
+
+    /// Deletes for all dictionaries what was prepared apart, and answers what is left as `room` does.
+    fn clear(&self, kind: &str) -> Result<Value> {
+        match kind {
+            "related" => self.clear_related(),
+            "texts" => self.clear_texts(),
+            _ => return bad("nothing else can be cleared"),
+        }
+        Ok(self.room())
     }
 
     fn cache_name(info: &Info, kind: &str) -> String {

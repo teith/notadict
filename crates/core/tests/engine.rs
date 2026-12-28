@@ -511,6 +511,14 @@ fn languages_phrases_typos_and_forms() {
     assert_eq!((r["hits"][0]["word"].as_str(), r["next"].is_null()), (Some("dog"), false));
     assert_eq!(call("forget_text", json!({ "id": one }))[1]["texts"], false);
     assert_eq!(texts("хот", Value::Null)["hits"], json!([]));
+    // For all of them, and nothing else goes with it.
+    let room = call("room", json!({}));
+    assert!(["words", "texts"].iter().all(|k| room[k].as_u64() > Some(0)), "{room}");
+    let left = call("clear", json!({ "kind": "texts" }));
+    assert_eq!((&left["words"], &left["related"], &left["texts"]), (&room["words"], &room["related"], &json!(0)));
+    assert!(call("dicts", json!({})).as_array().unwrap().iter().all(|d| d["texts"] == false));
+    assert_eq!(texts("dog", Value::Null)["missing"].as_array().unwrap().len(), 3);
+    assert!(e.call("clear", &json!({ "kind": "words" })).is_err());
 
     // Own languages can be replaced and come back.
     call("languages", json!({ "id": one, "from": "de", "to": "" }));

@@ -4,6 +4,7 @@
 
 - Turning on "Related words" on the Dictionaries screen no longer turns the side panel back on if you have turned it off. The pop-up window can then still show related words.
 - "Search in articles" no longer says that it will take up 1 MB when all dictionaries are ready, and the estimate is now right for StarDict, DICT and EPWING dictionaries.
+- The Dictionaries screen now shows how much space the indexes take up. "Related words" and "Search in articles" can each be deleted for all dictionaries with one tap. This turns the feature off; turn it back on to prepare the dictionaries again.
 
 ## 0.8.2
 
