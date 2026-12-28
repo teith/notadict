@@ -92,7 +92,7 @@
  "setHoldTabOn": "항목의 글자를 선택하고 복사하려면 끄세요",
  "setHoldTabOff": "지금은 길게 누르면 글자가 선택됩니다",
  "setSwipeTab": "단어에서 밀면 새 탭에서 열기",
- "setSwipeTabAbout": "단어에 손가락을 대고 왼쪽으로 미세요",
+ "setSwipeTabAbout": "링크뿐 아니라 본문의 어떤 단어에든 손가락을 대고 왼쪽으로 미세요. 단어가 강조 표시되고 손가락을 떼면 열립니다.",
  "setEachTab": "단어마다 별도의 탭에서 열기",
  "setEachTabAbout": "끄면 새 단어가 같은 탭에서 이전 단어를 대체합니다",
  "setBehind": "탭을 백그라운드에서 열기",

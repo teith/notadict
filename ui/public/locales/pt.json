@@ -92,7 +92,7 @@
  "setHoldTabOn": "Desative para selecionar e copiar o texto dos verbetes",
  "setHoldTabOff": "Agora tocar e segurar seleciona o texto",
  "setSwipeTab": "Deslizar a partir de uma palavra a abre em nova aba",
- "setSwipeTabAbout": "Coloque o dedo na palavra e deslize à esquerda",
+ "setSwipeTabAbout": "Coloque o dedo em qualquer palavra do artigo, não só em um link, e deslize à esquerda. A palavra é destacada e abre quando você levanta o dedo.",
  "setEachTab": "Cada palavra em sua própria aba",
  "setEachTabAbout": "Caso contrário, a palavra nova substitui a anterior na mesma aba",
  "setBehind": "Abrir abas em segundo plano",

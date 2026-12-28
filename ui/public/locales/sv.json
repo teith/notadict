@@ -92,7 +92,7 @@
  "setHoldTabOn": "Stäng av för att markera och kopiera text i artiklar",
  "setHoldTabOff": "Långt tryck markerar nu text",
  "setSwipeTab": "Svep från ett ord öppnar det i en ny flik",
- "setSwipeTabAbout": "Sätt fingret på ordet och svep åt vänster",
+ "setSwipeTabAbout": "Sätt fingret på vilket ord som helst i artikeln, inte bara en länk, och svep åt vänster. Ordet markeras och öppnas när du lyfter fingret.",
  "setEachTab": "Varje ord i en egen flik",
  "setEachTabAbout": "Annars ersätter ett nytt ord det förra i samma flik",
  "setBehind": "Öppna flikar i bakgrunden",

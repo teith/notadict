@@ -6,7 +6,8 @@
 - Pronunciations in dictionaries made from DWDS play again. The site moved its recordings, and the old links in the dictionaries stopped working.
 
 **Reading**
-- You can open a word in a new tab with a swipe: put your finger on it and swipe left. A long press can still select text at the same time. This is off by default: Settings → Touch and buttons → “Swipe from a word to open it in a new tab”.
+- You can open a word in a new tab with a swipe: put your finger on it and swipe left. The word is highlighted while you swipe. A long press can still select text at the same time. This is off by default: Settings → Touch and buttons → “Swipe from a word to open it in a new tab”.
+- Tapping a word to look it up now works at text sizes other than 100% on phones with an older Android System WebView.
 
 ## 0.8.1
 

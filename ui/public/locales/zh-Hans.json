@@ -92,7 +92,7 @@
  "setHoldTabOn": "如需选择和复制词条文字，请关闭",
  "setHoldTabOff": "当前长按为选择文字",
  "setSwipeTab": "从单词处滑动可在新标签页中打开",
- "setSwipeTabAbout": "将手指放在单词上并向左滑动",
+ "setSwipeTabAbout": "将手指放在文章中的任意单词上（不限于链接）并向左滑动。单词会高亮显示，松开手指后打开。",
  "setEachTab": "每个单词在单独的标签页中打开",
  "setEachTabAbout": "否则新单词会在同一标签页中替换上一个单词",
  "setBehind": "在后台打开标签页",

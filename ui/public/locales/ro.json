@@ -92,7 +92,7 @@
  "setHoldTabOn": "Dezactivați pentru a selecta și copia textul articolelor",
  "setHoldTabOff": "Acum apăsarea lungă selectează textul",
  "setSwipeTab": "Glisarea de pe un cuvânt îl deschide într-o filă nouă",
- "setSwipeTabAbout": "Puneți degetul pe cuvânt și glisați spre stânga",
+ "setSwipeTabAbout": "Puneți degetul pe orice cuvânt din articol, nu doar pe un link, și glisați spre stânga. Cuvântul este evidențiat și se deschide când ridicați degetul.",
  "setEachTab": "Fiecare cuvânt în propria filă",
  "setEachTabAbout": "Altfel, cuvântul nou îl înlocuiește pe cel anterior în aceeași filă",
  "setBehind": "Deschide filele în fundal",
