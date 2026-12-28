@@ -4,8 +4,8 @@
 // teach second <lists> <eye> <out> <sheets of all dictionaries> [<sheets of smaller collections>…] [+ <the same of others>]…
 // teach order <lists> <eye> <out> <lists of words>…
 //
-// <lists> has akin.tsv, editors.tsv and made.tsv (language, word, "word|word", see linguists.py): the words that belong together, those that
-// the editors of Wiktionary name with a word, and those that a word is made of. <eye>: pairs judged by eye (word, other word, 1 akin, 0 not,
+// <lists> has akin.tsv, editors.tsv, made.tsv and common.tsv (language, word, "word|word", see linguists.py): the words that belong together,
+// those that the editors of Wiktionary name with a word, those that a word is made of, and those of the first ones that are common. <eye>: pairs judged by eye (word, other word, 1 akin, 0 not,
 // -1 unknown). Sheets are what `shared web` writes without models or with those of the first step alone, lists what it writes with all.
 //
 // Each step writes <language>.<step>.txt, taught by the other languages only, and all.<step>.txt. Boosting by histograms with
@@ -58,8 +58,8 @@ const Strings UP = words("z front start su al whole rare trust r1 l1 r2 l2 rt nw
 // How common the words are and how they begin helps inside of a language and misleads in the next one. That an article names the other word says
 // little as long as it is not known why.
 const Strings LEFT_OUT = words("dfw dfc pa pb samep named");
-// What a word is made of counts so much more than what the editors name beside it.
-const double BASE = 2;
+// What a word is made of counts so much more than what the editors name beside it, and so much counts which relatives are common words.
+const double BASE = 2, COMMON = 1;
 const array<double, 7> BELIEFS = {0, 0.03, 0.1, 0.25, 0.5, 0.75, 1.01};
 
 /// What stands in the next line of a file, with "ss" for "ß": to the web "Schloß" and "Schloss" are one word.
@@ -492,7 +492,7 @@ static void decide(int step, const string& lists, const string& judged, const st
 }
 
 /// The third step: which relatives stand first. Lists of a language, and which words of them should stand first: those that the editors of
-/// the English Wiktionary name, and above all the one that the word is made of.
+/// the English Wiktionary name, above all the one that the word is made of, and common words before rare ones.
 static void order(const string& lists, const string& out, const Strings& folders) {
     struct List {
         string lang;
@@ -502,33 +502,35 @@ static void order(const string& lists, const string& out, const Strings& folders
     Strings langs = LANGS;
     langs.insert(langs.end(), MORE.begin(), MORE.end());
     for (auto& lang : langs) {
-        Named editors = named(lists + "/editors.tsv", lang), made = named(lists + "/made.tsv", lang);
+        Named editors = named(lists + "/editors.tsv", lang), made = named(lists + "/made.tsv", lang), common = named(lists + "/common.tsv", lang);
         for (auto& folder : folders) {
             ifstream f(folder + "/" + lang + ".top.tsv");
             unordered_map<string, vector<size_t>> of;
             Examples one;
-            vector<array<bool, 2>> right;
+            vector<array<bool, 3>> right;
             for (Strings s; next(f, s);) {
-                auto n = editors.find(s[0]), m = made.find(s[0]);
+                auto n = editors.find(s[0]), m = made.find(s[0]), c = common.find(s[0]);
                 bool enough = n != editors.end() && n->second.size() >= 3;
-                if (stof(s[2]) < 0.2 || (!enough && m == made.end())) continue;
+                if (stof(s[2]) < 0.2 || (!enough && m == made.end() && c == common.end())) continue;
                 of[s[0]].push_back(right.size());
                 one.x.push_back(stof(s[2]));
                 // The next number is the place that it had.
                 for (size_t i = 4; i < s.size(); i++) one.x.push_back(stof(s[i]));
-                right.push_back({n != editors.end() && n->second.count(s[1]), m != made.end() && m->second.count(s[1])});
+                right.push_back({n != editors.end() && n->second.count(s[1]), m != made.end() && m->second.count(s[1]), c != common.end() && c->second.count(s[1])});
             }
             if (right.empty()) continue;
-            // Each list is there twice, once for each question.
+            // Each list is there three times, once for each question.
             List l{lang, {}};
-            for (int what = 0; what < 2; what++) {
+            for (int what = 0; what < 3; what++) {
                 Examples e;
                 double sum = 0;
                 for (auto& [w, lines] : of) {
                     double hits = 0;
                     for (size_t i : lines) hits += right[i][what];
                     auto n = editors.find(w);
-                    double weight = what ? (hits ? 1 / sqrt(lines.size()) : 0) : n != editors.end() && n->second.size() >= 3 ? 1 / sqrt(max(1.0, hits)) : 0;
+                    double weight = 0;
+                    if (what == 0 && n != editors.end() && n->second.size() >= 3) weight = 1 / sqrt(max(1.0, hits));
+                    if (what && hits) weight = 1 / sqrt(what == 1 ? lines.size() : hits);
                     if (weight == 0) continue;
                     for (size_t i : lines) {
                         e.x.insert(e.x.end(), one.x.begin() + i * ORDER.size(), one.x.begin() + (i + 1) * ORDER.size());
@@ -537,7 +539,7 @@ static void order(const string& lists, const string& out, const Strings& folders
                         sum += weight;
                     }
                 }
-                for (auto& w : e.weight) w *= (what ? BASE : 1) * 1e4 / sum;
+                for (auto& w : e.weight) w *= array<double, 3>{1, BASE, COMMON}[what] * 1e4 / sum;
                 l.e.add(e);
             }
             all.push_back(std::move(l));

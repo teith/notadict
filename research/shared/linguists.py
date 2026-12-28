@@ -7,6 +7,8 @@ linguists.py families <folder> <language>…: these and Universal Derivations 1.
 linguists.py made <folder> <words.tsv> <out.tsv.gz> <language>…: the last ones for single words (language and word in a line)
 linguists.py akin <folder> <words.tsv> <out.tsv.gz> <language>…: everything that the lists hold together with single words, for
     wordless.py
+linguists.py common <akin.tsv.gz> <out.tsv.gz> <language>…: those of them that are common words, once in a million or oftener, as
+    wordfreq counts (pip install wordfreq)
 """
 import collections, glob, gzip, json, os, pickle, re, sys, unicodedata, urllib.request
 
@@ -260,6 +262,19 @@ if __name__ == "__main__":
             for lang in langs:
                 judge = Judge(folder, lang, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hard"))
                 f.writelines(f"{lang}\t{w}\t{'|'.join(sorted(judge.akin(w)))}\n" for l, w in asked if l == lang)
+    elif sys.argv[1] == "common":
+        import wordfreq
+        akin, out, *langs = sys.argv[2:]
+        often = {}
+        for lang in langs:
+            often[lang] = count = collections.Counter()
+            for w, f in wordfreq.get_frequency_dict(CODE[lang], "best").items():
+                count[fold(w)] += f
+        with gzip.open(akin, "rt", encoding="utf-8") as f, gzip.open(out, "wt", encoding="utf-8") as g:
+            for lang, w, all_ in (line.rstrip("\n").split("\t") for line in f):
+                some = [x for x in all_.split("|") if often.get(lang, {}).get(x, 0) >= 1e-6]
+                if len(some) >= 3:
+                    g.write(f"{lang}\t{w}\t{'|'.join(some)}\n")
     else:
         for lang in sys.argv[3:]:
             families(sys.argv[2], lang)

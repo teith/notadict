@@ -20,7 +20,7 @@ cargo build --release -p dict-core --example shared 2>&1 | tail -30
 c++ -O3 -std=c++17 -pthread $R/teach.cpp -o $W/teach || exit 1
 rm -rf $out $trees
 mkdir -p $out $trees $W/in/lists
-for l in akin editors made; do gzip -dc $R/lists/$l.tsv.gz > $W/in/lists/$l.tsv; done
+for l in akin editors made common; do gzip -dc $R/lists/$l.tsv.gz > $W/in/lists/$l.tsv; done
 cp $R/lists/*.tsv.gz $W/in/
 
 # web <free|own> <part of the dictionaries> <folder> <languages> [options]

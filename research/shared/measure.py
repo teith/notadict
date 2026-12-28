@@ -5,7 +5,8 @@ Prints shares among the first 10, 20, 40 and 80, and nDCG of the first 20, also 
 and for the words apart that have few and many relatives in the web; then the first words of both for single words. For languages
 with hard families (folder `hard`): how many of their pairs are among the first 20, 40 and anywhere, and how often a
 word with another form of the root is among the first 12. If made.tsv.gz of linguists.py lies beside the editors: how often the
-word that a word is made of is the first one, and among the first 3, 5 and 10.
+word that a word is made of is the first one, and among the first 3, 5 and 10. With common.tsv.gz beside them: how many of the
+relatives that are common words are among the first 10, 20 and 40.
 """
 import collections, math, os, random, sys, unicodedata
 
@@ -57,18 +58,19 @@ if __name__ == "__main__":
         lang, word, words = line.rstrip("\n").split("\t")
         if lang in langs:
             named[lang, word] |= set(words.split("|")) - {word}
-    made = {}
-    if os.path.exists(parts := os.path.join(os.path.dirname(editors), "made.tsv.gz")):
-        for line in lines(parts):
-            lang, word, words = line.rstrip("\n").split("\t")
-            made[lang, word] = set(words.split("|"))
+    made, usual = {}, {}
+    for name, of in ("made", made), ("common", usual):
+        if os.path.exists(parts := os.path.join(os.path.dirname(editors), name + ".tsv.gz")):
+            for line in lines(parts):
+                lang, word, words = line.rstrip("\n").split("\t")
+                of[lang, word] = set(words.split("|"))
 
     def score(row, right):
         hits, n = [w in right for w in row], len(right)
         best = sum(1 / math.log2(i + 2) for i in range(min(20, n)))
         return [sum(hits[:k]) / min(k, n) for k in (10, 20, 40, 80)] + [sum(1 / math.log2(i + 2) for i, h in enumerate(hits[:20]) if h) / best]
 
-    both, hard, base = (collections.defaultdict(list) for _ in range(3))
+    both, hard, base, often = (collections.defaultdict(list) for _ in range(4))
     for lang in langs:
         rows, many = collections.defaultdict(list), collections.Counter()
         for line in lines(os.path.join(web, lang + ".top.tsv")):
@@ -101,6 +103,13 @@ if __name__ == "__main__":
             for (name, _), m in zip(ways, of):
                 base[name].append(m)
             print(f"{lang} {len(from_):4d} words made of another one, that first, among 3, 5, 10:", " -> ".join(" ".join(f"{x:.2f}" for x in m) for m in of))
+        # The same with common relatives.
+        some = [w for w in rows if (lang, w) in app and (lang, w) in usual]
+        if len(some) >= 20:
+            of = [[sum(len(usual[lang, w].intersection(at(w)[:k])) / min(k, len(usual[lang, w])) for w in some) / len(some) for k in (10, 20, 40)] for _, at in ways[:2]]
+            for (name, _), m in zip(ways, of):
+                often[name].append(m)
+            print(f"{lang} {len(some):4d} words with common relatives, how many of them among the first 10, 20, 40:", " -> ".join(" ".join(f"{x:.2f}" for x in m) for m in of))
         t = sorted(took[lang])
         print(f"{lang} words among the first 40 of the web that no group of 0.8.2 has: {new:.1f}; 0.8.2 took {t[len(t) // 2]:.0f} ms, {t[len(t) * 9 // 10]:.0f} ms for one of ten")
         for w in show:
@@ -126,5 +135,7 @@ if __name__ == "__main__":
         print(f"all {name:6s}            ", " ".join(f"{sum(x) / len(m):.3f}" for x in zip(*m)))
     for name, m in base.items():
         print(f"made {name:6s}           ", " ".join(f"{sum(x) / len(m):.3f}" for x in zip(*m)))
+    for name, m in often.items():
+        print(f"common {name:6s}         ", " ".join(f"{sum(x) / len(m):.3f}" for x in zip(*m)))
     for name, m in hard.items():
         print(f"hard {name:6s}           ", " ".join(f"{sum(x) / len(m):.3f}" for x in zip(*m)))
