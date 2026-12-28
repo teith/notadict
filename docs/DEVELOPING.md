@@ -97,6 +97,14 @@ Looking words up needs the index of words. Two more things need work of their ow
 
 Out of sight Android would stop the app after a while, so long work (this and the index of words) asks before each step, `turn` in `away.ts`. In `Away.kt` a service with a notification begins when the window goes away in the middle of such work, and ends when it is seen again. When the reader has stopped it, when the system does not allow it, or in the popup, the answer is no, and the work waits until the app is seen. What is not finished is kept in the settings, so the service also begins when somebody leaves in the first seconds after a start, before the page has come to that work. The page does the work in both cases; when it goes, the service goes too.
 
+## Languages and groups of dictionaries
+
+A dictionary that does not tell its languages gets them from its name or its file (`of_names` in `lang.rs`). Where a name has only one language, only `from` is set, and the interface takes it for both. After a change there raise the number in `VERSION` in `engine/start.rs`, or dictionaries that are known already keep what they had.
+
+The row of languages on the Dictionaries screen is counted by `langsOf` in `groups.svelte.ts` and is only a view of all dictionaries. When one is searched in, its dictionaries are kept in `prefs.inLang`, as a start needs them before the list is there.
+
+A group with conditions has a `rule` (`rules.ts`, `GroupBuild.svelte`). `dicts` holds what came of it, so searching knows nothing of conditions, and `keepRules` looks for new dictionaries after each look into the folders. `own` and `out` are what the reader put in or took out by hand. What a dictionary is about is guessed from its name by the lists of words in `kinds.ts`: a word that is missing goes there.
+
 ## Cards for ReWord
 
 `engine/card.rs` finds the transcription and a few short translations of a word. It reads articles with the reader of related words, but needs nothing prepared: the languages of a dictionary tell which pieces are translations, and one that explains words in their own language is passed over while another translates the word. `toReword` in `favorites.svelte.ts` writes the lines. ReWord takes a CSV file without a heading: seven fields with semicolons between them (word, transcription, translation, two examples with translations).

@@ -19,6 +19,13 @@ export function learnSounds() {
   void ask();
 }
 
+/** For groups with that condition. Undefined when nobody can tell now. */
+export async function soundsNow() {
+  const found = await backend.call('with_sounds', {}).catch(() => undefined);
+  if (found) ids = new Set(found);
+  return found && ids;
+}
+
 async function ask() {
   if (asking) return void (again = true);
   asking = true;

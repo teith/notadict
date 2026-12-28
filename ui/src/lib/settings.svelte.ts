@@ -27,6 +27,19 @@ export function cache(key: string, v: unknown) {
   } catch {}
 }
 
+/** What the dictionaries of a group have in common, see rules.ts. An empty list asks for nothing. */
+export interface Rule {
+  from: string[];
+  to: string[];
+  /** The other direction is as good. */
+  both: boolean;
+  kinds: string[];
+  /** Words of the name: one of the first and none of the second. */
+  has: string[];
+  not: string[];
+  formats: string[];
+  sound: boolean;
+}
 export interface Group {
   id: string;
   name: string;
@@ -36,6 +49,10 @@ export interface Group {
   folder?: string;
   /** Made by itself, of all dictionaries of these languages or of this folder: new ones join it, whatever its name is now. */
   auto?: { by: 'folders' | 'languages'; of: string };
+  /** Conditions set by the reader: whatever meets them is in the group. */
+  rule?: Rule;
+  /** Ids that the reader put into a group with conditions by hand. They stay whatever the conditions are. */
+  own?: string[];
   /** Ids that the reader took out of such a group. They do not come back with the next look at the folders. */
   out?: string[];
 }
@@ -152,6 +169,8 @@ const defaults = {
   groups: [] as Group[],
   /** Id of the group in use; empty for all dictionaries. */
   group: '',
+  /** The languages searched in last, as a group that the app makes up itself. Its id is `lang:en` or `lang:en-ru`. */
+  inLang: null as Group | null,
   /** How the list of dictionaries is shown. The order of search is the reader's own in any case. */
   dictsBy: '' as '' | 'name' | 'date' | 'words',
   /** How open tabs are shown on a phone: a strip above the article or at the bottom, or a number that leads to cards. */
@@ -237,9 +256,9 @@ export const tiedSeen = () => prefs.panelTied && (prefs.panelRelated || !prefs.p
 export const allSeen = () => (tiedSeen() ? prefs.panelAllTied : prefs.panelAllWords);
 /** Everything as it comes with the app, but for what belongs to the dictionaries and to the history. */
 export function resetPrefs() {
-  const { groups, group, picturesOffered, swipeTold, historySize } = prefs;
+  const { groups, group, inLang, picturesOffered, swipeTold, historySize } = prefs;
   // A shorter history would lose words with the next one.
-  const kept = { groups, group, picturesOffered, swipeTold, historySize: Math.max(historySize, defaults.historySize) };
+  const kept = { groups, group, inLang, picturesOffered, swipeTold, historySize: Math.max(historySize, defaults.historySize) };
   Object.assign(prefs, JSON.parse(JSON.stringify(defaults)), kept);
 }
 /** The palette of the system. The last one is kept, so that a start does not blink. */

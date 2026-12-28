@@ -5,10 +5,11 @@
   import { changed, learnDates } from './dates.svelte.ts';
   import DictIcon from './DictIcon.svelte';
   import { favorites } from './favorites.svelte.ts';
-  import { newId, setMember, sizeOf, sortOut } from './groups.svelte';
+  import GroupBuild from './GroupBuild.svelte';
+  import { inLang, isLang, keepLang, langLabel, langsOf, newId, setMember, sizeOf, sortOut } from './groups.svelte';
   import { count, date, formatName, number, problem, t } from './i18n';
   import Icon from './Icon.svelte';
-  import { pairCodes, pairName } from './lang';
+  import { languageName, pairCodes, pairName } from './lang';
   import { language } from './language.svelte';
   import { opened } from './opened';
   import { ask, isAsked } from './prepare.svelte.ts';
@@ -19,9 +20,9 @@
   import Rows from './Rows.svelte';
   import Sortable from './Sortable.svelte';
 
-  let { dicts = $bindable(), chosen = $bindable(), dark, working, busy, onadd, oninfo, onfolders, onrefresh, onindex, onsay }: {
+  let { dicts = $bindable(), chosen = $bindable(), dark, working, busy, onadd, oninfo, onfolders, onrefresh, onindex, onsay, onuse }: {
     dicts: Dict[];
-    /** Id of the group on the screen; empty for all dictionaries. */
+    /** Id of the group on the screen, or `lang:en` for a language; empty for all dictionaries. */
     chosen: string;
     dark: boolean;
     /** Ids of the dictionaries being indexed, with commas between them. */
@@ -36,6 +37,8 @@
     /** Indexes new dictionaries. */
     onindex: () => void;
     onsay: (text: string) => void;
+    /** Searches in this group or in these languages from now on. */
+    onuse: (id: string) => void;
   } = $props();
 
   let folderInput = $state<HTMLInputElement>();
@@ -55,6 +58,15 @@
   }
 
   let group = $derived(prefs.groups.find((g) => g.id === chosen));
+  let langs = $derived(langsOf(dicts));
+  /** A language is only a view of all dictionaries: they are turned off and moved as there. */
+  let lang = $derived(isLang(chosen) && langs.some((l) => l.id === chosen || l.pairs.some((p) => p.id === chosen)) ? chosen : '');
+  const langName = (id: string) => (id === 'lang:' ? t('langNone') : languageName(id.slice(5)));
+  /** The one that the directions below belong to. After "En-Ru" was chosen under RU it stays RU. */
+  let under = $state('');
+  let whole = $derived(langs.find((l) => lang && (l.id === lang || (l.id === under && l.pairs.some((p) => p.id === lang)))) ?? langs.find((l) => l.pairs.some((p) => p.id === lang)));
+  /** Conditions of a group are on the screen instead of the list. */
+  let building = $state.raw<{ group?: Group }>();
   let filter = $state('');
   /** Only those with recordings. */
   let heard = $state(false);
@@ -75,7 +87,7 @@
   let wanted = $derived(plain(filter.trim()));
   /** Languages count too: many names do not tell them. */
   const named = (d: Dict) => !wanted || plain(`${d.name} ${d.format}\n${pairCodes(d.from, d.to)}`).includes(wanted);
-  let members = $derived(group ? group.dicts.flatMap((id) => dicts.find((d) => d.id === id) ?? []) : dicts);
+  let members = $derived(group ? group.dicts.flatMap((id) => dicts.find((d) => d.id === id) ?? []) : lang ? dicts.filter((d) => inLang(d, lang)) : dicts);
   /** A browser keeps copies, and those do not have the dates of the files. */
   let by = $derived(backend.copies && prefs.dictsBy === 'date' ? '' : prefs.dictsBy);
   $effect(() => {
@@ -104,11 +116,14 @@
     ];
   });
 
-  const save = () =>
-    backend.call('arrange', { order: dicts.map((d) => d.id), off: dicts.filter((d) => !d.enabled).map((d) => d.id) });
+  function save() {
+    keepLang(dicts);
+    return backend.call('arrange', { order: dicts.map((d) => d.id), off: dicts.filter((d) => !d.enabled).map((d) => d.id) });
+  }
   function move(ids: string[], anchor: string, after: boolean) {
     const them = new Set(ids);
-    const list = members.filter((d) => !them.has(d.id));
+    // Those of other languages keep their places around.
+    const list = (group ? members : dicts).filter((d) => !them.has(d.id));
     list.splice(list.findIndex((d) => d.id === anchor) + (after ? 1 : 0), 0, ...members.filter((d) => them.has(d.id)));
     if (!group) {
       dicts = list;
@@ -170,6 +185,20 @@
 
   let naming = $state(false);
   const focus = (el: HTMLInputElement) => el.focus();
+  function built(g: Group) {
+    const i = prefs.groups.findIndex((x) => x.id === g.id);
+    if (i < 0) prefs.groups.push(g);
+    else prefs.groups[i] = g;
+    choose(g.id);
+    leave();
+  }
+  let title = $state<HTMLElement>();
+  /** The list may be longer than the conditions were. */
+  function leave() {
+    building = undefined;
+    void tick().then(() => title?.scrollIntoView({ block: 'end' }));
+  }
+  /** One that is chosen by hand. */
   function create() {
     const g: Group = { id: newId(), name: '', dicts: [] };
     prefs.groups.push(g);
@@ -194,6 +223,22 @@
     if (prefs.group === g.id) prefs.group = '';
     chosen = '';
   }
+  function removeAll() {
+    if (!confirm(t('groupsRemoveAsk', number(prefs.groups.length)))) return;
+    prefs.groups = [];
+    if (!isLang(prefs.group)) prefs.group = '';
+    chosen = '';
+  }
+  /** The chosen one may be far to the side. */
+  const seenIn = (el: HTMLElement) => {
+    void chosen;
+    void tick().then(() => {
+      const on = el.querySelector<HTMLElement>('[aria-selected=true]');
+      if (!on) return;
+      const a = el.getBoundingClientRect(), b = on.getBoundingClientRect();
+      if (b.left < a.left || b.right > a.right) el.scrollLeft += b.left - a.left - (a.width - b.width) / 2;
+    });
+  };
   function auto(by: 'folders' | 'languages') {
     const n = sortOut(dicts, by);
     onsay(n ? count('groupsMade', n) : t('groupsSame'));
@@ -241,6 +286,9 @@
   {:else}<input type="checkbox" role="switch" aria-label={d.name} checked={on} onchange={(e) => toggle(d, e.currentTarget.checked)} />{/if}
 {/snippet}
 
+{#if building}
+  <GroupBuild {dicts} group={building.group} ondone={built} onclose={leave} onhand={() => { leave(); create(); }} />
+{:else}
 <Pull busy={turning} onpull={look} />
 {#if dicts.length === 0}
   <div class="welcome">
@@ -250,17 +298,33 @@
     <p class="dim">{t('formats')}</p>
   </div>
 {:else}
-  <div class="title">
+  <div class="title" bind:this={title}>
     <h1>{t('dicts')}</h1>
     <button class="icon" aria-label={t('refresh')} title={t('refresh')} disabled={looking || !!working || !!busy} onclick={look}><span class={{ spin: turning }}><Icon name="refresh" /></span></button>
   </div>
-  <div class="groups" role="tablist" aria-label={t('groups')}>
-    <button role="tab" aria-selected={!group} onclick={() => choose('')}>{t('groupEvery')}<small>{dicts.length}</small></button>
+  {#if langs.length}
+    <div class="groups line langs" role="tablist" aria-label={t('ruleLangs')} {@attach seenIn}>
+      <button role="tab" aria-selected={!group && !lang} onclick={() => choose('')}>{t('groupEvery')}<small>{number(dicts.length)}</small></button>
+      {#each langs as l (l.id)}
+        <button class={{ none: l.id === 'lang:' }} role="tab" aria-selected={whole === l && !!lang} aria-label={langName(l.id)} title={langName(l.id)} onclick={() => { under = l.id; choose(l.id); }}>{langLabel(l.id)}<small>{number(l.size)}</small></button>
+      {/each}
+    </div>
+    {#if lang && whole?.pairs.length}
+      <div class="groups line" role="group" aria-label={langLabel(whole.id)} {@attach seenIn}>
+        {#each whole.pairs as p (p.id)}<button aria-pressed={lang === p.id} onclick={() => { under = whole!.id; choose(lang === p.id ? whole!.id : p.id); }}>{langLabel(p.id)}<small>{number(p.size)}</small></button>{/each}
+      </div>
+    {/if}
+    <h2 class="mine">{t('groupsMine')}</h2>
+  {/if}
+  <div class={['groups', { line: langs.length }]} role="tablist" aria-label={t('groups')} {@attach seenIn}>
+    {#if langs.length}<button class="first" onclick={() => (building = {})}><Icon name="plus" />{t('ruleNew')}</button>
+    {:else}<button role="tab" aria-selected={!group} onclick={() => choose('')}>{t('groupEvery')}<small>{dicts.length}</small></button>{/if}
     {#each prefs.groups as g (g.id)}
       <button role="tab" aria-selected={group === g} onclick={() => choose(g.id)}>{g.name || t('groupNew')}<small>{sizeOf(g, dicts)}</small></button>
     {/each}
-    {#if prefs.groups.length}<button class="plus" aria-label={t('groupNew')} onclick={create}><Icon name="plus" /></button>
-    {:else}<button class="first" onclick={create}><Icon name="plus" />{t('groupNew')}</button>{/if}
+    {#if langs.length}<!-- Its place is before them all: the end of a long line is far. -->
+    {:else if prefs.groups.length}<button class="plus" aria-label={t('groupNew')} onclick={() => (building = {})}><Icon name="plus" /></button>
+    {:else}<button class="first" onclick={() => (building = {})}><Icon name="plus" />{t('groupNew')}</button>{/if}
   </div>
   {#if members.length}<p class="numbers">{#each numbers as n (n)}<span>{n}</span>{/each}</p>{/if}
   {#if group}
@@ -270,6 +334,7 @@
           onblur={() => (naming = !group?.name.trim())} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
       {:else}
         <button class="do" onclick={() => (naming = true)}><Icon name="pencil" />{t('rename')}</button>
+        {#if group.auto?.by !== 'folders'}<button class="do" onclick={() => (building = { group })}><Icon name="gear" />{t('ruleTitle')}</button>{/if}
       {/if}
       {#if favorites.folders.length > 1}
         <select aria-label={t('groupFolder')} title={t('groupFolder')} value={group.folder ?? ''} onchange={(e) => (group!.folder = e.currentTarget.value || undefined)}>
@@ -280,13 +345,16 @@
       <button class="do bad" onclick={() => remove(group!)}><Icon name="trash" />{t('remove')}</button>
     </div>
   {/if}
+  {#if lang && lang !== 'lang:'}
+    <div class="about"><button class={['do', { used: prefs.group === lang }]} aria-pressed={prefs.group === lang} onclick={() => onuse(prefs.group === lang ? '' : lang)}><Icon name={prefs.group === lang ? 'check' : 'search'} />{t('langUse', langLabel(lang))}</button></div>
+  {/if}
   {#if fresh}
     <div class="fresh">
       <span>{count('unindexed', fresh)}</span>
       {#if working}<span class="bar"></span>{:else}<button class="primary" onclick={onindex}>{t('index')}</button>{/if}
     </div>
   {/if}
-  {#if !group && dicts.some((d) => d.enabled && d.state === 'ready')}<Prepared {dicts} />{/if}
+  {#if !group && !lang && dicts.some((d) => d.enabled && d.state === 'ready')}<Prepared {dicts} />{/if}
   {#if dicts.length > 1}
     <div class="find">
       {#if dicts.length > 9}<input class="filter" bind:value={filter} type="text" placeholder={t('dictsFilter')} aria-label={t('dictsFilter')} autocomplete="off" autocapitalize="off" spellcheck="false" />{/if}
@@ -329,7 +397,8 @@
   <p class="auto"><button disabled={readable.some((d) => isAsked(d.id)) || !!working} onclick={readTexts}>{t(unread.length ? 'textsBuildOne' : 'textsAgain')}</button></p>
 {/if}
 {#if dicts.length > 1}
-  <p class="auto">{t('groupsAuto')}<button onclick={() => auto('languages')}>{t('groupsLanguages')}</button><button onclick={() => auto('folders')}>{t('groupsFolders')}</button></p>
+  <p class="auto">{t('groupsAuto')}{#if !langs.length}<button onclick={() => auto('languages')}>{t('groupsLanguages')}</button>{/if}<button onclick={() => auto('folders')}>{t('groupsFolders')}</button></p>
+  {#if prefs.groups.length > 5}<p class="auto"><button onclick={removeAll}>{t('groupsRemove')}</button></p>{/if}
 {/if}
 
 {#if folders.length || morphology.length}
@@ -351,6 +420,7 @@
       <button aria-label={t(name)} title={t(name)} disabled={stuck(where)} onclick={() => go(where)}><Icon name={where} /></button>
     {/each}
   </div>
+{/if}
 {/if}
 
 <style>
@@ -393,12 +463,41 @@
     white-space: nowrap;
     transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
   }
+  /* One line that goes to the side, so that dozens of them take no more room than two. */
+  .groups.line {
+    flex-wrap: nowrap;
+    margin: 0 0 8px;
+    padding: 0 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .groups.line::-webkit-scrollbar {
+    display: none;
+  }
+  .groups.line button {
+    flex: none;
+    max-width: 260px;
+  }
+  .groups.line .first {
+    padding: 0 13px 0 9px;
+  }
+  .groups .none {
+    border-style: dashed;
+  }
+  .mine {
+    margin: 2px 24px 6px;
+    color: var(--dim);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0;
+  }
   .groups small {
     margin-left: 6px;
     color: inherit;
     opacity: 0.72;
   }
-  .groups [aria-selected='true'] {
+  .groups [aria-selected='true'],
+  .groups [aria-pressed='true'] {
     border-color: transparent;
     background: var(--m3-secondary-container);
     color: var(--m3-on-secondary-container);
@@ -438,6 +537,10 @@
     flex-wrap: wrap;
     align-items: center;
     margin: 0 10px 8px;
+  }
+  .do.used {
+    color: var(--accent);
+    font-weight: 600;
   }
   .about input {
     flex: 1;

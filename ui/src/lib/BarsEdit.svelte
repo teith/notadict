@@ -10,7 +10,7 @@
 
   /** Why a button is not seen for now. */
   const idle = (place: Place, id: ButtonId) =>
-    id === 'groups' && place === 'top' && !prefs.groups.length ? 'barGroups' : id === 'words' && !panelOn() ? 'barPanelOff' : undefined;
+    id === 'groups' && place === 'top' && !prefs.groups.length && !prefs.inLang ? 'barGroups' : id === 'words' && !panelOn() ? 'barPanelOff' : undefined;
   /** The button that was pressed. Without `id` it was the plus of the bar. */
   let chosen = $state.raw<{ place: Place; id?: ButtonId }>();
   let list = $derived(chosen ? bar(chosen.place) : []);
