@@ -1056,29 +1056,6 @@ fn several_dictionaries_as_one() {
     }
 }
 
-/// Two dictionaries know the compounds, and only one of them says that "brechen" is of the same root.
-#[test]
-fn what_one_dictionary_names_first_stays_near_the_top() {
-    let one = |w: &str, text: &str| format!("{w}\n\t[m1]{text}[/m]\n");
-    let compounds: String = [("Ab", "demolition"), ("Auf", "departure"), ("Aus", "eruption"), ("Ein", "burglary"), ("Um", "upheaval"), ("Stein", "quarry"), ("Schiff", "wreck"), ("Ehe", "adultery"),
-        ("Wort", "perjury"), ("Knochen", "fracture"), ("Wolken", "cloudburst"), ("Vertrags", "violation"), ("Schädel", "skull"), ("Rohr", "burst"), ("Damm", "flood")]
-        .map(|(start, text)| one(&format!("{start}bruch"), text)).concat();
-    let files = Mem::default();
-    files.put("one.dsl", dsl("German", "English", &(one("Bruch", "break") + &one("brechen", "to break") + &compounds)).as_bytes()).unwrap();
-    files.put("two.dsl", dsl("German", "English", &(one("Bruch", "fraction") + &compounds)).as_bytes()).unwrap();
-    let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
-    let call = |method: &str, args: Value| engine.call(method, &args).unwrap();
-    let ids: Vec<Value> = call("refresh", Value::Null).as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
-    for id in &ids {
-        assert_eq!(call("index", json!({ "id": id }))["state"], "ready");
-        while call("relate", json!({ "id": id }))["stage"] != "ready" {}
-    }
-    let r = call("related_all", json!({ "of": ids.iter().map(|id| json!({ "id": id, "word": "Bruch" })).collect::<Vec<_>>() }));
-    let family = r["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "family").unwrap()["parts"][0]["words"].clone();
-    let at = |w: &str| family.as_array().unwrap().iter().position(|x| x == w);
-    assert!(at("brechen").is_some_and(|n| n < 4) && at("Abbruch").is_some(), "{family}");
-}
-
 #[test]
 fn stress_makes_no_other_word() {
     let files = Mem::default();

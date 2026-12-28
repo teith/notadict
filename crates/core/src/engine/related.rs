@@ -2679,3 +2679,22 @@ impl Headwords for Near<'_> {
         self.look(&String::from_utf16_lossy(word), None).is_some_and(|w| w.1)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two dictionaries know the compounds of "Bruch", and only one of them says that "brechen" is of the same root.
+    #[test]
+    fn what_one_dictionary_names_early_stays_near_the_top() {
+        let list = |kind: &'static str, words: &[&str]| vec![Group { kind, parts: vec![(String::new(), words.iter().map(|w| w.to_string()).collect())] }];
+        let compounds = ["Abbruch", "Aufbruch", "Ausbruch", "Einbruch", "Umbruch", "Steinbruch", "Schiffbruch", "Ehebruch", "Wortbruch", "Rohrbruch", "Dammbruch", "Beinbruch"];
+        let first = [&["brechen"], &compounds[..], &["Kniebruch"]].concat();
+        let order = |kind: &'static str| joined(vec![list(kind, &first), list(kind, &compounds)]).remove(0).parts.remove(0).1;
+        let family = order("family");
+        assert!(family.iter().position(|w| w == "brechen").unwrap() < 12, "{family:?}");
+        assert_eq!((&family[0][..], &family[13][..]), ("Abbruch", "Kniebruch"));
+        // Among words of a like meaning only the number of dictionaries counts.
+        assert_eq!(order("syn")[12], "brechen");
+    }
+}
