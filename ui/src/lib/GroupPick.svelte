@@ -3,18 +3,18 @@
   import type { Dict } from './backend';
   import { t } from './i18n';
   import Icon from './Icon.svelte';
-  import { prefs, type Group } from './settings.svelte.ts';
+  import { sizeOf } from './groups.svelte';
+  import { prefs } from './settings.svelte.ts';
 
   let { dicts, onchoose, onmanage }: { dicts: Dict[]; onchoose: (id: string) => void; onmanage: () => void } = $props();
-  const size = (g: Group) => dicts.filter((d) => d.enabled && g.dicts.includes(d.id)).length;
 </script>
 
 {#snippet choice(id: string, name: string, n: number)}
   <button class={['item', { on: prefs.group === id }]} aria-pressed={prefs.group === id} onclick={() => onchoose(id)}><span>{name}</span><small>{n}</small></button>
 {/snippet}
 
-{@render choice('', t('groupAll'), dicts.filter((d) => d.enabled).length)}
-{#each prefs.groups as g (g.id)}{@render choice(g.id, g.name, size(g))}{/each}
+{@render choice('', t('groupAll'), dicts.length)}
+{#each prefs.groups as g (g.id)}{@render choice(g.id, g.name, sizeOf(g, dicts))}{/each}
 <button class="item manage" onclick={onmanage}><Icon name="books" />{t('groupsManage')}</button>
 
 <style>

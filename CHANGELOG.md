@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Dictionaries**
+- Groups created by language or by folder now pick up new dictionaries automatically. A dictionary you remove from such a group stays out. For groups created earlier, tap “by language” or “by folder” once more to turn this on.
+- The number of dictionaries in a group is now the same on the Dictionaries screen and in the group menu. Previously, the Dictionaries screen also counted dictionaries whose files are no longer there.
+
 **Audio**
 - Pronunciations in dictionaries made from DWDS play again. The site moved its recordings, and the old links in the dictionaries stopped working.
 
