@@ -70,7 +70,7 @@ pub fn knob(name: &str, usual: f32) -> f32 {
     KNOBS.lock().unwrap().iter().find(|k| k.0 == name).map_or(usual, |k| k.1)
 }
 /// The first number from which on it is no longer so.
-fn first(mut from: usize, mut to: usize, so: impl Fn(usize) -> bool) -> usize {
+pub(super) fn first(mut from: usize, mut to: usize, so: impl Fn(usize) -> bool) -> usize {
     while from < to {
         let mid = (from + to) / 2;
         if so(mid) {
@@ -108,12 +108,12 @@ fn powers() -> &'static [[u64; 64]; 2] {
 }
 
 /// Words by the hashes of their letters.
-struct Table(Vec<u64>);
+pub(super) struct Table(Vec<u64>);
 impl Table {
-    fn new(n: usize) -> Table {
+    pub(super) fn new(n: usize) -> Table {
         Table(vec![0; (n * 2).next_power_of_two().max(16)])
     }
-    fn put(&mut self, h: u64, id: u32) {
+    pub(super) fn put(&mut self, h: u64, id: u32) {
         let h = mix(h);
         let mut i = h as usize & (self.0.len() - 1);
         while self.0[i] != 0 && self.0[i] >> 32 != h >> 32 {
@@ -123,7 +123,7 @@ impl Table {
             self.0[i] = h >> 32 << 32 | (id as u64 + 1);
         }
     }
-    fn get(&self, h: u64) -> Option<u32> {
+    pub(super) fn get(&self, h: u64) -> Option<u32> {
         let h = mix(h);
         let mut i = h as usize & (self.0.len() - 1);
         loop {
@@ -828,24 +828,20 @@ fn chance(far: &[f32]) -> Vec<f32> {
     out
 }
 
-/// One list of words out of many, and how many of them have each.
-pub fn merge(lists: &[Words]) -> (Words, Vec<u8>) {
+/// One list of words out of many.
+pub fn merge(lists: &[Words]) -> Words {
     let mut heap: BinaryHeap<Reverse<(&[u16], usize, usize)>> = lists.iter().enumerate().filter(|l| !l.1.is_empty()).map(|(i, l)| Reverse((l.get(0), i, 0))).collect();
-    let (mut words, mut known) = (Words::default(), Vec::new());
+    let mut words = Words::default();
     while let Some(mut top) = heap.peek_mut() {
         let Reverse((w, i, n)) = *top;
-        if words.push(w) {
-            known.push(0u8);
-        }
-        let k = known.last_mut().unwrap();
-        *k = k.saturating_add(1);
+        words.push(w);
         if n + 1 < lists[i].len() {
             *top = Reverse((lists[i].get(n + 1), i, n + 1));
         } else {
             PeekMut::pop(top);
         }
     }
-    (words, known)
+    words
 }
 
 /// What an article may state of two words: one is a form of the other, one explains the other, they have one root, they

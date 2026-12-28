@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LANGS = "deu fra pol fin eng spa nld".split()
 MORE = "ces hun lat tur".split()  # with the ones above for the order of lists
 WAYS = "p1 best second sum ways inside over".split()
-ORDER = "p p1 dc own ln inside start least voices".split()
+ORDER = "p p1 dc own ln inside start least voices rel pop vop".split()
 # More of these never makes a pair less likely, more of those never makes it more likely. In how many dictionaries and
 # languages two words have a common translation is not among them: synonyms have it in nearly all, relatives in some.
 UP = set("z front start su al whole rare r1 l1 r2 l2 rt nw fw aw mw mw2 nk fk ak mk pk family p1 best second sum ways over".split())
@@ -194,7 +194,7 @@ def order(linguists, out, folders):
     for l in [*LANGS, *MORE, "all"]:
         t = [x for (_, o), x in lists.items() if o != l and len(x.y)]
         model = trees(ORDER, 200, 15, 0.06, 5.0, 60)
-        model.set_params(monotonic_cst=[n in ("p", "p1") for n in ORDER])
+        model.set_params(monotonic_cst=[n in ("p", "p1", "dc", "voices", "rel", "pop", "vop") for n in ORDER])
         export(model.fit(np.vstack([x.x for x in t]), np.concatenate([x.y for x in t]), sample_weight=np.concatenate([x.weight for x in t])), f"{out}/{l}.3.txt")
 
 

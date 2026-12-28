@@ -6,8 +6,9 @@
 //! smaller, as the lists that come out of it are longer than what they are made of.
 //!
 //! ```text
-//! magic | u32 of the head: words, dictionaries, bytes of the letters, of the first words, of the texts
+//! magic | u32 of the head: words, dictionaries, bytes of the letters, of the rules, of the first words, of the texts
 //! letters: their number | u32 (letter, code) | f32 scores of two letters | f32 of gaps
+//! rules of forms, which are not among the words: lines of what goes and what comes instead
 //! table of the texts: u32 (place of the first word, place of the block) | first words
 //! texts: 32 words each without what they have in common with the one before; for each two bytes: how many dictionaries
 //!        have it, which part of the sources say something of it
@@ -15,8 +16,11 @@
 //!        one another in the list | how likely | where the piece begins | how long it is
 //! ```
 
-use super::family::Map;
-use super::shared::{has, likely, put_var, shape, step, var, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, LIKELY, NEW, UNSEEN};
+use super::{
+    family::{Map, SHORT},
+    forms::Rule,
+    shared::{has, likely, put_var, shape, step, var, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, LIKELY, NEW, UNSEEN},
+};
 use crate::{bad, io::read_vec, Result, Source};
 use flate2::{read::DeflateDecoder, write::DeflateEncoder, Compression};
 use std::{
@@ -25,7 +29,8 @@ use std::{
     sync::Mutex,
 };
 
-const MAGIC: &[u8; 8] = b"DICTWEB2";
+const MAGIC: &[u8; 8] = b"DICTWEB3";
+const HEAD: u64 = 32;
 /// Words in a block.
 const BLOCK: usize = 32;
 
@@ -37,7 +42,7 @@ fn back(n: u32) -> i64 {
 }
 
 /// `rows` have to be marked.
-pub fn save(t: &Tongue, rows: &Rows) -> Vec<u8> {
+pub fn save(t: &Tongue, rows: &Rows, rules: &[Rule]) -> Vec<u8> {
     let words = &t.words;
     let l = &t.letters;
     let mut letters = (l.size as u32).to_le_bytes().to_vec();
@@ -84,8 +89,10 @@ pub fn save(t: &Tongue, rows: &Rows) -> Vec<u8> {
         z.finish().unwrap();
     }
     let mut out = MAGIC.to_vec();
-    [words.len(), t.dicts() as usize, letters.len(), firsts.len(), texts.len()].iter().for_each(|n| out.extend((*n as u32).to_le_bytes()));
+    let rules: String = rules.iter().map(|r| format!("{}\t{}\n", String::from_utf16_lossy(&r.from), String::from_utf16_lossy(&r.to))).collect();
+    [words.len(), t.dicts() as usize, letters.len(), rules.len(), firsts.len(), texts.len()].iter().for_each(|n| out.extend((*n as u32).to_le_bytes()));
     out.extend(letters);
+    out.extend(rules.as_bytes());
     table.iter().for_each(|x| out.extend(x.to_le_bytes()));
     out.extend(firsts);
     out.extend(texts);
@@ -111,8 +118,14 @@ pub struct Near {
     pub word: String,
     pub likely: f32,
     pub place: f32,
-    pub x: [f32; 9],
+    pub x: [f32; 12],
 }
+/// Places in [`Near::x`]: how many dictionaries have the word and how many sources speak of it, each also as the part of
+/// the list that has less.
+const DC: usize = 2;
+const VOICES: usize = 8;
+const POP: usize = 10;
+const VOP: usize = 11;
 /// So much less each further relative of a kind counts in the order.
 const AGAIN: f32 = 0.85;
 /// The word is in it ("abfliegen" at "fliegen"), its beginning is ("flieger"), it is in the word, or it has another form of
@@ -135,6 +148,8 @@ pub struct Web {
     words: usize,
     dicts: f32,
     letters: Letters,
+    /// What goes and what comes instead in forms.
+    rules: Vec<(String, String)>,
     table: Vec<(u32, u32)>,
     firsts: Vec<u8>,
     texts: (u64, u64),
@@ -145,13 +160,13 @@ pub struct Web {
 }
 impl Web {
     pub fn open(src: Source) -> Result<Web> {
-        let head = read_vec(&*src, 0, 28)?;
+        let head = read_vec(&*src, 0, HEAD)?;
         let num = |d: &[u8]| u32::from_le_bytes(d[..4].try_into().unwrap());
         if &head[..8] != MAGIC {
             return bad("the web has another version");
         }
-        let [words, dicts, letters, firsts, texts] = std::array::from_fn(|i| num(&head[8 + 4 * i..]));
-        let l = read_vec(&*src, 28, letters as u64)?;
+        let [words, dicts, letters, rules, firsts, texts] = std::array::from_fn(|i| num(&head[8 + 4 * i..]));
+        let l = read_vec(&*src, HEAD, letters as u64)?;
         let l: Vec<&[u8]> = l.chunks_exact(4).collect();
         let (size, codes) = (num(l[0]) as usize, num(l[1]) as usize);
         let scores: Vec<f32> = l[2 + codes..].iter().map(|b| f32::from_bits(num(b))).collect();
@@ -161,14 +176,17 @@ impl Web {
         let codes = l[2..2 + codes].iter().map(|b| num(b)).map(|c| ((c >> 8) as u16, c as u8)).collect();
         let kept = Letters::kept(size, codes, scores[..size * size].to_vec(), scores[size * size..].to_vec());
         let blocks = (words as usize).div_ceil(BLOCK) as u64;
-        let mut at = 28 + letters as u64;
+        let mut at = HEAD + letters as u64;
+        let lines = read_vec(&*src, at, rules as u64)?;
+        let rules = String::from_utf8_lossy(&lines).lines().filter_map(|l| l.split_once('\t')).map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        at += lines.len() as u64;
         let table = read_vec(&*src, at, blocks * 8)?.chunks_exact(8).map(|c| (num(c), num(&c[4..]))).collect();
         at += blocks * 8;
         let firsts = read_vec(&*src, at, firsts as u64)?;
         at += firsts.len() as u64;
         let texts = (at, at + texts as u64);
         let places = read_vec(&*src, texts.1, blocks * 4)?.chunks_exact(4).map(num).collect();
-        Ok(Web { src, words: words as usize, dicts: dicts as f32, letters: kept, table, firsts, texts, places, rows: texts.1 + blocks * 4, read: Mutex::default() })
+        Ok(Web { src, words: words as usize, dicts: dicts as f32, letters: kept, rules, table, firsts, texts, places, rows: texts.1 + blocks * 4, read: Mutex::default() })
     }
     fn first(&self, block: usize) -> &[u8] {
         let to = self.table.get(block + 1).map_or(self.firsts.len(), |t| t.0 as usize);
@@ -232,12 +250,19 @@ impl Web {
         let block = from.checked_sub(1)?;
         Some((block * BLOCK + self.texts(block)?.iter().position(|t| t.word == word)?) as u32)
     }
+    /// The word that this one is a form of, by the rule with the most words behind it.
+    fn main_of(&self, form: &str) -> Option<u32> {
+        self.rules.iter().find_map(|(from, to)| {
+            let stem = form.strip_suffix(&to[..])?;
+            (stem.chars().count() + from.chars().count() >= SHORT).then(|| self.find(&[stem, &from[..]].concat()))?
+        })
+    }
     fn code(&self, word: &str) -> Vec<u8> {
         word.encode_utf16().map(|c| self.letters.codes.get(&c).copied().unwrap_or(0)).collect()
     }
     /// Relatives of a folded word in their order. `two`: the trees of the second look, `three`: those of the order.
     pub fn near(&self, word: &str, two: &Trees, three: Option<&Trees>, least: f32) -> Option<Vec<Near>> {
-        let w = self.find(word)?;
+        let w = self.find(word).or_else(|| self.main_of(word))?;
         let mut blocks: HashMap<usize, Vec<Text>> = HashMap::new();
         let mut text = |i: u32| -> Option<Text> {
             let b = i as usize / BLOCK;
@@ -255,6 +280,7 @@ impl Web {
             self.row(&unpacked[&b], i)
         };
         let own = text(w)?;
+        let word = &own.word[..];
         // In the order that [`Rows`] has.
         let mut row: Vec<(Relative, f32)> = row_of(w)?.into_iter().map(|r| text(r.word).map(|t| (r, t.heard[0]))).collect::<Option<_>>()?;
         row.sort_by(|(a, x), (b, y)| b.likely.total_cmp(&a.likely).then(y.total_cmp(x)).then(a.word.cmp(&b.word)));
@@ -280,11 +306,22 @@ impl Web {
             let p = two.part(&e.numbers(before, inside));
             if p >= least {
                 let (kind, s) = (kind(&x, &y), shape(&x, &y, own.heard, other.heard));
-                let x = [p, before, s[0], s[1], s[2], s[3], s[4], s[5], s[6]];
-                // What the editors would name, but a word that may be a stranger is worse than one that is missed.
-                let place = three.map_or(p, |m| m.part(&x) * p.powi(4));
-                out.push((kind, Near { word: other.word, place, likely: p, x }));
+                let x = [p, before, s[0], s[1], s[2], s[3], s[4], s[5], s[6], ((s[0] + 0.005) / (s[1] + 0.005)).ln(), 0.0, 0.0];
+                out.push((kind, Near { word: other.word, place: p, likely: p, x }));
             }
+        }
+        // How common a word is says something beside its neighbours only: collections are of all sizes.
+        for (from, to) in [(DC, POP), (VOICES, VOP)] {
+            let mut all: Vec<f32> = out.iter().map(|r| r.1.x[from]).collect();
+            all.sort_unstable_by(f32::total_cmp);
+            for (_, r) in &mut out {
+                let v = r.x[from];
+                r.x[to] = (all.partition_point(|x| *x < v) + all.partition_point(|x| *x <= v)) as f32 / (2 * all.len()) as f32;
+            }
+        }
+        if let Some(m) = three {
+            // What the editors would name, but a word that may be a stranger is worse than one that is missed.
+            out.iter_mut().for_each(|(_, r)| r.place = m.part(&r.x) * r.likely.powi(4));
         }
         let by_place = |a: &(usize, Near), b: &(usize, Near)| b.1.place.total_cmp(&a.1.place).then(a.1.word.cmp(&b.1.word));
         out.sort_by(by_place);
@@ -338,7 +375,8 @@ mod tests {
         let pairs = [("fliegen", "flug", 0.9), ("abflug", "flug", 0.9), ("fliege", "fliegen", 0.5)];
         let mut rows = Rows::new(&t.known, pairs.map(|(a, b, p)| Rows::pack(id(a), id(b), p)).into(), 10, 1);
         rows.mark(&t, 1);
-        let web = Web::open(Arc::new(save(&t, &rows))).unwrap();
+        let rules = [Rule::new("en", "st"), Rule::new("", "s")];
+        let web = Web::open(Arc::new(save(&t, &rows, &rules))).unwrap();
         for (i, w) in names.iter().enumerate() {
             assert_eq!(web.find(w), Some(i as u32), "{w}");
             let mut own: Vec<_> = rows.marked(i as u32).collect();
@@ -351,6 +389,10 @@ mod tests {
         let row = web.near("fliegen", &two, None, 0.5).unwrap();
         assert_eq!(row.iter().map(|r| &r.word[..]).collect::<Vec<_>>(), ["fliege", "flug", "abflug"]);
         assert_eq!((row[2].x[1], row[1].x[2]), (UNSEEN, 1.0));
+        assert_eq!((row[0].x[POP], row[1].x[POP]), (1.0 / 3.0, 5.0 / 6.0));
         assert!(web.near("fluss", &two, None, 0.5).is_none());
+        // Forms have what their words have.
+        assert_eq!(web.near("fliegst", &two, None, 0.5).unwrap().len(), 3);
+        assert_eq!(web.near("flugs", &two, None, 0.5).unwrap()[0].word, "abflug");
     }
 }

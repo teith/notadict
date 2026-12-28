@@ -10,6 +10,7 @@
 //! guesses words: whatever it takes for one has to be `known`, a headword.
 
 pub mod family;
+pub mod forms;
 mod labels;
 pub mod roots;
 pub mod says;
