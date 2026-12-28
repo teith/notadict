@@ -856,7 +856,7 @@ fn a_dictionary_tells_what_a_word_may_be() {
         ("machen", json!(["machen", "Machen"])),
         // `words` say it all.
         ("set", Value::Null),
-        ("SET", Value::Null),
+        ("SET", json!(["SET", "set"])),
     ] {
         assert_eq!(call("lookup", json!({ "word": asked }))["dicts"][0]["names"], names, "{asked}");
     }
