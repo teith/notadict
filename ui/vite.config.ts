@@ -189,7 +189,9 @@ export default defineConfig(({ mode }) => ({
   plugins: [svelte(), ready, plainFields, plainScopes, mode === 'web' ? together : plainScripts, { name: 'title', transformIndexHtml: (html: string) => html.replace('%NAME%', conf.productName) }],
   // Left and right change places under [dir=rtl], so styles are written for one direction only.
   css: { postcss: { plugins: [rtl({ mode: Mode.override })] } },
-  define: { __APP_NAME__: JSON.stringify(conf.productName), __APP_VERSION__: JSON.stringify(conf.version) },
+  define: { __APP_NAME__: JSON.stringify(conf.productName), __APP_VERSION__: JSON.stringify(conf.version),
+    // Trial builds share one version number, so "About" tells them apart.
+    __TRIAL__: JSON.stringify(process.env.NOTADICT_TRIAL ?? '') },
   resolve: {
     alias: { '#browser': fileURLToPath(new URL(`./src/lib/${mode === 'web' ? '' : 'no-'}browser.ts`, import.meta.url)) },
   },

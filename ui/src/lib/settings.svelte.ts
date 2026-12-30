@@ -150,6 +150,8 @@ const defaults = {
   deep: 1,
   /** The reader's own sets of dictionaries. */
   groups: [] as Group[],
+  /** Ids of dictionaries that cards for other apps are made from, the first one first; empty for the order of the search. */
+  cards: [] as string[],
   /** Id of the group in use; empty for all dictionaries. */
   group: '',
   /** How the list of dictionaries is shown. The order of search is the reader's own in any case. */
@@ -174,6 +176,8 @@ const defaults = {
   pinch: 'one' as 'one' | 'all' | '',
   /** A swipe from a word, the way that closes the side panel, opens it in a new tab. Holding can select meanwhile. */
   swipeTab: false,
+  /** The same swipe from selected text opens all of it. */
+  swipePhrase: false,
   /** New tabs wait until they are chosen. */
   tabsBehind: true,
   /** Web pages about a word; its place in the address is %GDWORD%, as in GoldenDict. */
@@ -243,9 +247,9 @@ export const tiedSeen = () => prefs.panelTied && (prefs.panelRelated || !prefs.p
 export const allSeen = () => (tiedSeen() ? prefs.panelAllTied : prefs.panelAllWords);
 /** Everything as it comes with the app, but for what belongs to the dictionaries and to the history. */
 export function resetPrefs() {
-  const { groups, group, picturesOffered, swipeTold, historySize } = prefs;
+  const { groups, group, cards, picturesOffered, swipeTold, historySize } = prefs;
   // A shorter history would lose words with the next one.
-  const kept = { groups, group, picturesOffered, swipeTold, historySize: Math.max(historySize, defaults.historySize) };
+  const kept = { groups, group, cards, picturesOffered, swipeTold, historySize: Math.max(historySize, defaults.historySize) };
   Object.assign(prefs, JSON.parse(JSON.stringify(defaults)), kept);
 }
 /** The palette of the system. The last one is kept, so that a start does not blink. */

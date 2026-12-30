@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+**Favorites: flashcards**
+- Flashcards now show what the word means when your dictionaries explain it in its own language. Before, a card could start with the article's table of contents or grammar notes instead of the definition.
+- You can choose which dictionaries translations and definitions come from, and in what order. A sample card shows the result before you save.
+- New: copy your words for Quizlet. In Quizlet, create a set, choose Import, and paste. This also works with other apps that let you paste cards as text.
+- Anki, ReWord and Quizlet are now behind one button in Favorites.
+- Articles that start with a quotation mark no longer break the file for Anki.
+
+**Articles**
+- You can open a whole phrase in a new tab with a swipe: select a few words, put your finger on them and swipe left. This is off by default: Settings → Touch and buttons → "Swipe from selected text to open all of it". Turn on the swipe from a word first.
+
 **Tabs**
 - Swipe across the buttons below an article to switch tabs. A preview above them shows where you will land: a quick swipe goes to the next tab, a longer one skips several, and holding your finger at the edge of the screen keeps going, however many tabs are open. The phone gives a light tick for each tab; a slider in the settings makes it weaker, stronger or turns it off. Turn it off in Settings → Tabs and bars.
 - "Close…" in the tab overview closes the tabs you haven't opened today, for a week or for a month, or all except the current one. "Undo" brings them back.

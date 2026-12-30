@@ -44,7 +44,7 @@ pub fn plain(html: &str) -> String {
         let is = |n: &&str| n.eq_ignore_ascii_case(name);
         let opens = !rest.starts_with("</");
         rest = memchr::memchr(b'>', rest.as_bytes()).map_or("", |i| &rest[i + 1..]);
-        if ["script", "style"].iter().any(is) {
+        if ["script", "style", "title"].iter().any(is) {
             if !opens {
                 continue;
             }

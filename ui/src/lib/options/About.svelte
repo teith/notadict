@@ -11,7 +11,7 @@
   }
 </script>
 
-<p class="option"><span>{__APP_NAME__} {__APP_VERSION__}<small>{t('aboutLicence')}</small></span></p>
+<p class="option"><span>{__APP_NAME__} {__APP_VERSION__}{__TRIAL__ && ` (${__TRIAL__})`}<small>{t('aboutLicence')}</small></span></p>
 <button class="option" onclick={() => backend.open(source)}><span>{t('aboutSource')}<small dir="ltr">{source.slice(8)}</small></span><Icon name="forward" /></button>
 <details ontoggle={load}>
   <summary class="option"><span>{t('aboutLicences')}</span></summary>

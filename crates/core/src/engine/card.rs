@@ -1,6 +1,7 @@
-//! What a card for learning a word has on it: how it sounds and a short translation.
+//! What a card for learning a word has on it: how it sounds and a short translation or definition.
 
 use super::*;
+use crate::defs;
 use crate::related::{self as rel, Custom, Facts, Known, Manner};
 
 /// Dictionaries that are asked, one after another, and articles of each.
@@ -37,8 +38,9 @@ impl Manner for Plain<'_> {
 
 impl Engine {
     /// `sound` is a transcription without its brackets, `text` a translation, or how an article
-    /// begins where there is none (`whole` is false then). Dictionaries are asked in their order.
-    pub(super) fn card(&self, word: &str, dicts: &Dicts) -> Result<Value> {
+    /// begins where there is none (`whole` is false then). Dictionaries are asked in their order. A translation goes
+    /// before a definition of an earlier dictionary, unless the reader has put them in this order for cards: `strict`.
+    pub(super) fn card(&self, word: &str, dicts: &Dicts, strict: bool) -> Result<Value> {
         let found = self.lookup(word, &dicts.iter().filter(|d| !is_bank(&d.0)).cloned().collect())?;
         let (mut sound, mut said, mut begins) = (None, None, None);
         for d in found["dicts"].as_array().into_iter().flatten().take(DICTS) {
@@ -47,16 +49,17 @@ impl Engine {
             let Ok((info, live)) = self.live(id) else { continue };
             let Ok(articles) = live.articles(form) else { continue };
             let articles: Vec<&str> = articles.iter().take(ARTICLES).map(|h| cut(h, LONG)).collect();
-            if sound.is_none() || begins.is_none() {
-                let texts: Vec<String> = articles.iter().map(|h| text::plain(h)).collect();
-                // The base form sounds in another way than the form that was kept.
-                if sound.is_none() && fold(form) == fold(word) {
-                    sound = texts.iter().find_map(|t| transcription(t));
-                }
-                begins = begins.or_else(|| texts.iter().find_map(|t| beginning(t, form)));
+            // The base form sounds in another way than the form that was kept.
+            if sound.is_none() && fold(form) == fold(word) {
+                sound = articles.iter().find_map(|h| transcription(&defs::without_menus(h)));
             }
-            said = said.or_else(|| translation(&info, &live, form, &articles));
-            if sound.is_some() && said.is_some() {
+            if said.is_none() && !(strict && begins.is_some()) {
+                said = translation(&info, &live, form, &articles);
+                if said.is_none() && begins.is_none() {
+                    begins = definition(&articles, form).or_else(|| articles.iter().find_map(|h| beginning(&defs::without_menus(h), form)));
+                }
+            }
+            if sound.is_some() && (said.is_some() || strict && begins.is_some()) {
                 break;
             }
         }
@@ -100,10 +103,27 @@ fn translation(info: &Info, live: &Live, word: &str, articles: &[&str]) -> Optio
     (!out.is_empty()).then_some(out)
 }
 
+/// The first definitions that have room on a card.
+fn definition(articles: &[&str], word: &str) -> Option<String> {
+    let mut all = articles.iter().flat_map(|h| defs::find(h, word));
+    let mut out = shorten(&all.next()?);
+    for d in all {
+        if out.chars().count() + d.chars().count() + 2 > TEXT {
+            break;
+        }
+        out.truncate(out.trim_end_matches('.').len());
+        out += "; ";
+        out += &d;
+    }
+    Some(out)
+}
+
 /// Whether a dictionary that does not name its languages explains words in their own one: then
 /// most words of its articles are headwords too.
 fn explains(manner: &Plain, word: &str, articles: &[&str]) -> bool {
-    let text = articles.iter().map(|h| text::plain(cut(h, 2000))).collect::<Vec<_>>().join(" ");
+    // Menus and grammar are in one language in any case.
+    let said = articles.iter().flat_map(|h| defs::find(h, word)).collect::<Vec<_>>().join(" ");
+    let text = if fulltext::words(&said).count() > 5 { said } else { articles.iter().map(|h| text::plain(cut(h, 2000))).collect::<Vec<_>>().join(" ") };
     let (word, mine) = (fold(word), rel::writing(word));
     let words: Vec<String> = fulltext::words(&text).map(|w| w.0).filter(|w| w.chars().count() > 2 && *w != word && rel::writing(w) == mine).take(40).collect();
     words.len() >= 3 && words.iter().filter(|w| manner.known(w) != Known::No).count() * 2 >= words.len()
@@ -144,13 +164,17 @@ fn beginning(text: &str, word: &str) -> Option<String> {
         Some(sound) => all.replacen(&format!("[{sound}]"), "", 1).replacen(&format!("/{sound}/"), "", 1).split_whitespace().collect::<Vec<_>>().join(" "),
         None => all,
     };
+    (!all.is_empty()).then(|| shorten(&all))
+}
+
+fn shorten(all: &str) -> String {
     if all.chars().count() <= TEXT {
-        return (!all.is_empty()).then_some(all);
+        return all.into();
     }
     let short: String = all.chars().take(TEXT).collect();
     // Not in the middle of a word, where words have spaces between them.
     let end = short.rfind(' ').filter(|at| *at > short.len() / 2).unwrap_or(short.len());
-    Some(format!("{}…", short[..end].trim_end_matches([' ', ',', ';', '.', ':'])))
+    format!("{}…", short[..end].trim_end_matches([' ', ',', ';', '.', ':']))
 }
 
 fn cut(text: &str, most: usize) -> &str {

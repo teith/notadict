@@ -101,7 +101,7 @@ Requires Android 5 or later. On Android 5 and 6 you'll need to update Android Sy
 
 - Keep favourites in folders, and add your own translations and notes to words.
 - Paste a text and tap any word in it to look it up.
-- Export your words for Anki.
+- Turn your words into flashcards for Anki, ReWord and Quizlet.
 
 ### Make it yours
 

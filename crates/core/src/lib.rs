@@ -6,6 +6,7 @@
 
 mod adapt;
 mod crew;
+mod defs;
 mod engine;
 mod fold;
 pub mod formats;

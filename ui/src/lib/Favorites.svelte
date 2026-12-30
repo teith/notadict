@@ -1,13 +1,13 @@
 <script lang="ts">
   import { backend, type Dict } from './backend';
-  import { addFolder, drop, favorites, keep, take, toReword, toXml, type Folder } from './favorites.svelte.ts';
+  import { addFolder, drop, favorites, keep, take, toXml, type Folder } from './favorites.svelte.ts';
+  import Cards from './Cards.svelte';
   import { count, problem, t } from './i18n';
   import Icon from './Icon.svelte';
-  import { within } from './groups.svelte';
   import Rows from './Rows.svelte';
   import { prefs } from './settings.svelte.ts';
 
-  import { newest, noteOf, notes, takeTable, toTable } from './notes.svelte';
+  import { newest, notes, takeTable, toTable } from './notes.svelte';
 
   let { dicts, onopen, onnote, onsay }: { dicts: Dict[]; onnote: (word: string) => void; onopen: (word: string, e?: Event) => void; onsay: (text: string, action?: { label: string; run: () => void }) => void } = $props();
 
@@ -43,56 +43,15 @@
     drop(word);
     keep(word, to);
   }
-  /** False when nothing was saved. */
   async function save(name: string, text: string) {
     try {
-      const ok = await backend.save(name, text);
-      if (ok) onsay(t('saved'));
-      return ok;
+      if (await backend.save(name, text)) onsay(t('saved'));
     } catch (e) {
       onsay(t('error', problem(e)));
-      return false;
     }
   }
-  let busy = $state(false);
-  /** A file that Anki imports: words and their first articles. */
-  async function anki() {
-    busy = true;
-    const rows = ['#separator:tab', '#html:true'];
-    const safe = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\t/g, ' ').replace(/\n/g, '<br>');
-    for (const word of folder.words) {
-      try {
-        const { text } = await backend.call('gist', { word, whole: true, ...within(dicts) });
-        rows.push(`${safe(word)}\t${safe(text)}`);
-      } catch (e) {
-        busy = false;
-        return onsay(t('error', problem(e)));
-      }
-    }
-    busy = false;
-    save(`${folder.name} (Anki).txt`, rows.join('\n') + '\n');
-  }
-  /** A file that ReWord imports: words, how they sound and short translations. The reader's own ones come first. */
-  async function reword() {
-    busy = true;
-    const from = folder;
-    const rows: string[] = [];
-    const without: string[] = [];
-    try {
-      for (const word of from.words) {
-        const { sound, text } = await backend.call('card', { word, ...within(dicts) });
-        const said = noteOf(word)?.mine || text;
-        if (said) rows.push(toReword(word, sound, said));
-        else without.push(word);
-      }
-    } catch (e) {
-      return onsay(t('error', problem(e)));
-    } finally {
-      busy = false;
-    }
-    if (rows.length && !(await save(`${from.name} (ReWord).csv`, rows.join('\n') + '\n'))) return;
-    if (without.length) onsay(t('rewordWithout', without.slice(0, 5).join(', ') + (without.length > 5 ? '…' : '')));
-  }
+  /** The sheet with cards for other apps is open. */
+  let cards = $state(false);
   async function load(e: Event) {
     const input = e.currentTarget as HTMLInputElement;
     const text = await input.files?.[0]?.text();
@@ -159,13 +118,12 @@
   {/if}
   <button onclick={() => picker.click()}>{t('take')}</button>
   <button disabled={!folder.words.length} onclick={() => save(`${folder.name}.txt`, folder.words.join('\n') + '\n')}>{t('saveList')}</button>
-  <button disabled={!folder.words.length || busy} onclick={anki}>{t('saveAnki')}</button>
-  <button disabled={!folder.words.length || busy} onclick={reword}>{t('saveReword')}</button>
+  <button disabled={!folder.words.length} onclick={() => (cards = true)}>{t('cards')}</button>
   <button disabled={!favorites.folders.some((f) => f.words.length)} onclick={() => save('favorites.xml', toXml())}>{t('saveAll')}</button>
-  {#if folder.words.length}<p>{t('saveAnkiAbout')} {t('saveRewordAbout')}</p>{/if}
   {/if}
   <input bind:this={picker} type="file" accept=".txt,.xml,text/plain,text/xml,application/xml" hidden onchange={load} />
 </div>
+{#if cards && folder.words.length}<Cards {dicts} {folder} onclose={() => (cards = false)} {onsay} />{/if}
 
 <style>
   h1 {
