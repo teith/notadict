@@ -20,6 +20,8 @@ export interface Tab extends Step {
   next?: Step[];
   /** The word was taken from the list of a dictionary, and the one before the list is a step back. */
   leafed?: boolean;
+  /** The day it was seen last, as 20261224. Missing in tabs from before there was this. */
+  used?: number;
   /** How the first article begins, and whose it is. */
   gist?: string;
   dict?: string;

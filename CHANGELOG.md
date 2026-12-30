@@ -4,6 +4,8 @@
 
 **Tabs**
 - Swipe across the buttons below an article to switch tabs. A preview above them shows where you will land: a quick swipe goes to the next tab, a longer one skips several, and holding your finger at the edge of the screen keeps going, however many tabs are open. The phone gives a light tick for each tab; a slider in the settings makes it weaker, stronger or turns it off. Turn it off in Settings → Tabs and bars.
+- "Close…" in the tab overview closes the tabs you haven't opened today, for a week or for a month, or all except the current one. "Undo" brings them back.
+- The tab count always stays a square, and turns into :P from 100 tabs on.
 - The tab overview can be a list instead of cards. Switch with the button at the top of that screen.
 
 ## 0.8.2
