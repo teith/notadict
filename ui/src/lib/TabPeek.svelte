@@ -51,7 +51,8 @@
   /** Where the finger wants the tabs. */
   const goal = () => clamp(here + (swipe.x * turned) / step + drift, 0.2);
   function run(now: number) {
-    const past = Math.min(50, now - before);
+    // A late frame may tell a time from before the touch; counted backwards, tabs would jump the wrong way.
+    const past = before ? Math.max(0, Math.min(50, now - before)) : 0;
     before = now;
     const x = (swipe.from ?? innerWidth / 2) + swipe.x;
     const side = x > innerWidth - EDGE && swipe.x > 0 ? 1 : x < EDGE && swipe.x < 0 ? -1 : 0;
@@ -85,7 +86,6 @@
   });
   onMount(() => {
     put();
-    before = performance.now();
     frame = requestAnimationFrame(run);
     return () => {
       cancelAnimationFrame(frame);
