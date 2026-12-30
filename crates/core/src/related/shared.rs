@@ -209,7 +209,7 @@ pub struct Voice {
     inner: Vec<u64>,
     /// Words that it says anything of.
     pub seen: Vec<u64>,
-    n: f32,
+    pub(super) n: f32,
 }
 impl Voice {
     pub fn new(mut facts: Vec<u64>, mut inner: Vec<u64>, words: usize) -> Voice {
@@ -316,7 +316,7 @@ impl Masks {
         self.both(a, b).map(|x| x.count_ones()).sum()
     }
     /// How much those count that tell of both.
-    fn weight(&self, a: u32, b: u32) -> f32 {
+    pub(super) fn weight(&self, a: u32, b: u32) -> f32 {
         self.both(a, b).enumerate().flat_map(|(i, x)| bits(x).map(move |s| i * 64 + s)).map(|s| self.weights[s]).sum()
     }
 }
@@ -579,6 +579,9 @@ impl Piece {
         if letters == 0 { Piece::default() } else { Piece { from: letters.trailing_zeros() as u8, n: (32 - letters.leading_zeros() - letters.trailing_zeros()) as u8 } }
     }
     /// How many letters two pieces of one word have in common.
+    pub(super) fn bits(self) -> u32 {
+        (((1u64 << self.n) - 1) << self.from) as u32
+    }
     pub(super) fn over(self, other: Piece) -> u32 {
         let (from, to) = (self.from.max(other.from), (self.from + self.n).min(other.from + other.n));
         to.saturating_sub(from) as u32
@@ -591,7 +594,7 @@ impl Letters {
     pub(super) fn kept(size: usize, codes: HashMap<u16, u8>, inside: Vec<f32>, gap: Vec<f32>) -> Letters {
         Letters { size, codes, inside, gap, ..Default::default() }
     }
-    fn code<'a>(&'a self, t: &Tongue, w: u32) -> &'a [u8] {
+    pub(super) fn code<'a>(&'a self, t: &Tongue, w: u32) -> &'a [u8] {
         let to = t.words.at.get(w as usize + 1).map_or(self.coded.len(), |x| *x as usize);
         &self.coded[t.words.at[w as usize] as usize..to]
     }
@@ -1172,17 +1175,17 @@ pub type Kins = Vec<(u64, u64, f32)>;
 /// What one dictionary has for a pair of words, in tenths.
 #[derive(Clone, Copy)]
 pub struct Hint {
-    pair: u64,
-    source: u16,
+    pub(super) pair: u64,
+    pub(super) source: u16,
     /// How rare the texts are that both have.
-    text: u8,
+    pub(super) text: u8,
     /// How rare texts are that are akin, and how likely these are that.
-    kin: u8,
-    likely: u8,
-    surprise: u8,
+    pub(super) kin: u8,
+    pub(super) likely: u8,
+    pub(super) surprise: u8,
 }
 /// More words than that have a text that says little of them.
-const CROWD: f32 = 40.0;
+pub(super) const CROWD: f32 = 40.0;
 /// From here on a dictionary speaks for a pair.
 const SAID: f32 = 3.0;
 const KIN: f32 = 1.5;
@@ -1250,12 +1253,12 @@ pub struct Told([u8; 11]);
 /// kins with how likely those are; how many say either; languages; surprise.
 const STEPS: [f32; 11] = [0.05, 0.5, 0.1, 0.1, 0.05, 0.5, 0.1, 1.0 / 255.0, 0.05, 0.05, 0.1];
 impl Told {
-    fn get(&self, i: usize) -> f32 {
+    pub(super) fn get(&self, i: usize) -> f32 {
         self.0[i] as f32 * STEPS[i]
     }
 }
 /// `sources`: the weight of each and the number of the language that it leads to.
-pub fn told(t: &Tongue, mut hints: Vec<Hint>, sources: &[(f32, usize)], threads: usize) -> Pairs<Told> {
+pub fn told(words: usize, mut hints: Vec<Hint>, sources: &[(f32, usize)], threads: usize) -> Pairs<Told> {
     /// So many hints for a thread at a time, and the rest of the last pair.
     const AT_ONCE: usize = 100_000;
     type Pieces = Vec<(usize, Vec<(u32, u32, Told)>)>;
@@ -1296,7 +1299,7 @@ pub fn told(t: &Tongue, mut hints: Vec<Hint>, sources: &[(f32, usize)], threads:
     // Gone through several times, but added up once.
     let mut all = gather(parts);
     all.sort_unstable_by_key(|p| p.0);
-    Pairs::new(t.words.len(), || all.iter().flat_map(|p| p.1.iter().copied()))
+    Pairs::new(words, || all.iter().flat_map(|p| p.1.iter().copied()))
 }
 
 /// How many numbers a pair of words is judged by, and what they are called.

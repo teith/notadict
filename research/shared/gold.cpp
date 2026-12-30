@@ -3,6 +3,7 @@
 // gold judge <gold> <folder of lists> [<lang>,…] [show]: shares by belief for each language; with `show` also the strangers that are believed in most
 // gold label <gold> <folder of sheets>…: writes <lang>.gold beside each sheet, a signed byte for each pair, see gold.hpp
 // gold why <gold> <lang> <word>/<word>…
+// gold ask <gold> <lang>: reads lines of two words and writes a number for each
 #include "gold.hpp"
 #include <array>
 #include <atomic>
@@ -175,8 +176,14 @@ int main(int n, char** v) {
             auto p = split(a[i], '/');
             printf("%s %d\n", a[i].c_str(), g(plain(p[0]), plain(p[1])));
         }
+    } else if (a.size() == 3 && a[0] == "ask") {
+        Gold g(a[1], short_code(a[2]));
+        for (string s; getline(cin, s);) {
+            auto c = split(s, '\t');
+            printf("%d\n", c.size() < 2 ? 0 : g(plain(c[0]), plain(c[1])));
+        }
     } else {
-        fputs("gold judge|label|why …\n", stderr);
+        fputs("gold judge|label|why|ask …\n", stderr);
         return 1;
     }
 }

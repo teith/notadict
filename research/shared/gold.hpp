@@ -19,6 +19,7 @@ class Gold {
     struct Set {
         uint8_t full = 0;
         Ids near, deep, inherited, affixes;
+        std::vector<std::string> bones;  // consonants of the words at which the chains break off, if these are of a branch such as Slavic
     };
     struct Word {
         char kind;  // 'n' a name, 'f' a mere form
@@ -59,6 +60,18 @@ class Gold {
         return false;
     }
     static bool has(const Ids& a, uint32_t x) { return std::binary_search(a.begin(), a.end(), x); }
+    /// Whether the oldest known forms look alike, as *bezsъmьrtьnostь and *sъmьrtьnostь, that nobody has taken apart.
+    static bool same_bones(const Set& a, const Set& b) {
+        for (auto& x : a.bones)
+            for (auto& y : b.bones) {
+                size_t most = 0;
+                std::vector<size_t> row(y.size() + 1);
+                for (size_t i = 0; i < x.size(); i++)
+                    for (size_t j = y.size(); j-- > 0;) most = std::max(most, row[j + 1] = x[i] == y[j] ? row[j] + 1 : 0);
+                if (most >= 3 || 3 * most >= 2 * std::min(x.size(), y.size())) return true;
+            }
+        return false;
+    }
     /// Whether an ancestor of the one is written as an ancestor of the other, or as an affix of it.
     bool alike(const std::string& a, const Word& x, const std::string& b, const Word& y) const {
         const Set &p = sets[x.set], &q = sets[y.set];
@@ -98,6 +111,7 @@ class Gold {
         if ((x.own != NONE && (x.own == y.own || has(q.near, x.own))) || (y.own != NONE && has(p.near, y.own)) || meet(p.near, q.near)) return 3;
         if (meet(p.deep, q.deep)) return meet(p.inherited, q.inherited) ? 2 : 1;
         if (alike(a, x, b, y) || !p.full || !q.full || joined(x, y) || joined(y, x)) return 0;
+        if (p.full + q.full < 4 && same_bones(p, q)) return 0;
         return p.full + q.full == 4 ? -1 : -2;
     }
 
@@ -118,7 +132,7 @@ public:
                 each(s, [&](const char* a, const char* b) { out.push_back(number(a, b)); });
                 std::sort(out.begin(), out.end());
             };
-            if (*line == 'S' && c.size() == 5) {
+            if (*line == 'S' && c.size() >= 5) {
                 Set s;
                 s.full = atoi(c[1]);
                 ids(c[2], s.near), ids(c[4], s.affixes);
@@ -128,6 +142,7 @@ public:
                     if (inherited) s.inherited.push_back(s.deep.back());
                 });
                 std::sort(s.deep.begin(), s.deep.end()), std::sort(s.inherited.begin(), s.inherited.end());
+                if (c.size() > 5) each(c[5], [&](const char* a, const char* b) { s.bones.emplace_back(a, b); });
                 sets.push_back(std::move(s));
             } else if (*line == 'W' && c.size() == 5) {
                 of[c[1]].push_back({*c[2], number(c[3], c[3] + strlen(c[3])), *c[4] ? number(c[4], c[4] + strlen(c[4])) : NONE});
