@@ -109,6 +109,8 @@ The row of languages on the Dictionaries screen is counted by `langsOf` in `grou
 
 A group with conditions has a `rule` (`rules.ts`, `GroupBuild.svelte`). `dicts` holds what came of it, so searching knows nothing of conditions, and `keepRules` looks for new dictionaries after each look into the folders. `own` and `out` are what the reader put in or took out by hand. What a dictionary is about is guessed from its name by the lists of words in `kinds.ts`: a word that is missing goes there.
 
+A group or a language can have an icon on the home screen (`Pins.kt`, from Android 8 on). It opens the app with the id of the group in the intent, which reaches the page as `group` of `Start`, once like a word; `use` in `App.svelte` then chooses the group. Until the page is there the sketch leaves out the name of the group, for it knows only the last one. The Dictionaries screen keeps names of the icons up to date and turns off those of deleted groups.
+
 ## Cards for ReWord
 
 `engine/card.rs` finds the transcription and a few short translations of a word. It reads articles with the reader of related words, but needs nothing prepared: the languages of a dictionary tell which pieces are translations, and one that explains words in their own language is passed over while another translates the word. `toReword` in `favorites.svelte.ts` writes the lines. ReWord takes a CSV file without a heading: seven fields with semicolons between them (word, transcription, translation, two examples with translations).

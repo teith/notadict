@@ -176,6 +176,24 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
         activity.finish()
     }
 
+    /** An icon on the home screen, see Pins.kt. */
+    @Command
+    fun pin(invoke: Invoke) {
+        val args = invoke.getArgs()
+        val activity = window(invoke)
+        activity.runOnUiThread {
+            val picked = runCatching { pin(activity, args.getString("group"), args.getString("name"), args.getString("letters")) }.getOrDefault(false)
+            invoke.resolve(JSObject().put("picked", picked))
+        }
+    }
+
+    @Command
+    fun keepPins(invoke: Invoke) {
+        val args = invoke.getArgs()
+        runCatching { keepPins(context, args.getJSONObject("names"), args.getString("gone")) }
+        invoke.resolve()
+    }
+
     @Command
     fun close(invoke: Invoke) {
         invoke.resolve()

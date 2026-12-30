@@ -374,6 +374,16 @@ impl<R: Runtime> Host<R> {
         self.run_in::<Value>(w, "openMain", json!({ "word": word })).map(drop)
     }
 
+    /// Offers an icon for the home screen that opens the app in this group of dictionaries. False when there can be none.
+    pub fn pin(&self, w: &WebviewWindow<R>, group: &str, name: &str, letters: &str) -> Result<bool, String> {
+        Ok(self.run_in::<Picked>(w, "pin", json!({ "group": group, "name": name, "letters": letters }))?.picked)
+    }
+
+    /// `names` has `[name, letters]` for the id of each group, `gone` is for icons whose group is not among them.
+    pub fn keep_pins(&self, names: Value, gone: &str) -> Result<(), String> {
+        self.run::<Value>("keepPins", json!({ "names": names, "gone": gone })).map(drop)
+    }
+
     pub fn close(&self, w: &WebviewWindow<R>) -> Result<(), String> {
         self.run_in::<Value>(w, "close", json!({})).map(drop)
     }

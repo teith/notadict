@@ -269,6 +269,14 @@ async fn open_main(window: WebviewWindow, word: String) -> Answer<()> {
     on_host(window, move |h, w| h.open_main(w, &word)).await
 }
 #[tauri::command]
+async fn pin(window: WebviewWindow, group: String, name: String, letters: String) -> Answer<bool> {
+    on_host(window, move |h, w| h.pin(w, &group, &name, &letters)).await
+}
+#[tauri::command]
+async fn keep_pins(window: WebviewWindow, names: Value, gone: String) -> Answer<()> {
+    on_host(window, move |h, _| h.keep_pins(names, &gone)).await
+}
+#[tauri::command]
 async fn close(window: WebviewWindow) -> Answer<()> {
     on_host(window, |h, w| h.close(w)).await
 }
@@ -413,7 +421,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             call, add_folder, folders, forget_folder, delete_files, place, open_folder, speak, open_url, picture, update, paste, copy, share, language_names, save, take_query, shown, cover, theme, popup_full,
-            dock, keyboard, reading, follow, volume_keys, tick, busy, ask_to_tell, open_main, close
+            dock, keyboard, reading, follow, volume_keys, tick, busy, ask_to_tell, open_main, pin, keep_pins, close
         ])
         .build(context)
         .expect("the app could not start")

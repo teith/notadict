@@ -138,6 +138,19 @@ export function joinGroups(dicts: Dict[]) {
     if (more.length) g.dicts.push(...more.map((d) => d.id));
   }
 }
+/** What stands on the icon of a group: its languages where it has one or two, otherwise the first letters of its name. */
+export function lettersOf(id: string, g?: Group) {
+  const { from = [], to = [] } = g?.rule ?? {};
+  const codes = isLang(id) ? id.slice(5).split('-') : g?.auto?.by === 'languages' ? g.auto.of.split(',') : from.length < 2 && to.length < 2 ? [...from, ...to] : [];
+  const langs = [...new Set(codes)].filter(Boolean);
+  if (langs.length) return langs.join('\n').toUpperCase();
+  const words = (g?.name ?? '').split(/[\s\-\u2010-\u2015_/,.&+()\u2190-\u21ff]+/).filter(Boolean).map((w) => Array.from(w));
+  // "En-Ru", as folders are called.
+  if (words.length === 2 && words.every((w) => w.length < 4)) return words.map((w) => w.join('')).join('\n').toUpperCase();
+  if (words.length > 1) return (words[0][0] + words[1][0]).toUpperCase();
+  const [first = '?', second = ''] = words[0] ?? [];
+  return first.toUpperCase() + second;
+}
 /** Puts a dictionary into a group or takes it out. */
 export function setMember(g: Group, id: string, on: boolean) {
   if (on) g.dicts.push(id);

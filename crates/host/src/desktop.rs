@@ -234,6 +234,14 @@ impl<R: Runtime> Host<R> {
         Ok(())
     }
 
+    pub fn pin(&self, _: &WebviewWindow<R>, _group: &str, _name: &str, _letters: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+
+    pub fn keep_pins(&self, _names: serde_json::Value, _gone: &str) -> Result<(), String> {
+        Ok(())
+    }
+
     pub fn close(&self, w: &WebviewWindow<R>) -> Result<(), String> {
         w.close().map_err(|e| e.to_string())
     }
