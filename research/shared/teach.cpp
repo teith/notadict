@@ -54,7 +54,7 @@ static Strings words(const string& s) {
 }
 
 const Strings LANGS = words("deu fra pol fin eng spa nld"), MORE = words("ces hun lat tur"), OTHERS = words("all half0 half1");
-const Strings WAYS = words("p1 best second sum ways inside over begins ends alike short voice rule vowels after gain rare rest own first last"), ORDER = words("p p1 dc own ln inside start least voices rel pop vop called voice rule");
+const Strings WAYS = words("p1 best second sum ways inside over begins ends alike short voice rule vowels coda gain scarce rest own first last"), ORDER = words("p p1 dc own ln inside start least voices rel pop vop called voice rule");
 // More of these never makes a pair less likely, more of those never makes it more likely. In how many dictionaries and languages two
 // words have a common translation is not among them: synonyms have it in nearly all, relatives in some.
 const Strings UP = words("z front start su al whole rare trust r1 l1 r2 l2 rt nw fw aw mw mw2 nk fk ak mk pk family p1 best second sum ways over"), DOWN = words("none none_of");

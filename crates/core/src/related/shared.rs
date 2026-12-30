@@ -1796,7 +1796,7 @@ fn less(x: u32) -> u32 {
 /// word, the next one, all of them together, how many there are, whether the third word is in both, and how many of its
 /// letters both have ("Haus" and "Tür" are both in "Haustür", but not in the same place); then whether the longer word
 /// begins or ends with the other one, which part of the shorter both begin with, how long that is, the [`Hints`], and what [`Laws`] say.
-pub const WAYS: [&str; 21] = ["p1", "best", "second", "sum", "ways", "inside", "over", "begins", "ends", "alike", "short", "voice", "rule", "vowels", "after", "gain", "rare", "rest", "own", "first", "last"];
+pub const WAYS: [&str; 21] = ["p1", "best", "second", "sum", "ways", "inside", "over", "begins", "ends", "alike", "short", "voice", "rule", "vowels", "coda", "gain", "scarce", "rest", "own", "first", "last"];
 pub struct Far {
     pub word: u32,
     pub x: [f32; 21],
@@ -1911,6 +1911,13 @@ mod tests {
         assert_eq!((m.weight(0, 1), m.count(0, 1), m.count(0, 0), m.any(0, 1)), (1.5, 2, 3, true));
         let s = Stated::new([MEANING, FAMILY, MEANING].into_iter());
         assert_eq!([FAMILY, MEANING, FORM].map(|k| s.says(k)), [true, true, false]);
+    }
+
+    /// The teaching finds its columns by these names.
+    #[test]
+    fn each_number_has_a_name_of_its_own() {
+        let all: std::collections::HashSet<_> = NAMES.iter().chain(&WAYS).collect();
+        assert_eq!(all.len(), NAMES.len() + WAYS.len());
     }
 
     #[test]
