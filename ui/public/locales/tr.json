@@ -177,9 +177,17 @@
  "textsForget": "Madde metni dizinini sil",
  "copyArticle": "Madde kopyala…",
  "shareArticle": "Madde gönder…",
+ "cards": "ReWord, Anki, Quizlet için kartlar",
+ "cardsExample": "Örnek kart",
+ "cardsFrom": "Kartlar için sözlükler",
+ "cardsAsSearch": "Aramadakiyle aynı sıra",
+ "cardsFromAbout": "Sözlüklere istediğiniz sırayla dokunun. Çeviri veya tanım, kelimeyi içeren ilk sözlükten alınır. Hiçbirinde yoksa diğer sözlükleriniz kullanılır.",
+ "copyQuizlet": "Kartları Quizlet için kopyala",
+ "quizletAbout": "Her kelime kısa bir çeviri veya tanımla, her satırda bir kart. Kartların metin olarak yapıştırıldığı diğer uygulamalara da uygundur.",
+ "copiedCards": "Kopyalanan kart: {0}. Quizlet’te bir set oluşturun, İçe Aktar’ı seçip yapıştırın.",
  "saveAnki": "Anki için kart kaydet",
  "saveReword": "ReWord için kart kaydet",
- "saveRewordAbout": "ReWord dosyasında sözcük, okunuşu ve kısa bir çeviri bulunur: nottaki kendi çeviriniz, yoksa sözlüklerdeki.",
+ "saveRewordAbout": "Kelimeyi, okunuşunu ve kısa bir çeviriyi veya tanımı içeren dosya. Nottaki kendi çeviriniz önceliklidir.",
  "rewordWithout": "Çevirisi yok, dosyaya alınmadı: {0}",
  "sites": "Siteler",
  "wiktionary": "Vikisözlük",
@@ -627,5 +635,5 @@
  "speakFrom": "“{0}” sözlüğünden kayıt",
  "noteAddTo": "“{0}” için not ekle",
  "noteEditTo": "“{0}” notunu düzenle",
- "saveAnkiAbout": "Anki kartlarına, arama sırasına göre sözcüğün bulunduğu ilk sözlüğün maddesi girer."
+ "saveAnkiAbout": "Her kartın arkasında sözlük maddesinin tamamı bulunan dosya."
 }

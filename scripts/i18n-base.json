@@ -177,9 +177,17 @@
  "textsForget": "Delete the article search index",
  "copyArticle": "Copy article…",
  "shareArticle": "Share article…",
+ "cards": "Flashcards for ReWord, Anki, Quizlet",
+ "cardsExample": "Sample card",
+ "cardsFrom": "Dictionaries for flashcards",
+ "cardsAsSearch": "Same order as search",
+ "cardsFromAbout": "Tap dictionaries in the order you want. Each translation or definition comes from the first one that has the word. If none of them do, your other dictionaries are used.",
+ "copyQuizlet": "Copy flashcards for Quizlet",
+ "quizletAbout": "Each word with a short translation or definition, one card per line. Also works with other apps that let you paste cards as text.",
+ "copiedCards": "Cards copied: {0}. In Quizlet, create a set, choose Import, and paste.",
  "saveAnki": "Save flashcards for Anki",
  "saveReword": "Save flashcards for ReWord",
- "saveRewordAbout": "The ReWord file has each word with its transcription and a short translation: your own from the note, or else one from your dictionaries.",
+ "saveRewordAbout": "A file with each word, its transcription, and a short translation or definition. Your own translation from a note comes first.",
  "rewordWithout": "No translation found, left out: {0}",
  "sites": "Sites",
  "wiktionary": "Wiktionary",
@@ -627,5 +635,5 @@
  "speakFrom": "Recording from “{0}”",
  "noteAddTo": "Add a note to “{0}”",
  "noteEditTo": "Edit the note for “{0}”",
- "saveAnkiAbout": "Each Anki card uses the article from the first dictionary in your search order that has the word."
+ "saveAnkiAbout": "A file with the full dictionary article on the back of each card."
 }

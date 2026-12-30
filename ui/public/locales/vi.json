@@ -177,9 +177,17 @@
  "textsForget": "Xóa chỉ mục nội dung",
  "copyArticle": "Sao chép mục từ…",
  "shareArticle": "Gửi mục từ…",
+ "cards": "Thẻ từ cho ReWord, Anki, Quizlet",
+ "cardsExample": "Thẻ mẫu",
+ "cardsFrom": "Từ điển dùng cho thẻ",
+ "cardsAsSearch": "Cùng thứ tự như khi tìm kiếm",
+ "cardsFromAbout": "Chạm vào các từ điển theo thứ tự bạn muốn. Bản dịch hoặc định nghĩa được lấy từ từ điển đầu tiên có từ đó. Nếu không có trong cuốn nào, các từ điển còn lại sẽ được dùng.",
+ "copyQuizlet": "Sao chép thẻ cho Quizlet",
+ "quizletAbout": "Mỗi từ kèm bản dịch hoặc định nghĩa ngắn, mỗi dòng một thẻ. Cũng dùng được với các ứng dụng khác cho phép dán thẻ dạng văn bản.",
+ "copiedCards": "Đã sao chép thẻ: {0}. Trong Quizlet, hãy tạo học phần, chọn Nhập rồi dán.",
  "saveAnki": "Lưu thẻ cho Anki",
  "saveReword": "Lưu thẻ cho ReWord",
- "saveRewordAbout": "Tệp cho ReWord gồm từ, phiên âm và bản dịch ngắn: bản dịch của bạn trong ghi chú, nếu không có thì lấy từ từ điển.",
+ "saveRewordAbout": "Tệp gồm từ, phiên âm và bản dịch hoặc định nghĩa ngắn. Bản dịch của bạn trong ghi chú được ưu tiên.",
  "rewordWithout": "Không có bản dịch, không có trong tệp: {0}",
  "sites": "Trang web",
  "wiktionary": "Wiktionary",
@@ -627,5 +635,5 @@
  "speakFrom": "Bản ghi âm của “{0}”",
  "noteAddTo": "Thêm ghi chú cho “{0}”",
  "noteEditTo": "Sửa ghi chú của “{0}”",
- "saveAnkiAbout": "Thẻ Anki lấy mục từ của từ điển đầu tiên có từ đó, theo thứ tự tìm kiếm."
+ "saveAnkiAbout": "Tệp có toàn bộ mục từ của từ điển ở mặt sau mỗi thẻ."
 }

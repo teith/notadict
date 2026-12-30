@@ -177,9 +177,17 @@
  "textsForget": "Supprimer l’index des articles",
  "copyArticle": "Copier un article…",
  "shareArticle": "Envoyer un article…",
+ "cards": "Cartes pour ReWord, Anki et Quizlet",
+ "cardsExample": "Exemple de carte",
+ "cardsFrom": "Dictionnaires pour les cartes",
+ "cardsAsSearch": "Même ordre que la recherche",
+ "cardsFromAbout": "Touchez les dictionnaires dans l’ordre voulu. La traduction ou la définition vient du premier qui contient le mot. S’il n’est dans aucun d’eux, vos autres dictionnaires sont utilisés.",
+ "copyQuizlet": "Copier les cartes pour Quizlet",
+ "quizletAbout": "Chaque mot avec une courte traduction ou définition, une carte par ligne. Convient aussi aux autres applications où l’on colle les cartes sous forme de texte.",
+ "copiedCards": "Cartes copiées : {0}. Dans Quizlet, créez une liste, choisissez Importer, puis collez.",
  "saveAnki": "Enregistrer des cartes pour Anki",
  "saveReword": "Enregistrer des cartes pour ReWord",
- "saveRewordAbout": "Le fichier pour ReWord contient le mot, sa transcription et une courte traduction : la vôtre, tirée de la note, ou à défaut celle des dictionnaires.",
+ "saveRewordAbout": "Fichier avec le mot, sa transcription et une courte traduction ou définition. Votre propre traduction, tirée de la note, est prioritaire.",
  "rewordWithout": "Sans traduction, absents du fichier : {0}",
  "sites": "Sites",
  "wiktionary": "Wiktionnaire",
@@ -627,5 +635,5 @@
  "speakFrom": "Enregistrement de « {0} »",
  "noteAddTo": "Ajouter une note à « {0} »",
  "noteEditTo": "Modifier la note de « {0} »",
- "saveAnkiAbout": "Les cartes Anki reçoivent l’article du premier dictionnaire qui contient le mot, dans l’ordre de la recherche."
+ "saveAnkiAbout": "Fichier avec l’article complet du dictionnaire au dos de chaque carte."
 }

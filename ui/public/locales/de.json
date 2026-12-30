@@ -177,9 +177,17 @@
  "textsForget": "Textindex löschen",
  "copyArticle": "Artikel kopieren…",
  "shareArticle": "Artikel senden…",
+ "cards": "Karteikarten für ReWord, Anki, Quizlet",
+ "cardsExample": "Beispielkarte",
+ "cardsFrom": "Wörterbücher für Karteikarten",
+ "cardsAsSearch": "Reihenfolge wie bei der Suche",
+ "cardsFromAbout": "Tippen Sie die Wörterbücher in der gewünschten Reihenfolge an. Übersetzung oder Definition kommt aus dem ersten, das das Wort enthält. Steht es in keinem davon, werden Ihre übrigen Wörterbücher verwendet.",
+ "copyQuizlet": "Karten für Quizlet kopieren",
+ "quizletAbout": "Jedes Wort mit kurzer Übersetzung oder Definition, eine Karte pro Zeile. Auch für andere Apps geeignet, in die man Karten als Text einfügt.",
+ "copiedCards": "Kopierte Karten: {0}. Erstellen Sie in Quizlet ein Lernset, wählen Sie „Importieren“ und fügen Sie sie ein.",
  "saveAnki": "Karten für Anki speichern",
  "saveReword": "Karten für ReWord speichern",
- "saveRewordAbout": "Die Datei für ReWord enthält das Wort, die Lautschrift und eine kurze Übersetzung: Ihre eigene aus der Notiz oder sonst eine aus den Wörterbüchern.",
+ "saveRewordAbout": "Datei mit Wort, Lautschrift und kurzer Übersetzung oder Definition. Ihre eigene Übersetzung aus der Notiz hat Vorrang.",
  "rewordWithout": "Keine Übersetzung gefunden, nicht in der Datei: {0}",
  "sites": "Websites",
  "wiktionary": "Wiktionary",
@@ -627,5 +635,5 @@
  "speakFrom": "Aufnahme aus „{0}“",
  "noteAddTo": "Notiz zu „{0}“ hinzufügen",
  "noteEditTo": "Notiz zu „{0}“ bearbeiten",
- "saveAnkiAbout": "Auf die Anki-Karten kommt der Artikel aus dem ersten Wörterbuch, das das Wort enthält, in der Reihenfolge der Suche."
+ "saveAnkiAbout": "Datei mit dem ganzen Wörterbuchartikel auf der Rückseite jeder Karte."
 }

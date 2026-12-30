@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**Favorites: flashcards**
+- Flashcards now show what the word means when your dictionaries explain it in its own language. Before, a card could start with the article's table of contents or grammar notes instead of the definition.
+- You can choose which dictionaries translations and definitions come from, and in what order. A sample card shows the result before you save.
+- New: copy your words for Quizlet. In Quizlet, create a set, choose Import, and paste. This also works with other apps that let you paste cards as text.
+- Anki, ReWord and Quizlet are now behind one button in Favorites.
+- Articles that start with a quotation mark no longer break the file for Anki.
+
 ## 0.8.2
 
 **Side panel: all dictionaries together**

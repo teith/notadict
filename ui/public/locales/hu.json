@@ -177,9 +177,17 @@
  "textsForget": "Szócikkek indexének törlése",
  "copyArticle": "Szócikk másolása…",
  "shareArticle": "Szócikk küldése…",
+ "cards": "Tanulókártyák: ReWord, Anki, Quizlet",
+ "cardsExample": "Mintakártya",
+ "cardsFrom": "Szótárak a kártyákhoz",
+ "cardsAsSearch": "Ugyanaz a sorrend, mint kereséskor",
+ "cardsFromAbout": "Koppintson a szótárakra a kívánt sorrendben. A fordítás vagy meghatározás az elsőből származik, amelyben megvan a szó. Ha egyikben sincs, a többi szótárt használjuk.",
+ "copyQuizlet": "Kártyák másolása a Quizlethez",
+ "quizletAbout": "Minden szó rövid fordítással vagy meghatározással, soronként egy kártya. Más alkalmazásokhoz is jó, amelyekbe szövegként illeszthetők be kártyák.",
+ "copiedCards": "Másolt kártyák: {0}. A Quizletben hozzon létre egy szettet, válassza az Importálás lehetőséget, és illessze be.",
  "saveAnki": "Anki-kártyák mentése",
  "saveReword": "ReWord-kártyák mentése",
- "saveRewordAbout": "A ReWord-fájlba a szó, a kiejtése és egy rövid fordítás kerül: a jegyzetben megadott saját fordítás, ennek hiányában a szótáraké.",
+ "saveRewordAbout": "Fájl a szóval, a kiejtéssel és rövid fordítással vagy meghatározással. A jegyzetben megadott saját fordítás elsőbbséget élvez.",
  "rewordWithout": "Nincs fordítás, kimaradt a fájlból: {0}",
  "sites": "Webhelyek",
  "wiktionary": "Wikiszótár",
@@ -627,5 +635,5 @@
  "speakFrom": "Hangfelvétel innen: „{0}”",
  "noteAddTo": "Jegyzet hozzáadása: „{0}”",
  "noteEditTo": "Jegyzet szerkesztése: „{0}”",
- "saveAnkiAbout": "Az Anki-kártyákra az első olyan szótár szócikke kerül, amelyben megvan a szó, a keresés sorrendjében."
+ "saveAnkiAbout": "Fájl, amelyben minden kártya hátoldalán a teljes szótári szócikk áll."
 }

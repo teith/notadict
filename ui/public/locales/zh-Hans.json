@@ -177,9 +177,17 @@
  "textsForget": "删除正文索引",
  "copyArticle": "复制词条…",
  "shareArticle": "发送词条…",
+ "cards": "ReWord、Anki、Quizlet 单词卡片",
+ "cardsExample": "卡片示例",
+ "cardsFrom": "卡片使用的词典",
+ "cardsAsSearch": "与搜索顺序相同",
+ "cardsFromAbout": "按所需顺序点按词典。翻译或释义取自第一部收录该词的词典。如果这些词典都没有收录，则使用您的其他词典。",
+ "copyQuizlet": "复制 Quizlet 卡片",
+ "quizletAbout": "每个单词附简短翻译或释义，每行一张卡片。也适用于其他可以粘贴文本卡片的应用。",
+ "copiedCards": "已复制卡片：{0}。在 Quizlet 中创建学习集，选择“导入”，然后粘贴。",
  "saveAnki": "保存 Anki 卡片",
  "saveReword": "保存 ReWord 卡片",
- "saveRewordAbout": "ReWord 文件包含单词、音标和简短释义：优先使用您笔记中的翻译，没有则取自词典。",
+ "saveRewordAbout": "包含单词、音标和简短翻译或释义的文件。优先使用您笔记中的翻译。",
  "rewordWithout": "没有翻译，未写入文件：{0}",
  "sites": "网站",
  "wiktionary": "维基词典",
@@ -627,5 +635,5 @@
  "speakFrom": "“{0}”的录音",
  "noteAddTo": "为“{0}”添加笔记",
  "noteEditTo": "编辑“{0}”的笔记",
- "saveAnkiAbout": "Anki 卡片采用第一部收录该词的词典中的词条，词典顺序与搜索时相同。"
+ "saveAnkiAbout": "每张卡片背面都有完整词典词条的文件。"
 }

@@ -1119,4 +1119,9 @@ fn cards() {
     // Definitions are no translations.
     let b = Book::new("a.dsl", &dsl("English", "English", "happy\n\tglad, merry\n"));
     assert_eq!(card(&b, "happy"), some("", "glad, merry", false));
+    // Nor is a menu a definition.
+    let b = Book::new("a.dsl", &dsl("English", "English", "retrieve\n\tContents\n\tverb (1)\n\tmore… (1)\n\t[p]verb[/p]\n\tto find and bring back something\n\t[ex]We taught our dog to retrieve a ball.[/ex]\n"));
+    assert_eq!(card(&b, "retrieve"), some("", "to find and bring back something", false));
+    let strict = b.engine.call("card", &json!({ "word": "retrieve", "strict": true })).unwrap();
+    assert_eq!(strict["text"], "to find and bring back something");
 }
