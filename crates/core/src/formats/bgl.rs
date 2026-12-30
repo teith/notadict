@@ -106,13 +106,16 @@ impl Bgl {
         let mut icon = None;
         // Of the description, the author, the address and the rights.
         let mut about = [const { Vec::new() }; 4];
-        // The description comes before the articles.
+        // The description comes before the articles. Old files have it after them, and then all is gone through.
+        let mut told_how = false;
         blocks(&data, &mut |kind, _, d| {
             match (kind, d) {
                 (0, [8, c, ..]) => common = charset(*c),
                 (3, [hi, lo, v @ ..]) if !v.is_empty() => {
                     let number = be(&v[v.len().saturating_sub(4)..]);
-                    match be(&[*hi, *lo]) {
+                    let code = be(&[*hi, *lo]);
+                    told_how |= matches!(code, 0x07 | 0x08 | 0x1a | 0x1b);
+                    match code {
                         0x01 => title = v.to_vec(),
                         0x09 => about[0] = v.to_vec(),
                         code @ (0x02..=0x04) => about[code - 1] = v.to_vec(),
@@ -130,7 +133,7 @@ impl Bgl {
                 }
                 _ => {}
             }
-            Ok(!is_entry(kind))
+            Ok(!(told_how && is_entry(kind)))
         })?;
         let enc = |i: usize| if utf8 { UTF_8 } else { chosen[i].or(common).unwrap_or(language[i].1) };
         let mut name = plain(&decode(&title, enc(1)));
@@ -410,6 +413,30 @@ mod tests {
         assert!(!has_heading("bit by bit<br>text", "bit"));
         assert!(!has_heading("<H3>1078 x</H3>", "107"));
         assert!(!has_heading("", "107"));
+    }
+
+    #[test]
+    fn finds_the_encodings_after_the_articles() {
+        let mut d = Vec::new();
+        let text = WINDOWS_1251.encode("голос").0;
+        block(&mut d, 1, &[b"\x04\xe4\xe4ni\0\x05", &text[..]].concat());
+        block(&mut d, 3, b"\0\x01Finnish-Russian");
+        block(&mut d, 3, b"\0\x07\0\0\0\x2c");
+        block(&mut d, 3, b"\0\x08\0\0\0\x07");
+        block(&mut d, 3, b"\0\x1aB");
+        block(&mut d, 3, b"\0\x1bD");
+        let mut z = flate2::write::GzEncoder::new(b"\x12\x34\0\x01\0\x06".to_vec(), Default::default());
+        z.write_all(&d).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.bgl"), z.finish().unwrap()).unwrap();
+
+        let d = Bgl::open(&DirVfs(dir.path().into()), "a.bgl").unwrap();
+        assert_eq!(*d.meta(), Meta { name: "Finnish-Russian".into(), format: "BGL".into(), from: "fi".into(), to: "ru".into() });
+        let mut words = Words::default();
+        d.scan(&mut words).unwrap();
+        assert_eq!(words.0[0].0, "ääni");
+        let Article::Html(html) = d.article("", words.0[0].1).unwrap() else { panic!() };
+        assert!(html.ends_with("голос"), "{html}");
     }
 
     #[test]
