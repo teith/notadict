@@ -7,23 +7,26 @@ use crate::related::parted::{apart, sides, Heads};
 /// To tell a language one word of so many is enough, and so many of them make a language known.
 const PART: u64 = 16;
 const SOME: usize = 100;
-/// A dictionary that has so much of its headwords as translations in its own articles goes both ways.
-const BOTH: f32 = 0.4;
+/// A dictionary that has so much of its headwords as translations in its own articles may go both ways.
+const BOTH: f32 = 0.2;
 /// Less than this part of its words is no side of its own.
 const SIDE: f32 = 0.15;
-/// So much of the words of each side the letters have to tell from those of the other.
-const APART: f32 = 0.75;
+/// So much of the words of each side the letters have to tell from those of the other, and so much if others speak against it.
+const APART: [f32; 2] = [0.75, 0.97];
+/// A word is of one language if so many times more of the dictionaries of that have it. Where there are few they count less.
+const ALONE: f32 = 3.0;
+const FEW: usize = 3;
 /// Where a language has so many dictionaries a word is known if two have it.
 const MANY: usize = 8;
-/// A dictionary of many languages has at least this part of the usual words of one, or more if its own language is known.
+/// A dictionary of many languages has at least this part of the usual words of one, or this part of its words is of it, and more if
+/// its own language is known.
 const HOLDS: [f32; 2] = [0.1, 0.25];
 
 /// What words others know: a key, the language, and how many dictionaries have it.
 struct Known {
     words: Vec<(u64, u16, u16)>,
-    /// How many dictionaries a language has, how many of them have to have a word, and how many such words there are.
+    /// How many dictionaries a language has, and how many words.
     many: Vec<usize>,
-    least: Vec<u16>,
     sizes: Vec<usize>,
 }
 impl Known {
@@ -36,35 +39,49 @@ impl Known {
         }
         all.sort_unstable();
         let words: Vec<(u64, u16, u16)> = all.chunk_by(|a, b| a == b).map(|r| (r[0].0, r[0].1, r.len().min(65535) as u16)).collect();
-        let least: Vec<u16> = many.iter().map(|n| 1 + (*n >= MANY) as u16).collect();
         let mut sizes = vec![0; names.len()];
-        words.iter().filter(|w| w.2 >= least[w.1 as usize]).for_each(|w| sizes[w.1 as usize] += 1);
-        Known { words, many, least, sizes }
+        words.iter().for_each(|w| sizes[w.1 as usize] += 1);
+        Known { words, many, sizes }
     }
-    /// How many of the words are known of each language, and how many of these of no other. `own`: what a dictionary has
-    /// itself says nothing of it.
+    /// The language that a word is of alone, and how many dictionaries have it there. `of`: the languages that have it, `own`: the one
+    /// of the dictionary that asks, which is counted among them.
+    fn alone(&self, of: &[(u64, u16, u16)], own: Option<usize>) -> Option<(usize, usize)> {
+        let (mut best, mut next) = ((0.0, 0, 0), 0.0f32);
+        for (_, l, n) in of {
+            let (l, me) = (*l as usize, (own == Some(*l as usize)) as usize);
+            let n = *n as usize - me;
+            let part = n as f32 / (self.many[l] - me + FEW) as f32;
+            if part > best.0 {
+                (next, best) = (best.0, (part, l, n));
+            } else {
+                next = next.max(part);
+            }
+        }
+        (best.0 > 0.0 && best.0 >= ALONE * next).then_some((best.1, best.2))
+    }
+    /// How many of the words are known of each language, and how many are of that alone. `own`: what a dictionary has itself
+    /// says nothing of it.
     fn votes(&self, keys: &[u64], own: Option<usize>) -> Vec<[usize; 2]> {
         let mut votes = vec![[0; 2]; self.sizes.len()];
         for k in keys {
             let from = self.words.partition_point(|x| x.0 < *k);
-            let mut one = None;
-            for (_, l, n) in self.words[from..].iter().take_while(|x| x.0 == *k) {
-                let l = *l as usize;
-                if *n >= self.least[l] + (own == Some(l)) as u16 {
-                    votes[l][0] += 1;
-                    one = if one.is_none() { Some(Some(l)) } else { Some(None) };
-                }
-            }
-            if let Some(Some(l)) = one {
+            let of = &self.words[from..from + self.words[from..].iter().take_while(|x| x.0 == *k).count()];
+            of.iter().filter(|x| x.2 > (own == Some(x.1 as usize)) as u16).for_each(|x| votes[x.1 as usize][0] += 1);
+            if let Some((l, _)) = self.alone(of, own) {
                 votes[l][1] += 1;
             }
         }
         votes
     }
-    /// The words of a language that three dictionaries have, or all where there are fewer.
-    fn usual(&self, l: usize) -> impl Iterator<Item = u64> + '_ {
-        let least = self.many[l].clamp(1, 3) as u16;
-        self.words.iter().filter(move |w| w.1 as usize == l && w.2 >= least).map(|w| w.0)
+    /// The words that are of each language alone and that three of its dictionaries have, or all where there are fewer.
+    fn usual(&self) -> Vec<Vec<u64>> {
+        let mut all = vec![Vec::new(); self.many.len()];
+        for of in self.words.chunk_by(|a, b| a.0 == b.0) {
+            if let Some((l, _)) = self.alone(of, None).filter(|(l, n)| *n >= self.many[*l].min(3)) {
+                all[l].push(of[0].0);
+            }
+        }
+        all
     }
 }
 /// The one with the most votes, these, and those of the next one.
@@ -74,17 +91,53 @@ fn best(votes: &[[usize; 2]], but: Option<usize>, kind: usize) -> Option<(usize,
     let (n, l) = *all.first().filter(|b| b.0 > 0)?;
     Some((l, n, all.get(1).map_or(0, |b| b.0)))
 }
-/// Runs along a sorted list.
-struct Along<'a>(&'a [u64]);
-impl Along<'_> {
-    fn has(&mut self, key: u64) -> bool {
-        self.0 = &self.0[self.0.iter().position(|k| *k >= key).unwrap_or(self.0.len())..];
-        self.0.first() == Some(&key)
+/// How many words are of one language alone.
+fn all_of(votes: &[[usize; 2]]) -> usize {
+    votes.iter().map(|v| v[1]).sum()
+}
+/// How many keys two sorted lists have in common.
+fn shared(one: &[u64], two: &[u64]) -> usize {
+    let (mut i, mut j, mut n) = (0, 0, 0);
+    while i < one.len() && j < two.len() {
+        let (a, b) = (one[i], two[j]);
+        n += (a == b) as usize;
+        i += (a <= b) as usize;
+        j += (b <= a) as usize;
+    }
+    n
+}
+/// All words of a language, sorted: the key of each, and in the last byte how many dictionaries have it.
+struct Full {
+    words: Vec<u64>,
+    many: usize,
+}
+impl Full {
+    fn along(&self) -> Along<'_> {
+        Along { rest: &self.words, many: self.many }
     }
 }
-/// 1 if only the first one has it, -1 if only the second one has it.
-fn side(one: &mut Along, two: &mut Along, key: u64) -> i32 {
-    one.has(key) as i32 - two.has(key) as i32
+/// Runs along them.
+struct Along<'a> {
+    rest: &'a [u64],
+    many: usize,
+}
+impl Along<'_> {
+    fn count(&mut self, key: u64) -> usize {
+        self.rest = &self.rest[self.rest.iter().position(|k| k >> 8 >= key).unwrap_or(self.rest.len())..];
+        self.rest.first().filter(|k| **k >> 8 == key).map_or(0, |k| (k & 255) as usize)
+    }
+    fn knows(&mut self, key: u64) -> bool {
+        self.count(key) > (self.many >= MANY) as usize
+    }
+    fn part(&mut self, key: u64) -> f32 {
+        self.count(key) as f32 / (self.many + FEW) as f32
+    }
+}
+/// How much the dictionaries of two languages say that a word is of the first one, from 1 to -1 for the second one. A few of
+/// many may have it by chance.
+fn side(one: &mut Along, two: &mut Along, key: u64) -> f32 {
+    let (a, b) = (one.part(key), two.part(key));
+    (((a - ALONE * b).max(0.0) - (b - ALONE * a).max(0.0)) * 10.0).clamp(-1.0, 1.0)
 }
 /// The key of a headword as others know it.
 fn key(fold: &str) -> Option<u64> {
@@ -104,6 +157,16 @@ impl Of {
     fn part(&self, from: &str, to: &str, only: Option<Arc<Vec<u64>>>) -> Of {
         Of { info: self.info.clone(), live: self.live.clone(), from: from.into(), to: to.into(), weight: self.weight, shift: self.shift, told: false, only }
     }
+}
+
+/// All languages that dictionaries name.
+fn names(dicts: &[Of]) -> Vec<String> {
+    dicts.iter().flat_map(|d| [&d.from, &d.to]).filter(|l| !l.is_empty()).cloned().collect::<BTreeSet<_>>().into_iter().collect()
+}
+/// What the words of the dictionaries of one language show, and those of parts of others (`more`).
+fn known_of(names: &[String], dicts: &[Of], words: &[Vec<u64>], both: &[bool], more: &[(String, Vec<u64>)]) -> Known {
+    let whole = dicts.iter().zip(words).zip(both).filter(|d| !d.1 && !d.0.0.from.is_empty() && d.0.0.only.is_none()).map(|((d, w), _)| (d.from.clone(), &w[..]));
+    Known::new(names, &whole.chain(more.iter().map(|m| (m.0.clone(), &m.1[..]))).collect::<Vec<_>>())
 }
 
 impl Engine {
@@ -129,19 +192,36 @@ impl Engine {
         });
         let least = net::knob("both", BOTH);
         let mut both: Vec<bool> = (0..dicts.len()).map(|i| {
-            let mut own = Along(&said[i]);
-            let found = words[i].iter().filter(|k| own.has(**k)).count();
-            words[i].len() >= 20 && found as f32 >= least * words[i].len() as f32 && (dicts[i].from != dicts[i].to || dicts[i].from.is_empty())
+            let differ = dicts[i].from != dicts[i].to || dicts[i].from.is_empty();
+            differ && words[i].len() >= 20 && shared(&words[i], &said[i]) as f32 >= least * words[i].len() as f32
         }).collect();
         done(&format!("{} dictionaries have their own headwords among their translations", both.iter().filter(|b| **b).count()));
         self.names_of(dicts, &words, &said, &mut both, &[], all, threads);
+        // Others may know that too, where the articles do not show it.
+        if least < 1.0 {
+            let names = names(dicts);
+            let known = known_of(&names, dicts, &words, &both, &[]);
+            let second = each(threads, dicts.len(), |i| {
+                let own = names.iter().position(|n| *n == dicts[i].from).filter(|_| !both[i] && words[i].len() >= 20)?;
+                let votes = known.votes(&words[i], Some(own));
+                let (l, n, _) = best(&votes, Some(own), 1)?;
+                let least = if names[l] == dicts[i].to { SIDE } else { HOLDS[1] };
+                (n >= 20 && n as f32 >= least * all_of(&votes) as f32 && (dicts[i].to.is_empty() || names[l] == dicts[i].to)).then_some(l)
+            });
+            let more = second.iter().flatten().count();
+            for (i, l) in second.into_iter().enumerate().filter_map(|(i, l)| Some((i, l?))) {
+                dicts[i].to.clone_from(&names[l]);
+                both[i] = true;
+            }
+            done(&format!("{more} more have words that others know in both languages"));
+        }
 
         // Those that go both ways become two.
         let two: Vec<usize> = (0..dicts.len()).filter(|i| both[*i] && !dicts[*i].from.is_empty() && !dicts[*i].to.is_empty() && dicts[*i].from != dicts[*i].to).collect();
         let langs: BTreeSet<&str> = two.iter().flat_map(|i| [&dicts[*i].from[..], &dicts[*i].to[..]]).collect();
-        let known: HashMap<&str, Vec<u64>> = langs.into_iter().map(|l| (l, self.known(&dicts[..], &both, l, threads))).collect();
+        let known: HashMap<&str, Full> = langs.into_iter().map(|l| (l, self.known(&dicts[..], &both, l, threads))).collect();
         let some = threads.clamp(1, 3);
-        let parted = each(some, two.len(), |j| self.part(&dicts[two[j]], &known, (threads / some).max(1)));
+        let parted = each(some, two.len(), |j| self.parted(&dicts[two[j]], &known, (threads / some).max(1)));
         drop(known);
         let mut more = Vec::new();
         for (i, parts) in two.into_iter().zip(parted) {
@@ -167,15 +247,11 @@ impl Engine {
     /// Puts down the languages that were not known, as long as some are found. `more`: words of parts of dictionaries.
     #[allow(clippy::too_many_arguments)]
     fn names_of(&self, dicts: &mut [Of], words: &[Vec<u64>], said: &[Vec<u64>], both: &mut [bool], more: &[(String, Vec<u64>)], all: bool, threads: usize) {
-        let names: Vec<String> = dicts.iter().flat_map(|d| [&d.from, &d.to]).filter(|l| !l.is_empty()).cloned().collect::<BTreeSet<_>>().into_iter().collect();
-        let of = |dicts: &[Of], both: &[bool]| {
-            let whole = dicts.iter().zip(words).zip(both).filter(|d| !d.1 && !d.0.0.from.is_empty() && d.0.0.only.is_none()).map(|((d, w), _)| (d.from.clone(), &w[..]));
-            Known::new(&names, &whole.chain(more.iter().map(|m| (m.0.clone(), &m.1[..]))).collect::<Vec<_>>())
-        };
+        let names = names(dicts);
         let number = |lang: &str| names.iter().position(|n| n == lang);
         let [mut found, mut right, mut wrong] = [0; 3];
         loop {
-            let known = of(&*dicts, &*both);
+            let known = known_of(&names, dicts, words, both, more);
             let told: Vec<Option<(usize, Option<usize>)>> = each(threads, dicts.len(), |i| {
                 let (d, keys) = (&dicts[i], &words[i]);
                 if keys.len() < 20 || !(all || d.from.is_empty()) {
@@ -186,14 +262,18 @@ impl Engine {
                 if both[i] {
                     // The two that most of its words are of alone.
                     let (two, m, _) = best(&votes, Some(one), 1)?;
-                    let told = m as f32 >= SIDE * votes.iter().map(|v| v[1]).sum::<usize>() as f32 && n >= 10;
+                    let told = m as f32 >= SIDE * all_of(&votes) as f32 && n >= 10;
                     return Some((one, Some(two))).filter(|_| told);
                 }
+                // Most of the words that are of one language alone are of this one. Encyclopedias have names, mostly of several words.
+                let next = best(&votes, Some(one), 1).map_or(0, |b| b.1);
+                let single = 5 * keys.len() * PART as usize >= 2 * d.live.words().count as usize;
+                if n >= 20 && n >= 3 * next && single {
+                    return Some((one, None));
+                }
+                // Half of its words are known, or it has half of all that are known of a language with few dictionaries.
                 let (first, found, next) = best(&votes, None, 0)?;
-                // Half of its words are known, or nearly so and they are of no other language, or it has half of all that are
-                // known of a language with few dictionaries.
-                let alone = one == first && votes[one][1] >= 3 * best(&votes, Some(one), 1).map_or(1, |b| b.1.max(1));
-                let enough = found * 2 >= keys.len() || alone && found * 5 >= 2 * keys.len() || known.sizes[first] >= SOME && found * 2 >= known.sizes[first] && found >= 2 * next;
+                let enough = found * 2 >= keys.len() || known.sizes[first] >= SOME && found * 2 >= known.sizes[first] && found >= 2 * next;
                 enough.then_some((first, None))
             });
             let before = found;
@@ -220,7 +300,7 @@ impl Engine {
         }
         let open = dicts.iter().filter(|d| d.from.is_empty()).count();
         done(&format!("languages of the words: {found} are told, {open} stay open, of those that were known {right} are right and {wrong} wrong"));
-        let known = of(&*dicts, &*both);
+        let known = known_of(&names, dicts, words, both, more);
         let told = each(threads, dicts.len(), |i| {
             let d = &dicts[i];
             if !(all || d.to.is_empty()) {
@@ -231,8 +311,7 @@ impl Engine {
                 let other = best(&votes, Some(own), 1).filter(|(_, n, next)| *n >= 10 && 10 * n >= 3 * votes[own][1] && 2 * n >= 3 * next);
                 return Some(other.map_or(own, |o| o.0));
             }
-            // Large lists have many words of other languages too, so a small lead is none.
-            best(&votes, None, 0).filter(|(_, n, next)| *n >= 10 && *n as f32 >= net::knob("lead", 1.5) * *next as f32).map(|b| b.0)
+            best(&votes, None, 1).filter(|(_, n, next)| *n >= 10 && *n as f32 >= net::knob("lead", 2.0) * *next as f32).map(|b| b.0)
         });
         let [mut found, mut right, mut wrong] = [0; 3];
         for ((d, told), both) in dicts.iter_mut().zip(told).zip(both) {
@@ -250,8 +329,7 @@ impl Engine {
         done(&format!("languages of the articles: {found} are told, {open} stay open, of those that were known {right} are right and {wrong} wrong"));
     }
 
-    /// The keys of all words that are known of a language, in order.
-    fn known(&self, dicts: &[Of], both: &[bool], lang: &str, threads: usize) -> Vec<u64> {
+    fn known(&self, dicts: &[Of], both: &[bool], lang: &str, threads: usize) -> Full {
         let own: Vec<&Of> = dicts.iter().zip(both).filter(|(d, both)| !**both && d.from == lang).map(|d| d.0).collect();
         let mut all = gather(share(threads, own.len(), 1, Vec::new, |out, i| {
             let mut keys = Vec::new();
@@ -262,13 +340,13 @@ impl Engine {
             out.extend(once(keys));
         }));
         all.sort_unstable();
-        let least = 1 + (own.len() >= MANY) as usize;
-        all.chunk_by(|a, b| a == b).filter(|r| r.len() >= least).map(|r| r[0]).collect()
+        // The keys have 37 bits.
+        Full { words: all.chunk_by(|a, b| a == b).map(|r| r[0] << 8 | r.len().min(255) as u64).collect(), many: own.len() }
     }
 
     /// The two halves of a dictionary that goes both ways, each with a part of the keys of its words, or the whole of it
     /// without them if it does not.
-    fn part(&self, d: &Of, known: &HashMap<&str, Vec<u64>>, threads: usize) -> Option<Vec<(Of, Vec<u64>)>> {
+    fn parted(&self, d: &Of, known: &HashMap<&str, Full>, threads: usize) -> Option<Vec<(Of, Vec<u64>)>> {
         let n = d.live.words().count as usize;
         let (mut heads, mut keys, mut words) = (Heads::default(), Vec::with_capacity(n), Vec::with_capacity(n));
         d.live.words().walk(0, |i, e| {
@@ -283,12 +361,12 @@ impl Engine {
         let texts = once(texts);
         let mut by = keys.clone();
         by.sort_unstable();
-        let [one, two] = [&d.from, &d.to].map(|l| &known[&l[..]][..]);
+        let [one, two] = [&d.from, &d.to].map(|l| &known[&l[..]]);
         // What others know of the word itself, and of what its article says.
-        let (mut own, mut around, mut links) = (vec![0f32; n], vec![0i32; n], Vec::new());
-        let (mut a, mut b) = (Along(one), Along(two));
-        by.iter().for_each(|(k, i)| own[*i as usize] = 2.0 * side(&mut a, &mut b, *k) as f32);
-        let (mut a, mut b, mut rest) = (Along(one), Along(two), &by[..]);
+        let (mut own, mut around, mut links) = (vec![0f32; n], vec![0f32; n], Vec::new());
+        let (mut a, mut b) = (one.along(), two.along());
+        by.iter().for_each(|(k, i)| own[*i as usize] = 2.0 * side(&mut a, &mut b, *k));
+        let (mut a, mut b, mut rest) = (one.along(), two.along(), &by[..]);
         for (k, i) in &texts {
             around[*i as usize] -= side(&mut a, &mut b, *k);
             rest = &rest[rest.iter().position(|h| h.0 >= *k).unwrap_or(rest.len())..];
@@ -296,18 +374,21 @@ impl Engine {
         }
         drop((texts, by));
         let others = own.clone();
-        own.iter_mut().zip(around).for_each(|(o, a)| *o += a.clamp(-2, 2) as f32);
+        own.iter_mut().zip(around).for_each(|(o, a)| *o += a.clamp(-2.0, 2.0));
         let z = sides(&heads, &own, &links, threads);
         let many = [1.0, -1.0].map(|s| z.iter().filter(|z| **z * s >= 1.0).count());
         let all = (many[0] + many[1]).max(1);
-        // What others know of the words of a side must not speak against it.
+        // What others know of the words of a side must not speak against it, unless letters are very sure: of some languages others know
+        // hardly anything.
         let votes = [1.0, -1.0].map(|s| z.iter().zip(&others).filter(|(z, _)| **z * s >= 1.0).map(|(_, o)| o * s).sum::<f32>());
         let apart = apart(&heads, &z);
         let least = |i: usize| (many[i] as f32) < SIDE * all as f32;
-        let two = !least(0) && !least(1) && votes.iter().all(|v| *v >= 0.0) && apart.iter().all(|a| *a >= APART);
+        let sure = |least: f32| apart.iter().all(|a| *a >= least);
+        let against = |i: usize| -votes[i] / many[i].max(1) as f32;
+        let two = !least(0) && !least(1) && sure(APART[0]) && [0, 1].iter().all(|i| against(*i) <= 0.0 || against(*i) < 0.1 && sure(APART[1]));
         let turned = least(0) && votes[1] > 0.0;
         done(&format!(
-            "  both ways: {} | {n} entries, {} to {}: {:.3} and {:.3} of them, votes {} and {}, letters {:.2} and {:.2}, {} links, {}",
+            "  both ways: {} | {n} entries, {} to {}: {:.3} and {:.3} of them, votes {:.0} and {:.0}, letters {:.2} and {:.2}, {} links, {}",
             d.info.meta.name, d.from, d.to, many[0] as f32 / n as f32, many[1] as f32 / n as f32, votes[0], votes[1], apart[0], apart[1], links.len(),
             if two { "two" } else if turned { "turned round" } else { "whole" }
         ));
@@ -324,21 +405,19 @@ impl Engine {
 
     /// Dictionaries of many languages speak for each of those of which they have enough, with the words that others know.
     fn many(&self, dicts: &mut Vec<Of>, words: &[Vec<u64>], both: &[bool], more: &[(String, Vec<u64>)], threads: usize) {
-        let names: Vec<String> = dicts.iter().map(|d| &d.from).filter(|l| !l.is_empty()).cloned().collect::<BTreeSet<_>>().into_iter().collect();
-        let whole = dicts.iter().zip(words).filter(|(d, _)| !d.from.is_empty() && d.only.is_none()).map(|(d, w)| (d.from.clone(), &w[..]));
-        let known = Known::new(&names, &whole.chain(more.iter().map(|m| (m.0.clone(), &m.1[..]))).collect::<Vec<_>>());
-        let usual: Vec<Vec<u64>> = (0..names.len()).map(|l| known.usual(l).collect()).collect();
+        let names = names(dicts);
+        let usual = known_of(&names, dicts, words, both, more).usual();
         let joins: Vec<(usize, Vec<usize>)> = (0..dicts.len()).filter(|i| dicts[*i].told && dicts[*i].only.is_none()).map(|i| {
             let least = HOLDS[!dicts[i].from.is_empty() as usize];
             let of = |l: &usize| {
-                let mut own = Along(&words[i]);
-                let found = usual[*l].iter().filter(|k| own.has(**k)).count();
-                names[*l] != dicts[i].from && usual[*l].len() >= SOME && found as f32 >= least * usual[*l].len() as f32
+                let found = shared(&words[i], &usual[*l]);
+                let enough = found as f32 >= least * usual[*l].len().min(words[i].len()) as f32;
+                names[*l] != dicts[i].from && usual[*l].len() >= SOME && found >= 20 && enough
             };
             (i, (0..names.len()).filter(of).collect())
         }).filter(|j: &(usize, Vec<usize>)| !j.1.is_empty()).collect();
         let langs: BTreeSet<usize> = joins.iter().flat_map(|j| j.1.iter().copied().chain(names.iter().position(|n| *n == dicts[j.0].from))).collect();
-        let full: HashMap<usize, Vec<u64>> = langs.into_iter().map(|l| (l, self.known(&dicts[..], both, &names[l], threads))).collect();
+        let full: HashMap<usize, Full> = langs.into_iter().map(|l| (l, self.known(&dicts[..], both, &names[l], threads))).collect();
         let parts = each(threads.clamp(1, 3), joins.len(), |j| {
             let (i, of) = &joins[j];
             let (d, own) = (&dicts[*i], names.iter().position(|n| *n == dicts[*i].from));
@@ -351,8 +430,8 @@ impl Engine {
             let n = d.live.words().count as usize;
             let mut found: HashMap<usize, Vec<u32>> = HashMap::new();
             for l in of.iter().copied().chain(own) {
-                let mut known = Along(&full[&l]);
-                found.insert(l, keys.iter().filter(|k| known.has(k.0)).map(|k| k.1).collect());
+                let mut known = full[&l].along();
+                found.insert(l, keys.iter().filter(|k| known.knows(k.0)).map(|k| k.1).collect());
             }
             done(&format!("  many: {} | {n} entries, {} to {}: {}", d.info.meta.name, d.from, d.to, of.iter().map(|l| format!("{} {}", names[*l], found[l].len())).collect::<Vec<_>>().join(", ")));
             let bits = |of: &[u32]| mask(n, of.iter().map(|i| *i as usize));
@@ -370,5 +449,27 @@ impl Engine {
         let mut i = 0;
         dicts.retain(|_| (gone.binary_search(&i).is_err(), i += 1).0);
         dicts.extend(parts.into_iter().flatten());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// "ban" is a word of both, though a small language has few dictionaries to say so; one of many may have "nguoi" by chance.
+    #[test]
+    fn words_of_one_language_alone() {
+        let names = ["eng", "vie"].map(String::from);
+        let [ban, nguoi, house, none] = [1u64, 2, 3, 4];
+        let (many, few, one) = ([ban, house], [ban, nguoi], [nguoi]);
+        let eng = (0..10).map(|_| ("eng".to_string(), &many[..])).chain([("eng".to_string(), &one[..])]);
+        let of: Vec<(String, &[u64])> = eng.chain((0..3).map(|_| ("vie".to_string(), &few[..]))).collect();
+        let known = Known::new(&names, &of);
+        assert_eq!(known.votes(&[ban, nguoi, house, none], None), [[3, 1], [2, 1]]);
+        assert_eq!(known.usual(), [vec![house], vec![nguoi]]);
+        assert_eq!(best(&known.votes(&[house, nguoi, ban], Some(0)), None, 1), Some((1, 1, 1)));
+        let (one, two) = (Full { words: vec![ban << 8 | 10, house << 8 | 10], many: 11 }, Full { words: vec![ban << 8 | 3, nguoi << 8 | 3], many: 3 });
+        let (mut a, mut b) = (one.along(), two.along());
+        assert_eq!([ban, nguoi, house, none].map(|k| side(&mut a, &mut b, k)), [0.0, -1.0, 1.0, 0.0]);
     }
 }

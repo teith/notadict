@@ -58,7 +58,7 @@ fn letters(heads: &Heads, z: &[f32]) -> Option<Vec<f32>> {
         many[side] += 1;
         pieces(heads.get(i), &mut |p| found[side][p] += 1.0);
     }
-    if many.iter().any(|n| *n <= ENOUGH) {
+    if many.iter().any(|n| *n < ENOUGH) {
         return None;
     }
     let all = [0, 1].map(|i| found[i].iter().sum::<f32>().ln());
