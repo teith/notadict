@@ -179,9 +179,17 @@
  "textsForget": "Usuń indeks treści haseł",
  "copyArticle": "Kopiuj hasło…",
  "shareArticle": "Wyślij hasło…",
+ "cards": "Fiszki do ReWord, Anki, Quizlet",
+ "cardsExample": "Przykładowa fiszka",
+ "cardsFrom": "Słowniki do fiszek",
+ "cardsAsSearch": "Kolejność jak w wyszukiwaniu",
+ "cardsFromAbout": "Stuknij słowniki w wybranej kolejności. Tłumaczenie lub definicja pochodzi z pierwszego, w którym jest dane słowo. Jeśli nie ma go w żadnym z nich, używane są pozostałe słowniki.",
+ "copyQuizlet": "Kopiuj fiszki do Quizlet",
+ "quizletAbout": "Każde słowo z krótkim tłumaczeniem lub definicją, jedna fiszka w wierszu. Pasuje też do innych aplikacji, w których fiszki wkleja się jako tekst.",
+ "copiedCards": "Skopiowane fiszki: {0}. W Quizlet utwórz zestaw, wybierz Importuj i wklej.",
  "saveAnki": "Zapisz karty dla Anki",
  "saveReword": "Zapisz karty dla ReWord",
- "saveRewordAbout": "Plik dla ReWord zawiera słowo, transkrypcję i krótkie tłumaczenie: Twoje z notatki, a jeśli go nie ma, ze słowników.",
+ "saveRewordAbout": "Plik ze słowem, transkrypcją i krótkim tłumaczeniem lub definicją. Twoje tłumaczenie z notatki ma pierwszeństwo.",
  "rewordWithout": "Bez tłumaczenia, pominięto w pliku: {0}",
  "sites": "Strony",
  "wiktionary": "Wikisłownik",
@@ -629,5 +637,5 @@
  "speakFrom": "Nagranie z „{0}”",
  "noteAddTo": "Dodaj notatkę do „{0}”",
  "noteEditTo": "Edytuj notatkę do „{0}”",
- "saveAnkiAbout": "Na karty Anki trafia hasło z pierwszego słownika, który ma dane słowo, w kolejności wyszukiwania."
+ "saveAnkiAbout": "Plik z całym hasłem ze słownika na odwrocie każdej fiszki."
 }

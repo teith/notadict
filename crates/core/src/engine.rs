@@ -1,6 +1,7 @@
 use crate::{
     adapt::Adapt,
     bad,
+    defs,
     crew::each,
     fold::{base_forms, fold, marks},
     formats::{self, resource_key, zip::Zip, Article, Dictionary, Meta, Sink},
@@ -547,7 +548,7 @@ impl Engine {
             "forget_text" => self.forget_text(s("id")),
             "text" => self.text(s("id"), s("word")),
             "gist" => self.gist(s("word"), &self.chosen(args), args["whole"].as_bool().unwrap_or(false)),
-            "card" => self.card(s("word"), &self.chosen(args)),
+            "card" => self.card(s("word"), &self.chosen(args), args["strict"] == true),
             "headwords" => self.headwords(s("id"), s("filter"), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
             "neighbours" => self.neighbours(s("id"), args["word"].as_str(), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
             "leaf" => self.leaf(args),
@@ -1194,9 +1195,10 @@ impl Engine {
         let (Some(id), Some(form)) = (first["id"].as_str(), first["word"].as_str()) else {
             return Ok(json!({ "text": "", "name": "" }));
         };
-        let all = self.text(id, form)?;
+        let all: Vec<String> = self.live(id)?.1.articles(form)?.iter().map(|h| defs::without_menus(h)).collect();
+        let all = all.join("\n");
         // The word itself is known already.
-        let lines = all.as_str().unwrap_or("").split('\n').skip_while(|l| fold(l) == fold(form)).collect::<Vec<_>>();
+        let lines = all.split('\n').skip_while(|l| fold(l) == fold(form)).collect::<Vec<_>>();
         let text = if whole { lines.join("\n") } else { lines.join(" ").chars().take(200).collect() };
         Ok(json!({ "text": text, "name": first["name"] }))
     }

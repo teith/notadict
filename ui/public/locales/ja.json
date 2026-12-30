@@ -179,9 +179,17 @@
  "textsForget": "本文の索引を削除",
  "copyArticle": "記事をコピー…",
  "shareArticle": "記事を送る…",
+ "cards": "ReWord・Anki・Quizlet用の単語カード",
+ "cardsExample": "カードの例",
+ "cardsFrom": "カードに使う辞書",
+ "cardsAsSearch": "検索と同じ順序",
+ "cardsFromAbout": "使いたい順に辞書をタップしてください。訳や定義は、その単語が載っている最初の辞書から取ります。どれにもない場合は、ほかの辞書を使います。",
+ "copyQuizlet": "Quizlet用にカードをコピー",
+ "quizletAbout": "単語と短い訳または定義を1行に1枚ずつ。カードをテキストで貼り付けるほかのアプリでも使えます。",
+ "copiedCards": "コピーしたカード: {0}。Quizletでセットを作成し、「インポート」を選んで貼り付けてください。",
  "saveAnki": "Anki 用カードを保存",
  "saveReword": "ReWord 用カードを保存",
- "saveRewordAbout": "ReWord 用ファイルには、単語、発音記号、短い訳が入ります。訳はメモに書いたものを優先し、なければ辞書から取ります。",
+ "saveRewordAbout": "単語、発音記号、短い訳または定義のファイル。メモに書いた自分の訳が優先されます。",
  "rewordWithout": "訳がないためファイルに入らなかった単語: {0}",
  "sites": "サイト",
  "wiktionary": "ウィクショナリー",
@@ -629,5 +637,5 @@
  "speakFrom": "「{0}」の録音",
  "noteAddTo": "「{0}」にメモを追加",
  "noteEditTo": "「{0}」のメモを編集",
- "saveAnkiAbout": "Anki カードには、検索と同じ順番で、その単語が載っている最初の辞書の記事が入ります。"
+ "saveAnkiAbout": "カードの裏面に辞書の項目全体が入るファイル。"
 }

@@ -179,9 +179,17 @@
  "textsForget": "Ta bort artikelindexet",
  "copyArticle": "Kopiera artikel…",
  "shareArticle": "Skicka artikel…",
+ "cards": "Kort för ReWord, Anki och Quizlet",
+ "cardsExample": "Exempelkort",
+ "cardsFrom": "Ordböcker för korten",
+ "cardsAsSearch": "Samma ordning som i sökningen",
+ "cardsFromAbout": "Tryck på ordböckerna i den ordning du vill ha. Översättningen eller definitionen hämtas från den första som har ordet. Finns det inte i någon av dem används dina övriga ordböcker.",
+ "copyQuizlet": "Kopiera kort för Quizlet",
+ "quizletAbout": "Varje ord med en kort översättning eller definition, ett kort per rad. Passar även andra appar där kort klistras in som text.",
+ "copiedCards": "Kopierade kort: {0}. Skapa ett set i Quizlet, välj Importera och klistra in.",
  "saveAnki": "Spara kort för Anki",
  "saveReword": "Spara kort för ReWord",
- "saveRewordAbout": "Filen för ReWord innehåller ordet, uttalet och en kort översättning: din egen från anteckningen eller annars från ordböckerna.",
+ "saveRewordAbout": "Fil med ordet, uttalet och en kort översättning eller definition. Din egen översättning från anteckningen går först.",
  "rewordWithout": "Ingen översättning, inte med i filen: {0}",
  "sites": "Webbplatser",
  "wiktionary": "Wiktionary",
@@ -629,5 +637,5 @@
  "speakFrom": "Inspelning från ”{0}”",
  "noteAddTo": "Lägg till anteckning till ”{0}”",
  "noteEditTo": "Ändra anteckningen till ”{0}”",
- "saveAnkiAbout": "Anki-korten får artikeln från den första ordboken som har ordet, i sökordningen."
+ "saveAnkiAbout": "Fil med hela ordboksartikeln på baksidan av varje kort."
 }

@@ -179,9 +179,17 @@
  "textsForget": "Hapus indeks teks artikel",
  "copyArticle": "Salin artikel…",
  "shareArticle": "Kirim artikel…",
+ "cards": "Kartu untuk ReWord, Anki, Quizlet",
+ "cardsExample": "Contoh kartu",
+ "cardsFrom": "Kamus untuk kartu",
+ "cardsAsSearch": "Urutan sama seperti pencarian",
+ "cardsFromAbout": "Ketuk kamus sesuai urutan yang diinginkan. Terjemahan atau definisi diambil dari kamus pertama yang memuat kata itu. Jika tidak ada di semuanya, kamus Anda yang lain digunakan.",
+ "copyQuizlet": "Salin kartu untuk Quizlet",
+ "quizletAbout": "Setiap kata dengan terjemahan atau definisi singkat, satu kartu per baris. Cocok juga untuk aplikasi lain yang menerima kartu dalam bentuk teks.",
+ "copiedCards": "Kartu disalin: {0}. Di Quizlet, buat set, pilih Impor, lalu tempel.",
  "saveAnki": "Simpan kartu untuk Anki",
  "saveReword": "Simpan kartu untuk ReWord",
- "saveRewordAbout": "Berkas ReWord berisi kata, transkripsi, dan terjemahan singkat: milik Anda dari catatan, atau dari kamus jika tidak ada.",
+ "saveRewordAbout": "File berisi kata, transkripsi, dan terjemahan atau definisi singkat. Terjemahan Anda sendiri dari catatan diutamakan.",
  "rewordWithout": "Tanpa terjemahan, tidak masuk ke berkas: {0}",
  "sites": "Situs",
  "wiktionary": "Wiktionary",
@@ -629,5 +637,5 @@
  "speakFrom": "Rekaman dari “{0}”",
  "noteAddTo": "Tambah catatan untuk “{0}”",
  "noteEditTo": "Ubah catatan untuk “{0}”",
- "saveAnkiAbout": "Kartu Anki berisi artikel dari kamus pertama yang memuat kata itu, sesuai urutan pencarian."
+ "saveAnkiAbout": "File dengan artikel kamus lengkap di balik setiap kartu."
 }

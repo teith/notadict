@@ -97,9 +97,17 @@ Looking words up needs the index of words. Two more things need work of their ow
 
 Out of sight Android would stop the app after a while, so long work (this and the index of words) asks before each step, `turn` in `away.ts`. In `Away.kt` a service with a notification begins when the window goes away in the middle of such work, and ends when it is seen again. When the reader has stopped it, when the system does not allow it, or in the popup, the answer is no, and the work waits until the app is seen. What is not finished is kept in the settings, so the service also begins when somebody leaves in the first seconds after a start, before the page has come to that work. The page does the work in both cases; when it goes, the service goes too.
 
-## Cards for ReWord
+## Cards for other apps
 
-`engine/card.rs` finds the transcription and a few short translations of a word. It reads articles with the reader of related words, but needs nothing prepared: the languages of a dictionary tell which pieces are translations, and one that explains words in their own language is passed over while another translates the word. `toReword` in `favorites.svelte.ts` writes the lines. ReWord takes a CSV file without a heading: seven fields with semicolons between them (word, transcription, translation, two examples with translations).
+`engine/card.rs` finds the transcription of a word and a few short translations. It reads articles with the reader of related words, but needs nothing prepared: the languages of a dictionary tell which pieces are translations. A dictionary that explains words in their own language gives a definition instead (`defs.rs`). It is used when no dictionary translates the word, or, with `strict`, when it stands before those that do: so the reader's own order counts (`prefs.cards`, chosen in `Cards.svelte`).
+
+`defs.rs` leaves out menus, links inside the article, examples, labels and grammar. Then it takes what the dictionary marks as a definition by its class (`is_def`; a name that is missing is one more line there), or else lines behind numbers, or else the first line that looks like a sentence. When nothing does, the card has the beginning of the article.
+
+What the apps take, in `favorites.svelte.ts`:
+
+- ReWord: a CSV file in UTF-8 without a heading, seven fields in quotes with semicolons between them (word, transcription, translation, two examples with translations). Readers have imported ours.
+- Anki: text with `#separator:tab` and `#html:true` at the top (since 2.1.54), fields in quotes. The back has the whole article. The first field tells a note from the others, so a second import updates it.
+- Quizlet: no files, only pasted text, by default a tab inside a card and a new line between cards.
 
 ## Related words
 

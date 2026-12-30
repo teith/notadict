@@ -179,9 +179,17 @@
  "textsForget": "刪除內文索引",
  "copyArticle": "複製詞條…",
  "shareArticle": "傳送詞條…",
+ "cards": "ReWord、Anki、Quizlet 單字卡",
+ "cardsExample": "卡片範例",
+ "cardsFrom": "卡片使用的辭典",
+ "cardsAsSearch": "與搜尋順序相同",
+ "cardsFromAbout": "依所需順序點按辭典。翻譯或釋義取自第一部收錄該詞的辭典。如果這些辭典都沒有收錄，則使用您的其他辭典。",
+ "copyQuizlet": "複製 Quizlet 卡片",
+ "quizletAbout": "每個單字附簡短翻譯或釋義，每行一張卡片。也適用於其他可以貼上文字卡片的應用程式。",
+ "copiedCards": "已複製卡片：{0}。在 Quizlet 中建立學習集，選擇「匯入」，然後貼上。",
  "saveAnki": "儲存 Anki 卡片",
  "saveReword": "儲存 ReWord 卡片",
- "saveRewordAbout": "ReWord 檔案包含單字、音標和簡短釋義：優先使用您筆記中的翻譯，沒有則取自辭典。",
+ "saveRewordAbout": "包含單字、音標和簡短翻譯或釋義的檔案。優先使用您筆記中的翻譯。",
  "rewordWithout": "沒有翻譯，未寫入檔案：{0}",
  "sites": "網站",
  "wiktionary": "維基詞典",
@@ -629,5 +637,5 @@
  "speakFrom": "「{0}」的錄音",
  "noteAddTo": "為「{0}」加入筆記",
  "noteEditTo": "編輯「{0}」的筆記",
- "saveAnkiAbout": "Anki 卡片採用第一部收錄該字的辭典中的詞條，辭典順序與搜尋時相同。"
+ "saveAnkiAbout": "每張卡片背面都有完整辭典條目的檔案。"
 }

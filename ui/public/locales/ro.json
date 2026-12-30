@@ -179,9 +179,17 @@
  "textsForget": "Șterge indexul articolelor",
  "copyArticle": "Copiază un articol…",
  "shareArticle": "Trimite un articol…",
+ "cards": "Cartonașe pentru ReWord, Anki, Quizlet",
+ "cardsExample": "Exemplu de cartonaș",
+ "cardsFrom": "Dicționare pentru cartonașe",
+ "cardsAsSearch": "Aceeași ordine ca la căutare",
+ "cardsFromAbout": "Atingeți dicționarele în ordinea dorită. Traducerea sau definiția vine din primul care conține cuvântul. Dacă nu este în niciunul, se folosesc celelalte dicționare.",
+ "copyQuizlet": "Copiază cartonașele pentru Quizlet",
+ "quizletAbout": "Fiecare cuvânt cu o scurtă traducere sau definiție, câte un cartonaș pe rând. Potrivit și pentru alte aplicații în care cartonașele se lipesc ca text.",
+ "copiedCards": "Cartonașe copiate: {0}. În Quizlet, creați un set, alegeți Import și lipiți.",
  "saveAnki": "Salvează carduri pentru Anki",
  "saveReword": "Salvează carduri pentru ReWord",
- "saveRewordAbout": "Fișierul pentru ReWord conține cuvântul, transcrierea și o traducere scurtă: a dvs. din notă sau, dacă lipsește, din dicționare.",
+ "saveRewordAbout": "Fișier cu cuvântul, transcrierea și o scurtă traducere sau definiție. Traducerea dvs. din notiță are prioritate.",
  "rewordWithout": "Fără traducere, nu sunt în fișier: {0}",
  "sites": "Site-uri",
  "wiktionary": "Wikționar",
@@ -629,5 +637,5 @@
  "speakFrom": "Înregistrare din „{0}”",
  "noteAddTo": "Adaugă o notă la „{0}”",
  "noteEditTo": "Modifică nota la „{0}”",
- "saveAnkiAbout": "Pe cardurile Anki ajunge articolul din primul dicționar care conține cuvântul, în ordinea căutării."
+ "saveAnkiAbout": "Fișier cu întregul articol din dicționar pe spatele fiecărui cartonaș."
 }
