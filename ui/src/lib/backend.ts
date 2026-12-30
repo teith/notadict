@@ -224,8 +224,10 @@ export interface Busy {
 export interface Newer {
   version: string;
   size: number;
-  /** Tells what is new in it. */
+  /** Where it is on GitHub. */
   page: string;
+  /** What is new in it, in Markdown. */
+  notes: string;
 }
 export interface Updates {
   /** Null when this one is the last. */
