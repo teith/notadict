@@ -101,6 +101,8 @@
  "iconBad": "Această imagine nu poate fi folosită",
  "setSwipeTab": "Glisarea de pe un cuvânt îl deschide într-o filă nouă",
  "setSwipeTabAbout": "Puneți degetul pe orice cuvânt din articol, nu doar pe un link, și glisați spre stânga. Cuvântul este evidențiat și se deschide când ridicați degetul.",
+ "setSwipePhrase": "Glisarea de pe textul selectat îl deschide în întregime",
+ "setSwipePhraseAbout": "Selectați câteva cuvinte prin apăsare lungă, puneți degetul pe selecție și glisați spre stânga. Expresia se deschide într-o filă nouă. Glisarea de pe un singur cuvânt funcționează ca înainte.",
  "setEachTab": "Fiecare cuvânt în propria filă",
  "setEachTabAbout": "Altfel, cuvântul nou îl înlocuiește pe cel anterior în aceeași filă.",
  "setBehind": "Deschide filele în fundal",
