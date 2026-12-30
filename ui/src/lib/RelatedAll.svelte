@@ -2,9 +2,9 @@
   // Words that belong together with a word, as all dictionaries that have it see them: one list,
   // where the groups are folded and a word stands once. See `related_all` in the core, and
   // RelatedWords.svelte for the list of one dictionary.
-  import { tick, untrack } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
   import { backend, type Book, type Related, type Why } from './backend';
-  import { number, t } from './i18n';
+  import { number, percent, t } from './i18n';
   import Icon from './Icon.svelte';
   import { grown, met } from './prepare.svelte.ts';
   import { groupNames, MAYBE, reasons, TOLD } from './related.svelte.ts';
@@ -52,9 +52,10 @@
   let turn = $state(0);
   let busy = $state(false);
   let asked = 0;
-  /** What speaks for the words that the reader wants to know it of, and how many of them are asked about at once. */
+  /** What speaks for the words that the reader wants to know it of, and how many of them are asked about at once: the first
+      ones are there soon, and the rest while they are read. */
   let whys = $state.raw<Record<string, Why>>({});
-  const TOGETHER = 40;
+  const TOGETHER = 10;
 
   const isOpen = (kind: string) => prefs.panelOpened.includes(kind);
   const size = (parts: { words: string[] }[]) => parts.reduce((n, p) => n + p.words.length, 0);
@@ -73,11 +74,23 @@
     }
     return { kind, count, open, parts: seen, rest: open ? count - size(seen) : 0 };
   }).filter((g) => g.count));
-  let untold = $derived(prefs.relatedWhy ? groups.filter((g) => TOLD.includes(g.kind)).flatMap((g) => g.parts.flatMap((p) => p.words)).filter((w) => !whys[w]).slice(0, TOGETHER) : []);
+  const kindOf = (kind: string, by: string) => (kind === 'maybe' && by && by !== MAYBE ? by : kind);
+  /** A word may be in two groups, and for each there are other reasons. */
+  const whyOf = (kind: string, word: string): Why | undefined => whys[`${kind === 'near'} ${word}`];
+  const NONE: Why = { likely: null, said: [], named: [], like: [], by: null };
+  let untold = $derived.by(() => {
+    if (!prefs.relatedWhy) return;
+    for (const g of groups.filter((g) => TOLD.includes(g.kind))) for (const p of g.parts) {
+      const kind = kindOf(g.kind, p.by), words = p.words.filter((w) => !whyOf(kind, w)).slice(0, TOGETHER);
+      if (words.length) return { words, meaning: kind === 'near' };
+    }
+  });
   $effect(() => {
-    const [words, list] = [untold, got];
-    if (!words.length) return;
-    void backend.call('related_why', { of, words }).then((r) => void (list === got && (whys = { ...whys, ...r }))).catch(onfail);
+    const [ask, list] = [untold, got];
+    if (!ask) return;
+    void backend.call('related_why', { of, ...ask }).then((r) => {
+      if (list === got) whys = { ...whys, ...Object.fromEntries(ask.words.map((w) => [`${ask.meaning} ${w}`, r[w] ?? NONE])) };
+    }).catch(onfail);
   });
   /** What stands above the words of a part. */
   const title = (kind: string, by: string) => (by === MAYBE ? t('relMaybe') : kind === 'maybe' && groupNames[by] ? t(groupNames[by]) : by);
@@ -139,6 +152,9 @@
   });
 </script>
 
+{#snippet button(w: string, more?: Snippet)}
+  <button data-word={w} class={{ on: same(w) }} aria-current={same(w) || undefined} dir="auto" onclick={() => onopen(w)} oncontextmenu={(e) => onapart(w, e)}>{w}{@render more?.()}{#if goes && same(w)}<Icon name="forward" />{/if}</button>
+{/snippet}
 <div class={['box', { waits: fresh }]} bind:this={box}>
   {#if others.length > 1}<Variants names={others} {chosen} onchoose={onname} />{/if}
   {#key turn}
@@ -148,13 +164,26 @@
           <h2><button aria-expanded={g.open} onclick={() => flip(g.kind)}><span>{t(groupNames[g.kind])}</span> <small>{number(g.count)}<i class={{ open: g.open }}><Icon name="down" /></i></small></button></h2>
           {#if g.open && TOLD.includes(g.kind)}<button class="why" aria-pressed={prefs.relatedWhy} onclick={() => (prefs.relatedWhy = !prefs.relatedWhy)}>{t('relWhy')}</button>{/if}
           {#each g.parts as p, i (i)}
-            <!-- Nothing moves until it is there for all of them. -->
-            {const told = $derived(prefs.relatedWhy && TOLD.includes(g.kind) && p.words.every((w) => whys[w]))}
+            {const kind = $derived(kindOf(g.kind, p.by))}
+            <!-- From the first word on, so that nothing moves but what stands below. -->
+            {const told = $derived(prefs.relatedWhy && TOLD.includes(g.kind) ? (p.words.findIndex((w) => !whyOf(kind, w)) + 1 || p.words.length + 1) - 1 : 0)}
             {#if p.by}<h3 dir="auto">{title(g.kind, p.by)}</h3>{/if}
-            <div class={['words', { next: i && !p.by, told }]}>
-              {#each p.words as w (w)}<button data-word={w} class={{ on: same(w) }} aria-current={same(w) || undefined} dir="auto" onclick={() => onopen(w)}
-                  oncontextmenu={(e) => onapart(w, e)}>{w}{#if told}{#each reasons(whys[w], got?.word ?? chosen, w, nameOf) as line (line)}<small dir="auto">{line}</small>{/each}{/if}{#if goes && same(w)}<Icon name="forward" />{/if}</button>{/each}
-            </div>
+            {#if told}
+              <div class={['words', 'told', { next: i && !p.by }]}>
+                {#each p.words.slice(0, told) as w (w)}
+                  {const why = $derived(whyOf(kind, w)!)}
+                  {#snippet reason()}
+                    {#if why.likely !== null && kind !== 'near'}{' '}<em>{percent(Math.min(why.likely, 0.99))}</em>{/if}{#each reasons(why, got?.word ?? chosen, w, kind, nameOf) as line (line)}<small dir="auto">{line}</small>{/each}
+                  {/snippet}
+                  {@render button(w, reason)}
+                {/each}
+              </div>
+            {/if}
+            {#if told < p.words.length}
+              <div class={['words', { next: i && !p.by && !told }]}>
+                {#each p.words.slice(told) as w (w)}{@render button(w)}{/each}
+              </div>
+            {/if}
           {/each}
           {#if g.rest}<button class="more" onclick={() => (more[g.kind] = (more[g.kind] ?? SOME) + 3 * SOME)}>{t('relMore', number(g.rest))}</button>{/if}
         </section>
@@ -302,6 +331,12 @@
     display: block;
     padding: 6px 9px;
   }
+  .told em {
+    margin-left: 6px;
+    color: var(--dim);
+    font-size: 12px;
+    font-style: normal;
+  }
   .told small {
     display: block;
     margin-top: 1px;
@@ -309,6 +344,7 @@
     font-size: 12px;
     line-height: 1.35;
   }
+  .told .on em,
   .told .on small {
     color: inherit;
   }

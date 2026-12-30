@@ -51,18 +51,28 @@ const MOST = 4;
 
 /** Groups whose words can be explained. */
 export const TOLD = ['near', 'family', 'maybe'];
-/** That in a few lines. `word`: the one that the list belongs to, `other`: one of the list, `nameOf`: how a dictionary is called. */
-export function reasons(why: Why, word: string, other: string, nameOf: (id: string) => string): string[] {
-  const NAMES = 2;
+/** The longest part that two words share. */
+function shared(a: string, b: string) {
+  let best = '';
+  for (let i = 0; i < a.length; i++) {
+    while (i + best.length < a.length && b.includes(a.slice(i, i + best.length + 1))) best = a.slice(i, i + best.length + 1);
+  }
+  return best;
+}
+/** That in a few lines. `word`: the one that the list belongs to, `other`: one of its group `kind`, `nameOf`: how a dictionary is called. */
+export function reasons(why: Why, word: string, other: string, kind: string, nameOf: (id: string) => string): string[] {
+  const LONG = 24;
   const two = ([a, b]: string[]) => (a === b ? a : `${a} ~ ${b}`);
+  const cut = (name: string) => (name.length > LONG ? `${name.slice(0, LONG).trimEnd()}…` : name);
   const out: string[] = [];
   if (why.said.length) out.push(why.said.map(([, ...texts]) => two(texts)).join(' · '));
-  for (const { turn, pairs } of why.like) out.push(`${turn.join(' → ')}: ${pairs.map(two).join(', ')}`);
-  if (why.named.length) out.push(t('relWhyNamed', why.named.slice(0, NAMES).map(nameOf).join(', ') + (why.named.length > NAMES ? ` +${why.named.length - NAMES}` : '')));
-  if (why.by) out.push(t('relWhyBy', why.by));
-  if (out.length) return out;
-  const inside = word.length > 2 && other.length > word.length && other.toLowerCase().includes(word.toLowerCase());
-  return [inside ? t('relWhyIn', word) : t('relWhyLetters')];
+  // Words of one meaning need not have anything else in common.
+  if (kind !== 'near') for (const { turn, pairs } of why.like) out.push(`${turn.join(' → ')}: ${pairs.map(two).join(', ')}`);
+  if (why.named.length) out.push(t('relWhyNamed', cut(nameOf(why.named[0])) + (why.named.length > 1 ? ` +${why.named.length - 1}` : '')));
+  if (kind === 'near') return out;
+  const [a, b] = [word.toLowerCase(), other.toLowerCase()], part = shared(a, b), whole = part === a && a.length > 2;
+  if (why.by && !whole) out.push(t('relWhyBy', why.by));
+  return out.length ? out : [whole ? t('relWhyIn', word) : part.length > 1 ? t('relWhyShare', part) : t('relWhyLetters')];
 }
 
 /** So many words of a part are seen at first, and one or two more rather than a button for them. */

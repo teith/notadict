@@ -6,7 +6,7 @@ use crate::related::web::{Alike, Near, SURE};
 
 /// Words that are [`SURE`] stand in the list. If there are enough of them, one of the first needs to be less likely only.
 const ENOUGH: usize = 10;
-const LESS: f32 = 0.65;
+const LESS: f32 = 0.8;
 /// This is enough for a word that the dictionaries themselves have in their lists.
 const AGREED: f32 = 0.5;
 /// What a list of the dictionaries themselves has and no web can judge: phrases, words of a new dictionary.
@@ -14,9 +14,9 @@ const UNKNOWN: f32 = 0.7;
 /// How much the place in the list of the web counts, and that in the list of the dictionaries.
 const PLACES: [f32; 2] = [1.0, 0.5];
 const AT: f32 = 10.0;
-/// Of what is only possible every second word is a stranger, so little of it is shown: of one root those that are this likely and no
+/// Of what is only possible every third word is a stranger, so little of it is shown: of one root those that are this likely and no
 /// more than so many, and so many of the same meaning.
-const POSSIBLE: f32 = 0.5;
+const POSSIBLE: f32 = 0.65;
 const FAMILY: usize = 10;
 const NEAR: usize = 20;
 /// So many relatives are looked at beyond those that are shown, for some have no article.

@@ -205,6 +205,7 @@ const ru = {
   relWhyNamed: 'рядом в статьях: {0}',
   relWhyBy: 'через «{0}»',
   relWhyIn: 'содержит «{0}»',
+  relWhyShare: 'общая часть «{0}»',
   relWhyLetters: 'только сходство букв',
   relPhrase: 'Выражения',
   relTopic: 'По теме',
@@ -937,6 +938,7 @@ const en: typeof ru = {
   relWhyNamed: 'mentioned together in {0}',
   relWhyBy: 'through “{0}”',
   relWhyIn: 'contains “{0}”',
+  relWhyShare: 'both contain “{0}”',
   relWhyLetters: 'similar spelling only',
   relPhrase: 'Phrases',
   relTopic: 'Same topic',
@@ -1551,6 +1553,8 @@ export const formatName = (format: string) => (format === 'Sounds' || format ===
 /** A number as it is written in the language, always with the digits 0 to 9. */
 export const number = (n: number) => n.toLocaleString(`${language.code}-u-nu-latn`);
 const formats = new Map<string, Intl.DateTimeFormat>();
+/** A part of all, from 0 to 1. */
+export const percent = (part: number) => part.toLocaleString(`${language.code}-u-nu-latn`, { style: 'percent' });
 /** The size of a file. Old browsers do not know the units of other languages. */
 export function size(bytes: number) {
   const large = bytes >= 1e6;

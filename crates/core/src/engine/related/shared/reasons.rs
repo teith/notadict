@@ -105,7 +105,8 @@ impl Asked {
 
 impl Engine {
     /// `of`: the dictionaries as [`Engine::related_all`] gets them, `words`: some of the list that it gave. For each of them what is known.
-    pub(in crate::engine) fn related_why(&self, of: &Value, words: &Value) -> Result<Value> {
+    /// `meaning`: they are there for what they mean, so only one name for both says something.
+    pub(in crate::engine) fn related_why(&self, of: &Value, words: &Value, meaning: bool) -> Result<Value> {
         let of: Vec<_> = of.as_array().into_iter().flatten().filter_map(|d| Some((self.live(d["id"].as_str()?).ok()?, d["word"].as_str()?))).collect();
         let words: Vec<&str> = words.as_array().into_iter().flatten().filter_map(Value::as_str).take(WORDS).collect();
         let Some(word) = of.first().map(|d| d.1.to_string()) else { return Ok(json!({})) };
@@ -132,7 +133,7 @@ impl Engine {
             let web = self.web_of(lang);
             for t in &mut texts {
                 t.core = core(&t.key);
-                let kin = web.as_ref().zip(t.core.as_ref()).and_then(|(w, c)| w.kin(w.number(&c.0)?));
+                let kin = web.as_ref().filter(|_| !meaning).zip(t.core.as_ref()).and_then(|(w, c)| w.kin(w.number(&c.0)?));
                 t.kin = kin.into_iter().flatten().filter(|k| k.1 >= AKIN).collect();
             }
             (lang, Known { texts, web })
@@ -142,7 +143,12 @@ impl Engine {
 
         let ids: Vec<&str> = asked.iter().map(|a| &a.id[..]).collect();
         let notes = self.notes();
-        let webs: Vec<Arc<Web>> = notes.langs_of(&ids).iter().take(3).filter_map(|l| self.web_of(l.0)).collect();
+        let x = answer::key(&word);
+        // And how likely each of them is there.
+        let webs: Vec<(Arc<Web>, HashMap<String, f32>)> = notes.langs_of(&ids).iter().take(3).filter_map(|l| self.web_of(l.0)).map(|web| {
+            let near = web.near(&x, None, &Trees::own()[1], None, 0.0).unwrap_or_default();
+            (web, near.into_iter().map(|n| (n.word, n.likely)).collect())
+        }).collect();
         let there: Vec<&Asked> = asked.iter().filter(|a| a.open.is_some()).collect();
         let shown = |w: &str| written(&there, w, &[], false);
         let all = each(words, |other| {
@@ -180,7 +186,7 @@ impl Engine {
                     let number = one.web.as_ref().zip(of.as_ref()).and_then(|(w, c)| w.number(&c.0));
                     for x in &one.texts {
                         // One name for both, or the same word in two of them.
-                        let much = if x.key == y.key { 1.0 } else { x.core.as_ref().zip(of.as_ref()).filter(|(a, b)| a.0 == b.0).map_or(0.0, |(a, b)| a.1 * b.1) };
+                        let much = if x.key == y.key { 1.0 } else if meaning { 0.0 } else { x.core.as_ref().zip(of.as_ref()).filter(|(a, b)| a.0 == b.0).map_or(0.0, |(a, b)| a.1 * b.1) };
                         let akin = number.and_then(|n| x.kin.get(&n)).map_or(0.0, |p| p * x.core.as_ref().map_or(0.0, |c| c.1) * of.as_ref().map_or(0.0, |c| c.1));
                         let much = akin.max(SAME * much);
                         if much > 0.0 {
@@ -193,13 +199,14 @@ impl Engine {
             said.sort_by(|a, b| b.much.total_cmp(&a.much));
             said.truncate(SHOWN);
 
-            let [x, y] = [&word[..], other].map(answer::key);
-            let (mut like, mut by) = (Vec::new(), None);
-            for web in &webs {
+            let y = answer::key(other);
+            let (mut like, mut by, mut likely) = (Vec::new(), None, None);
+            for (web, near) in &webs {
                 let Some((one, two)) = web.number(&x).zip(web.number(&y)) else { continue };
                 like = web.like(&x, &y);
-                // A word that has nothing to do with the other one by itself.
-                if web.kin(one).is_some_and(|k| !k.iter().any(|k| k.0 == two)) {
+                likely = near.get(&y).copied();
+                // A word that has nothing to do with the other one by itself, or nobody knows what.
+                if said.is_empty() && named.is_empty() && like.is_empty() || web.kin(one).is_some_and(|k| !k.iter().any(|k| k.0 == two)) {
                     by = web.between(one, two).and_then(|w| shown(&w)).filter(|w| w != other);
                 }
                 break;
@@ -209,7 +216,7 @@ impl Engine {
                 (!pairs.is_empty()).then(|| json!({ "turn": turn, "pairs": pairs, "many": many }))
             }).collect();
             let said: Vec<Value> = said.into_iter().map(|s| json!([s.lang, s.texts[0], s.texts[1]])).collect();
-            (other.to_string(), json!({ "said": said, "named": named, "like": like, "by": by }))
+            (other.to_string(), json!({ "likely": likely, "said": said, "named": named, "like": like, "by": by }))
         });
         Ok(Value::Object(all.into_iter().collect()))
     }

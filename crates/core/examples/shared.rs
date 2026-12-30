@@ -14,6 +14,8 @@
 //! of its translations, two more columns and a weight, and for trials how many entries away its articles stand. Without models
 //! it writes what these are learned from, with `why` what other languages say for the words in the lists, with `--who=<word>,…` only which
 //! dictionaries have these words, and what languages all are taken for;
+//! `shared shown <folder> <cache> <words> <out>`: the words of one root that the app shows for lines of a language and a word, with the webs
+//! of the cache: where each stands, `old` for the list without webs, at which place, and how likely the web calls it;
 //! `shared pieces <words> <pairs> <out>`: what the pieces that a list of words is made of say of pairs;
 //! `shared near <file of a web> <folder of models> <word>…`: the relatives of a word;
 //! `shared lists <folder with webs> <words> <folder of models> <out>`: the lists of `web` once more, by other trees for the second step and the order.
@@ -141,8 +143,9 @@ fn main() {
         ["lists", webs, words, models, out] => lists(Path::new(webs), words, Path::new(models), Path::new(out)),
         ["weave", dir, cache, ..] => weave(dir, cache, &rest[3..], true),
         ["asked", dir, cache, ..] => weave(dir, cache, &rest[3..], false),
+        ["shown", dir, cache, words, out] => shown(dir, cache, words, Path::new(out)),
         ["pieces", words, pairs, out] => pieces(words, pairs, out),
-        _ => panic!("shared dump|ask|prepare|letters|texts|web|near|lists|weave|asked|pieces …"),
+        _ => panic!("shared dump|ask|prepare|letters|texts|web|near|lists|weave|asked|shown|pieces …"),
     }
 }
 
@@ -509,6 +512,54 @@ fn weave(dir: &str, cache: &str, words: &[&str], make: bool) {
         show(word, false);
         show(word, true);
     }
+}
+/// What a reader sees, line by line.
+fn shown(dir: &str, cache: &str, words: &str, out: &Path) {
+    let e = engine(dir, cache);
+    call(&e, "refresh", Value::Null);
+    let all = call(&e, "dicts", Value::Null);
+    let from: HashMap<&str, &str> = all.as_array().unwrap().iter().map(|d| (d["id"].as_str().unwrap(), d["from"].as_str().unwrap_or(""))).collect();
+    let text = std::fs::read_to_string(words).unwrap();
+    let asked: Vec<(&str, &str)> = text.lines().filter_map(|l| l.split_once('\t')).map(|(l, w)| (l, w.split('\t').next().unwrap())).collect();
+    let (next, to) = (AtomicUsize::new(0), Mutex::new(BufWriter::new(File::create(out).unwrap())));
+    let key = |w: &str| shared::letters(&dict_core::fold(w)).map_or_else(|| dict_core::fold(w), |l| String::from_utf16_lossy(&l));
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+            s.spawn(|| {
+                while let Some((lang, word)) = asked.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let found = call(&e, "lookup", json!({ "word": word }));
+                    let of: Vec<Value> = found["dicts"].as_array().into_iter().flatten().filter(|d| from.get(d["id"].as_str().unwrap()) == Some(lang)).map(|d| json!({ "id": d["id"], "word": d["word"] })).collect();
+                    let mut lines = String::new();
+                    let mut likely = Value::Null;
+                    for web in [true, false] {
+                        let all = call(&e, "related_all", json!({ "of": of, "web": web }));
+                        for g in all["groups"].as_array().into_iter().flatten() {
+                            for p in g["parts"].as_array().unwrap() {
+                                let place = match (g["kind"].as_str().unwrap(), p["by"].as_str().unwrap()) {
+                                    ("family", _) if !web => "old",
+                                    ("family", "?") | ("maybe", "family") => "maybe",
+                                    ("family", _) => "list",
+                                    _ => continue,
+                                };
+                                let words: Vec<&str> = p["words"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+                                for (i, w) in words.iter().enumerate() {
+                                    if i % 60 == 0 {
+                                        likely = call(&e, "related_why", json!({ "of": of, "words": words[i..].iter().take(60).collect::<Vec<_>>(), "meaning": true }));
+                                    }
+                                    let p = likely[w]["likely"].as_f64().unwrap_or(-1.0);
+                                    lines += &format!("{lang}\t{}\t{}\t{p:.3}\t{place}\t{i}\t{w}\n", key(word), key(w));
+                                }
+                            }
+                        }
+                    }
+                    if lines.is_empty() {
+                        lines = format!("{lang}\t{}\t\t-1\tnone\t0\t{} dictionaries\n", key(word), of.len());
+                    }
+                    to.lock().unwrap().write_all(lines.as_bytes()).unwrap();
+                }
+            });
+        }
+    });
 }
 fn lists(webs: &Path, words: &str, models: &Path, out: &Path) {
     let text = std::fs::read_to_string(words).unwrap();

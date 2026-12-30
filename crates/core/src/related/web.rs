@@ -200,11 +200,8 @@ const POP: usize = 10;
 const VOP: usize = 11;
 /// So much less each further relative of a kind counts in the order.
 const AGAIN: f32 = 0.85;
-/// From here on hardly one relative of ten is a stranger.
-pub const SURE: f32 = 0.8;
-/// A word that has a sure relative in it, from its beginning or to its end, is as sure if the first look is this sure of the two.
-const HAS: f32 = 0.9;
-const PART: usize = 4;
+/// From here on hardly one relative of twenty is a stranger.
+pub const SURE: f32 = 0.9;
 /// The word is in it ("abfliegen" at "fliegen"), its beginning is ("flieger"), it is in the word, or it has another form of
 /// the root ("Flug"). German verbs have dozens of the first kind, and these would fill the front of the list.
 fn kind(word: &[u16], other: &[u16]) -> usize {
@@ -373,15 +370,21 @@ impl Web {
     }
     /// The best third word, of a few, that both words are akin to.
     pub fn between(&self, one: u32, other: u32) -> Option<String> {
+        /// Of so many that are nearly as good the most common one says more to a reader: "écrire", not "écriturier".
+        const FEW: usize = 12;
+        const AS_GOOD: f32 = 0.85;
         let (x, y) = (self.kin(one)?, self.kin(other)?);
         let theirs: HashMap<u32, f32> = y.into_iter().collect();
-        let (by, _) = x.iter().filter_map(|(c, p)| Some((*c, p * theirs.get(c)?))).max_by(|a, b| a.1.total_cmp(&b.1))?;
-        Some(self.texts(by as usize / BLOCK)?.get(by as usize % BLOCK)?.word.clone())
+        let mut all: Vec<(u32, f32)> = x.iter().filter_map(|(c, p)| Some((*c, p * theirs.get(c)?))).collect();
+        all.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let best = all.first()?.1;
+        let texts = all.into_iter().take(FEW).take_while(|c| c.1 >= AS_GOOD * best).filter_map(|(c, _)| self.texts(c as usize / BLOCK)?.get(c as usize % BLOCK).cloned());
+        Some(texts.max_by(|a, b| a.heard[0].total_cmp(&b.heard[0]))?.word)
     }
     /// What changes between the roots of two words, where other roots show it too.
     pub fn like(&self, one: &str, other: &str) -> Vec<Like> {
         let [x, y] = [one, other].map(|w| w.encode_utf16().collect::<Vec<u16>>());
-        self.laws.like(&self.laws.take(&x), &self.laws.take(&y))
+        self.laws.like(&self.laws.take(&x), &self.laws.take(&y), |w| w.len() >= SHORT && self.knows(&String::from_utf16_lossy(w)))
     }
     /// The word that this one is a form of, by the rule with the most words behind it.
     fn main_of(&self, form: &str) -> Option<u32> {
@@ -528,17 +531,6 @@ impl Web {
             many[*kind] += 1;
         }
         out.sort_by(by_place);
-        // "Abschluss" has "Schluss" in it, and that belongs to "schließen". The trees see no more than a chain of two there.
-        let sure: std::collections::HashSet<&str> = out.iter().filter(|r| r.1.likely >= SURE).map(|r| &r.1.word[..]).collect();
-        let mut has: Vec<usize> = Vec::new();
-        for (i, (_, r)) in out.iter().enumerate().filter(|(_, r)| r.1.likely < SURE) {
-            let c = &r.word[..];
-            let mut parts = c.char_indices().skip(1).flat_map(|(at, _)| [&c[..at], &c[at..]]).filter(|t| t.chars().nth(PART - 1).is_some() && sure.contains(t));
-            if self.find(c).is_some_and(|id| parts.any(|t| self.find(t).and_then(&mut row_of).is_some_and(|row| row.iter().any(|r| r.word == id && r.likely >= HAS)))) {
-                has.push(i);
-            }
-        }
-        has.into_iter().for_each(|i| out[i].1.likely = SURE);
         Some(out.into_iter().map(|r| r.1).collect())
     }
 }
@@ -607,8 +599,6 @@ mod tests {
         let row = web.near("fliegen", None, &two, None, 0.5).unwrap();
         assert_eq!(row.iter().map(|r| &r.word[..]).collect::<Vec<_>>(), ["fliege", "flug", "abflug"]);
         assert_eq!((row[2].x[1], row[1].x[2]), (UNSEEN, 1.0));
-        // "abflug" has "flug" in it.
-        assert_eq!((row[2].likely, row[2].x[0] < SURE), (SURE, true));
         assert_eq!([0, 1, 2].map(|i| row[i].x[12..].to_vec()), [[0.0, 1.0, 2.0], [1.0, 1.0, 2.0], [0.0; 3]]);
         assert_eq!((row[0].x[POP], row[1].x[POP]), (1.0 / 3.0, 5.0 / 6.0));
         assert!(web.near("fluss", None, &two, None, 0.5).is_none());

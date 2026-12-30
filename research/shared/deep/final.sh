@@ -4,6 +4,7 @@
 #   webs    all languages, with the words that the judge asks for (run/full-r4.asked.tsv)
 #   judge   relatives and strangers by origins
 #   ask     the lists of the words in in/*.asked.tsv out of the same webs
+#   app     the webs again, made as the app makes them, into the cache, and the lists as a reader sees them, judged
 #   order   the order of the lists, taught anew on these webs and on those of some of the dictionaries, and judged too
 set -u
 W=${W:-/Users/art42/work/notadict-shared}
@@ -39,6 +40,13 @@ P
         ;;
     webs) web "$N" "$W/run/dicts-full.tsv" "$(cat "$W/run/full-r4.langs")" "$W/run/full-r4.asked.tsv" ;;
     judge) "$W/bin/gold" judge "$W/gold2" "$N" > "$W/run/$name.judge.txt" ;;
+    app)
+        [ -f "$W/run/$name.weave.log" ] || "$S" weave "$W/own-full" "$W/cache-own/full" ziehen > "$W/run/$name.weave.log" 2>&1 || { say "weave failed"; tail -3 "$W/run/$name.weave.log"; exit 1; }
+        python3 "$R/shown.py" words "$W/run/full-r4.asked.tsv" 40 "$W/cache-own/full" "$W/run/$name.shown.words.tsv"
+        "$S" shown "$W/own-full" "$W/cache-own/full" "$W/run/$name.shown.words.tsv" "$W/run/$name.shown.tsv"
+        python3 "$R/shown.py" "$W/bin/gold" "$W/gold2" "$W/run/$name.shown.tsv" > "$W/run/$name.shown.judge.txt"
+        python3 "$R/shown.py" "$W/bin/gold" "$W/gold2" "$W/run/$name.shown.tsv" own > "$W/run/$name.shown.own.txt"
+        ;;
     ask) for a in "$W"/in/*.asked.tsv; do "$S" lists "$N" "$a" "$M" "$N/$(basename "$a" .asked.tsv)"; done ;;
     order)
         for part in 0.3-1 0.12-1; do
@@ -52,6 +60,7 @@ P
         cp "$M"/all.[124].txt "$M/order/"
         # Each language in the order that the others teach.
         "$S" lists "$N" "$W/run/full-r4.asked.tsv" "$M/order" "$N-ordered"
+        ln -sf "$N"/*.words "$N-ordered/"
         "$W/bin/gold" judge "$W/gold2" "$N-ordered" > "$W/run/$name.ordered.judge.txt"
         ;;
     *) echo "what is $step"; exit 1 ;;

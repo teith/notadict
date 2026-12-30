@@ -273,9 +273,17 @@ impl Laws {
         };
         [k.vowels.as_ref().map_or(1.0, |[ends, alone]| rate(ends, rate(alone, 0.05, 4.0), 3.0)), k.after.as_ref().map_or(1.0, |c| rate(c, 0.05, 3.0))]
     }
-    /// What changes between two words, if other roots show it too: the vowels, then the consonants after them.
-    pub fn like(&self, x: &Taken, y: &Taken) -> Vec<Like> {
+    /// What changes between two words, if other roots show it too: the vowels, then the consonants after them. `known`: whether
+    /// something is a word.
+    pub fn like(&self, x: &Taken, y: &Taken, known: impl Fn(Letters) -> bool) -> Vec<Like> {
         let Some(t) = turn(&self.starts, (x.word, &x.parts), (y.word, &y.parts)).filter(|t| !t.same()) else { return vec![] };
+        // With a whole syllable before it no root changes, but an ending does: "écrivain" and "écrivailleur". Unless that is a usual
+        // beginning before a word: "beschreiben" and "beschrieben".
+        let before = [t.fronts[0], t.before].concat();
+        let whole = |k: &usize| self.starts.contains(&before[..*k]) && (known(&x.word[*k..]) || known(&y.word[*k..]));
+        if t.fronts[0] == t.fronts[1] && before[(1..=before.len()).rev().find(whole).unwrap_or(0)..].iter().any(|c| vowel(*c)) {
+            return vec![];
+        }
         let (k, [ends, alone, after]) = (t.keys(), t.turned());
         let of = |key: &str, turned: bool, at: usize| {
             let l = self.all.get(key)?;
@@ -377,7 +385,7 @@ mod tests {
         assert_eq!(changes("flug", "abflug"), [2.0; 2]);
         assert_eq!(changes("flug", "tor"), [-1.0; 2]);
         assert_eq!(changes("guss", "giessen"), [vowels, after]);
-        let like = |x: &str, y: &str| laws.like(&laws.take(&of(x)), &laws.take(&of(y))).into_iter().map(|l| (l.turn.join(">"), l.pairs.iter().map(|p| p.join(" ")).collect::<Vec<_>>().join(", "), l.many)).collect::<Vec<_>>();
+        let like = |x: &str, y: &str| laws.like(&laws.take(&of(x)), &laws.take(&of(y)), |_| true).into_iter().map(|l| (l.turn.join(">"), l.pairs.iter().map(|p| p.join(" ")).collect::<Vec<_>>().join(", "), l.many)).collect::<Vec<_>>();
         // No other root changes "h" into "g", so "ziehen" and "Zug" are no example here.
         assert_eq!(like("giessen", "guss"), [("ie>u".into(), "fliegen flug, schliessen schluss".into(), 3)]);
         assert_eq!(like("guss", "abgiessen"), [("u>ie".into(), "flug fliegen, schluss schliessen".into(), 3)]);
