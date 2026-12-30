@@ -8,6 +8,7 @@ import { bar, type ButtonId } from './bars.svelte';
 import { edges } from './edges.svelte.ts';
 import { favorites } from './favorites.svelte.ts';
 import { group } from './groups.svelte';
+import { t } from './i18n';
 import { grips, icons } from './icons';
 import { language } from './language.svelte';
 import { ahead } from './learn.svelte';
@@ -422,7 +423,7 @@ function put(name: CoverName, text: string) {
 export function cover(recent: string[], tabs: Tab[], bare: boolean, seen?: 'light' | 'dark') {
   const plans = load<Partial<Record<string, Plan>>>('cover', {}), { mark } = backend.first!.start, main = bar('main');
   const { keyboard } = prefs, strip = prefs.tabs !== 'cards' && !keyboard ? tabs : [];
-  const of = (dark: boolean) => JSON.stringify([FORMAT, tint(dark), language.code, systemFont, main, prefs.reader, prefs.captions, prefs.arrows, prefs.groups.length > 0, group()?.name, prefs.tabs, keyboard, prefs.searchLow,
+  const of = (dark: boolean) => JSON.stringify([FORMAT, tint(dark), language.code, systemFont, main, prefs.reader, prefs.captions, prefs.arrows, prefs.groups.length > 0 || !!prefs.inLang, group()?.name, prefs.tabs, keyboard, prefs.searchLow,
     // Their number may be seen, the help is offered until somebody has read it, and the hint goes after the first words.
     (prefs.tabs === 'cards' || main.includes('tabs')) && tabs.length,
     // The block at the bottom is higher with them.
@@ -442,7 +443,7 @@ export function cover(recent: string[], tabs: Tab[], bare: boolean, seen?: 'ligh
   }
   for (const night of [false, true]) {
     const theme = prefs.theme || (night ? 'dark' : 'light'), plan = plans[theme];
-    put(night ? 'night' : 'day', !bare && plan?.of === of(theme === 'dark') ? drawing(plan, recent, strip, { format: FORMAT, mark, paper: load<Record<string, string>>('paper', {})[theme] }) : '');
+    put(night ? 'night' : 'day', !bare && plan?.of === of(theme === 'dark') ? drawing(plan, recent, strip, { format: FORMAT, mark, paper: load<Record<string, string>>('paper', {})[theme], group: prefs.group, name: group()?.name ?? t('groupEvery') }) : '');
   }
 }
 
@@ -504,7 +505,7 @@ const KEPT = 1000;
 /** The same for the popup. `seen` is the theme when nothing is there but the word that the window was opened for. */
 export function coverWord(bare: boolean, idle: (id: ButtonId) => boolean, seen?: 'light' | 'dark') {
   const plans = load<Partial<Record<string, Rim>>>('coverWord', {}), { mark } = backend.first!.start;
-  const of = (dark: boolean) => JSON.stringify([FORMAT, tint(dark), language.code, systemFont, bar('top'), bar('bottom'), prefs.reader, prefs.captions, prefs.arrows, prefs.groups.length > 0, prefs.group, group()?.name,
+  const of = (dark: boolean) => JSON.stringify([FORMAT, tint(dark), language.code, systemFont, bar('top'), bar('bottom'), prefs.reader, prefs.captions, prefs.arrows, prefs.groups.length > 0 || !!prefs.inLang, prefs.group, group()?.name,
     prefs.scale <= 50, prefs.scale >= 300, tiedMay()]);
   if (seen && !bare && screen.height > screen.width && document.fonts?.status !== 'loading') {
     const now = of(seen === 'dark'), place = JSON.stringify([innerWidth, free() || innerHeight, devicePixelRatio, edges, mark]);

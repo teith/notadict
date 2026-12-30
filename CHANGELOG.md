@@ -2,12 +2,30 @@
 
 ## Unreleased
 
+**Updates**
+- The app checks GitHub for new versions once a day and tells you when there is one. You can turn this off in Settings → History and data → "Check for new versions", or check by hand there.
+- You can read what's new in a version, then download and install it right in the app. Nothing is downloaded until you tap "Update". The app checks the file before installing it, and Android asks you to confirm. The first time, it also asks you to allow installs from notadict.
+
 **Favorites: flashcards**
 - Flashcards now show what the word means when your dictionaries explain it in its own language. Before, a card could start with the article's table of contents or grammar notes instead of the definition.
 - You can choose which dictionaries translations and definitions come from, and in what order. A sample card shows the result before you save.
 - New: copy your words for Quizlet. In Quizlet, create a set, choose Import, and paste. This also works with other apps that let you paste cards as text.
 - Anki, ReWord and Quizlet are now behind one button in Favorites.
 - Articles that start with a quotation mark no longer break the file for Anki.
+
+**Dictionaries**
+- You can rename a dictionary: open its page and tap "Rename". Only the name in the app changes, the files stay as they are. Search on the "Dictionaries" screen finds it by either name, the original name can be restored at any time, and your names are included in backups.
+- With ten or more dictionaries, the Dictionaries screen has a row of languages at the top: tap one to see and search only its dictionaries.
+- You can create a group by conditions, such as language or subject. New dictionaries that match are added to it automatically.
+- A group or a language can have its own icon on the home screen that opens the app in it (Android 8 or newer).
+- LSD dictionaries made for Lingvo 7 and 9 now open. Before, the app refused them as unsupported.
+- MDX dictionaries now use the style sheet that has the same name as the dictionary file.
+- The Dictionaries screen now shows how much space the indexes take up. "Related words" and "Search in articles" can each be deleted for all dictionaries with one tap. This turns the feature off; turn it back on to prepare the dictionaries again.
+- Indexes take up much less space. The part that finds words inside phrases now goes only as deep as "Search inside phrases" is set to, and is compressed. If you use "Related words", which shows all phrases, it is only compressed. Your existing indexes are converted in the background after the update; dictionaries don't need to be indexed again. If you raise that setting, longer phrases appear in results once the indexes have been updated.
+
+**Side panel and search in articles**
+- Turning on "Related words" on the Dictionaries screen no longer turns the side panel back on if you have turned it off. The pop-up window can then still show related words.
+- "Search in articles" no longer says that it will take up 1 MB when all dictionaries are ready, and the estimate is now right for StarDict, DICT and EPWING dictionaries.
 
 **Articles**
 - You can open a whole phrase in a new tab with a swipe: select a few words, put your finger on them and swipe left. This is off by default: Settings → Touch and buttons → "Swipe from selected text to open all of it". Turn on the swipe from a word first.

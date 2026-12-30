@@ -176,6 +176,24 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
         activity.finish()
     }
 
+    /** An icon on the home screen, see Pins.kt. */
+    @Command
+    fun pin(invoke: Invoke) {
+        val args = invoke.getArgs()
+        val activity = window(invoke)
+        activity.runOnUiThread {
+            val picked = runCatching { pin(activity, args.getString("group"), args.getString("name"), args.getString("letters")) }.getOrDefault(false)
+            invoke.resolve(JSObject().put("picked", picked))
+        }
+    }
+
+    @Command
+    fun keepPins(invoke: Invoke) {
+        val args = invoke.getArgs()
+        runCatching { keepPins(context, args.getJSONObject("names"), args.getString("gone")) }
+        invoke.resolve()
+    }
+
     @Command
     fun close(invoke: Invoke) {
         invoke.resolve()
@@ -255,6 +273,28 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
         thread {
             try {
                 invoke.resolve(JSObject().put("text", Base64.encodeToString(download(context, url), Base64.NO_WRAP)))
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: e.toString())
+            }
+        }
+    }
+
+    /** New versions of the app, see Update.kt. */
+    @Command
+    fun update(invoke: Invoke) {
+        val step = invoke.getArgs().getString("step")
+        val activity = window(invoke)
+        thread {
+            try {
+                when (step) {
+                    "look" -> invoke.resolve(lookForUpdate(context))
+                    "load" -> {
+                        loadUpdate(context)
+                        invoke.resolve(JSObject())
+                    }
+                    "part" -> invoke.resolve(JSObject().put("part", updatePart()))
+                    else -> installUpdate(activity) { wrong -> if (wrong == null) invoke.resolve(JSObject()) else invoke.reject(wrong) }
+                }
             } catch (e: Exception) {
                 invoke.reject(e.message ?: e.toString())
             }

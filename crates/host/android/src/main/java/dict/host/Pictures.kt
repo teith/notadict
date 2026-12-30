@@ -15,7 +15,7 @@ private val client by lazy {
 }
 
 /**
- * The only thing the app takes from the internet: one picture or recording over HTTPS. The site
+ * All that articles get from the internet: one picture or recording over HTTPS. The site
  * gets no cookies and learns nothing about the phone, and cannot send us elsewhere.
  * What came is checked by the core, which knows them by their content.
  */

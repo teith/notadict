@@ -10,7 +10,7 @@
   import { drop, favorites, keep, kept } from './lib/favorites.svelte.ts';
   import { fit } from './lib/fit';
   import Grip from './lib/Grip.svelte';
-  import { group, joinGroups, muted, unmute, within } from './lib/groups.svelte';
+  import { group, inLang, isLang, joinGroups, muted, unmute, useLang, within } from './lib/groups.svelte';
   import { count, problem, t } from './lib/i18n';
   import { language } from './lib/language.svelte';
   import { WordList } from './lib/headwords.svelte.ts';
@@ -53,7 +53,7 @@
    * quicker; until then nothing is where these belong.
    */
   let more = $state.raw<Partial<typeof import('./lib/more')>>({});
-  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, CloseTabs, DictInfo, Dicts, Ends, Favorites, Film, goOn, GroupPick, Headwords, Help, NoteEdit,
+  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, CloseTabs, DictInfo, Dicts, Ends, Favorites, Film, getSeen, goOn, GroupPick, Headwords, Help, lookDaily, NoteEdit,
     Progress, Reading, RelatedWords, Review, Settings, Sheet, TabCards, TabPeek, Texts, wish, WordPanel } = $derived(more);
   const read = () => import('./lib/more').then((all) => void (more = all), () => {});
 
@@ -570,7 +570,8 @@
   // ---- search
 
   function choose(id: string) {
-    prefs.group = id;
+    if (isLang(id)) useLang(id, dicts);
+    else prefs.group = id;
     if (muted.only) unmute();
     lower();
     again();
@@ -598,6 +599,15 @@
     if (r) suggestions = { ...r, query: about };
     else suggestions ??= { words: [], similar: false, query: about };
   }
+  // The index of phrases goes no deeper than the reader does.
+  let deep = prefs.deep;
+  $effect(() => {
+    if (prefs.deep === deep) return;
+    deep = prefs.deep;
+    void backend.call('fit', { deep }).then(() => {
+      if (query && screen.at === 'search') void suggest();
+    }, fail);
+  });
   /** From words to the text of articles. The same query, and no step of its own on the way back. */
   function inTexts() {
     const text = query.trim();
@@ -1122,7 +1132,31 @@
     say(String(e) === 'busy' ? t('busy') : t('error', problem(e)));
   }
 
+  // ---- new versions of the app
+
+  const toUpdates = () => go({ at: 'setting', part: 'data' });
+  function lookForUpdates() {
+    if (document.visibilityState !== 'visible') return;
+    void lookDaily?.(({ version }) => say(t('updateFound', version), { label: t('updateGet'), run: () => { toUpdates(); getSeen?.(); } }, 12_000));
+  }
+  $effect(() => {
+    if (!backend.update || popup || !lookDaily) return;
+    // The start is over by then, and the first word is found.
+    const soon = setTimeout(lookForUpdates, 5000);
+    document.addEventListener('visibilitychange', lookForUpdates);
+    return () => {
+      clearTimeout(soon);
+      document.removeEventListener('visibilitychange', lookForUpdates);
+    };
+  });
+
   const isNew = (d: Dict) => d.state === 'new' && d.enabled;
+  /** New dictionaries go into the groups where they belong. */
+  function regroup(all: Dict[]) {
+    joinGroups(all);
+    // Few have groups with conditions, so what these need is not in the first script.
+    if (prefs.groups.some((g) => g.rule)) void read().then(() => more.keepRules?.(all));
+  }
   /** What there is in the folders. */
   async function scan(how: { quick?: boolean; again?: boolean } = {}) {
     const next = await backend.call('refresh', how).catch(fail);
@@ -1130,7 +1164,7 @@
     // The same list must not disturb the reader.
     if (next && JSON.stringify(next) !== JSON.stringify(dicts)) dicts = next;
     // The popup would write settings that the app may be changing.
-    if (next && !popup) joinGroups(next);
+    if (next && !popup) regroup(next);
     if (!how.quick) lookedThrough();
     return next;
   }
@@ -1246,6 +1280,16 @@
   }
   let about = $state('');
   let chosen = $derived(dicts.find((d) => d.id === about));
+  /** The reader has given a dictionary other languages or another name. */
+  function described(all: Dict[]) {
+    regroup((dicts = all));
+    // Pages in memory have the names from when their words were looked up.
+    const names = new Map(all.map((d) => [d.id, d.name]));
+    for (const p of pages) {
+      if (p.answer?.dicts.some((d) => names.has(d.id) && names.get(d.id) !== d.name))
+        p.answer = { ...p.answer, dicts: p.answer.dicts.map((d) => ({ ...d, name: names.get(d.id) ?? d.name })) };
+    }
+  }
   async function reindex(d: Dict) {
     lower();
     working = d.id;
@@ -1356,7 +1400,7 @@
   let out = $derived(moving && !edging ? pulled! / reach : unrolled ? 1 : 0);
   const across = (by: number) => `translateX(${language.rtl ? -by : by}px)`;
   /** Without groups there is nothing to choose from. */
-  let choosable = $derived(!!prefs.groups.length || !!muted.ids.length);
+  let choosable = $derived(!!prefs.groups.length || !!prefs.inLang || !!muted.ids.length);
   /** From the first word on: otherwise nothing shows that there are tabs, nor how to add one. */
   let strip = $derived((wide || prefs.tabs !== 'cards') && !popup && tabs.length > 0);
   let at = $derived(screen.at);
@@ -1527,11 +1571,20 @@
     input.focus();
     backend.keyboard();
   }
+  /** The app was opened with the icon of this group. What is on the screen stays only if it is in use already. */
+  function use(id: string) {
+    if (id === prefs.group && !muted.ids.length) return;
+    if (isLang(id) ? !dicts.some((d) => d.enabled && inLang(d, id)) : !prefs.groups.some((g) => g.id === id)) return say(t('groupGone'));
+    unmute();
+    choose(id);
+    go({ at: 'home' });
+  }
   /** The window was opened for this word, or for typing one. */
-  function bring({ query: word, tab: chosen }: Start) {
+  function bring({ query: word, tab: chosen, group: wanted }: Start) {
+    if (wanted && !popup) use(wanted);
     if (!word) {
       if (popup) void tick().then(() => input?.focus());
-      else if (prefs.keyboard) void tick().then(ready);
+      else if (prefs.keyboard && screen.at === 'home') void tick().then(ready);
       return;
     }
     // Chosen on this very screen, only that it was not there yet.
@@ -1862,7 +1915,7 @@
           {:else if screen.at === 'texts'}
             <Texts query={screen.query} {dicts} within={here} onopen={openHit} onbuild={makeTexts} ontry={(q) => { query = q; seekTexts(); }} />
           {:else}
-            <Dicts bind:dicts bind:chosen={managed} {dark} {working} {busy} onadd={add} onrefresh={update} onfolders={() => refresh()} onindex={() => index(true)} onsay={say} oninfo={(d) => { about = d.id; raise('dict'); }} />
+            <Dicts bind:dicts bind:chosen={managed} {dark} {working} {busy} onadd={add} onrefresh={update} onfolders={() => refresh()} onindex={() => index(true)} onsay={say} oninfo={(d) => { about = d.id; raise('dict'); }} onuse={choose} />
           {/if}
         </main>
         {#if screen.at === 'favorites' && main && Ends}
@@ -1962,7 +2015,7 @@
     </Sheet>
   {:else if overlay === 'dict' && chosen}
     <Sheet title={chosen.name} onclose={lower}>
-      <DictInfo dict={chosen} onchange={(all) => joinGroups((dicts = all))} onreindex={() => reindex(chosen!)} onremove={() => remove(chosen!)}
+      <DictInfo dict={chosen} onchange={described} onreindex={() => reindex(chosen!)} onremove={() => remove(chosen!)}
         onwords={() => go({ at: 'headwords', id: chosen!.id, list: new WordList() })}
         onsay={say} />
     </Sheet>

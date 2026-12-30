@@ -126,10 +126,22 @@ impl Engine {
         Ok(self.dicts())
     }
 
+    pub(super) fn clear_texts(&self) {
+        // Whoever makes one right now ends that step first.
+        let mut job = self.job.lock().unwrap_or_else(|e| e.into_inner());
+        *job = None;
+        self.files_for("texts").for_each(|name| self.store.remove(&name));
+        for slot in self.slots.write().unwrap().iter_mut().filter(|s| s.info.texts) {
+            slot.info.texts = false;
+            slot.live = slot.live.as_ref().map(|old| Arc::new(self.live_again(&slot.info, old)));
+        }
+        self.save_catalogue();
+    }
+
     /// Opens a dictionary anew after its files of ours have changed.
     fn reopen(&self, id: &str) -> Result<()> {
         let (mut info, old) = self.live(id)?;
-        let live = Arc::new(self.live_as(&info, old.outlines.clone()));
+        let live = Arc::new(self.live_again(&info, &old));
         info.texts = live.texts().is_some();
         if let Some(slot) = self.slots.write().unwrap().iter_mut().find(|s| s.info.id == id) {
             *slot = Slot { info: Info { enabled: slot.info.enabled, ..info }, live: Some(live) };

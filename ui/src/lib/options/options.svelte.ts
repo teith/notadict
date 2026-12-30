@@ -2,7 +2,7 @@
 // it takes its place in the category and is found by its name, explanation, choices
 // and the words in `find`, all in the language of the interface.
 import type { Component } from 'svelte';
-import { native } from '../backend';
+import { backend, native } from '../backend';
 import { t, type Key } from '../i18n';
 import { languages } from '../languages';
 import { panelOn, prefs, setList, setPanel, type Prefs } from '../settings.svelte.ts';
@@ -24,6 +24,7 @@ import Reset from './Reset.svelte';
 import Scale from './Scale.svelte';
 import TickPower from './TickPower.svelte';
 import TextsLink from './TextsLink.svelte';
+import Updates from './Updates.svelte';
 
 /** What settings can ask the app for. */
 export interface Host {
@@ -132,6 +133,8 @@ export const options: Option[] = [
   { part: 'data', head: 'headStats', name: 'setStats', about: 'setStatsAbout', kind: 'toggle', key: 'stats' },
   { part: 'data', name: 'backup', about: 'backupAbout', find: 'findBackup', kind: 'view', view: Backup, block: true },
   { part: 'data', name: 'resetAll', about: 'resetAllAbout', find: 'findReset', kind: 'view', view: Reset },
+  { part: 'data', head: 'updates', name: 'setUpdates', about: 'setUpdatesAbout', find: 'findUpdates', when: () => !!backend.update, kind: 'toggle', key: 'updates' },
+  { part: 'data', head: 'updates', name: 'updateCheck', find: 'findUpdates', when: () => !!backend.update, kind: 'view', view: Updates },
   { part: 'data', name: 'aboutApp', find: 'findAbout', kind: 'view', view: About, block: true },
 ];
 export const aboutOf = (o: Option) => (typeof o.about === 'function' ? o.about() : o.about);

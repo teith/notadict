@@ -27,6 +27,19 @@ export function cache(key: string, v: unknown) {
   } catch {}
 }
 
+/** What the dictionaries of a group have in common, see rules.ts. An empty list asks for nothing. */
+export interface Rule {
+  from: string[];
+  to: string[];
+  /** The other direction is as good. */
+  both: boolean;
+  kinds: string[];
+  /** Words of the name: one of the first and none of the second. */
+  has: string[];
+  not: string[];
+  formats: string[];
+  sound: boolean;
+}
 export interface Group {
   id: string;
   name: string;
@@ -36,6 +49,10 @@ export interface Group {
   folder?: string;
   /** Made by itself, of all dictionaries of these languages or of this folder: new ones join it, whatever its name is now. */
   auto?: { by: 'folders' | 'languages'; of: string };
+  /** Conditions set by the reader: whatever meets them is in the group. */
+  rule?: Rule;
+  /** Ids that the reader put into a group with conditions by hand. They stay whatever the conditions are. */
+  own?: string[];
   /** Ids that the reader took out of such a group. They do not come back with the next look at the folders. */
   out?: string[];
 }
@@ -85,6 +102,8 @@ const defaults = {
   wikiPictures: false,
   /** The reader was told once that there is such a setting. */
   picturesOffered: false,
+  /** The app looks for new versions of itself. */
+  updates: true,
   tapWord: true,
   /** Two taps on an empty place of an article leave only its dictionary, two more bring back the others. */
   doubleTap: false,
@@ -114,6 +133,8 @@ const defaults = {
   /** There is a side panel, and it has a list of related words. */
   panel: true,
   panelTied: true,
+  /** Related words are wanted without the side panel: the popup has them too. */
+  tiedApart: false,
   /** The reader has opened that list, or asked for it. Before that no dictionary is read for it. */
   tiedUsed: false,
   /** The search in the text of articles is prepared for all dictionaries, but for those with these ids. */
@@ -154,6 +175,8 @@ const defaults = {
   cards: [] as string[],
   /** Id of the group in use; empty for all dictionaries. */
   group: '',
+  /** The languages searched in last, as a group that the app makes up itself. Its id is `lang:en` or `lang:en-ru`. */
+  inLang: null as Group | null,
   /** How the list of dictionaries is shown. The order of search is the reader's own in any case. */
   dictsBy: '' as '' | 'name' | 'date' | 'words',
   /** How open tabs are shown on a phone: a strip above the article or at the bottom, or a number that leads to cards. */
@@ -203,7 +226,7 @@ const defaults = {
 export type Prefs = typeof defaults;
 
 /** Grows when a default changes for those who already have the app. */
-const VERSION = 9;
+const VERSION = 10;
 const kept = load<Partial<Prefs> & { version?: number }>('prefs', {});
 if ((kept.version ?? 0) < 4) delete kept.tabs;
 if ((kept.version ?? 0) < 5) delete kept.holdTab;
@@ -219,22 +242,27 @@ if ((kept.version ?? 0) < 6) {
 // Trial builds turned these on for everybody.
 if (kept.version === 7) delete kept.hideBars;
 if ((kept.version ?? 0) < 9) kept.tiedUsed = !!kept.panelRelated;
+// Trial builds had it off until the reader was asked.
+if ((kept.version ?? 0) < 10) delete kept.updates;
 
 export const prefs: Prefs & { version: number } = $state({ ...defaults, theme: load('theme', ''), ...kept, version: VERSION });
 /** Whether all dictionaries are to be read for related words. */
 export const tiedOn = () => tiedMay() && prefs.tiedUsed;
+/** A side panel that the reader has turned off stays so. */
 export function setTied(on: boolean) {
-  prefs.panelTied = on;
-  if (on) prefs.panel = prefs.tiedUsed = true;
+  if (on) prefs.tiedUsed = true;
+  if (!prefs.panel) prefs.tiedApart = on;
+  if (prefs.panel || on) prefs.panelTied = on;
 }
 /** Whether there is a side panel. Without any list it would be empty. */
 export const panelOn = () => prefs.panel && (prefs.panelWords || prefs.panelTied);
 export function setPanel(on: boolean) {
   prefs.panel = on;
+  prefs.tiedApart = false;
   if (on && !panelOn()) prefs.panelWords = true;
 }
 /** Whether related words are shown anywhere: in the side panel, and in the popup, which has a button for them. */
-export const tiedMay = () => prefs.panel && prefs.panelTied;
+export const tiedMay = () => (prefs.panel || prefs.tiedApart) && prefs.panelTied;
 /** Turns one of its lists on or off. With the last one the panel goes, and comes back with it. */
 export function setList(name: 'panelWords' | 'panelTied', on: boolean) {
   if (!on && !prefs[name === 'panelWords' ? 'panelTied' : 'panelWords']) prefs.panel = false;
@@ -247,9 +275,9 @@ export const tiedSeen = () => prefs.panelTied && (prefs.panelRelated || !prefs.p
 export const allSeen = () => (tiedSeen() ? prefs.panelAllTied : prefs.panelAllWords);
 /** Everything as it comes with the app, but for what belongs to the dictionaries and to the history. */
 export function resetPrefs() {
-  const { groups, group, cards, picturesOffered, swipeTold, historySize } = prefs;
+  const { groups, group, inLang, cards, picturesOffered, swipeTold, historySize } = prefs;
   // A shorter history would lose words with the next one.
-  const kept = { groups, group, cards, picturesOffered, swipeTold, historySize: Math.max(historySize, defaults.historySize) };
+  const kept = { groups, group, inLang, cards, picturesOffered, swipeTold, historySize: Math.max(historySize, defaults.historySize) };
   Object.assign(prefs, JSON.parse(JSON.stringify(defaults)), kept);
 }
 /** The palette of the system. The last one is kept, so that a start does not blink. */

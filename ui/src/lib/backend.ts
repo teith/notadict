@@ -6,6 +6,9 @@ import type { Edges } from './edges.svelte.ts';
 import type { Look } from './settings.svelte.ts';
 import type { SystemDynamicColors, SystemFontInfo } from './theme';
 
+/** How many bytes the files for each purpose take. */
+export type Room = Record<'words' | 'related' | 'texts', number>;
+
 export interface Dict {
   id: string;
   name: string;
@@ -15,8 +18,12 @@ export interface Dict {
   to: string;
   /** The dictionary's own languages, when the user chose others. */
   own: [string, string] | null;
+  /** What the dictionary calls itself, when the user gave it another name. */
+  title: string | null;
   path: string;
   size: number;
+  /** The size of the files with its articles: the main one may only tell about them. 0 when nobody knows yet. */
+  body: number;
   words: number;
   enabled: boolean;
   state: 'new' | 'ready' | 'error';
@@ -43,6 +50,8 @@ export interface DictSettings {
   order: string[];
   off: string[];
   langs: Record<string, [string, string]>;
+  /** Not in backups of 0.8.2 and older. */
+  names?: Record<string, string>;
 }
 export interface Folder {
   id: string;
@@ -92,7 +101,7 @@ interface Methods {
   /** Those that are new among them. Several calls at a time get their work done sooner. */
   index_all: [{ ids: string[] }, Dict[]];
   arrange: [{ order: string[]; off: string[] }, Dict[]];
-  /** What the reader has chosen for dictionaries, for a backup: ids in order, those turned off, languages. */
+  /** What the reader has chosen for dictionaries, for a backup: ids in order, those turned off, languages, names. */
   settings: [{}, DictSettings];
   /** Puts them back. Dictionaries that are not there yet take their places when they come. */
   restore: [DictSettings, Dict[]];
@@ -108,6 +117,12 @@ interface Methods {
   /** Does a part of the work and tells how much is done, 1 when all. */
   index_text: [{ id: string; again?: boolean }, { done: number }];
   forget_text: [{ id: string }, Dict[]];
+  /** The reader searches so deep into phrases from now on, and the indexes are made over for that. May take minutes. */
+  fit: [{ deep: number }, null];
+  /** How many bytes our files take, by what they are for. All 0 where nobody can tell. */
+  room: [{}, Room];
+  /** Deletes what was prepared for all dictionaries. */
+  clear: [{ kind: 'related' | 'texts' }, Room];
   /** Articles of one dictionary without their markup. */
   text: [{ id: string; word: string }, string];
   headwords: [{ id: string; filter?: string; from?: number; limit?: number }, { words: string[]; next: number | null }];
@@ -130,6 +145,8 @@ interface Methods {
   /** Hunspell dictionaries; one without words could not be read. */
   morphology: [{}, { path: string; words: number }[]];
   languages: [{ id: string; from?: string; to?: string }, Dict[]];
+  /** Another name for a dictionary; an empty one brings back its own. */
+  rename: [{ id: string; name: string }, Dict[]];
   files: [{ id: string }, string[]];
   /** What a dictionary tells about itself, as lines of text; `lang` is the language of the reader. */
   about: [{ id: string; lang: string }, string | null];
@@ -156,6 +173,8 @@ export interface Start {
   query?: string;
   /** That word was chosen on the first screen before the page was there: in the tab of this number, or, with 0, among recent words. */
   tab?: number;
+  /** Opened with the icon of this group of dictionaries, or of languages such as `lang:en`, see `pin`. */
+  group?: string;
   popup?: boolean;
   /** Where the popup stands; missing when it takes the whole screen. */
   side?: 'top' | 'bottom';
@@ -201,6 +220,26 @@ export interface Busy {
   stop: string;
 }
 
+/** A version of the app that is newer than this one. */
+export interface Newer {
+  version: string;
+  size: number;
+  /** Where it is on GitHub. */
+  page: string;
+  /** What is new in it, in Markdown. */
+  notes: string;
+}
+export interface Updates {
+  /** Null when this one is the last. */
+  look(): Promise<Newer | null>;
+  /** Loads what was found. */
+  load(): Promise<void>;
+  /** How much of it is there, from 0 to 1. */
+  part(): Promise<number>;
+  /** Has the system ask the reader. Comes back when the reader did not want it: otherwise the app ends. */
+  install(): Promise<void>;
+}
+
 export interface Backend {
   /** Missing when nothing has come with the page. */
   first?: First;
@@ -233,6 +272,8 @@ export interface Backend {
   open(url: string): void;
   /** A picture or a recording from a site, in base64. Fails with the number of the answer when the site refuses. */
   picture(url: string): Promise<string>;
+  /** New versions of the app, where it can load them itself, see updates.svelte.ts. */
+  update?: Updates;
   /** Text from the clipboard. */
   paste(): Promise<string>;
   copy(text: string): Promise<void>;
@@ -280,6 +321,10 @@ export interface Backend {
   askToTell?(): void;
   /** From the popup to the app itself. */
   openMain(word: string): void;
+  /** Offers an icon for the home screen that opens the app in this group; `letters` stand on it, in one line or two. False when there can be none. */
+  pin?(group: string, name: string, letters: string): Promise<boolean>;
+  /** Such icons get the name and the letters that groups have now, by id. Those of groups that are gone say so in the words of `gone`. */
+  keepPins?(names: Record<string, [string, string]>, gone: string): void;
   close(): void;
 }
 
@@ -324,6 +369,15 @@ function heard<K extends keyof Start>(what: K, f: (v: NonNullable<Start[K]>) => 
   return f;
 }
 
+const step = <T,>(step: string) => invoke<T>('update', { step });
+const updates: Updates = {
+  look: () => step<Partial<Newer>>('look').then((r) => (r.version ? (r as Newer) : null)),
+  load: () => step('load'),
+  part: () => step<{ part: number }>('part').then((r) => r.part),
+  install: () => step('install'),
+};
+
+const android = /Android/.test(navigator.userAgent);
 const app: Backend = {
   first: page.first,
   onFirst: (f) => {
@@ -353,7 +407,8 @@ const app: Backend = {
   forgetFolder: (id) => invoke('forget_folder', { id }),
   speak: (text, lang) => invoke('speak', { text, lang }),
   open: (url) => void invoke('open_url', { url }),
-  picture: (url) => (/Android/.test(navigator.userAgent) ? invoke('picture', { url }) : fetchPicture(url)),
+  picture: (url) => (android ? invoke('picture', { url }) : fetchPicture(url)),
+  update: android ? updates : undefined,
   paste: () => invoke('paste'),
   copy: (text) => invoke('copy', { text }),
   share: (title, text) => invoke('share', { title, text }),
@@ -362,7 +417,7 @@ const app: Backend = {
   theme: (dark, color) => void invoke('theme', { dark, color }),
   onQuery: (f) => {
     // The command hands a word over once, so asking too often is harmless.
-    const take = () => app.start().then((s) => s.query && f(s));
+    const take = () => app.start().then((s) => (s.query || s.group) && f(s));
     addEventListener('focus', take);
     document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && take());
   },
@@ -383,6 +438,8 @@ const app: Backend = {
   busy: (work) => invoke('busy', { work }),
   askToTell: () => void invoke('ask_to_tell'),
   openMain: (word) => void invoke('open_main', { word }),
+  pin: android ? (group, name, letters) => invoke('pin', { group, name, letters }) : undefined,
+  keepPins: android ? (names, gone) => void invoke('keep_pins', { names, gone }) : undefined,
   close: () => void invoke('close'),
 };
 
