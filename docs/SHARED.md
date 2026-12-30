@@ -27,9 +27,23 @@ For one language, out of the files that each dictionary has already (`.words`, `
 7. **The mirror** (`Akin`). Words of other languages that are already known to be akin (`fly` and `flight`) are looked up in the dictionaries between the two languages: `fliegen` has the one and `Flug` has the other. Words inside of translations of several words count too. At first the relatives of the other language are guessed from 5 and 6 alone; once its web is there, they come from the web.
 8. **The first look.** For each word its candidates: neighbours in the list, words that it begins or ends with, the same root behind another beginning, whatever takes turns with a part of it, and words with a common text or a mirror text whose letters are not too far apart. 51 numbers are known of each pair, and boosted trees (150 of them, 77 KB) turn them into a belief. Up to 300 relatives of each word are kept, those with a belief of 0.2 and more; with 80 the file is a tenth smaller, but words with hundreds of compounds lose a third of what editors name.
 9. **The second look** (`further`). Up to 16 relatives are asked for theirs. Thirteen numbers: the first belief, the best way through a third word, the next best, the sum of all ways, how many there are, whether the third word is inside of both, and how many letters of the third word both have in the same place. The last one keeps `Haus` and `Tür` apart, which are both in `Haustür`: biologists do the same when they join two proteins through a third one. Then what the two words show by themselves: whether the longer one begins or ends with the other, how long that is and which part of it both begin with. And why the first look believed in the pair, in two steps of four: how many languages and dictionaries speak for it, and how often words that differ in the same way are linked. Without these it trusted a chain of three compounds as much as `erziehen` at `ziehen`. Another 200 small trees.
-10. **The order.** 200 trees with fifteen numbers learned from three questions: which words the editors of Wiktionary name beside a word; with twice the weight, which word it is made of (`decide` at `decision`, `vendre` at `vendeur`), as etymologies and Universal Derivations have it; and which of its relatives are common words, for a reader has more of `beziehen` at `ziehen` than of `Ziehklinge`. The numbers are the beliefs, how long the words are and how they begin, whether an article has the one among the relatives of the other, the two hints of the second look, and how common the word is. The last one is told as the part of the dictionaries that have it, against that of the word asked for, and as its rank among the others of the list, because collections are of all sizes. The word that a word is made of is the first one in 59 % of the lists and among the first three in 82 % (0.8.2: 46 and 66 %; taught by the editors alone, who seldom name it: 42 and 72 %). With the third question 50 % instead of 47 % of the common relatives are among the first ten (0.8.2: 32 %), and hard ones like `Zug` at `ziehen` gain as much, since they are common words. The belief of the trees is taken times that of the second look to the power of four: a stranger among the first words does more harm than a relative further down. Then relatives are of four kinds: the word is in them (`abfliegen`), its beginning is (`flieger`), they are in the word, or they have another form of the root (`Flug`). Each further one of a kind counts for 0.85 of what it would, so that dozens of verbs with a beginning do not keep `Flug` from the front of the list. For 75 % of the words one with another form of the root is among the first 12 (74 % with the trees alone, 70 % with the power alone), and 1.2 of these 12 are strangers instead of 1.7.
+10. **The order.** 200 trees with fifteen numbers learned from three questions: which words the editors of Wiktionary name beside a word; with twice the weight, which word it is made of (`decide` at `decision`, `vendre` at `vendeur`), as etymologies and Universal Derivations have it; and which of its relatives are common words, for a reader has more of `beziehen` at `ziehen` than of `Ziehklinge`. The numbers are the beliefs, how long the words are and how they begin, whether an article has the one among the relatives of the other, the two hints of the second look, and how common the word is. The last one is told as the part of the dictionaries that have it, against that of the word asked for, and as its rank among the others of the list, because collections are of all sizes. The word that a word is made of is the first one in 68 % of the lists and among the first three in 86 % (0.8.2: 50 and 70 %). With the third question 50 % instead of 47 % of the common relatives are among the first ten (0.8.2: 32 %), and hard ones like `Zug` at `ziehen` gain as much, since they are common words. The belief of the trees is taken times that of the second look to the power of four: a stranger among the first words does more harm than a relative further down. Then relatives are of four kinds: the word is in them (`abfliegen`), its beginning is (`flieger`), they are in the word, or they have another form of the root (`Flug`). Each further one of a kind counts for 0.85 of what it would, so that dozens of verbs with a beginning do not keep `Flug` from the front of the list. For 75 % of the words one with another form of the root is among the first 12 (74 % with the trees alone, 70 % with the power alone), and 1.2 of these 12 are strangers instead of 1.7.
 
-Nothing in it is about any language. The trees have been taught on German, French, Polish, Finnish, English, Spanish and Dutch, and are used for all languages.
+Nothing in it is about any language. The trees of the two looks have been taught on German, French, Polish, Finnish, English, Spanish and Dutch, those of the order on Czech, Hungarian, Latin and Turkish too, and they are used for all languages. They are in [`trees`](../research/shared/trees): thresholds and values, no words.
+
+## Together with the lists of 0.8.2
+
+The web and 0.8.2 err in different places, so both have a say in the order: a word at place *i* of the web and *j* of 0.8.2 gets 1 / (10 + i) + ½ / (10 + j), and the web's first word stays first (`research/shared/mixed.py`). Words of the same meaning are joined in the same way, those that only 0.8.2 has included.
+
+| editors' words among the first ten, 1,297 dictionaries | 0.8.2 | web alone | both |
+| --- | --- | --- | --- |
+| English | 0.424 | 0.376 | 0.476 |
+| German | 0.455 | 0.454 | 0.486 |
+| mean of nine languages | 0.405 | 0.459 | 0.492 |
+
+(In this table 0.8.2 counts as much as the web; with half of it hard families lose less.) It needs the `kin` files of 0.8.2. Without them the first ten hold a point and a half less, in English five to seven.
+
+**What is shown.** The list has the words with a belief of 0.65 and more, the others stand folded under “possible”. Of 240 pairs judged by eye 22 % were strangers from 0.5 on, 12 % from 0.65 on, 6 % from 0.8 on. The lists of 0.8.2 had 31 %. Where ten words and more are that sure, 0.5 is enough for one among the first ten of the order: of 34 such pairs judged by eye 19 were right and 13 wrong, as many as from 0.65 on, but of 46 in shorter lists only 16 were right. If the list has fewer than ten words, what is possible stands open below it.
 
 ## Beginnings
 
@@ -65,7 +79,7 @@ A rule of forms has less than 1.5, is in at least 80 % of the cases in one dicti
 
 The rules are learned from all headwords (`forms.rs`). Most forms are not among the words of the web at all, as their entries only lead to others: these get the relatives of the word that the rules lead to. Of those that have an article of their own the file knows whose form they are, and in a list they stand under their word, if it is there. They do not leave the web: a rule may be wrong (`vinzellois` is no form of `vinzel`), and so nothing is lost.
 
-Of 1,335,000 German headwords of the 287 free dictionaries 440,000 are told to be forms, of 1,568,000 French ones 1,197,000, of 2,041,000 Spanish ones 1,868,000. Of the words that editors name as relatives 0.6 %, 1.2 % and 4.1 % are among them, in Spanish mostly verbs in `-arse` and diminutives. In English nothing is a form: its two giant lists have `-like` and `-ness` of any word, but these do not come in tables. The usual way to tell inflection from derivation looks at how words are used in texts ([Haley, Ponti and Goldwater 2024](https://jlm.ipipan.waw.pl/index.php/JLM/article/view/351): right for 89 % of the constructions of 26 languages); this one needs nothing but the lists of words of several dictionaries.
+Of 1,335,000 German headwords of the 287 free dictionaries 432,000 are told to be forms, of 1,568,000 French ones 1,197,000, of 2,041,000 Spanish ones 1,868,000. Of the words that editors name as relatives 0.6 %, 1.2 % and 4.1 % are among them, in Spanish mostly verbs in `-arse` and diminutives. In English nothing is a form: its two giant lists have `-like` and `-ness` of any word, but these do not come in tables. The usual way to tell inflection from derivation looks at how words are used in texts ([Haley, Ponti and Goldwater 2024](https://jlm.ipipan.waw.pl/index.php/JLM/article/view/351): right for 89 % of the constructions of 26 languages); this one needs nothing but the lists of words of several dictionaries.
 
 A second mark is found in what the articles do. The entry `sells` often has no more to say than to lead to `sell`. A headword that a dictionary leads to the article of another one stands under that one as well, if it is known to at most 0.35 of the dictionaries that know the other: `resold` is there for the sake of `resell`, while `strength` is a word of its own though some dictionary leads it to `strong`. With that the editors' words in the English lists stand higher (nDCG 0.489 → 0.521), those of other languages as before.
 
@@ -139,17 +153,51 @@ A first version, behind a switch that is off:
 - **Queue.** A third kind of work in `prepare.svelte.ts`, when no dictionary waits for its own files any more. So ten dictionaries added at once need one round, not ten.
 - **Answer.** `related_all` asks the webs of the languages of the dictionaries that have the word, and keeps the words that one of these dictionaries has, written as it writes them. The groups are `family`, `near` with a part for each meaning (the panel shows the headings of parts already), and a new folded one for what is only possible. What an article names itself as family is always shown. For words that no web knows the list is made as today.
 - **Trees.** Three files, 44 KB packed.
-- **Room.** `kin` is no longer needed for dictionaries that a web covers. It goes in the release after that, when the switch is gone. Until then both are there.
+- **Room.** The webs of 142 dictionaries take 57 MB of 1.23 GB. `kin` (64 MB there) stays, since the order is better with it, see [above](#together-with-the-lists-of-082). `ties` (65 MB) stays, for the webs are made of it.
 - **To watch on phones.** Memory first: with 32 or 64 parts a language needs less at once and takes a little longer. A language that brought the app down several times is left out, as `try_again` does for dictionaries.
 
 ## How it was measured
 
 - **Dictionaries:** 287 free ones of 43 languages (FreeDict, Wiktionaries of reader.dict, WordNet, GCIDE, DPD and others), all prepared by the app itself. A small collection of 69 of them (`small.tsv`) stands for a reader with two to six dictionaries a language.
 - **Words:** 8,099 of 16 languages: hard families that linguists list, common words, rare words.
-- **Who is right:** the families of [Universal Derivations 1.1](https://ufal.mff.cuni.cz/universal-derivations) (DErivBase, CatVar, Démonette, DeriNet and others), etymologies and derived terms of the English Wiktionary, and 645 families of hard cases written down by hand (“ziehen: Zug Bezug …”). They say of some pairs that they are right, but are not complete. So what they do not have was judged by eye: 5,377 pairs, picked at random by belief, by kind and from the front of the lists, with weights that make up for how they were picked.
+- **Who is right:** the families of [Universal Derivations 1.1](https://ufal.mff.cuni.cz/universal-derivations) (DErivBase, CatVar, Démonette, DeriNet and others), etymologies and derived terms of the English Wiktionary, and 645 families of hard cases written down by hand (“ziehen: Zug Bezug …”). They say of some pairs that they are right, but are not complete. So what they do not have was judged by eye: some 6,050 pairs, picked at random by belief, by kind and from the front of the lists, with weights that make up for how they were picked.
 - **Apart:** the numbers for a language come from trees that have not seen it. Russian, Italian, Swedish, Greek and Portuguese were not looked at before everything was fixed.
 - **As in the app:** there the trees will know the languages that somebody has lists for, but not every word. So the words were also put into two halves, never two of a family into different ones (`linguists.py halves`), and each half was asked for with trees that only the other half has taught (`known.sh`). Whether two words are akin the trees tell as well without knowing the language (mean precision 0.789 and 0.793). The order gains, since editors name other words in each language: of what they name the first ten hold in English 0.61 instead of 0.44, in Spanish 0.61 instead of 0.57, in French 0.60 instead of 0.59, in German as before.
 - **Lists:** how many of the words that the editors of the English Wiktionary name as derived or related stand among the first 10, 20, 40 and 80, and nDCG of the first 20. Then the lists of 0.8.2 and of the web mixed, shuffled and judged by eye without knowing whose they are.
+
+## Results
+
+Out of the files that readers have already, with the order of both. The first five languages were looked at once, when everything was fixed.
+
+| first ten, editors' words | 0.8.2 | web |
+| --- | --- | --- |
+| Russian | 0.42 | 0.53 |
+| Greek | 0.38 | 0.48 |
+| Swedish | 0.32 | 0.42 |
+| Italian | 0.30 | 0.38 |
+| Portuguese (four dictionaries) | 0.28 | 0.28 |
+| *mean of these* | *0.34* | *0.42* |
+| French | 0.52 | 0.55 |
+| Spanish | 0.39 | 0.54 |
+| English | 0.45 | 0.54 |
+| German | 0.43 | 0.51 |
+| Dutch | 0.35 | 0.46 |
+| Polish | 0.31 | 0.45 |
+| Hungarian | 0.29 | 0.39 |
+| Latin | 0.14 | 0.30 |
+| Czech | 0.19 | 0.24 |
+| Finnish | 0.19 | 0.22 |
+| Turkish | 0.03 | 0.06 |
+
+The list is taken as a reader sees it, first the sure words and then the possible ones. The sure ones alone hold 0.37 in the five languages (Russian 0.52, Swedish 0.41, Greek 0.44, Italian 0.30, Portuguese 0.20): where dictionaries are few, the web finds words that it is not sure of.
+
+In the five languages the word that a word is made of comes first in 67 % instead of 45 % of the lists, and the first twenty hold 58 % instead of 33 % of the hard families. With the new files (`says`) the mean is 0.44, not enough to ask readers to prepare everything again. Synonyms of the thesauri among the first five, mean of eleven languages: 0.29 and 0.39.
+
+By eye, without knowing whose list it is, nine words in each of the five: right words among the first ten 4.0 and 5.7, strangers 0.7 and 0.5.
+
+Seven large dictionaries put in five times: 99.7 % of the first ten stay the same (86 % if each copy had a vote). Copies of them with each article moved by one word: 92 % stay, and as many are right.
+
+**Where it is weak.** Out of 1,297 dictionaries `Zug` is not at `ziehen` at all, nor `Gesang` at `singen`, though out of 287 free ones `Zug` is the tenth and `Gesang` among what is possible. `Flug` at `fliegen` is the sixth out of the free ones, and only possible (0.32) out of all. `Schluss`, `Sprung`, `Bruch` and `Sprache` stay among the first five. English out of 1,297 dictionaries is behind 0.8.2 (0.376 and 0.424) until both orders are joined.
 
 ## How to repeat it
 
@@ -175,6 +223,13 @@ All scripts are in [`research/shared`](../research/shared). `anew.sh` prepares t
 - Fewer voices where many dictionaries have a pair. The more there are, the oftener strangers have a common translation somewhere: `ziehen` and `zeichnen` are both *draw*. So a pair was judged by what a dozen dictionaries would have said of it, as ecologists compare how many species live in places that were not searched equally long (rarefaction, [Gotelli and Colwell 2001](https://www.uvm.edu/%7Engotelli/manuscriptpdfs/EcologyLetters4p379.pdf)). Out of 1,297 dictionaries the first ten held 0.452 of what editors name, without it 0.454, and the first forty 0.630 and 0.658 of the hard families; out of the free ones 0.474 and 0.475, 0.687 and 0.698.
 - An order that does not know how many dictionaries there are: as good on other collections, and not better.
 - The order with more numbers of the first look (.467 → .475), and which article names a relative, and how many do: that one of them does is all that counts.
+
+- At most so many dictionaries for a language, those of the greatest worth (weight times facts, each further one of the same other language counting for less; knob `sources`). Out of 1,297 dictionaries, six languages, without a limit and with 150, 80 and 40: first ten 0.503, 0.502, 0.501, 0.501; hard families among the first forty 0.648, 0.647, 0.650, 0.635. With 40 `Zug` comes to place 19 at `ziehen`, `Gesang` does not come at all. Times could not be compared, the Mac was busy.
+- Trees taught on two halves, both asked: not better than one set.
+
+## Phrases
+
+Readers ask for `put up with` at `tolerate`. The web takes single headwords only, so there are none in it. With phrases as headwords and texts, by the same count of languages (Python, free dictionaries, not in the program, not measured in time or room): `tolerate` → `put up with` (14 languages), `postpone` → `put off` (15), `cancel` → `call off` (5), `investigate` → `look into` (5), `sterben` → `ums Leben kommen` (3). With three languages or more 9,587 English words have at least one. Of 71 such pairs of words picked at random some 7 were wrong and 11 only another spelling (`sickbay`, `sick bay`). They would stand in a group of their own.
 
 ## What else the web is good for
 
