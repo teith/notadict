@@ -101,6 +101,8 @@
  "iconBad": "Impossible d’utiliser cette image",
  "setSwipeTab": "Balayer depuis un mot l’ouvre dans un nouvel onglet",
  "setSwipeTabAbout": "Posez le doigt sur n’importe quel mot de l’article, pas seulement un lien, et balayez à gauche. Le mot est mis en évidence et s’ouvre quand vous levez le doigt.",
+ "setSwipePhrase": "Balayer depuis le texte sélectionné l’ouvre en entier",
+ "setSwipePhraseAbout": "Sélectionnez quelques mots par un appui long, posez le doigt sur la sélection et balayez à gauche. L’expression s’ouvre dans un nouvel onglet. Balayer depuis un seul mot fonctionne comme avant.",
  "setEachTab": "Chaque mot dans son propre onglet",
  "setEachTabAbout": "Sinon, le nouveau mot remplace le précédent dans le même onglet.",
  "setBehind": "Ouvrir les onglets en arrière-plan",

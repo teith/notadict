@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+**Articles**
+- You can open a whole phrase in a new tab with a swipe: select a few words, put your finger on them and swipe left. This is off by default: Settings → Touch and buttons → "Swipe from selected text to open all of it". Turn on the swipe from a word first.
+
 ## 0.8.2
 
 **Side panel: all dictionaries together**

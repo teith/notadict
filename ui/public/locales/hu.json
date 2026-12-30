@@ -101,6 +101,8 @@
  "iconBad": "Ez a kép nem használható",
  "setSwipeTab": "A szóról induló húzás új lapon nyitja meg",
  "setSwipeTabAbout": "Tegye az ujját a szócikk bármelyik szavára, nem csak hivatkozásra, és húzza balra. A szó kiemelve látszik, és az ujja felemelésekor nyílik meg.",
+ "setSwipePhrase": "A kijelölt szövegről induló húzás az egészet megnyitja",
+ "setSwipePhraseAbout": "Jelöljön ki néhány szót hosszú nyomással, tegye az ujját a kijelölésre, és húzza balra. A kifejezés új lapon nyílik meg. Az egy szóról induló húzás a régi módon működik.",
  "setEachTab": "Minden szó saját lapon",
  "setEachTabAbout": "Egyébként az új szó ugyanazon a lapon felváltja az előzőt.",
  "setBehind": "Lapok megnyitása a háttérben",

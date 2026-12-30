@@ -101,6 +101,8 @@
  "iconBad": "Dieses Bild kann nicht verwendet werden",
  "setSwipeTab": "Wischen ab einem Wort öffnet es in neuem Tab",
  "setSwipeTabAbout": "Finger auf ein beliebiges Wort im Artikel legen, nicht nur auf einen Link, und nach links wischen. Das Wort wird hervorgehoben und öffnet sich beim Loslassen.",
+ "setSwipePhrase": "Wischen ab markiertem Text öffnet ihn ganz",
+ "setSwipePhraseAbout": "Mit langem Drücken mehrere Wörter markieren, den Finger auf die Markierung legen und nach links wischen. Die Wendung öffnet sich in einem neuen Tab. Das Wischen ab einem einzelnen Wort funktioniert wie bisher.",
  "setEachTab": "Jedes Wort in eigenem Tab",
  "setEachTabAbout": "Sonst ersetzt ein neues Wort das vorige im selben Tab.",
  "setBehind": "Tabs im Hintergrund öffnen",
