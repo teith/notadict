@@ -179,16 +179,18 @@ impl Pieces {
     pub fn word<'a>(&self, w: &'a [u16]) -> Cut<'a> {
         let word = &w[..w.len().min(LONG)];
         let n = word.len();
-        let costs: Vec<Vec<(usize, f32)>> = (0..n).map(|i| self.from(word, i).collect()).collect();
+        // What the stretch from one place to another costs.
+        let mut costs = [[0f32; LONG + 1]; LONG];
         let (mut to, mut from) = (vec![f32::MAX; n + 1], vec![0.0; n + 1]);
         to[0] = 0.0;
         for i in 0..n {
-            for (j, c) in &costs[i] {
-                to[*j] = to[*j].min(to[i] + c);
+            for (j, c) in self.from(word, i) {
+                costs[i][j] = c;
+                to[j] = to[j].min(to[i] + c);
             }
         }
         for i in (0..n).rev() {
-            from[i] = costs[i].iter().map(|(j, c)| c + from[*j]).fold(f32::MAX, f32::min);
+            from[i] = (i + 1..=n).map(|j| costs[i][j] + from[j]).fold(f32::MAX, f32::min);
         }
         Cut { word, to, from }
     }

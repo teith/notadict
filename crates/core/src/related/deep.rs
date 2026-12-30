@@ -4,7 +4,7 @@
 use super::{
     families::{self, Families, Kindred, Mates, Sums},
     family::Map,
-    laws::Laws,
+    laws::{Laws, Taken},
     origins::{self, Origins},
     shared::{self as net, done, Hints, Item, Kins, Rows, Tongue, Voice, Ways},
     stretch::{self, Stretches},
@@ -62,24 +62,30 @@ pub struct Deep<'a> {
     /// Places of some numbers.
     at: [usize; 4],
 }
+/// So many words that others were laid beside stay as they were taken apart: the next words have mostly the same relatives.
+const KEPT: usize = 4096;
 /// Two words that are laid side by side, one of them beside many others.
-pub struct Sides {
+pub struct Sides<'a> {
     one: Mates,
     two: Mates,
     sums: [Sums; 2],
     ways: Map<Ways>,
     origin: origins::Side,
+    own: Taken<'a>,
+    taken: Vec<Option<(u32, Taken<'a>)>>,
 }
 impl<'a> Deep<'a> {
     pub fn new(t: &'a Tongue, rows: &'a Rows, l: &'a Learned) -> Deep<'a> {
         Deep { t, rows, l, at: [place("r1", &net::NAMES), place("r2", &net::NAMES), place("none_of", &net::NAMES), place("fnone", &families::NAMES)] }
     }
-    pub fn sides(&self) -> Sides {
+    pub fn sides(&self) -> Sides<'a> {
         let n = self.t.words.len();
-        Sides { one: Mates::new(n), two: Mates::new(n), sums: [self.l.kindred[0].sums(), self.l.kindred[1].sums()], ways: Map::default(), origin: origins::Side::default() }
+        let sums = [self.l.kindred[0].sums(), self.l.kindred[1].sums()];
+        Sides { one: Mates::new(n), two: Mates::new(n), sums, ways: Map::default(), origin: origins::Side::default(), own: self.l.laws.take(&[]), taken: (0..KEPT).map(|_| None).collect() }
     }
     /// Turns to a word that others are laid beside. `wanted`: these.
-    pub fn turn(&self, s: &mut Sides, w: u32, wanted: impl Fn(u32) -> bool) {
+    pub fn turn(&self, s: &mut Sides<'a>, w: u32, wanted: impl Fn(u32) -> bool) {
+        s.own = self.l.laws.take(self.t.words.get(w as usize));
         s.one.turn(self.rows, w);
         self.l.kindred.iter().zip(&mut s.sums).for_each(|(k, sums)| k.turn(self.rows, sums, w));
         self.l.origins.turn(&mut s.origin, w);
@@ -90,7 +96,7 @@ impl<'a> Deep<'a> {
         s.ways.iter().map(|(c, e)| (*c as u32, s.one.find(self.rows, *c as u32).map_or(net::UNSEEN, |f| f.0), e.best))
     }
     /// `w`: the word that is turned to, `item`: what the first look has seen of another one.
-    pub fn numbers(&self, s: &mut Sides, w: u32, item: &Item) -> [f32; NUMBERS] {
+    pub fn numbers(&self, s: &mut Sides<'a>, w: u32, item: &Item) -> [f32; NUMBERS] {
         let (t, c) = (self.t, item.word);
         s.two.turn(self.rows, c);
         let shared = s.one.shared(&s.two, t, self.rows);
@@ -103,7 +109,12 @@ impl<'a> Deep<'a> {
         put(&item.x);
         // Those that no list has are not believed in.
         let believed = if shared.p > 0.0 { (shared.p, item.hints) } else { (net::UNSEEN, Hints::default()) };
-        put(&t.way(w, c, believed.0, believed.1, s.ways.get(&(c as u64)).copied().unwrap_or_default(), &self.l.laws));
+        let kept = &mut s.taken[c as usize % KEPT];
+        if kept.as_ref().is_none_or(|k| k.0 != c) {
+            *kept = Some((c, self.l.laws.take(t.words.get(c as usize))));
+        }
+        let other = &kept.as_ref().unwrap().1;
+        put(&t.way(&s.own, other, believed.0, believed.1, s.ways.get(&(c as u64)).copied().unwrap_or_default(), &self.l.laws));
         let close = self.l.kindred[0].numbers(self.rows, &mut s.sums[0], c, &shared);
         put(&close);
         put(&self.l.kindred[1].numbers(self.rows, &mut s.sums[1], c, &shared));

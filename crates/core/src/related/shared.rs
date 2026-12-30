@@ -5,8 +5,8 @@
 //! which dictionaries are copies of one another, and what other languages do with the same meanings.
 
 use super::{
-    family::{self, common, grown, is_vowel, mix, sum, turned, weighed, Map, Rules, Seen, Way, Words, AFTER, BASE, BEFORE, LONG, PART, SHORT},
-    laws::Laws,
+    family::{self, common, grown, is_vowel, mix, sum, turned, weighed, Map, Rules, Texts, Seen, Way, Words, AFTER, BASE, BEFORE, LONG, PART, SHORT},
+    laws::{Laws, Taken},
     radicals::Radicals,
     twins::Twins,
 };
@@ -385,6 +385,28 @@ impl<T: Copy + Default> Pairs<T> {
         all().for_each(|(a, b, t)| put(a, b, t));
         Pairs { at, to, with }
     }
+    /// Pairs that are to be found from the first one alone. `f`: puts down those of some first ones, in order.
+    pub fn one_way(words: usize, threads: usize, f: impl Fn(Range<u32>, &mut Vec<(u32, u32, T)>) + Sync) -> Self
+    where
+        T: Send,
+    {
+        const PIECE: usize = 1024;
+        let mut parts = gather(share(threads, words.div_ceil(PIECE), 1, || (Vec::new(), Vec::new()), |(parts, all), i| {
+            all.clear();
+            f((i * PIECE) as u32..((i + 1) * PIECE).min(words) as u32, all);
+            parts.push((i, all.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>(), all.iter().map(|x| x.2).collect::<Vec<_>>()));
+        }).into_iter().map(|p| p.0).collect());
+        parts.sort_unstable_by_key(|p| p.0);
+        let n = parts.iter().map(|p| p.1.len()).sum();
+        let (mut at, mut to, mut with) = (vec![0u32; words + 1], Vec::with_capacity(n), Vec::with_capacity(n));
+        for (_, pairs, t) in parts {
+            pairs.iter().for_each(|p| at[p.0 as usize + 1] += 1);
+            to.extend(pairs.into_iter().map(|p| p.1));
+            with.extend(t);
+        }
+        (0..words).for_each(|i| at[i + 1] += at[i]);
+        Pairs { at, to, with }
+    }
     fn range(&self, w: u32) -> Range<usize> {
         self.at[w as usize] as usize..self.at[w as usize + 1] as usize
     }
@@ -433,11 +455,13 @@ pub struct Turns {
     id: Map<u32>,
     others: Map<Vec<Other>>,
     /// Usual beginnings, the first one is none at all, and how often they take turns before the same root.
-    starts: HashMap<Vec<u16>, u8>,
+    starts: Texts<Vec<u16>, u8>,
     beside: Vec<(f32, f32)>,
-    /// Words by what is behind such a beginning: 35 bits of the hash, the number of the word, that of the beginning.
+    /// Words by what is behind such a beginning: 35 bits of the hash, the number of the word, that of the beginning. And where those with
+    /// the same first bits begin, some four each.
     roots: Vec<u64>,
     index: Vec<u32>,
+    bits: u32,
 }
 /// Beginnings beside "none".
 const STARTS: usize = 120;
@@ -523,10 +547,10 @@ impl Turns {
             }
         }));
         roots.sort_unstable();
-        // By the first sixteen bits.
-        self.index = vec![0; (1 << 16) + 1];
-        roots.iter().for_each(|r| self.index[(r >> 48) as usize + 1] += 1);
-        (0..1 << 16).for_each(|i| self.index[i + 1] += self.index[i]);
+        self.bits = roots.len().max(8).ilog2() - 2;
+        self.index = vec![0; (1 << self.bits) + 1];
+        roots.iter().for_each(|r| self.index[(r >> (64 - self.bits)) as usize + 1] += 1);
+        (0..1 << self.bits).for_each(|i| self.index[i + 1] += self.index[i]);
         let n = STARTS + 1;
         self.beside = vec![(0.0, 0.0); n * n];
         for g in roots.chunk_by(|a, b| a >> (ID + START) == b >> (ID + START)).filter(|g| (2..=300).contains(&g.len())) {
@@ -546,10 +570,9 @@ impl Turns {
     /// Words that have this root behind some usual beginning or behind none, with the number of that.
     fn with_root(&self, hash: u64) -> impl Iterator<Item = (u32, u8)> + '_ {
         let k = root(hash);
-        let shard = (k >> (35 - 16)) as usize;
+        let shard = (k >> (35 - self.bits)) as usize;
         let part = &self.roots[self.index[shard] as usize..self.index[shard + 1] as usize];
-        let from = part.partition_point(|r| r >> (ID + START) < k);
-        part[from..].iter().take_while(move |r| **r >> (ID + START) == k).map(|r| parts(*r))
+        part.iter().skip_while(move |r| **r >> (ID + START) < k).take_while(move |r| **r >> (ID + START) == k).map(|r| parts(*r))
     }
     /// How many times two words differ as these do, and how many of those have a text in common; `own`: what this
     /// pair itself has added to that.
@@ -944,7 +967,7 @@ struct Start {
 /// Finds them: "ver" leaves a word far oftener than "vel" does. "con" often leaves none, but "ceive" stands behind "re" and
 /// "de" too, and nothing like that is behind "st" or "ch". Short rests are words by chance more often than long ones, so each
 /// length has its own chance, and what all lengths say is put together as Mantel and Haenszel do it.
-fn beginnings(words: &Words, table: &Table, threads: usize) -> HashMap<Vec<u16>, Start> {
+fn beginnings(words: &Words, table: &Table, threads: usize) -> Texts<Vec<u16>, Start> {
     /// So many words are looked at, and so many beginnings are kept: the ones with the most words behind them.
     const SAMPLE: usize = 200_000;
     const MOST: usize = 300;
@@ -1035,7 +1058,7 @@ pub struct Tongue {
     rules: Rules,
     table: Table,
     /// Usual beginnings, and which of them each word has, see [`lengths`].
-    usual: HashMap<Vec<u16>, Start>,
+    usual: Texts<Vec<u16>, Start>,
     strips: Vec<u8>,
     /// Where each word may be cut so that a word is left, and how many words end with it.
     tails: Vec<u64>,
@@ -1633,36 +1656,60 @@ impl Tongue {
     }
 }
 
-/// Boosted trees as research/shared/learn.py writes them.
+/// Boosted trees as `research/shared/teach.cpp` writes them. No tree is walked down: each number is laid beside all limits that the trees have for
+/// it, the lowest first, and each one that it passes strikes out the leaves on the other side. The first leaf that is left of a tree is the one
+/// that it would have led to. That is four times as quick ([QuickScorer](https://doi.org/10.1145/2766462.2767733)).
 pub struct Trees {
     base: f32,
-    roots: Vec<u32>,
-    nodes: Vec<Node>,
+    trees: usize,
+    /// The numbers that are asked for, and where the limits of each end.
+    numbers: Vec<(usize, usize)>,
+    limits: Vec<Limit>,
+    /// What each leaf adds, [`LEAVES`] places for each tree.
+    leaves: Vec<f32>,
 }
-struct Node {
-    /// What is asked, or less than 0 for a leaf.
-    of: i32,
-    /// Up to which value it goes to the left, or what the leaf adds.
-    value: f32,
-    next: [u32; 2],
+struct Limit {
+    to: f32,
+    tree: u32,
+    /// The leaves that are left beyond it.
+    left: u32,
 }
-/// Beyond these odds nothing changes any more.
-const CLEAR: f32 = 7.0;
+/// A tree has so many leaves at most.
+const LEAVES: usize = 32;
+/// And so many trees there are at most.
+const TREES: usize = 256;
 impl Trees {
     pub fn read(text: &str) -> Option<Trees> {
+        /// Puts down the leaves below a node from the left to the right and answers which ones they are.
+        fn below(nodes: &[[f32; 5]], at: usize, tree: usize, leaves: &mut Vec<f32>, limits: &mut Vec<(usize, Limit)>) -> Option<u32> {
+            let [of, to, left, right, leaf] = *nodes.get(at)?;
+            if of < 0.0 {
+                leaves.push(leaf);
+                return 1u32.checked_shl((leaves.len() - tree * LEAVES) as u32 - 1);
+            }
+            let one = below(nodes, left as usize, tree, leaves, limits)?;
+            let two = below(nodes, right as usize, tree, leaves, limits)?;
+            limits.push((of as usize, Limit { to, tree: tree as u32, left: !one }));
+            Some(one | two)
+        }
         let mut parts = text.split_ascii_whitespace();
         let mut num = || parts.next()?.parse::<f32>().ok();
-        let (base, n) = (num()?, num()?);
-        let (mut roots, mut nodes) = (Vec::new(), Vec::<Node>::new());
-        for _ in 0..n as usize {
-            let at = nodes.len() as u32;
-            roots.push(at);
-            for _ in 0..num()? as usize {
-                let [of, up_to, left, right, leaf] = [num()?, num()?, num()?, num()?, num()?];
-                nodes.push(Node { of: of as i32, value: if of < 0.0 { leaf } else { up_to }, next: [at + left as u32, at + right as u32] });
+        let (base, trees) = (num()?, num()? as usize);
+        let (mut leaves, mut all) = (Vec::new(), Vec::new());
+        for tree in 0..trees {
+            let nodes = (0..num()? as usize).map(|_| Some([num()?, num()?, num()?, num()?, num()?])).collect::<Option<Vec<_>>>()?;
+            below(&nodes, 0, tree, &mut leaves, &mut all)?;
+            leaves.resize((tree + 1) * LEAVES, 0.0);
+        }
+        all.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.to.total_cmp(&b.1.to)));
+        let mut numbers: Vec<(usize, usize)> = Vec::new();
+        for (i, (of, _)) in all.iter().enumerate() {
+            match numbers.last_mut().filter(|n| n.0 == *of) {
+                Some(n) => n.1 = i + 1,
+                None => numbers.push((*of, i + 1)),
             }
         }
-        Some(Trees { base, roots, nodes })
+        (trees <= TREES).then(|| Trees { base, trees, numbers, limits: all.into_iter().map(|x| x.1).collect(), leaves })
     }
     /// Those of the app: for the first look, for words that only a third one leads to, for the order, and for another look with all
     /// that families have in common. Made by `research/shared/teach.cpp`.
@@ -1678,19 +1725,16 @@ impl Trees {
     }
     /// The logarithm of the odds.
     pub fn odds(&self, x: &[f32]) -> f32 {
-        let mut sum = self.base;
-        for (i, root) in self.roots.iter().enumerate() {
-            // What is this clear stays so.
-            if i & 31 == 0 && sum.abs() > CLEAR {
-                break;
+        let mut left = [u32::MAX; TREES];
+        let mut from = 0;
+        for (of, end) in &self.numbers {
+            let x = x[*of];
+            for l in self.limits[from..*end].iter().take_while(|l| x > l.to) {
+                left[l.tree as usize % TREES] &= l.left;
             }
-            let mut n = &self.nodes[*root as usize];
-            while n.of >= 0 {
-                n = &self.nodes[n.next[(x[n.of as usize] > n.value) as usize] as usize];
-            }
-            sum += n.value;
+            from = *end;
         }
-        sum
+        left[..self.trees].iter().zip(self.leaves.chunks_exact(LEAVES)).fold(self.base, |sum, (l, leaves)| sum + leaves[l.trailing_zeros() as usize % LEAVES])
     }
     pub fn part(&self, x: &[f32]) -> f32 {
         1.0 / (1.0 + (-self.odds(x)).exp())
@@ -1727,6 +1771,7 @@ impl Hints {
     }
 }
 /// Relatives of each word, the likeliest first: their [`Hints`], how many [`step`]s are missing, and the number of the word.
+#[derive(Default)]
 pub struct Rows {
     at: Vec<u32>,
     to: Vec<u32>,
@@ -1890,11 +1935,12 @@ impl Ways {
     }
     /// [`WAYS`] of the words `x` and `y`. `p`: how likely the two were by themselves, `inside`: in how many of them the third
     /// word is.
-    pub fn numbers(&self, p: f32, inside: u8, hints: Hints, x: &[u16], y: &[u16], laws: &Laws) -> [f32; 21] {
+    pub fn numbers(&self, p: f32, inside: u8, hints: Hints, one: &Taken, two: &Taken, laws: &Laws) -> [f32; 21] {
+        let (x, y) = (one.word, two.word);
         let (long, short) = if y.len() > x.len() { (y, x) } else { (x, y) };
         let least = short.len() as f32;
         let [voice, rule] = hints.numbers();
-        let [vowels, after, gain, rare, rest, own, first, last] = laws.numbers(x, y);
+        let [vowels, after, gain, rare, rest, own, first, last] = laws.numbers(one, two);
         let [begins, ends] = [long.starts_with(short), long.ends_with(short)].map(|b| b as u8 as f32);
         let alike = common(x, y) as f32 / least;
         [p, self.best, self.second, self.sum.min(6.0), self.many.min(10) as f32, inside as f32, self.over as f32, begins, ends, alike, least, voice, rule, vowels, after, gain, rare, rest, own, first, last]
@@ -1922,10 +1968,9 @@ impl Tongue {
         }
     }
     /// [`WAYS`] of two words. `p`: how likely they were by themselves.
-    pub fn way(&self, w: u32, c: u32, p: f32, hints: Hints, e: Ways, laws: &Laws) -> [f32; 21] {
-        let (x, y) = (self.words.get(w as usize), self.words.get(c as usize));
+    pub fn way(&self, x: &Taken, y: &Taken, p: f32, hints: Hints, e: Ways, laws: &Laws) -> [f32; 21] {
         let third = self.words.get(e.by as usize);
-        let inside = if e.best > 0.0 { has(x, third) as u8 + has(y, third) as u8 } else { 0 };
+        let inside = if e.best > 0.0 { has(x.word, third) as u8 + has(y.word, third) as u8 } else { 0 };
         e.numbers(p, inside, hints, x, y, laws)
     }
     /// In how many of the dictionaries a word is, and how many of the sources say something of it, both as parts.
@@ -1997,7 +2042,8 @@ mod tests {
         // The likelier one of two that say something of the same words counts, with its hints.
         let rows = Rows::new(&t, vec![Rows::pack(0, 1, 0.5, Hints(15)), Rows::pack(1, 0, 0.9, Hints(5)), Rows::pack(2, 1, 0.3, Hints(8))], 10, 1);
         assert_eq!(rows.of(1).zip(rows.hints(1)).map(|((c, p), h)| (c, (p * 10.0).round(), h)).collect::<Vec<_>>(), [(0, 9.0, Hints(5)), (2, 3.0, Hints(8))]);
-        let x = Ways::default().numbers(UNSEEN, 0, Hints(6), t.words.get(1), t.words.get(0), &Laws::default());
+        let laws = Laws::default();
+        let x = Ways::default().numbers(UNSEEN, 0, Hints(6), &laws.take(t.words.get(1)), &laws.take(t.words.get(0)), &laws);
         assert_eq!(x[7..15], [0.0, 1.0, 0.0, 4.0, 2.0, 1.0, -1.0, -1.0]);
     }
 

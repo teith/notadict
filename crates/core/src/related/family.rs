@@ -33,6 +33,29 @@ impl Hasher for Plain {
 }
 pub(super) type Map<V> = HashMap<u64, V, BuildHasherDefault<Plain>>;
 
+/// For keys of some letters.
+#[derive(Default)]
+pub struct Quick(u64);
+impl Hasher for Quick {
+    fn finish(&self) -> u64 {
+        mix(self.0)
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes.chunks(8) {
+            let mut n = [0; 8];
+            n[..b.len()].copy_from_slice(b);
+            self.write_u64(u64::from_le_bytes(n));
+        }
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(29) ^ n).wrapping_mul(BASE);
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.write_u64(n as u64);
+    }
+}
+pub(super) type Texts<K, V> = HashMap<K, V, BuildHasherDefault<Quick>>;
+
 pub(super) const BASE: u64 = 0x9e37_79b9_7f4a_7c15;
 pub(super) fn mix(h: u64) -> u64 {
     let h = (h ^ (h >> 32)).wrapping_mul(0xd6e8_feb8_6659_fd93);
@@ -173,11 +196,11 @@ fn log(x: f32) -> f32 {
 #[derive(Default)]
 pub struct Rules {
     /// Pairs of endings after a beginning.
-    ends: Vec<u64>,
+    ends: Sorted,
     /// Beginnings that may be put before a word or taken away.
-    starts: Vec<u64>,
+    starts: Sorted,
     /// How likely a letter is after two others, from the beginning of words and from their end.
-    letters: Vec<u64>,
+    letters: Sorted,
     /// Letters that join two words into one, as "s" and "en" in German.
     pub(super) joints: Vec<Vec<u16>>,
     /// Which part of the longer words are two other words, as a logarithm: a third in German, one in fifty in French.
@@ -186,14 +209,32 @@ pub struct Rules {
     size: u32,
 }
 const LOW: u64 = 0xffff;
-fn table(rows: impl Iterator<Item = (u64, [u8; 2])>) -> Vec<u64> {
+/// Hashes in their order, and where those with the same first bits begin: some four each.
+#[derive(Default)]
+struct Sorted {
+    all: Vec<u64>,
+    first: Vec<u32>,
+    shift: u32,
+}
+impl Sorted {
+    /// `all`: in their order.
+    fn new(all: Vec<u64>) -> Sorted {
+        let bits = all.len().max(8).ilog2() - 2;
+        let mut first = vec![0; (1 << bits) + 1];
+        all.iter().for_each(|x| first[(x >> (64 - bits)) as usize + 1] += 1);
+        (0..1 << bits).for_each(|i| first[i + 1] += first[i]);
+        Sorted { all, first, shift: 64 - bits }
+    }
+    fn get(&self, key: u64) -> Option<[u8; 2]> {
+        let at = (key >> self.shift) as usize;
+        let some = &self.all[*self.first.get(at)? as usize..self.first[at + 1] as usize];
+        some.iter().find(|x| **x & !LOW == key & !LOW).map(|x| (*x as u16).to_le_bytes())
+    }
+}
+fn table(rows: impl Iterator<Item = (u64, [u8; 2])>) -> Sorted {
     let mut out: Vec<u64> = rows.map(|(k, v)| k & !LOW | u16::from_le_bytes(v) as u64).collect();
     out.sort_unstable();
-    out
-}
-fn find(table: &[u64], key: u64) -> Option<[u8; 2]> {
-    let i = table.partition_point(|x| *x < key & !LOW);
-    table.get(i).filter(|x| **x & !LOW == key & !LOW).map(|x| (*x as u16).to_le_bytes())
+    Sorted::new(out)
 }
 /// Logarithms take a byte in a file.
 fn small(x: f32) -> u8 {
@@ -429,7 +470,7 @@ fn backwards(words: &Words) -> Vec<u32> {
 
 impl Rules {
     pub fn end(&self, stem: usize, a: &[u16], b: &[u16]) -> Seen {
-        Self::seen(find(&self.ends, turn(stem, mix(sum(a)), mix(sum(b)))))
+        Self::seen(self.ends.get(turn(stem, mix(sum(a)), mix(sum(b)))))
     }
     /// How often two words took turns as these do, and among how many words.
     pub fn turns(&self, a: &[u16], b: &[u16]) -> (f32, f32) {
@@ -439,7 +480,7 @@ impl Rules {
     }
     /// `start` before words of some length.
     pub fn start(&self, start: &[u16], rest: usize) -> Seen {
-        Self::seen(find(&self.starts, key(level(rest) as u64 + 1, mix(sum(start)), 0)))
+        Self::seen(self.starts.get(key(level(rest) as u64 + 1, mix(sum(start)), 0)))
     }
     /// How many words would begin (or end) with these letters by chance, as a logarithm.
     pub fn crowd(&self, part: &[u16], back: bool) -> f32 {
@@ -447,7 +488,7 @@ impl Rules {
         let mut sum = (self.size as f32).ln();
         for i in 0..part.len() {
             let c = if back { part[part.len() - 1 - i] } else { part[i] };
-            sum -= find(&self.letters, three(back, two[0], two[1], c)).map_or(8.0, |x| x[0] as f32 / 20.0);
+            sum -= self.letters.get(three(back, two[0], two[1], c)).map_or(8.0, |x| x[0] as f32 / 20.0);
             two = [two[1], c];
         }
         sum
@@ -458,7 +499,7 @@ impl Rules {
         let mut two = [0u16; 2];
         for i in 0..word.len().min(LONG) {
             let c = if back { word[word.len() - 1 - i] } else { word[i] };
-            out[i + 1] = out[i] - find(&self.letters, three(back, two[0], two[1], c)).map_or(8.0, |x| x[0] as f32 / 20.0);
+            out[i + 1] = out[i] - self.letters.get(three(back, two[0], two[1], c)).map_or(8.0, |x| x[0] as f32 / 20.0);
             two = [two[1], c];
         }
         out
@@ -476,7 +517,7 @@ impl Rules {
             out.push(j.len() as u8);
             j.iter().for_each(|c| out.extend(c.to_le_bytes()));
         }
-        for t in [&self.ends, &self.starts, &self.letters] {
+        for t in [&self.ends.all, &self.starts.all, &self.letters.all] {
             out.extend((t.len() as u32).to_le_bytes());
             t.iter().for_each(|x| out.extend(x.to_le_bytes()));
         }
@@ -501,7 +542,7 @@ impl Rules {
             let n = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
             *t = take(n.checked_mul(8)?)?.chunks(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect();
         }
-        let [ends, starts, letters] = tables;
+        let [ends, starts, letters] = tables.map(Sorted::new);
         Some(Rules { ends, starts, letters, joints, compounds, size })
     }
 }

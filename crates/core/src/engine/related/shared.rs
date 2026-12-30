@@ -731,7 +731,7 @@ impl Engine {
             for _ in 0..net::knob("again", 1.0) as usize {
                 let learned = learned(t, &first, &sources(r, lang, akin), &marks, threads);
                 let pairs = again(t, &first, &learned, &told, &trees, &(0..n as u32), threads);
-                drop(learned);
+                drop((learned, std::mem::take(&mut first)));
                 first = Rows::new(t, gather(pairs), net::knob("keep", KEEP) as usize, threads);
                 first.mark(t, threads);
                 done(&format!("{lang}: {} relatives after another one", first.len()));

@@ -257,16 +257,17 @@ impl Engine {
                 now.at += 1;
                 return Ok(true);
             }
+            // What the first look has found takes much room, and new rows and the file do as well.
+            let over = now.first.take().is_some();
             let mut rows = Rows::new(t, gather(std::mem::take(&mut now.pairs)), KEEP as usize, threads);
             rows.mark(t, threads);
-            if now.first.is_none() {
+            if !over {
                 let learned = learned(t, &rows, &sources(&now.ready, &now.lang, &w.akin), &[], threads);
                 (now.first, now.at) = (Some((rows, learned)), 0);
                 return Ok(true);
             }
             let Some(now) = w.now.take() else { return Ok(true) };
-            let first = rows;
-            let file = self.file(&now.ready, &now.lang, &w.akin, &w.dicts, &first, threads);
+            let file = self.file(&now.ready, &now.lang, &w.akin, &w.dicts, &rows, threads);
             self.store.put(&name_of(&now.lang), &file)?;
             self.woven(w, &now.lang, true)?;
             w.done += 2.0;

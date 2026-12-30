@@ -455,6 +455,7 @@ impl Web {
             thirds.insert(m.word, third.encode_utf16().collect());
         }
         let x: Vec<u16> = word.encode_utf16().collect();
+        let taken = self.laws.take(&x);
         let mut all: Vec<(u32, f32, bool, Hints, Ways)> = row.iter().map(|(r, _)| (r.word, r.likely, r.named, r.hints, ways.remove(&(r.word as u64)).unwrap_or_default())).collect();
         all.extend(ways.iter().filter(|(_, e)| e.best >= NEW).map(|(c, e)| (*c as u32, UNSEEN, false, Hints::default(), *e)));
         let (mut out, mut forms) = (Vec::new(), Vec::new());
@@ -467,7 +468,7 @@ impl Web {
             let other = text(c)?;
             let y: Vec<u16> = other.word.encode_utf16().collect();
             let inside = thirds.get(&e.by).filter(|_| e.best > 0.0).map_or(0, |t| has(&x, t) as u8 + has(&y, t) as u8);
-            let p = two.part(&e.numbers(before, inside, hints, &x, &y, &self.laws));
+            let p = two.part(&e.numbers(before, inside, hints, &taken, &self.laws.take(&y), &self.laws));
             if p >= least {
                 let (kind, s) = (kind(&x, &y), shape(&x, &y, own.heard, other.heard));
                 let [voice, rule] = hints.numbers();

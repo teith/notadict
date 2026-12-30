@@ -158,7 +158,7 @@ impl Families {
     }
 }
 
-/// Rows between two families: how much is believed in them together, how many there are, and the best one.
+/// Rows from the words of one family to those of another: how much is believed in them together, how many there are, and the best one.
 #[derive(Clone, Copy, Default)]
 struct Link {
     sum: f32,
@@ -167,8 +167,7 @@ struct Link {
 }
 /// What one dictionary has for a pair of families.
 struct Heard {
-    pair: u64,
-    source: u16,
+    pair: [u32; 2],
     /// How rare the texts are that both have, together, the best one, the next one, and how many there are.
     text: [f32; 4],
     /// The same of texts that are akin.
@@ -197,6 +196,7 @@ const PAIR: usize = 23;
 pub struct Kindred {
     pub families: Families,
     links: Pairs<Link>,
+    /// To be found from the lesser one.
     told: Pairs<Told>,
     masks: Masks,
     /// How many texts each dictionary has for a family: the family and the source, and where each family begins.
@@ -216,18 +216,20 @@ impl Kindred {
     pub fn new(t: &Tongue, rows: &Rows, families: Families, all: &[Source], threads: usize) -> Self {
         let n = families.len();
         let of = &families.of;
-        let mut between = gather(share(threads, of.len(), 1024, Vec::new, |out: &mut Vec<(u64, f32)>, w| {
-            let f = of[w];
-            out.extend(rows.of(w as u32).map(|(c, p)| (of[c as usize], p)).filter(|(g, _)| *g != f).map(|(g, p)| ((f.min(g) as u64) << 32 | f.max(g) as u64, p)));
-        }));
-        between.sort_unstable_by_key(|x| x.0);
-        let link = |r: &[(u64, f32)]| Link { sum: r.iter().map(|x| x.1).sum::<f32>() / 2.0, many: r.len() as f32 / 2.0, best: r.iter().map(|x| x.1).fold(0.0, f32::max) };
-        let links = Pairs::new(n, || between.chunk_by(|a, b| a.0 == b.0).map(|r| ((r[0].0 >> 32) as u32, r[0].0 as u32, link(r))));
-        drop(between);
+        let links = Pairs::one_way(n, threads, |some, out| {
+            let mut own: Vec<(u32, f32)> = Vec::new();
+            for f in some {
+                own.clear();
+                own.extend(families.words(f).iter().flat_map(|w| rows.of(*w)).map(|(c, p)| (of[c as usize], p)).filter(|x| x.0 != f));
+                own.sort_unstable_by_key(|x| x.0);
+                let link = |r: &[(u32, f32)]| Link { sum: r.iter().map(|x| x.1).sum(), many: r.len() as f32, best: r.iter().map(|x| x.1).fold(0.0, f32::max) };
+                out.extend(own.chunk_by(|a, b| a.0 == b.0).map(|r| (f, r[0].0, link(r))));
+            }
+        });
 
         // What each dictionary has for families.
         let parts = share(threads, all.len(), 1, Vec::new, |out: &mut Vec<(usize, Vec<Heard>, Vec<(u32, f32)>, Vec<u64>)>, i| {
-            let (heard, counts, seen) = hear(&families, &links, all[i].0, i as u16, &all[i].3);
+            let (heard, counts, seen) = hear(&families, &links, all[i].0, &all[i].3);
             out.push((i, heard, counts, seen));
         });
         let mut parts = gather(parts);
@@ -244,12 +246,10 @@ impl Kindred {
                 next[*f as usize] += 1;
             }
         }
-        let mut heard: Vec<Heard> = parts.into_iter().flat_map(|p| p.1).collect();
-        heard.sort_unstable_by_key(|h| (h.pair, h.source));
-        let sum = |run: &[Heard]| {
+        let sum = |run: &[(usize, &Heard)]| {
             let (mut x, mut languages) = (Told::default(), 0u64);
-            for h in run {
-                let (weight, to) = (all[h.source as usize].1, all[h.source as usize].2);
+            for (source, h) in run {
+                let (weight, to) = (all[*source].1, all[*source].2);
                 let (said, akin) = (h.text[1] >= 3.0, h.kin[1] >= 1.5);
                 x.said += if said { weight } else { 0.0 };
                 x.text += weight * h.text[0];
@@ -268,8 +268,16 @@ impl Kindred {
             x.languages = languages.count_ones() as f32;
             x
         };
-        let told = Pairs::new(n, || heard.chunk_by(|a, b| a.pair == b.pair).map(|r| ((r[0].pair >> 32) as u32, r[0].pair as u32, sum(r))));
-        drop(heard);
+        let told = Pairs::one_way(n, threads, |some, out| {
+            let mut own: Vec<(usize, &Heard)> = Vec::new();
+            for p in &parts {
+                let from = |f: u32| p.1.partition_point(|h| h.pair[0] < f);
+                own.extend(p.1[from(some.start)..from(some.end)].iter().map(|h| (p.0, h)));
+            }
+            own.sort_unstable_by_key(|x| (x.1.pair, x.0));
+            out.extend(own.chunk_by(|a, b| a.1.pair == b.1.pair).map(|r| (r[0].1.pair[0], r[0].1.pair[1], sum(r))));
+        });
+        drop(parts);
         let cores = fill(threads, of.len(), |w| {
             let (mut sums, mut all) = ([0f32; 32], 0f32);
             for (_, p, piece) in rows.marked(w as u32).filter(|x| of[x.0 as usize] == of[w]).take(MATES).take_while(|x| x.1 >= 0.5) {
@@ -311,7 +319,9 @@ impl Kindred {
         } else {
             let (v, w) = (self.leads[f as usize], self.leads[g as usize]);
             let lead = rows.of(v).find(|x| x.0 == w).or_else(|| rows.of(w).find(|x| x.0 == v)).map_or(0.0, |x| x.1);
-            (self.links.get(f, g).unwrap_or_default(), self.told.get(f, g).unwrap_or_default(), self.chance(f, g), self.masks.weight(f, g), lead)
+            let [x, y] = [self.links.get(f, g), self.links.get(g, f)].map(Option::unwrap_or_default);
+            let link = Link { sum: (x.sum + y.sum) / 2.0, many: (x.many + y.many) / 2.0, best: x.best.max(y.best) };
+            (link, self.told.get(f.min(g), f.max(g)).unwrap_or_default(), self.chance(f, g), self.masks.weight(f, g), lead)
         };
         #[rustfmt::skip]
         let x = [
@@ -449,9 +459,10 @@ impl Mates {
 }
 
 /// What one dictionary says of families: of pairs that have rows between them, how many texts it has for each, and which ones it tells of.
-fn hear(families: &Families, links: &Pairs<Link>, s: &Voice, source: u16, kins: &[&Kins]) -> (Vec<Heard>, Vec<(u32, f32)>, Vec<u64>) {
+fn hear(families: &Families, links: &Pairs<Link>, s: &Voice, kins: &[&Kins]) -> (Vec<Heard>, Vec<(u32, f32)>, Vec<u64>) {
     let crowd = knob("fcrowd", CROWD) as usize;
     let of = &families.of;
+    let near = |a: u32, b: u32| links.get(a, b).is_some() || links.get(b, a).is_some();
     let mut counts: HashMap<u32, f32> = HashMap::new();
     let mut one: Vec<u32> = Vec::new();
     for g in s.groups() {
@@ -476,7 +487,7 @@ fn hear(families: &Families, links: &Pairs<Link>, s: &Voice, source: u16, kins: 
         }
         let rare = (n / one.len() as f32).ln();
         for (i, a) in one.iter().enumerate() {
-            all.extend(one[i + 1..].iter().filter(|b| links.get(*a, **b).is_some()).map(|b| ((*a as u64) << 32 | *b as u64, rare, false)));
+            all.extend(one[i + 1..].iter().filter(|b| near(*a, **b)).map(|b| ((*a as u64) << 32 | *b as u64, rare, false)));
         }
     }
     let mut other = Vec::new();
@@ -498,7 +509,7 @@ fn hear(families: &Families, links: &Pairs<Link>, s: &Voice, source: u16, kins: 
                 continue;
             }
             for a in one.iter().filter(|a| other.binary_search(a).is_err()) {
-                all.extend(other.iter().filter(|b| one.binary_search(b).is_err() && links.get(*a, **b).is_some()).map(|b| ((*a.min(b) as u64) << 32 | *a.max(b) as u64, rare, true)));
+                all.extend(other.iter().filter(|b| one.binary_search(b).is_err() && near(*a, **b)).map(|b| ((*a.min(b) as u64) << 32 | *a.max(b) as u64, rare, true)));
             }
         }
     }
@@ -516,7 +527,7 @@ fn hear(families: &Families, links: &Pairs<Link>, s: &Voice, source: u16, kins: 
                 text[3] += 1.0;
             }
         }
-        Heard { pair: run[0].0, source, text, kin }
+        Heard { pair: [(run[0].0 >> 32) as u32, run[0].0 as u32], text, kin }
     });
     let heard = heard.collect();
     let mut seen = vec![0u64; families.len().div_ceil(64)];
