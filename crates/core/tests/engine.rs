@@ -176,6 +176,36 @@ fn styles_of_an_mdd_lead_to_its_files() {
     }
 }
 
+#[test]
+fn a_style_sheet_named_like_the_mdx_needs_no_link() {
+    let mdx = include_bytes!("fixtures/mdx/plain.mdx").to_vec();
+    let css = |color: &str| format!("b{{color:{color}}}").into_bytes();
+    let files = vec![
+        ("d/A b#1.mdx", mdx.clone(), None),
+        ("d/a B#1.CSS", css("red"), None),
+        // Articles of this one ask for it themselves.
+        ("e/s.mdx", mdx.clone(), None),
+        ("e/s.css", css("lime"), None),
+        ("f/c.mdx", mdx, None),
+        ("f/other.css", css("blue"), None),
+    ];
+    let e = Engine::new(Arc::new(Dated(files)), Arc::new(Mem::default()));
+    let id = |path: &str| {
+        let all = e.call("refresh", &Value::Null).unwrap();
+        let id = all.as_array().unwrap().iter().find(|d| d["path"] == path).unwrap()["id"].as_str().unwrap().to_string();
+        e.call("index", &json!({ "id": id })).unwrap();
+        id
+    };
+    let (a, s, c) = (id("d/A b#1.mdx"), id("e/s.mdx"), id("f/c.mdx"));
+    assert_eq!(html(&e, &a, "WORD0001").matches("color:red").count(), 1);
+    assert_eq!(html(&e, &s, "naive").matches("color:lime").count(), 1);
+    assert!(!html(&e, &c, "WORD0001").contains("color:blue"));
+    let page = e.serve("http://x", &format!("/page/{a}/WORD0001?")).unwrap().1;
+    let page = String::from_utf8_lossy(&page);
+    let href = page.split("rel=\"stylesheet\" href=\"http://x").nth(1).unwrap().split('"').next().unwrap();
+    assert_eq!(e.serve("http://x", href).unwrap().1.as_slice(), b"b{color:red}");
+}
+
 /// Files in memory, with the times of their changes.
 struct Dated(Vec<(&'static str, Vec<u8>, Option<i64>)>);
 impl Vfs for Dated {
