@@ -7,8 +7,8 @@ import os, sys
 from lines import lines
 from measure import fold
 
-NAMES = "belief order p1 dc own ln inside start least voices rel pop vop called".split()
-SHOWN = "belief p1 dc voices ln start least called".split()
+NAMES = "belief order p1 dc own ln inside start least voices rel pop vop called voice rule".split()
+SHOWN = "belief p1 dc voices ln start least called voice rule".split()
 
 
 def main():

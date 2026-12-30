@@ -1298,6 +1298,7 @@ pub struct Item {
     pub word: u32,
     pub from: u8,
     pub x: [f32; NUMBERS],
+    pub hints: Hints,
 }
 
 impl Tongue {
@@ -1552,6 +1553,7 @@ impl Tongue {
         // The less sure one of the beginnings that are left out.
         let trust = |start: &[u16]| self.usual.get(start).map_or(8.0, |s| s.odds + s.friends);
         let trust = trust(&x[..pa]).min(trust(&y[..pb]));
+        let hints = Hints::new([t.get(4), t.get(0), t.get(9), t.get(8), said(&[FAMILY, MEANING, OTHER])], if whole.0 > inner.0 { rate(whole) } else { rate(inner) });
         #[rustfmt::skip]
         let x = [
             yes(none), if none { NEVER } else { c.sure }, way(Way::After), way(Way::Before), way(Way::Turn), front, yes(c.compound), least, x.len().abs_diff(y.len()) as f32, common(x, y) as f32 / least,
@@ -1561,7 +1563,7 @@ impl Tongue {
             said(&[FAMILY, MEANING, OTHER]), said(&[EXPLAINS]), said(&[FORM]), c.seen[0], c.seen[1], entire, cut as f32, support, rare,
             said(&[FAMILY]), said(&[MEANING]), trust,
         ];
-        Item { word: c.word, from: c.from, x }
+        Item { word: c.word, from: c.from, x, hints }
     }
 }
 
@@ -1624,7 +1626,22 @@ pub(super) fn likely(step: u8) -> f32 {
 pub(super) fn sure() -> f32 {
     knob("sure", 1.0)
 }
-/// Relatives of each word, the likeliest first: how many [`step`]s are missing, and the number of the word.
+/// Why the first look believed in a pair, in four bits: how many dictionaries and languages speak for it, and how often words that
+/// differ in the same way are linked.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Hints(pub(super) u8);
+impl Hints {
+    /// `said`: in how many languages the two are akin or one word, and whatever else speaks for them; the first two count.
+    fn new(said: [f32; 5], rate: f32) -> Hints {
+        let most = said[0].max(said[1]);
+        let voices = said.iter().any(|n| *n > 0.0) as u8 + (most >= 2.0) as u8 + (most >= 5.0) as u8;
+        Hints(voices | ([0.1501, 0.3, 0.55].iter().filter(|r| rate >= **r).count() as u8) << 2)
+    }
+    pub(super) fn numbers(self) -> [f32; 2] {
+        [(self.0 & 3) as f32, (self.0 >> 2) as f32]
+    }
+}
+/// Relatives of each word, the likeliest first: their [`Hints`], how many [`step`]s are missing, and the number of the word.
 pub struct Rows {
     at: Vec<u32>,
     to: Vec<u32>,
@@ -1637,10 +1654,10 @@ impl Rows {
     /// word in them get only a part of the places if there are more.
     pub fn new(t: &Tongue, mut all: Vec<u64>, most: usize, threads: usize) -> Rows {
         let (known, words) = (&t.known, t.words.len());
-        all.sort_unstable_by_key(|x| x ^ 255);
-        all.dedup_by_key(|x| *x >> 8);
+        all.sort_unstable_by_key(|x| x ^ 255 << 4);
+        all.dedup_by_key(|x| *x >> 12);
         let mut at = vec![0u32; words + 1];
-        let ends = |x: u64| ((x >> 30) as u32, (x >> 8) as u32 & (WORDS as u32 - 1));
+        let ends = |x: u64| ((x >> 34) as u32, (x >> 12) as u32 & (WORDS as u32 - 1));
         for x in &all {
             let (a, b) = ends(*x);
             at[a as usize + 1] += 1;
@@ -1651,7 +1668,7 @@ impl Rows {
         let mut to = vec![0u32; at[words] as usize];
         for x in all {
             let (a, b) = ends(x);
-            let less = (SURE - x as u8) as u32;
+            let less = (SURE - (x >> 4) as u8) as u32 | (x as u32 & 15) << 6;
             for (w, c) in [(a, b), (b, a)] {
                 to[next[w as usize] as usize] = less << ID | c;
                 next[w as usize] += 1;
@@ -1668,7 +1685,7 @@ impl Rows {
         const PIECE: usize = 4096;
         let number = |x: u32| (x & (WORDS as u32 - 1)) as usize;
         let sure = (SURE - step(sure())) as u32;
-        let order = |x: &u32| ((*x >> ID).max(sure), Reverse(known[number(*x)]), *x);
+        let order = |x: &u32| (less(*x).max(sure), Reverse(known[number(*x)]), less(*x), number(*x));
         let inside = (most as f32 * knob("inside", 1.0)) as usize;
         let choose = |word: &[u16], row: &mut [u32]| {
             let (mut left, mut some, mut more) = (inside, Vec::with_capacity(most), Vec::new());
@@ -1728,9 +1745,13 @@ impl Rows {
     pub(super) fn marked(&self, w: u32) -> impl Iterator<Item = (u32, f32, Piece)> + '_ {
         self.of(w).zip(&self.marks[self.places(w)]).map(|((c, p), m)| (c, p, *m))
     }
+    /// Why each of them is there.
+    pub(super) fn hints(&self, w: u32) -> impl Iterator<Item = Hints> + '_ {
+        self.to[self.places(w)].iter().map(|x| Hints((x >> (ID + 6)) as u8))
+    }
     /// Words and how likely each is akin.
     pub fn of(&self, w: u32) -> impl Iterator<Item = (u32, f32)> + '_ {
-        self.to[self.places(w)].iter().map(|x| (x & (WORDS as u32 - 1), likely(SURE - (x >> ID) as u8)))
+        self.to[self.places(w)].iter().map(|x| (x & (WORDS as u32 - 1), likely(SURE - less(*x) as u8)))
     }
     pub fn len(&self) -> usize {
         self.to.len()
@@ -1738,19 +1759,24 @@ impl Rows {
     pub fn is_empty(&self) -> bool {
         self.to.is_empty()
     }
-    /// 22 bits for each word, the lesser one first, and 8 for how likely they are akin.
-    pub fn pack(a: u32, b: u32, p: f32) -> u64 {
-        (a.min(b) as u64) << 30 | (a.max(b) as u64) << 8 | step(p) as u64
+    /// 22 bits for each word, the lesser one first, 8 for how likely they are akin, and 4 for the hints.
+    pub fn pack(a: u32, b: u32, p: f32, hints: Hints) -> u64 {
+        (a.min(b) as u64) << 34 | (a.max(b) as u64) << 12 | (step(p) as u64) << 4 | hints.0 as u64
     }
+}
+/// How many steps are missing.
+fn less(x: u32) -> u32 {
+    x >> ID & SURE as u32
 }
 
 /// What is known of a pair when the relatives of relatives are known: how likely it was, the best way through a third
 /// word, the next one, all of them together, how many there are, whether the third word is in both, and how many of its
-/// letters both have. "Haus" and "Tür" are both in "Haustür", but not in the same place.
-pub const WAYS: [&str; 7] = ["p1", "best", "second", "sum", "ways", "inside", "over"];
+/// letters both have ("Haus" and "Tür" are both in "Haustür", but not in the same place); then whether the longer word
+/// begins or ends with the other one, which part of the shorter both begin with, how long that is, and the [`Hints`].
+pub const WAYS: [&str; 13] = ["p1", "best", "second", "sum", "ways", "inside", "over", "begins", "ends", "alike", "short", "voice", "rule"];
 pub struct Far {
     pub word: u32,
-    pub x: [f32; 7],
+    pub x: [f32; 13],
 }
 /// The ways from one word to another.
 #[derive(Clone, Copy, Default)]
@@ -1773,9 +1799,15 @@ impl Ways {
         self.sum += likely;
         self.many += (likely >= LIKELY) as u32;
     }
-    /// [`WAYS`]. `p`: how likely the two were by themselves, `inside`: in how many of them the third word is.
-    pub(super) fn numbers(&self, p: f32, inside: u8) -> [f32; 7] {
-        [p, self.best, self.second, self.sum.min(6.0), self.many.min(10) as f32, inside as f32, self.over as f32]
+    /// [`WAYS`] of the words `x` and `y`. `p`: how likely the two were by themselves, `inside`: in how many of them the third
+    /// word is.
+    pub fn numbers(&self, p: f32, inside: u8, hints: Hints, x: &[u16], y: &[u16]) -> [f32; 13] {
+        let (long, short) = if y.len() > x.len() { (y, x) } else { (x, y) };
+        let least = short.len() as f32;
+        let [voice, rule] = hints.numbers();
+        let [begins, ends] = [long.starts_with(short), long.ends_with(short)].map(|b| b as u8 as f32);
+        let alike = common(x, y) as f32 / least;
+        [p, self.best, self.second, self.sum.min(6.0), self.many.min(10) as f32, inside as f32, self.over as f32, begins, ends, alike, least, voice, rule]
     }
 }
 /// So many relatives are asked for theirs, those that are likely enough by themselves; and the best way to new ones.
@@ -1783,7 +1815,7 @@ pub(super) const ASKED: usize = 16;
 pub(super) const LIKELY: f32 = 0.3;
 pub(super) const NEW: f32 = 0.25;
 /// How likely two words are that no look has found.
-pub(super) const UNSEEN: f32 = 0.03;
+pub const UNSEEN: f32 = 0.03;
 pub(super) fn has(long: &[u16], short: &[u16]) -> bool {
     long.windows(short.len()).any(|s| s == short)
 }
@@ -1799,16 +1831,16 @@ impl Tongue {
             }
         }
         let x = self.words.get(w as usize);
-        let far = |c: u32, p: f32, e: Ways| {
-            let third = self.words.get(e.by as usize);
-            let inside = if e.best > 0.0 { has(x, third) as u8 + has(self.words.get(c as usize), third) as u8 } else { 0 };
-            Far { word: c, x: e.numbers(p, inside) }
+        let far = |c: u32, p: f32, hints: Hints, e: Ways| {
+            let (third, y) = (self.words.get(e.by as usize), self.words.get(c as usize));
+            let inside = if e.best > 0.0 { has(x, third) as u8 + has(y, third) as u8 } else { 0 };
+            Far { word: c, x: e.numbers(p, inside, hints, x, y) }
         };
-        for (c, p) in rows.of(w) {
-            f(far(c, p, ways.remove(&(c as u64)).unwrap_or_default()));
+        for ((c, p), hints) in rows.of(w).zip(rows.hints(w)) {
+            f(far(c, p, hints, ways.remove(&(c as u64)).unwrap_or_default()));
         }
         for (c, e) in ways.iter().filter(|(_, e)| e.best >= NEW) {
-            f(far(*c as u32, UNSEEN, *e));
+            f(far(*c as u32, UNSEEN, Hints::default(), *e));
         }
     }
     /// In how many of the dictionaries a word is, and how many of the sources say something of it, both as parts.
@@ -1855,6 +1887,19 @@ mod tests {
         assert_eq!((m.weight(0, 1), m.count(0, 1), m.count(0, 0), m.any(0, 1)), (1.5, 2, 3, true));
         let s = Stated::new([MEANING, FAMILY, MEANING].into_iter());
         assert_eq!([FAMILY, MEANING, FORM].map(|k| s.says(k)), [true, true, false]);
+    }
+
+    #[test]
+    fn hints_and_relatives_are_packed() {
+        assert_eq!([Hints::new([0.0; 5], 0.1), Hints::new([0.0, 0.0, 0.0, 0.0, 1.0], 0.2), Hints::new([5.0, 1.0, 2.0, 0.0, 0.0], 0.6)].map(|h| h.numbers()), [[0.0, 0.0], [1.0, 1.0], [3.0, 3.0]]);
+        let mut words = Words::default();
+        ["abflug", "flug", "zug"].iter().for_each(|w| _ = words.push(&w.encode_utf16().collect::<Vec<_>>()));
+        let t = Tongue::new(words, vec![1, 1, 1], 1, 1);
+        // The likelier one of two that say something of the same words counts, with its hints.
+        let rows = Rows::new(&t, vec![Rows::pack(0, 1, 0.5, Hints(15)), Rows::pack(1, 0, 0.9, Hints(5)), Rows::pack(2, 1, 0.3, Hints(8))], 10, 1);
+        assert_eq!(rows.of(1).zip(rows.hints(1)).map(|((c, p), h)| (c, (p * 10.0).round(), h)).collect::<Vec<_>>(), [(0, 9.0, Hints(5)), (2, 3.0, Hints(8))]);
+        let x = Ways::default().numbers(UNSEEN, 0, Hints(6), t.words.get(1), t.words.get(0));
+        assert_eq!(x[7..], [0.0, 1.0, 0.0, 4.0, 2.0, 1.0]);
     }
 
     /// "un" leaves words when it is taken away, "con" what others leave too, "ve" and "co" do so once in a while.

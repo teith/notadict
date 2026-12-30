@@ -1,6 +1,6 @@
 #!/bin/bash
-# Everything in one go, for a Mac that is left alone: teaches the trees, looks why some languages are weaker, tries other limits, then makes all
-# lists and tells the costs. Each part writes to run/<name>-<part>.log, and what matters of it to run/<name>-<part>.txt when it is over.
+# Everything in one go, for a Mac that is left alone: teaches the trees, looks why some languages are weaker, tries small collections with words that
+# are only near as synonyms, then makes all lists and tells the costs. Each part writes to run/<name>-<part>.log, and what matters of it to run/<name>-<part>.txt when it is over.
 # night.sh <name of the models> [<first part>]
 set -u
 W=/Users/art42/work/notadict-shared
@@ -24,7 +24,6 @@ part() {
 }
 part round $R/round.sh $x || exit 1
 part why $R/why.sh $x
-part limits $R/variants.sh $x $x-limits own deu,fin,hun,eng,fra,ces kins:16 crowd:100,beside:100
-part twins $R/twins.sh $x $x-twins
+part near $R/readers.sh $x $x-near --knobs=near:1
 part last $R/last.sh $x $x-last
 echo "night over $(date +%T)"

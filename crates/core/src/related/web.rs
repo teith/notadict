@@ -14,7 +14,8 @@
 //! texts: 32 words each without what they have in common with the one before; for each two bytes: how many dictionaries
 //!        have it, which part of the sources say something of it; then for each the word that it is a form of
 //! table of the rows: u32 place of the block | blocks, packed: how many relatives each word has | how far they are from
-//!        one another in the list | how likely, and whether an article names it | where the piece begins | how long it is
+//!        one another in the list | how likely, and whether an article names it | where the piece begins | how long it is |
+//!        why it is there, see [`Hints`]
 //! table and blocks of the words of the same meaning: how many each word has | how far they are from it | in how many
 //!        languages the two are one word, and whether a dictionary calls them synonyms | the number of the meaning
 //! words that only marks tell apart, packed, see [`Goes::write`]
@@ -24,7 +25,7 @@ use super::{
     family::{Map, SHORT},
     forms::{Rule, NONE},
     same::Same,
-    shared::{has, likely, put_var, shape, step, sure, var, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, FAMILY, LIKELY, NEW, UNSEEN},
+    shared::{has, likely, put_var, shape, step, sure, var, Hints, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, FAMILY, LIKELY, NEW, UNSEEN},
     twins::{Goes, Marks},
 };
 use crate::{bad, io::read_vec, Result, Source};
@@ -35,7 +36,7 @@ use std::{
     sync::Mutex,
 };
 
-const MAGIC: &[u8; 8] = b"DICTWEB7";
+const MAGIC: &[u8; 8] = b"DICTWEB8";
 const HEAD: u64 = 40;
 /// Words in a block.
 const BLOCK: usize = 32;
@@ -103,19 +104,20 @@ pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), goes
         for i in some.clone() {
             put_var(&mut texts, forms.0.get(i).filter(|m| **m != NONE).map_or(0, |m| zigzag(*m as i64 - i as i64)));
         }
-        let mut columns: [Vec<u8>; 5] = Default::default();
+        let mut columns: [Vec<u8>; 6] = Default::default();
         for i in some.clone() {
-            let mut row: Vec<(u32, f32, Piece)> = rows.marked(i as u32).collect();
-            row.sort_unstable_by_key(|r| r.0);
+            let mut row: Vec<((u32, f32, Piece), Hints)> = rows.marked(i as u32).zip(rows.hints(i as u32)).collect();
+            row.sort_unstable_by_key(|r| r.0.0);
             put_var(&mut columns[0], row.len() as u32);
             let mut last = None;
-            for (c, p, piece) in row {
+            for ((c, p, piece), hints) in row {
                 put_var(&mut columns[1], last.map_or_else(|| zigzag(c as i64 - i as i64), |l: u32| c - l - 1));
                 last = Some(c);
                 let named = t.stated.get(i as u32, c).is_some_and(|s| s.says(FAMILY));
                 columns[2].push(step(p) | if named { NAMED } else { 0 });
                 columns[3].push(piece.from);
                 columns[4].push(piece.n);
+                columns[5].push(hints.0);
             }
         }
         kin.add(&columns);
@@ -161,13 +163,14 @@ struct Relative {
     /// An article has the one among the relatives of the other.
     named: bool,
     piece: Piece,
+    hints: Hints,
 }
 /// A relative of a word: how likely it is, its place in the list, and what that place depends on.
 pub struct Near {
     pub word: String,
     pub likely: f32,
     pub place: f32,
-    pub x: [f32; 13],
+    pub x: [f32; 15],
     /// Its forms that are relatives too.
     pub forms: Vec<String>,
     /// If marks make several words of it, those of the ones that go with the word asked for.
@@ -320,13 +323,13 @@ impl Web {
         for _ in 0..before {
             var(&mut rest)?;
         }
-        let bytes = data.get(data.len().checked_sub(3 * all)?..)?;
+        let bytes = data.get(data.len().checked_sub(4 * all)?..)?;
         let mut last = None;
         (before..before + own).map(|i| {
             let n = var(&mut rest)?;
             let word = last.map_or_else(|| (w as i64 + back(n)) as u32, |l: u32| l + n + 1);
             last = Some(word);
-            Some(Relative { word, likely: likely(bytes[i] & !NAMED), named: bytes[i] & NAMED != 0, piece: Piece { from: bytes[all + i], n: bytes[2 * all + i] } })
+            Some(Relative { word, likely: likely(bytes[i] & !NAMED), named: bytes[i] & NAMED != 0, piece: Piece { from: bytes[all + i], n: bytes[2 * all + i] }, hints: Hints(bytes[3 * all + i]) })
         }).collect()
     }
     /// The number of a folded word.
@@ -432,11 +435,11 @@ impl Web {
             thirds.insert(m.word, third.encode_utf16().collect());
         }
         let x: Vec<u16> = word.encode_utf16().collect();
-        let mut all: Vec<(u32, f32, bool, Ways)> = row.iter().map(|(r, _)| (r.word, r.likely, r.named, ways.remove(&(r.word as u64)).unwrap_or_default())).collect();
-        all.extend(ways.iter().filter(|(_, e)| e.best >= NEW).map(|(c, e)| (*c as u32, UNSEEN, false, *e)));
+        let mut all: Vec<(u32, f32, bool, Hints, Ways)> = row.iter().map(|(r, _)| (r.word, r.likely, r.named, r.hints, ways.remove(&(r.word as u64)).unwrap_or_default())).collect();
+        all.extend(ways.iter().filter(|(_, e)| e.best >= NEW).map(|(c, e)| (*c as u32, UNSEEN, false, Hints::default(), *e)));
         let (mut out, mut forms) = (Vec::new(), Vec::new());
         let mut at: HashMap<u32, usize> = HashMap::new();
-        for (c, before, named, e) in all {
+        for (c, before, named, hints, e) in all {
             let goes = self.goes(w, marks, c);
             if goes == 0 {
                 continue;
@@ -444,10 +447,11 @@ impl Web {
             let other = text(c)?;
             let y: Vec<u16> = other.word.encode_utf16().collect();
             let inside = thirds.get(&e.by).filter(|_| e.best > 0.0).map_or(0, |t| has(&x, t) as u8 + has(&y, t) as u8);
-            let p = two.part(&e.numbers(before, inside));
+            let p = two.part(&e.numbers(before, inside, hints, &x, &y));
             if p >= least {
                 let (kind, s) = (kind(&x, &y), shape(&x, &y, own.heard, other.heard));
-                let x = [p, before, s[0], s[1], s[2], s[3], s[4], s[5], s[6], ((s[0] + 0.005) / (s[1] + 0.005)).ln(), 0.0, 0.0, named as u8 as f32];
+                let [voice, rule] = hints.numbers();
+                let x = [p, before, s[0], s[1], s[2], s[3], s[4], s[5], s[6], ((s[0] + 0.005) / (s[1] + 0.005)).ln(), 0.0, 0.0, named as u8 as f32, voice, rule];
                 at.insert(c, out.len());
                 forms.push(other.main);
                 out.push((kind, Near { word: other.word, place: p, likely: p, x, forms: vec![], ways: self.ways(c, goes) }));
@@ -528,7 +532,7 @@ mod tests {
         t.stated = Pairs::new(names.len(), || [stated].into_iter());
         let id = |w: &str| t.find(&of(w)).unwrap();
         let pairs = [("fliegen", "flug", 0.9), ("abflug", "flug", 0.9), ("fliege", "fliegen", 0.5)];
-        let mut rows = Rows::new(&t, pairs.map(|(a, b, p)| Rows::pack(id(a), id(b), p)).into(), 10, 1);
+        let mut rows = Rows::new(&t, pairs.map(|(a, b, p)| Rows::pack(id(a), id(b), p, Hints(9))).into(), 10, 1);
         rows.mark(&t, 1);
         let rules = [Rule::new("en", "st"), Rule::new("", "s")];
         let facts = [("flug", 1), ("fliege", 1), ("tor", 2), ("tür", 2), ("tör", 2)].map(|(w, text)| fact(text, id(w), 0));
@@ -544,13 +548,14 @@ mod tests {
             own.sort_by_key(|r| r.0);
             let read = web.row(&web.rows(i / BLOCK).unwrap(), i as u32).unwrap();
             assert_eq!(read.iter().map(|r| (r.word, r.likely, r.piece)).collect::<Vec<_>>(), own, "{w}");
+            assert!(read.iter().all(|r| r.hints == Hints(9)));
         }
         // Likely where the first look says so, less so where only a third word does.
         let two = Trees::read("0 1 5  0 0.3 1 2 0  1 0.3 3 4 0  -1 0 0 0 3  -1 0 0 0 -3  -1 0 0 0 1").unwrap();
         let row = web.near("fliegen", None, &two, None, 0.5).unwrap();
         assert_eq!(row.iter().map(|r| &r.word[..]).collect::<Vec<_>>(), ["fliege", "flug", "abflug"]);
         assert_eq!((row[2].x[1], row[1].x[2]), (UNSEEN, 1.0));
-        assert_eq!([0, 1, 2].map(|i| row[i].x[12]), [0.0, 1.0, 0.0]);
+        assert_eq!([0, 1, 2].map(|i| row[i].x[12..].to_vec()), [[0.0, 1.0, 2.0], [1.0, 1.0, 2.0], [0.0; 3]]);
         assert_eq!((row[0].x[POP], row[1].x[POP]), (1.0 / 3.0, 5.0 / 6.0));
         assert!(web.near("fluss", None, &two, None, 0.5).is_none());
         // Forms have what their words have.

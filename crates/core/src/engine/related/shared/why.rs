@@ -86,9 +86,9 @@ impl Engine {
         let mut written: Vec<((usize, u64), String)> = gather(share(threads, dicts.len(), 1, Vec::new, |out, i| {
             let Some(l) = number(&dicts[i].from) else { return };
             // What a file that cannot be read further has told so far is right.
-            let _ = dicts[i].live.words().walk(0, |_, e| {
+            let _ = dicts[i].live.words().walk(0, |n, e| {
                 let key = (l, text(Space::Said, bare(e.fold)));
-                if needed.contains(&key) {
+                if needed.contains(&key) && dicts[i].has(n) {
                     out.push((key, e.word.to_string()));
                 }
                 true

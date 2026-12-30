@@ -17,6 +17,7 @@ use std::{
     time::Instant,
 };
 
+mod tongues;
 mod why;
 
 /// Dictionaries that say what others say count for less, and from here on not at all.
@@ -33,9 +34,6 @@ const LIKELY: f32 = 0.3;
 /// A word that a dictionary only leads to the article of another one is a form of it if no more dictionaries have it than
 /// this part of those that have the other.
 const LED: f32 = 0.35;
-/// To tell a language one word of so many is enough, and so many of them make a language known.
-const PART: u64 = 16;
-const SOME: usize = 100;
 
 /// A dictionary, the languages it is of, and how much is given for what it says.
 struct Of {
@@ -46,6 +44,10 @@ struct Of {
     weight: f32,
     /// For trials: its articles stand with other words, so many entries away.
     shift: u32,
+    /// It does not say itself what language it is of.
+    told: bool,
+    /// The entries that are of that language, if not all are.
+    only: Option<Arc<Vec<u64>>>,
 }
 /// What a dictionary says of the words of a language; `own`: it is one of that language, not one that leads there.
 struct Voiced {
@@ -123,58 +125,6 @@ fn once<T: Ord>(mut all: Vec<T>) -> Vec<T> {
     all.dedup();
     all
 }
-/// The words of all dictionaries whose language is known, with its number, once for each dictionary.
-fn by_language(dicts: &[Of], words: &[Vec<u64>], names: &[String]) -> Vec<(u64, u16)> {
-    let mut all = Vec::new();
-    for (d, keys) in dicts.iter().zip(words) {
-        if let Ok(l) = names.binary_search(&d.from) {
-            all.extend(keys.iter().map(|k| (*k, l as u16)));
-        }
-    }
-    all.sort_unstable();
-    all
-}
-/// The language that has the most of these words, how many, and how many the next one has. `own`: what a dictionary has
-/// itself says nothing of it.
-fn most(known: &[(u64, u16)], keys: &[u64], names: usize, own: Option<usize>) -> Option<(usize, [usize; 2])> {
-    let mut found = vec![0usize; names];
-    for k in keys {
-        let from = known.partition_point(|x| x.0 < *k);
-        let to = from + known[from..].partition_point(|x| x.0 == *k);
-        for same in known[from..to].chunk_by(|a, b| a.1 == b.1) {
-            let l = same[0].1 as usize;
-            found[l] += (same.len() > (own == Some(l)) as usize) as usize;
-        }
-    }
-    let best = (0..names).max_by_key(|l| found[*l])?;
-    let next = (0..names).filter(|l| *l != best).map(|l| found[l]).max().unwrap_or(0);
-    (found[best] > 0).then_some((best, [found[best], next]))
-}
-/// How many words are known of each language.
-fn sizes(known: &[(u64, u16)], names: usize) -> Vec<usize> {
-    let mut n = vec![0; names];
-    known.chunk_by(|a, b| a == b).for_each(|same| n[same[0].1 as usize] += 1);
-    n
-}
-/// Puts down the languages that were not known, and says how often it would have been right with the others. Tells how
-/// many are new.
-fn tell<'a>(of: &str, names: &[String], all: impl Iterator<Item = (&'a mut String, Option<usize>)>) -> usize {
-    let [mut found, mut open, mut right, mut wrong] = [0; 4];
-    for (lang, told) in all {
-        match told {
-            Some(l) if lang.is_empty() => {
-                lang.clone_from(&names[l]);
-                found += 1;
-            }
-            None if lang.is_empty() => open += 1,
-            Some(l) if names[l] == *lang => right += 1,
-            Some(_) => wrong += 1,
-            None => (),
-        }
-    }
-    done(&format!("languages of the {of}: {found} are told, {open} stay open, of those that were known {right} are right and {wrong} wrong"));
-    found
-}
 
 impl Engine {
     /// The words of a dictionary in order. `every`: those too whose entries only lead to others.
@@ -184,7 +134,7 @@ impl Engine {
         let mut out = Single { hashes: vec![0u64; index.count as usize], ..Default::default() };
         index.walk(0, |n, e| {
             let fold = bare(e.fold);
-            if let Some(w) = net::letters(fold) {
+            if let Some(w) = net::letters(fold).filter(|_| d.has(n)) {
                 out.hashes[n as usize] = net::hashed(&w);
                 if every || open.roots.mains.has(n) {
                     // Others have another place in the order.
@@ -231,6 +181,7 @@ impl Engine {
     /// of the language of the texts, `named`: the keys of words that stand in relations.
     fn own_facts(&self, d: &Of, t: &Tongue, ids: &[u32], spelled: Option<(&Spelled, u16)>, named: &Keys, inner: &[u64]) -> Heard {
         let mut h = Heard::default();
+        let nearer = net::knob("near", 0.0) > 0.0;
         self.heard(d, inner, &mut |text, entry, note| {
             let entry = entry + d.shift;
             let Some(&id) = ids.get(entry as usize).filter(|i| **i != NONE) else { return };
@@ -250,7 +201,8 @@ impl Engine {
                     _ => net::OTHER,
                 };
                 h.stated.push(pair(id, other) << 5 | kind as u64);
-                if let Some(i) = [Kind::Syn, Kind::Ant].iter().position(|k| *k as u8 == note as u8) {
+                let close = nearer && note as u8 == Kind::Near as u8;
+                if let Some(i) = [Kind::Syn, Kind::Ant].iter().position(|k| *k as u8 == note as u8).or(close.then_some(0)) {
                     h.named[i].push(pair(id, other));
                 }
             }
@@ -263,7 +215,7 @@ impl Engine {
     fn turned_facts(&self, d: &Of, said: &Keys, inner: &[u64]) -> Option<(Vec<u64>, Vec<u64>)> {
         let mut found: Vec<u64> = Vec::new();
         self.heard(d, &[], &mut |text, entry, note| {
-            if let Some(id) = said.get(text) {
+            if let Some(id) = said.get(text).filter(|_| d.has(entry)) {
                 found.push(fact((entry + d.shift) as u64, id, note.unwrap_or(0) & 31));
             }
         })?;
@@ -278,63 +230,6 @@ impl Engine {
             parts.iter().for_each(|t| inside.extend(run.iter().map(|f| t << 27 | low(*f))));
         }
         Some((facts, inside))
-    }
-
-    /// Tells the languages of dictionaries that do not say them, by the words that they share with the others: first of
-    /// their headwords, then of what their articles say. With the knob `languages` all are looked at, to see how often
-    /// it is right.
-    fn tell_languages(&self, dicts: &mut [Of], threads: usize) {
-        let all = net::knob("languages", 0.0) > 0.0;
-        if !all && dicts.iter().all(|d| !d.from.is_empty() && !d.to.is_empty()) {
-            return;
-        }
-        let words: Vec<Vec<u64>> = each(threads, dicts.len(), |i| {
-            let mut keys = Vec::new();
-            let read = dicts[i].live.words().walk(0, |_, e| {
-                let word = letters(bare(e.fold)).map(|w| text(Space::Said, &String::from_utf16_lossy(&w)));
-                keys.extend(word.filter(|k| k % PART == 0));
-                true
-            });
-            if read.is_ok() { once(keys) } else { Vec::new() }
-        });
-        let names: Vec<String> = dicts.iter().map(|d| d.from.clone()).filter(|l| !l.is_empty()).collect::<BTreeSet<_>>().into_iter().collect();
-        // Those that are told help to tell others.
-        loop {
-            let known = by_language(dicts, &words, &names);
-            let sizes = sizes(&known, names.len());
-            let told = each(threads, dicts.len(), |i| {
-                let (from, keys) = (&dicts[i].from, &words[i]);
-                if keys.len() < 20 || !(all || from.is_empty()) {
-                    return None;
-                }
-                let (best, [found, next]) = most(&known, keys, names.len(), names.iter().position(|n| n == from))?;
-                // Half of its words are known, or it has half of all that are known of a language with few dictionaries.
-                let enough = found * 2 >= keys.len() || sizes[best] >= SOME && found * 2 >= sizes[best] && found >= 2 * next;
-                if !enough && from.is_empty() {
-                    done(&format!("  open: {} words, {} {:.2} of them and {:.2} of what is known, next {:.2}", keys.len() as u64 * PART, names[best], found as f32 / keys.len() as f32, found as f32 / sizes[best].max(1) as f32, next as f32 / keys.len() as f32));
-                }
-                enough.then_some(best)
-            });
-            if tell("words", &names, dicts.iter_mut().map(|d| &mut d.from).zip(told)) == 0 {
-                break;
-            }
-        }
-        let known = by_language(dicts, &words, &names);
-        let told = each(threads, dicts.len(), |i| {
-            let d = &dicts[i];
-            if d.from.is_empty() || !(all || d.to.is_empty()) {
-                return None;
-            }
-            let mut keys = Vec::new();
-            self.heard(d, &[], &mut |text, _, note| {
-                if note.is_some() && text % PART == 0 {
-                    keys.push(text);
-                }
-            })?;
-            // Large lists have many words of other languages too, so a small lead is none.
-            most(&known, &once(keys), names.len(), None).filter(|(_, [found, next])| *found >= 10 && *found as f32 >= net::knob("lead", 1.5) * *next as f32).map(|m| m.0)
-        });
-        tell("articles", &names, dicts.iter_mut().map(|d| &mut d.to).zip(told));
     }
 
     /// Words of a language that only marks tell apart, and how each dictionary writes its words.
@@ -479,7 +374,7 @@ impl Engine {
         let id = |fold: &str| net::letters(bare(fold)).and_then(|w| t.by_hash(net::hashed(&w)));
         let (mut others, mut mains) = (Vec::new(), Vec::new());
         d.live.words().walk(0, |n, e| {
-            if !open.roots.mains.has(n) {
+            if d.has(n) && !open.roots.mains.has(n) {
                 others.extend(id(e.fold).map(|w| (e.loc, w)));
             }
             true
@@ -489,7 +384,7 @@ impl Engine {
         }
         others.sort_unstable();
         d.live.words().walk(0, |n, e| {
-            if open.roots.mains.has(n) && others.binary_search_by_key(&e.loc, |o| o.0).is_ok() {
+            if d.has(n) && open.roots.mains.has(n) && others.binary_search_by_key(&e.loc, |o| o.0).is_ok() {
                 mains.push((e.loc, id(e.fold).unwrap_or(NONE)));
             }
             true
@@ -610,7 +505,8 @@ impl Engine {
         let mut dicts: Vec<Of> = args["dicts"].as_array().into_iter().flatten().filter_map(|d| {
             let (info, live) = self.live(d["id"].as_str()?).ok()?;
             let complete = info.words < MOST && self.complete(&info);
-            complete.then(|| Of { info, live, from: name(&d["from"]), to: name(&d["to"]), weight: d["weight"].as_f64().unwrap_or(1.0) as f32, shift: d["shift"].as_u64().unwrap_or(0) as u32 })
+            let from = name(&d["from"]);
+            complete.then(|| Of { info, live, told: from.is_empty(), from, to: name(&d["to"]), weight: d["weight"].as_f64().unwrap_or(1.0) as f32, shift: d["shift"].as_u64().unwrap_or(0) as u32, only: None })
         }).filter(|d| d.weight > 0.0).collect();
         let threads = args["threads"].as_u64().unwrap_or(4) as usize;
         let out = Path::new(args["out"].as_str().unwrap_or("."));
@@ -701,7 +597,7 @@ impl Engine {
                 t.look(w, &told, &mut |item| {
                     let p = one.as_ref().map(|m| m.part(&item.x));
                     if let Some(p) = p.filter(|p| *p >= believed) {
-                        pairs.push(Rows::pack(w, item.word, p));
+                        pairs.push(Rows::pack(w, item.word, p, item.hints));
                     }
                     if ids.contains(&w) || ids.contains(&item.word) {
                         sheet.push((pair(w, item.word), item));
@@ -811,8 +707,8 @@ fn who(dicts: &[Of], asked: &str, threads: usize) {
     let asked: BTreeSet<&str> = asked.split(',').collect();
     let all = each(threads, dicts.len(), |i| {
         let mut found = BTreeSet::new();
-        let _ = dicts[i].live.words().walk(0, |_, e| {
-            if let Some(w) = letters(bare(e.fold)).and_then(|w| asked.get(&String::from_utf16_lossy(&w)[..])) {
+        let _ = dicts[i].live.words().walk(0, |n, e| {
+            if let Some(w) = letters(bare(e.fold)).filter(|_| dicts[i].has(n)).and_then(|w| asked.get(&String::from_utf16_lossy(&w)[..])) {
                 found.insert(*w);
             }
             true
@@ -822,7 +718,7 @@ fn who(dicts: &[Of], asked: &str, threads: usize) {
     for (d, found) in dicts.iter().zip(all) {
         if !found.is_empty() || d.from.is_empty() {
             let some: Vec<&str> = found.into_iter().collect();
-            done(&format!("  who: {} | {} entries, {} to {}, {:.2} | {}", d.info.name, d.live.words().count, d.from, d.to, d.weight, some.join(" ")));
+            done(&format!("  who: {} | {} entries, {} to {}, {:.2} | {}", d.info.meta.name, d.live.words().count, d.from, d.to, d.weight, some.join(" ")));
         }
     }
 }
@@ -845,8 +741,6 @@ fn goes(r: &Ready, lang: &str, rows: &Rows, same: &Same, akin: &HashMap<&str, Ak
 /// What the trees learn from: a line for each pair of a word asked for, with numbers beside it.
 #[allow(clippy::too_many_arguments)]
 fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, first: &Rows, ways: bool, sheet: HashMap<u64, Item>, asked: &[u32], out: &Path, threads: usize) -> Result<()> {
-    /// Those that no list has are not believed in.
-    const NOWHERE: [f32; 7] = [0.03, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
     let mut by: HashMap<u32, Vec<u32>> = HashMap::new();
     for key in sheet.keys() {
         let (a, b) = ((key >> 32) as u32, *key as u32);
@@ -855,7 +749,7 @@ fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, first: &Rows, ways: b
     }
     let parts = share(threads, asked.len(), 1, || (vec![], Default::default()), |(parts, kept), i| {
         let w = asked[i];
-        let mut far: HashMap<u32, [f32; 7]> = HashMap::new();
+        let mut far: HashMap<u32, [f32; 13]> = HashMap::new();
         if ways {
             t.further(w, first, kept, &mut |f: Far| _ = far.insert(f.word, f.x));
         }
@@ -876,7 +770,10 @@ fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, first: &Rows, ways: b
             let _ = writeln!(lines, "{}\t{}\t{}", t.text(w), t.text(c), item.from);
             item.x.iter().for_each(|x| numbers.extend(x.to_le_bytes()));
             if ways {
-                far.get(&c).unwrap_or(&NOWHERE).iter().for_each(|x| numbers.extend(x.to_le_bytes()));
+                // Those that no list has are not believed in.
+                let [x, y] = [w, c].map(|w| t.words.get(w as usize));
+                let known = far.get(&c).copied().unwrap_or_else(|| net::Ways::default().numbers(net::UNSEEN, 0, net::Hints::default(), x, y));
+                known.iter().for_each(|x| numbers.extend(x.to_le_bytes()));
             }
         }
         parts.push((i, lines, numbers));

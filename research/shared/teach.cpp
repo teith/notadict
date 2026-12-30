@@ -54,7 +54,7 @@ static Strings words(const string& s) {
 }
 
 const Strings LANGS = words("deu fra pol fin eng spa nld"), MORE = words("ces hun lat tur"), OTHERS = words("all half0 half1");
-const Strings WAYS = words("p1 best second sum ways inside over"), ORDER = words("p p1 dc own ln inside start least voices rel pop vop called");
+const Strings WAYS = words("p1 best second sum ways inside over begins ends alike short voice rule"), ORDER = words("p p1 dc own ln inside start least voices rel pop vop called voice rule");
 // More of these never makes a pair less likely, more of those never makes it more likely. In how many dictionaries and languages two
 // words have a common translation is not among them: synonyms have it in nearly all, relatives in some.
 const Strings UP = words("z front start su al whole rare trust r1 l1 r2 l2 rt nw fw aw mw mw2 nk fk ak mk pk family p1 best second sum ways over"), DOWN = words("none none_of");
@@ -431,7 +431,7 @@ static void decide(int step, const string& lists, const string& judged, const st
     }
     vector<int> numbers(names.size()), way(names.size());
     for (size_t i = 0; i < names.size(); i++) numbers[i] = far ? i : of[i], way[i] = in(UP, names[i]) - in(DOWN, names[i]);
-    How how = far ? How{80, 8, 0.08, 2, 30, way} : How{150, 15, 0.08, 2, 30, way};
+    How how = far ? How{200, 8, 0.08, 2, 30, way} : How{150, 15, 0.08, 2, 30, way};
     auto believe = [&](const Model& m, const Sheet& s) {
         vector<double> p(s.pairs.size());
         for (size_t i = 0; i < p.size(); i++) p[i] = 1 / (1 + exp(-m.odds([&](int f) { return s.get(i, of[f]); })));

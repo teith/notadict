@@ -12,6 +12,7 @@
 pub mod family;
 pub mod forms;
 mod labels;
+pub mod parted;
 pub mod roots;
 pub mod same;
 pub mod says;
