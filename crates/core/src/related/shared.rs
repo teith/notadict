@@ -156,7 +156,7 @@ pub fn letters(fold: &str) -> Option<Vec<u16>> {
         return family::letters(fold);
     }
     let all: Vec<u16> = coded(fold).collect();
-    (all.len() <= LONG && fold.chars().all(|c| c.is_alphabetic() && c as u32 <= 0xffff)).then_some(all)
+    ((SHORT..=LONG).contains(&all.len()) && fold.chars().all(|c| c.is_alphabetic() && c as u32 <= 0xffff)).then_some(all)
 }
 /// A sign of Chinese says as much as some letters do together, and so does a syllable of Korean, where most words are made of such signs:
 /// "역사", history, and "역시", also, have four letters of five in common and nothing else. It takes as many places in the lists of
@@ -2186,6 +2186,8 @@ mod tests {
             assert!(l.iter().any(|c| *c == w.encode_utf16().last().unwrap()) && fold != w);
         }
         assert_eq!(letters(&crate::fold("역사")).unwrap()[..3], letters(&crate::fold("역시")).unwrap()[..3]);
+        // Dictionaries have single letters too, which are no words.
+        assert_eq!(["ㄱ", "ㅏ", "ㅅㅅ", "ㄳ"].map(|w| letters(&crate::fold(w))), [None, None, None, None]);
         let fits = |lang: &str, w: &str| super::fits(lang, &coded(&crate::fold(w)).collect::<Vec<_>>());
         assert!(["食べる", "学生", "テレビ", "cd"].iter().all(|w| fits("ja", w)) && !["슬朋", "학생", "жизнь"].iter().any(|w| fits("jpn", w) || fits("zh", w)));
         assert!(["학생", "學生"].iter().all(|w| fits("ko", w)) && !fits("ko", "始벧") && !fits("zh", "食べる") && !fits("en", "学生") && fits("en", "flügel"));
