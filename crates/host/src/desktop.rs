@@ -208,7 +208,7 @@ impl<R: Runtime> Host<R> {
         Ok(())
     }
 
-    pub fn tick(&self, _how: &str) -> Result<(), String> {
+    pub fn tick(&self, _power: u8) -> Result<(), String> {
         Ok(())
     }
 

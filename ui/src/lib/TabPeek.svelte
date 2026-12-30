@@ -44,7 +44,7 @@
   function choose(to: number) {
     if (to === near) return;
     near = to;
-    if (prefs.tick) backend.tick(prefs.tick);
+    if (prefs.tickPower) backend.tick(prefs.tickPower);
     clearTimeout(resting);
     resting = window.setTimeout(() => onrest(tabs[near]), 140);
   }
@@ -95,25 +95,26 @@
 </script>
 
 <div class={['peek', { gone, calm: prefs.reader }]} aria-hidden="true">
-  <div class="what"><b dir="auto">{tabs[near]?.word}</b><span dir="auto">{tabs[near]?.gist ?? ''}</span></div>
+  <div class="what"><b dir="auto">{tabs[near]?.word}</b><span dir="auto">{tabs[near]?.gist || '\u00a0'}</span></div>
   <div class="row" bind:this={row}>
     {#each tabs as item, i (item.id)}
       <!-- Of many tabs only those in sight. -->
       {#if Math.abs(i - near) < 5}
         {const from = $derived(`${i * WIDE + (100 - WIDE) / 2}%`)}
-        <div class={['tab', { on: i === near }]} style:left={language.rtl ? null : from} style:right={language.rtl ? from : null} style:width={`${WIDE}%`}><span dir="auto">{item.word}</span></div>
+        <div class={['tab', { on: i === near }]} style:left={language.rtl ? null : from} style:right={language.rtl ? from : null} style:width={`${WIDE}%`}><span><b dir="auto">{item.word}</b></span></div>
       {/if}
     {/each}
   </div>
 </div>
 
 <style>
+  /* Android makes letters larger with the text size of the system, and heights of lines with them, but not boxes:
+     so no line has a height in pixels here. */
   .peek {
     position: absolute;
     bottom: 100%;
     left: 12px;
     right: 12px;
-    height: 116px;
     overflow: hidden;
     border-radius: 28px;
     background: var(--m3-surface-high);
@@ -122,25 +123,23 @@
     animation: come 0.12s ease-out;
   }
   .what {
-    height: 62px;
-    padding: 11px 20px 0;
+    padding: 11px 20px 3px;
   }
   b,
   .what span,
-  .tab span {
+  .tab b {
     display: block;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  b {
+  .what b {
     font-size: 20px;
-    line-height: 26px;
+    line-height: 1.3;
   }
   .what span {
-    height: 20px;
     font-size: 13px;
-    line-height: 20px;
+    line-height: 1.5;
     color: var(--dim);
   }
   .row {
@@ -154,15 +153,20 @@
     padding: 0 4px;
   }
   .tab span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
     height: 38px;
     padding: 0 10px;
     border-radius: 12px;
     background: var(--bg);
     color: var(--m3-on-surface-variant);
     font-size: 14px;
-    line-height: 38px;
-    text-align: center;
     transition: background-color 0.1s, color 0.1s;
+  }
+  .tab b {
+    line-height: 1.3;
+    font-weight: inherit;
   }
   .on span {
     background: var(--accent);

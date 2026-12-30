@@ -350,9 +350,9 @@ impl<R: Runtime> Host<R> {
         self.run::<Value>("volumeKeys", json!({ "full": on })).map(drop)
     }
 
-    /// A short vibration: "light", "medium" or "strong".
-    pub fn tick(&self, how: &str) -> Result<(), String> {
-        self.run::<Value>("tick", json!({ "how": how })).map(drop)
+    /// A short vibration, from 1 to 100.
+    pub fn tick(&self, power: u8) -> Result<(), String> {
+        self.run::<Value>("tick", json!({ "power": power })).map(drop)
     }
 
     /// What the app is busy with, or null. Answers whether that may go on out of sight.
