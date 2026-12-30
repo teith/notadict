@@ -200,40 +200,17 @@
     if (x.gist === undefined) void backend.call('gist', { word: x.word, ...within(dicts) }).then((g) => Object.assign(x, { gist: g.text, dict: g.name }), () => {});
   }
 
-  /**
-   * A finger goes over the buttons under an article: tabs pass by above them, and the one in the middle
-   * opens when it is lifted. A short quick swipe leads to the next one, as in browsers.
-   */
-  let peek = $state<number>();
-  /** The finger is gone, and the choice is seen for a moment longer. */
-  let peeked = $state(false);
-  let peeking = 0;
-  /** So far a finger goes from one tab to the next. */
-  const APART = 76;
+  /** A finger goes over the buttons under an article: tabs pass by above them, see TabPeek.svelte. The last that is known of it. */
+  let peek = $state.raw<Swipe>();
+  /** A new swipe may begin while the last one is still seen. */
+  let peeks = $state(0);
   let tabSwipes = $derived.by((): Rules | undefined =>
-    prefs.swipeTabs && !popup && !overlay && screen.at === 'word' && tabs.length > 1 && tab ? { dir: 0, start: 16, lean: 1.5, zone: 0 } : undefined);
-  function passTabs({ x, speed, end }: Swipe) {
-    const here = tabs.findIndex((y) => y.id === tab), last = tabs.length - 1;
-    if (here < 0 || (end && (peek === undefined || peeked))) return;
-    // Tabs go with the finger: the next one comes from the side where it is in the strip.
-    const turned = language.rtl ? 1 : -1;
-    const to = here + (x * turned) / APART;
-    let near = Math.max(0, Math.min(last, Math.round(to)));
-    clearTimeout(peeking);
-    if (!end) {
-      if (!x && peek === undefined) return;
-      const other = peek === undefined || near !== Math.round(peek);
-      peeked = false;
-      // Beyond the last one it gives way a little.
-      peek = prefs.reader ? near : Math.max(-0.25, Math.min(last + 0.25, to));
-      if (other) for (const y of tabs.slice(Math.max(0, near - 1), near + 2)) sum(y);
-      return;
-    }
-    if (near === here && Math.abs(speed) > 0.35 && speed * x > 0) near = Math.max(0, Math.min(last, here + Math.sign(x) * turned));
-    peek = near;
-    peeked = true;
-    peeking = window.setTimeout(() => (peek = undefined), prefs.reader ? 0 : 220);
-    if (near !== here) openTab(tabs[near].id);
+    prefs.swipeTabs && TabPeek && !popup && !overlay && screen.at === 'word' && tabs.length > 1 && tab ? { dir: 0, start: 12, lean: 1.5, zone: 0 } : undefined);
+  function passTabs(s: Swipe) {
+    const going = peek && !peek.end;
+    if (s.end ? !going : !going && !s.x) return;
+    if (!going) peeks++;
+    peek = s;
   }
   /** To the word read before this one in the same tab, or back again. */
   function walk(by: -1 | 1) {
@@ -1898,7 +1875,7 @@
   {#if edges.buttons}<div class="fade buttons"></div>{/if}
   {#if prefs.reader && footed}<div class="fade paper"></div>{/if}
   <div class={['foot', { alone: !footed }]} {@attach tall((h) => footed && cover('below', h), at, stripAt, iconsAt, edges.bottom)}>
-    {#if peek !== undefined && TabPeek}<TabPeek {tabs} at={peek} gone={peeked} />{/if}
+    {#if peek && TabPeek}{#key peeks}<TabPeek {tabs} {tab} swipe={peek} onrest={sum} onpick={(x) => openTab(x.id)} ondone={() => (peek = undefined)} />{/key}{/if}
     <div class={{ dock: docked }} bind:this={dock} style:transform={shift ? `translateY(${-shift}px)` : null}
       onfocusin={guess} onfocusout={fallBack}>
       {#if iconsAt === 'bottom'}{@render dictIcons()}{/if}

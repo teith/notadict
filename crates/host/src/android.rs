@@ -350,6 +350,11 @@ impl<R: Runtime> Host<R> {
         self.run::<Value>("volumeKeys", json!({ "full": on })).map(drop)
     }
 
+    /// A short vibration: "light", "medium" or "strong".
+    pub fn tick(&self, how: &str) -> Result<(), String> {
+        self.run::<Value>("tick", json!({ "how": how })).map(drop)
+    }
+
     /// What the app is busy with, or null. Answers whether that may go on out of sight.
     pub fn busy(&self, w: &WebviewWindow<R>, work: Value) -> Result<bool, String> {
         Ok(self.run_in::<Picked>(w, "busy", json!({ "work": work }))?.picked)

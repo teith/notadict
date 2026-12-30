@@ -34,7 +34,7 @@
           about={aboutOf(o) ? t(aboutOf(o)!) : undefined}
           value={o.now?.() ?? prefs[o.key]}
           choices={o.choices()}
-          onchange={(v) => set(o.key, v)}
+          onchange={(v) => (o.set ?? ((to) => set(o.key, to)))(v)}
         />
       {:else}
         <label class="option">
