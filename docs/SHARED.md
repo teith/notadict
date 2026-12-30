@@ -43,7 +43,24 @@ The web and 0.8.2 err in different places, so both have a say in the order: a wo
 
 (In this table 0.8.2 counts as much as the web; with half of it hard families lose less.) It needs the `kin` files of 0.8.2. Without them the first ten hold a point and a half less, in English five to seven.
 
-**What is shown.** The list has the words with a belief of 0.65 and more, the others stand folded under “possible”. Of 240 pairs judged by eye 22 % were strangers from 0.5 on, 12 % from 0.65 on, 6 % from 0.8 on. The lists of 0.8.2 had 31 %. Where ten words and more are that sure, 0.5 is enough for one among the first ten of the order: of 34 such pairs judged by eye 19 were right and 13 wrong, as many as from 0.65 on, but of 46 in shorter lists only 16 were right. If the list has fewer than ten words, what is possible stands open below it.
+**What is shown.** The list has the words with a belief of 0.8 and more; where ten words and more are that sure, 0.65 is enough for one among the first ten of the order. Those from 0.5 on, ten at most, stand folded under “possible”, and open if the list has fewer than ten words.
+
+At first the limits were 0.65 for the list and 0.2 for up to 100 possible ones, and a reader saw at once that most of the latter were strangers. So 460 pairs were judged by eye as five languages show them for usual words, without looking at the belief:
+
+| Belief | right |
+|---|---|
+| 0.2 to 0.3 | 21 % |
+| 0.3 to 0.5 | 54 % |
+| 0.5 to 0.65 | 56 % |
+| 0.65 to 0.8 | 60 % |
+| 0.8 to 0.94 | 85 % |
+
+Below 0.8 the belief hardly tells right from wrong any more (AUC 0.55), and neither does any other number of the web. Two things do, and make a word as sure as one with 0.8:
+
+- **A sure relative is in it**, from its beginning or to its end, and the first look believes in these two by 0.9: `Abschluss` has `Schluss`, which belongs to `schließen`. Of these and 240 older pairs 25 below 0.8 were like that, 24 of them right.
+- **The dictionaries have it in their own lists** (those of 0.8.2), and the web believes in it by 0.5: 28 of 34 right.
+
+In a new sample with the new limits alone 93 % of the words in the first twenty of the list were right and 65 % of the possible ones (before: 51 %). The price, with the two rules: of the hard families the list holds 0.51 instead of 0.54, and with the possible ones 0.60 instead of 0.68.
 
 ## Beginnings
 

@@ -2,19 +2,25 @@
 //! have the word tell which of these can be opened and how they are written.
 
 use super::*;
-use crate::related::web::{Alike, Near};
+use crate::related::web::{Alike, Near, SURE};
 
-/// Words that are so likely stand in the list. If there are enough of them, one of the first needs to be less likely only.
-const SURE: f32 = 0.65;
+/// Words that are [`SURE`] stand in the list. If there are enough of them, one of the first needs to be less likely only.
 const ENOUGH: usize = 10;
-const LESS: f32 = 0.5;
+const LESS: f32 = 0.65;
+/// This is enough for a word that the dictionaries themselves have in their lists.
+const AGREED: f32 = 0.5;
 /// What a list of the dictionaries themselves has and no web can judge: phrases, words of a new dictionary.
-const UNKNOWN: f32 = 0.6;
+const UNKNOWN: f32 = 0.7;
 /// How much the place in the list of the web counts, and that in the list of the dictionaries.
 const PLACES: [f32; 2] = [1.0, 0.5];
 const AT: f32 = 10.0;
-/// So many possible words of a kind are shown.
-const POSSIBLE: usize = 100;
+/// Of what is only possible every second word is a stranger, so little of it is shown: of one root those that are this likely and no
+/// more than so many, and so many of the same meaning.
+const POSSIBLE: f32 = 0.5;
+const FAMILY: usize = 10;
+const NEAR: usize = 20;
+/// So many relatives are looked at beyond those that are shown, for some have no article.
+const MORE: usize = 100;
 /// Another language is asked too if it has at least so many of the dictionaries that the first one has.
 const OTHERS: f32 = 0.34;
 /// How the part with words that are only possible is called. The interface has a name for it.
@@ -27,6 +33,8 @@ struct Word {
     likely: f32,
     score: f32,
     sense: usize,
+    /// A web knows it.
+    judged: bool,
 }
 /// What two words are compared by.
 fn key(word: &str) -> String {
@@ -75,7 +83,7 @@ fn score(set: usize, at: usize) -> f32 {
     PLACES[set] / (AT + at as f32)
 }
 /// Both lists as one: those that are sure, and those that are only possible.
-fn parted(mut all: Vec<Word>, some: usize) -> [Vec<Word>; 2] {
+fn parted(mut all: Vec<Word>, least: f32, some: usize) -> [Vec<Word>; 2] {
     all.sort_by(|a, b| b.score.total_cmp(&a.score));
     let many = all.iter().filter(|w| w.likely >= SURE).count() >= ENOUGH;
     let mut at = 0..;
@@ -83,7 +91,12 @@ fn parted(mut all: Vec<Word>, some: usize) -> [Vec<Word>; 2] {
         let i = at.next().unwrap();
         w.likely >= SURE || many && i < ENOUGH && w.likely >= LESS
     });
-    maybe.truncate(some);
+    let mut left = some;
+    maybe.retain(|w| {
+        let there = !w.judged || w.likely >= least && left > 0;
+        left -= (w.judged && there) as usize;
+        there
+    });
     [sure, maybe]
 }
 fn words(all: Vec<Word>) -> Vec<String> {
@@ -142,7 +155,7 @@ impl Engine {
         // Words of one root.
         let mut all: Vec<Word> = Vec::new();
         let mut at: HashMap<String, usize> = HashMap::new();
-        for r in near.iter().take(SHOWN + POSSIBLE) {
+        for r in near.iter().take(SHOWN + MORE) {
             if own.contains(&r.word) || at.contains_key(&r.word) {
                 continue;
             }
@@ -150,19 +163,25 @@ impl Engine {
                 let i = all.len();
                 at.insert(r.word.clone(), i);
                 // The first one stays there: that is the word it is made of, more often than not.
-                all.push(Word { shown, likely: r.likely, score: if i == 0 { 1.0 } else { score(0, i) }, sense: 0 });
+                all.push(Word { shown, likely: r.likely, score: if i == 0 { 1.0 } else { score(0, i) }, sense: 0, judged: true });
             }
         }
         let alone = all.is_empty();
         for (j, w) in family.into_iter().flat_map(|p| p.1).enumerate() {
             let k = key(&w);
             match at.get(&k) {
-                Some(i) => all[*i].score += score(1, j),
-                None if alone || unknown(&k) => all.push(Word { shown: w, likely: if alone { LAST } else { UNKNOWN }, score: score(1, j), sense: 0 }),
+                Some(i) => {
+                    let w = &mut all[*i];
+                    w.score += score(1, j);
+                    if w.likely >= AGREED {
+                        w.likely = w.likely.max(SURE);
+                    }
+                }
+                None if alone || unknown(&k) => all.push(Word { shown: w, likely: if alone { LAST } else { UNKNOWN }, score: score(1, j), sense: 0, judged: false }),
                 None => {}
             }
         }
-        let family = parted(all, POSSIBLE);
+        let family = parted(all, POSSIBLE, FAMILY);
 
         // Those of the same meaning. What articles call synonyms has a group of its own.
         let named: HashSet<String> = out.iter().filter(|g| ["syn", "ant"].contains(&g.kind)).flat_map(|g| &g.parts).flat_map(|p| &p.1).map(|w| key(w)).collect();
@@ -174,7 +193,7 @@ impl Engine {
             if let Some(shown) = written(&there, &o.word, &o.ways, large) {
                 let i = all.len();
                 at.insert(o.word.clone(), i);
-                all.push(Word { shown, likely: if o.named || o.languages > 1 { 1.0 } else { LAST }, score: score(0, i), sense: o.sense as usize });
+                all.push(Word { shown, likely: if o.named || o.languages > 1 { 1.0 } else { LAST }, score: score(0, i), sense: o.sense as usize, judged: true });
             }
         }
         // What the words of a meaning are together in a dictionary: a translation that they share.
@@ -189,10 +208,10 @@ impl Engine {
                         None => names.push((by, 1)),
                     }
                 }
-                None => all.push(Word { shown: w, likely: LAST, score: score(1, j), sense: usize::MAX }),
+                None => all.push(Word { shown: w, likely: LAST, score: score(1, j), sense: usize::MAX, judged: true }),
             }
         }
-        let [sure, near] = parted(all, POSSIBLE);
+        let [sure, near] = parted(all, 0.0, NEAR);
         let mut senses: Vec<(usize, Vec<String>)> = Vec::new();
         for w in sure {
             match senses.iter_mut().find(|s| s.0 == w.sense) {

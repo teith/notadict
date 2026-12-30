@@ -194,6 +194,11 @@ const POP: usize = 10;
 const VOP: usize = 11;
 /// So much less each further relative of a kind counts in the order.
 const AGAIN: f32 = 0.85;
+/// From here on hardly one relative of ten is a stranger.
+pub const SURE: f32 = 0.8;
+/// A word that has a sure relative in it, from its beginning or to its end, is as sure if the first look is this sure of the two.
+const HAS: f32 = 0.9;
+const PART: usize = 4;
 /// The word is in it ("abfliegen" at "fliegen"), its beginning is ("flieger"), it is in the word, or it has another form of
 /// the root ("Flug"). German verbs have dozens of the first kind, and these would fill the front of the list.
 fn kind(word: &[u16], other: &[u16]) -> usize {
@@ -491,6 +496,17 @@ impl Web {
             many[*kind] += 1;
         }
         out.sort_by(by_place);
+        // "Abschluss" has "Schluss" in it, and that belongs to "schließen". The trees see no more than a chain of two there.
+        let sure: std::collections::HashSet<&str> = out.iter().filter(|r| r.1.likely >= SURE).map(|r| &r.1.word[..]).collect();
+        let mut has: Vec<usize> = Vec::new();
+        for (i, (_, r)) in out.iter().enumerate().filter(|(_, r)| r.1.likely < SURE) {
+            let c = &r.word[..];
+            let mut parts = c.char_indices().skip(1).flat_map(|(at, _)| [&c[..at], &c[at..]]).filter(|t| t.chars().nth(PART - 1).is_some() && sure.contains(t));
+            if self.find(c).is_some_and(|id| parts.any(|t| self.find(t).and_then(&mut row_of).is_some_and(|row| row.iter().any(|r| r.word == id && r.likely >= HAS)))) {
+                has.push(i);
+            }
+        }
+        has.into_iter().for_each(|i| out[i].1.likely = SURE);
         Some(out.into_iter().map(|r| r.1).collect())
     }
 }
@@ -535,7 +551,7 @@ mod tests {
         let stated = (id("fliegen"), id("flug"), Stated::new([FAMILY].into_iter()));
         t.stated = Pairs::new(names.len(), || [stated].into_iter());
         let id = |w: &str| t.find(&of(w)).unwrap();
-        let pairs = [("fliegen", "flug", 0.9), ("abflug", "flug", 0.9), ("fliege", "fliegen", 0.5)];
+        let pairs = [("fliegen", "flug", 0.9), ("abflug", "flug", 0.95), ("fliege", "fliegen", 0.5)];
         let mut rows = Rows::new(&t, pairs.map(|(a, b, p)| Rows::pack(id(a), id(b), p, Hints(9))).into(), 10, 1);
         rows.mark(&t, 1);
         let rules = [Rule::new("en", "st"), Rule::new("", "s")];
@@ -559,6 +575,8 @@ mod tests {
         let row = web.near("fliegen", None, &two, None, 0.5).unwrap();
         assert_eq!(row.iter().map(|r| &r.word[..]).collect::<Vec<_>>(), ["fliege", "flug", "abflug"]);
         assert_eq!((row[2].x[1], row[1].x[2]), (UNSEEN, 1.0));
+        // "abflug" has "flug" in it.
+        assert_eq!((row[2].likely, row[2].x[0] < SURE), (SURE, true));
         assert_eq!([0, 1, 2].map(|i| row[i].x[12..].to_vec()), [[0.0, 1.0, 2.0], [1.0, 1.0, 2.0], [0.0; 3]]);
         assert_eq!((row[0].x[POP], row[1].x[POP]), (1.0 / 3.0, 5.0 / 6.0));
         assert!(web.near("fluss", None, &two, None, 0.5).is_none());

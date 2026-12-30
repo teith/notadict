@@ -7,9 +7,9 @@ def mixed(a, b, at=10, wt=.5):
         if c in p: p[c] += wt / (at + i)
     return a[:1] + sorted(a[1:], key=lambda c: -p[c])
 def shown(near):
-    # Of [(word, belief)] in their order those that stand in the main list, the others are "possible".
-    many = sum(p >= .65 for _, p in near) >= 10
-    return [c for i, (c, p) in enumerate(near) if p >= .65 or many and i < 10 and p >= .5]
+    # (In the app a word with .5 is as sure if 0.8.2 has it too.) Of [(word, belief)] in their order those that stand in the main list, the others are "possible".
+    many = sum(p >= .8 for _, p in near) >= 10
+    return [c for i, (c, p) in enumerate(near) if p >= .8 or many and i < 10 and p >= .65]
 def lists(folder, langs, fam, least=None):
     out = {}
     for l in langs:
