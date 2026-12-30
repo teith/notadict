@@ -693,7 +693,7 @@ impl Engine {
             let found = share(threads, among.len(), 64, Seen::default, |(pairs, sheet), w| {
                 let w = among.start + w as u32;
                 t.look(w, &told, |_| true, &mut |item| {
-                    let p = one.as_ref().map(|m| m.part(&item.x));
+                    let p = one.as_ref().map(|m| m.part(&item.x).max(t.rooted(w, item.word)));
                     if let Some(p) = p.filter(|p| *p >= believed) {
                         pairs.push(Rows::pack(w, item.word, p, item.hints));
                     }
@@ -928,7 +928,8 @@ fn again(t: &Tongue, rows: &Rows, learned: &Learned, told: &Pairs<net::Told>, tr
         let there = |c: u32| row.binary_search(&c).is_ok();
         deep.turn(sides, w, there);
         t.look(w, told, there, &mut |item| {
-            let p = trees.part(&deep.numbers(sides, w, &item));
+            // That one root stands apart in both the trees do not know.
+            let p = 1.0 - (1.0 - trees.part(&deep.numbers(sides, w, &item))) * (1.0 - t.rooted(w, item.word));
             if p >= believed {
                 pairs.push(Rows::pack(w, item.word, p, item.hints));
             }

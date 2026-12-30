@@ -7,6 +7,7 @@
 use super::{
     family::{self, common, grown, is_vowel, mix, sum, turned, weighed, Map, Rules, Seen, Way, Words, AFTER, BASE, BEFORE, LONG, PART, SHORT},
     laws::Laws,
+    radicals::Radicals,
     twins::Twins,
 };
 use std::{
@@ -1046,6 +1047,8 @@ pub struct Tongue {
     /// What articles state of two words: [`FORM`] and its neighbours.
     pub stated: Pairs<Stated>,
     pub turns: Turns,
+    /// Roots that stand apart in the words, if the language has such ones.
+    pub radicals: Option<Radicals>,
     /// How the words are written, as far as that is known.
     pub twins: Twins,
     pub(super) letters: Letters,
@@ -1056,18 +1059,21 @@ pub struct Tongue {
     wanted: [f32; 2],
 }
 /// How a pair came to be looked at.
-const LETTERS: u8 = 1;
-const TEXTS: u8 = 2;
-const STATED: u8 = 8;
-const TURNED: u8 = 16;
-const ROOT: u8 = 32;
-const START_ONLY: u8 = 64;
+const LETTERS: u16 = 1;
+const TEXTS: u16 = 2;
+const STATED: u16 = 8;
+const TURNED: u16 = 16;
+const ROOT: u16 = 32;
+const START_ONLY: u16 = 64;
+/// One root stands apart in both: see [`Radicals`], and how likely this has to be.
+const WITHIN: u16 = 256;
+const APART: f32 = 0.25;
 /// One word is a part of the other, and the rest is a word or usual in such a place.
-const FITS: u8 = 4;
+const FITS: u16 = 4;
 #[derive(Clone, Copy)]
 struct Candidate {
     word: u32,
-    from: u8,
+    from: u16,
     sure: f32,
     way: Way,
     compound: bool,
@@ -1108,13 +1114,16 @@ impl Tongue {
         });
         let next = fill(threads, n, |i| if i == 0 { 0 } else { common(words.get(i - 1), words.get(i)) as u8 });
         let ends = ends.into_iter().map(|x| x.into_inner()).collect();
-        Tongue { words, sharp: vec![], known, dicts: dicts.max(1) as f32, back, rules, table, usual, strips, tails, ends, next, masks: Masks::default(), links: Pairs::default(), stated: Pairs::default(), turns: Turns::default(), twins: Twins::default(), letters: Letters::default(), heads: vec![], likes: vec![], wanted: [knob("clear", 1.6), knob("enough", 5.5)] }
+        Tongue { words, sharp: vec![], known, dicts: dicts.max(1) as f32, back, rules, table, usual, strips, tails, ends, next, masks: Masks::default(), links: Pairs::default(), stated: Pairs::default(), turns: Turns::default(), radicals: None, twins: Twins::default(), letters: Letters::default(), heads: vec![], likes: vec![], wanted: [knob("clear", 1.6), knob("enough", 5.5)] }
     }
     /// The masks and the links have to be there.
     pub fn learn(&mut self, threads: usize) {
         // Letters that take turns as seldom as that are not laid side by side.
         let seldom = knob("seldom", -2.5);
         self.turns = Turns::learn(self, threads);
+        let (apart, radicals) = Radicals::find(&self.words, &self.known, threads);
+        done(&format!("{:.1} % of its usual words have roots that change inside{}", 100.0 * apart, radicals.as_ref().map_or(String::new(), |r| format!(", {} roots stand apart", r.len()))));
+        self.radicals = radicals;
         self.letters = Letters::learn(self, threads);
         let l = &self.letters;
         let like: Vec<u64> = (0..l.size).map(|x| (0..l.size).filter(|y| x == *y || l.first[x * l.size + y] >= seldom).fold(0, |b, y| b | 1 << y)).collect();
@@ -1144,6 +1153,11 @@ impl Tongue {
         let word = |i: usize| self.words.get(self.back[i] as usize);
         let from = first(0, self.back.len(), |i| word(i).iter().rev().cmp(with.iter().rev()) == Ordering::Less);
         from..first(from, self.back.len(), |i| word(i).ends_with(with))
+    }
+
+    /// How likely two words are akin because one root stands apart in both.
+    pub fn rooted(&self, a: u32, b: u32) -> f32 {
+        self.radicals.as_ref().map_or(0.0, |r| r.part(a, b))
     }
 
     /// Whether a dictionary gives two words a rare text in common.
@@ -1345,7 +1359,7 @@ pub const NAMES: [&str; NUMBERS] = [
 ];
 pub struct Item {
     pub word: u32,
-    pub from: u8,
+    pub from: u16,
     pub x: [f32; NUMBERS],
     pub hints: Hints,
 }
@@ -1381,7 +1395,7 @@ impl Tongue {
             let c = self.words.get(word as usize);
             c.len() > n && (c.starts_with(x) || c.ends_with(x))
         };
-        let push = |out: &mut Vec<Candidate>, word: u32, from: u8| {
+        let push = |out: &mut Vec<Candidate>, word: u32, from: u16| {
             if !over(word) {
                 out.push(Candidate { word, from, sure: NEVER, way: Way::Front, compound: false, seen: [0.0; 2] });
             }
@@ -1522,6 +1536,9 @@ impl Tongue {
             }
         }
         self.stated.of(w).for_each(|(c, _)| push(out, c, STATED));
+        if let Some(r) = &self.radicals {
+            r.with(w).filter(|c| r.part(w, *c) >= APART).for_each(|c| push(out, c, WITHIN));
+        }
 
         out.sort_unstable_by(|a, b| a.word.cmp(&b.word).then(b.sure.total_cmp(&a.sure)));
         out.dedup_by(|b, a| {
@@ -1544,7 +1561,7 @@ impl Tongue {
             let t = told.get(w, c.word);
             let y = self.words.get(c.word as usize);
             // Those that only a beginning, an ending or a relation speaks for.
-            if t.is_none() && c.sure < -1.0 && c.from & FITS == 0 {
+            if t.is_none() && c.sure < -1.0 && c.from & (FITS | WITHIN) == 0 {
                 if c.from & (START_ONLY | STATED) == 0 {
                     if surprise < 1.6 {
                         continue;

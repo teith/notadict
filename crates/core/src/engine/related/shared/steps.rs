@@ -246,7 +246,7 @@ impl Engine {
                     None => share(threads, among.len(), 64, Vec::new, |pairs, i| {
                         let i = among.start + i as u32;
                         t.look(i, &told, |_| true, &mut |item| {
-                            let p = one.part(&item.x);
+                            let p = one.part(&item.x).max(t.rooted(i, item.word));
                             if p >= FIRST {
                                 pairs.push(Rows::pack(i, item.word, p, item.hints));
                             }

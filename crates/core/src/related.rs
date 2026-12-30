@@ -18,6 +18,7 @@ pub(crate) mod labels;
 pub mod laws;
 pub mod parted;
 pub mod pieces;
+pub mod radicals;
 pub mod roots;
 pub mod same;
 pub mod says;
