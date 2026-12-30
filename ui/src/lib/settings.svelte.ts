@@ -158,6 +158,12 @@ const defaults = {
   dictsBy: '' as '' | 'name' | 'date' | 'words',
   /** How open tabs are shown on a phone: a strip above the article or at the bottom, or a number that leads to cards. */
   tabs: 'strip' as 'cards' | 'strip' | 'low',
+  /** What the screen with all open tabs looks like. */
+  tabsAll: 'cards' as 'cards' | 'list',
+  /** A finger that goes sideways over the buttons under an article leafs through tabs. */
+  swipeTabs: true,
+  /** How strongly the phone ticks when another tab is under that finger, up to 100; 0 for not at all. */
+  tickPower: 20,
   /** Icons of the dictionaries that have the word, in a row above the article or at the bottom. */
   dictIcons: '' as '' | 'top' | 'low',
   /** Their names stand beside the icons. */

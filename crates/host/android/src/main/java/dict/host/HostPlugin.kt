@@ -10,6 +10,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.provider.DocumentsContract
 import android.speech.tts.TextToSpeech
 import android.util.Base64
@@ -120,6 +122,22 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
     @Command
     fun volumeKeys(invoke: Invoke) {
         volumeKeys = invoke.getArgs().getBoolean("full")
+        invoke.resolve()
+    }
+
+    /** A short vibration under a finger, as strong as the reader likes it. */
+    @Command
+    fun tick(invoke: Invoke) {
+        val power = invoke.getArgs().getInt("power").coerceIn(1, 100)
+        val motor = first.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        // Not every motor can be weaker or stronger, but on all of them a shorter push is felt less.
+        val time = 3L + power / 4
+        when {
+            motor == null || !motor.hasVibrator() -> {}
+            Build.VERSION.SDK_INT >= 26 ->
+                motor.vibrate(VibrationEffect.createOneShot(time, if (motor.hasAmplitudeControl()) 20 + power * 235 / 100 else VibrationEffect.DEFAULT_AMPLITUDE))
+            else -> @Suppress("DEPRECATION") motor.vibrate(time)
+        }
         invoke.resolve()
     }
 

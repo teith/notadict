@@ -31,7 +31,7 @@
   import { cache, load, look, paint, painted, panelOn, prefs, setSystemDynamic, setSystemFont, setView, sizeNear, sizeOf, store, tiedMay, tiedOn } from './lib/settings.svelte.ts';
   import { film } from './lib/film.svelte.ts';
   import { play, whySilent } from './lib/sound';
-  import { countDict, countWord, stats } from './lib/stats.svelte';
+  import { countDict, countWord, dayOf, stats } from './lib/stats.svelte';
   import { reopen, step, turn, type Tab } from './lib/tabs';
   import TabStrip from './lib/TabStrip.svelte';
   import { edges, keyboard, setEdges } from './lib/edges.svelte.ts';
@@ -46,15 +46,15 @@
     | { at: 'setting'; part: PartId }
     | { at: 'texts'; query: string }
     | { at: 'reading'; text: string };
-  type Overlay = '' | 'menu' | 'toc' | 'find' | 'groups' | 'dict' | 'folders' | 'note' | 'help' | 'article' | 'copy' | 'share' | 'whose';
+  type Overlay = '' | 'menu' | 'toc' | 'find' | 'groups' | 'dict' | 'folders' | 'note' | 'help' | 'article' | 'copy' | 'share' | 'whose' | 'close';
 
   /**
    * All that the first frame does without. The browser reads it after that, or when somebody is
    * quicker; until then nothing is where these belong.
    */
   let more = $state.raw<Partial<typeof import('./lib/more')>>({});
-  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, DictInfo, Dicts, Ends, Favorites, Film, goOn, GroupPick, Headwords, Help, NoteEdit,
-    Progress, Reading, RelatedWords, Review, Settings, Sheet, TabCards, Texts, wish, WordPanel } = $derived(more);
+  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, CloseTabs, DictInfo, Dicts, Ends, Favorites, Film, goOn, GroupPick, Headwords, Help, NoteEdit,
+    Progress, Reading, RelatedWords, Review, Settings, Sheet, TabCards, TabPeek, Texts, wish, WordPanel } = $derived(more);
   const read = () => import('./lib/more').then((all) => void (more = all), () => {});
 
   /** What has come with the page; for one that waits for its word, see Spare.kt, once more with that. */
@@ -163,7 +163,7 @@
     if (same && same.id === tab) return;
     const id = same?.id ?? anotherTab();
     if (same) reopen(same, from, listed);
-    if (!same) tabs.splice(tabs.findIndex((x) => x.id === tab) + 1 || tabs.length, 0, { id, word, scroll: 0, from, listed });
+    if (!same) tabs.splice(tabs.findIndex((x) => x.id === tab) + 1 || tabs.length, 0, { id, word, scroll: 0, from, listed, used: dayOf(new Date()) });
     if (!behind) return openTab(id);
     const made = tabs.find((x) => x.id === id)!;
     // Ready before it is asked for.
@@ -185,6 +185,25 @@
     if (tab) go({ at: 'word' });
     else section('home');
   }
+  /** Closes many at a time. They can come back. */
+  function closeTabs(gone: Tab[]) {
+    const all = [...tabs], ids = new Set(gone.map((x) => x.id)), was = tab;
+    lower();
+    tabs = all.filter((x) => !ids.has(x.id));
+    pages = pages.filter((p) => !ids.has(p.tab));
+    if (ids.has(tab)) tab = 0;
+    if (!tabs.length) section('home');
+    say(count('tabsClosed', gone.length), { label: t('undo'), run: () => {
+      const since = tabs.filter((x) => !all.some((y) => y.id === x.id && !ids.has(y.id)));
+      const left = all.filter((x) => ids.has(x.id) || tabs.some((y) => y.id === x.id));
+      // A tab opened meanwhile may have got the number of one that was closed.
+      let next = Math.max(...[...all, ...tabs].map((x) => x.id));
+      for (const x of left) if (ids.has(x.id) && since.some((y) => y.id === x.id)) x.id = ++next;
+      tabs = [...left, ...since];
+      if (!tab && ids.has(was)) tab = all.find((x) => x.id === was)?.id ?? 0;
+      if (screen.at === 'home') showTabs();
+    } }, 8000);
+  }
   function newTab() {
     tab = 0;
     query = '';
@@ -193,10 +212,24 @@
   }
   function showTabs() {
     go({ at: 'tabs' });
-    for (const x of tabs) {
-      if (x.gist !== undefined) continue;
-      void backend.call('gist', { word: x.word, ...within(dicts) }).then((g) => Object.assign(x, { gist: g.text, dict: g.name }), () => {});
-    }
+    tabs.forEach(sum);
+  }
+  /** How the first article of a tab begins. */
+  function sum(x: Tab) {
+    if (x.gist === undefined) void backend.call('gist', { word: x.word, ...within(dicts) }).then((g) => Object.assign(x, { gist: g.text, dict: g.name }), () => {});
+  }
+
+  /** A finger goes over the buttons under an article: tabs pass by above them, see TabPeek.svelte. The last that is known of it. */
+  let peek = $state.raw<Swipe>();
+  /** A new swipe may begin while the last one is still seen. */
+  let peeks = $state(0);
+  let tabSwipes = $derived.by((): Rules | undefined =>
+    prefs.swipeTabs && TabPeek && !popup && !overlay && screen.at === 'word' && tabs.length > 1 && tab ? { dir: 0, start: 12, lean: 1.5, zone: 0 } : undefined);
+  function passTabs(s: Swipe) {
+    const going = peek && !peek.end;
+    if (s.end ? !going : !going && !s.x) return;
+    if (!going) peeks++;
+    peek = s;
   }
   /** To the word read before this one in the same tab, or back again. */
   function walk(by: -1 | 1) {
@@ -281,6 +314,7 @@
   /** Puts the word of the current tab on the screen. One that was leafed to does not go into the history. */
   async function arrive(fresh: boolean, leafed = false) {
     if (!now) return;
+    now.used = dayOf(new Date());
     const p = pageOf(now);
     // At once, not with the answer: a word that is opened comes here twice, and the second time counts.
     p.fresh = fresh;
@@ -1379,6 +1413,8 @@
   const apart: ButtonId[] = ['newTab', 'tabs', 'note', 'favorites', 'progress', 'dicts', 'settings'];
   /** The side panel, or its related words in the popup. */
   let paired = $derived(popup ? tiedMay() : panelOn());
+  /** The bar at the bottom belongs to the side panel then, and not to tabs. */
+  let barPulls = $derived(prefs.swipe === 'bar' && paired);
   /** In the popup nothing else leads to them, no swipe either, so their button is there without being asked for. */
   function barHere(at: Place) {
     const ids = bar(at);
@@ -1670,8 +1706,12 @@
     {/if}
   {/if}
 {/snippet}
+{#snippet counted()}
+  <!-- Three figures would not fit into a square. Browsers smile there, too. -->
+  <b class={['count', { two: tabs.length > 9 }]} dir="ltr">{tabs.length > 99 ? ':P' : tabs.length}</b>
+{/snippet}
 {#snippet picture(id: ButtonId, on?: boolean)}
-  {#if id === 'tabs' && tabs.length}<b class="count">{tabs.length}</b>{:else}<Icon name={id === 'star' && on ? 'starred' : id === 'words' && popup ? 'family' : buttons[id][0]} />{/if}
+  {#if id === 'tabs' && tabs.length}{@render counted()}{:else}<Icon name={id === 'star' && on ? 'starred' : id === 'words' && popup ? 'family' : buttons[id][0]} />{/if}
 {/snippet}
 {#snippet button(id: ButtonId, captions = prefs.captions)}
   {const a = $derived(act(id))}
@@ -1706,7 +1746,8 @@
     {:else if head === 'title'}
       <div class="title">
         {@render leave()}<h1 dir="auto">{title}</h1>
-        {#if screen.at === 'tabs' && tabs.length > 1}<button onclick={() => { tabs = []; tab = 0; pages = []; section('home'); }}>{t('tabsCloseAll')}</button>{/if}
+        {#if screen.at === 'tabs'}<button class="icon" aria-label={`${t('setTabsList')}: ${t(prefs.tabsAll === 'list' ? 'tabsAsCards' : 'tabsAsList')}`} onclick={() => (prefs.tabsAll = prefs.tabsAll === 'list' ? 'cards' : 'list')}><Icon name={prefs.tabsAll === 'list' ? 'grid' : 'contents'} /></button>{/if}
+        {#if screen.at === 'tabs' && tabs.length > 1}<button onclick={() => raise('close')}>{t('tabsClose')}</button>{/if}
       </div>
     {:else}
       <form class={{ busy: focused }} {onsubmit} role="search">
@@ -1733,7 +1774,7 @@
           <button type="button" class="icon" aria-label={t('paste')} onclick={paste}><Icon name="paste" /></button>
         {/if}
         {#if counter && screen.at !== 'search'}
-          <button type="button" class="icon" aria-label={count('tabsOpen', tabs.length)} onclick={showTabs}><b class="count">{tabs.length}</b></button>
+          <button type="button" class="icon" aria-label={count('tabsOpen', tabs.length)} onclick={showTabs}>{@render counted()}</button>
         {/if}
       </form>
     {/if}
@@ -1858,6 +1899,7 @@
   {#if edges.buttons}<div class="fade buttons"></div>{/if}
   {#if prefs.reader && footed}<div class="fade paper"></div>{/if}
   <div class={['foot', { alone: !footed }]} {@attach tall((h) => footed && cover('below', h), at, stripAt, iconsAt, edges.bottom)}>
+    {#if peek && TabPeek}{#key peeks}<TabPeek {tabs} {tab} swipe={peek} onrest={sum} onpick={(x) => openTab(x.id)} ondone={() => (peek = undefined)} />{/key}{/if}
     <div class={{ dock: docked }} bind:this={dock} style:transform={shift ? `translateY(${-shift}px)` : null}
       onfocusin={guess} onfocusout={fallBack}>
       {#if iconsAt === 'bottom'}{@render dictIcons()}{/if}
@@ -1865,7 +1907,7 @@
       {#if low}{@render exactness()}{@render kindsOf()}{@render field()}{/if}
       {#if footed}
         {#if screen.at === 'word'}
-          <footer {@attach fitted} {@attach sideways(swipe, () => (prefs.swipe === 'bar' ? swipes : undefined))} class={['tools', { bold: !prefs.captions }]}>{#each fitting('bottom') as id (id)}{@render button(id)}{/each}</footer>
+          <footer {@attach fitted} {@attach sideways((s) => (barPulls ? swipe(s) : passTabs(s)), () => (barPulls ? swipes : tabSwipes))} class={['tools', { bold: !prefs.captions }]}>{#each fitting('bottom') as id (id)}{@render button(id)}{/each}</footer>
         {:else}
           <footer {@attach fitted} class={['sections', { bold: !prefs.captions }]}>{#each bar('main') as id (id)}{@render button(id)}{/each}</footer>
         {/if}
@@ -1906,6 +1948,8 @@
     <Sheet title={t(overlay === 'copy' ? 'copyWhich' : 'shareWhich')} onclose={lower}>
       <ArticlePick {articles} current={page?.current ?? ''} {dark} onpick={(list) => send(list, overlay === 'share')} />
     </Sheet>
+  {:else if overlay === 'close'}
+    <Sheet title={t('tabsCloseWhich')} onclose={lower}><CloseTabs {tabs} {tab} onclose={closeTabs} /></Sheet>
   {:else if overlay === 'groups'}
     <Sheet title={t('groups')} onclose={lower}><GroupPick {dicts} onchoose={choose} onmanage={() => { managed = prefs.group; go({ at: 'dicts' }); }} /></Sheet>
   {:else if overlay === 'note'}

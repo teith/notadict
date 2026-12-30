@@ -3,6 +3,9 @@
     <!-- Only for pictures of articles from wikis, when the reader asks for them: see ui/src/lib/pictures.ts. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- The tick under a finger that goes over tabs, and when something is picked up to be moved. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 

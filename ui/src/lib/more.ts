@@ -2,6 +2,7 @@
 export { default as ArticleMenu } from './ArticleMenu.svelte';
 export { default as ArticlePick } from './ArticlePick.svelte';
 export { default as BarsEdit } from './BarsEdit.svelte';
+export { default as CloseTabs } from './CloseTabs.svelte';
 export { cover as coverHome, coverWord } from './cover';
 export { default as DictInfo } from './DictInfo.svelte';
 export { default as Dicts } from './Dicts.svelte';
@@ -20,5 +21,6 @@ export { default as Review } from './Review.svelte';
 export { default as Settings } from './Settings.svelte';
 export { default as Sheet } from './Sheet.svelte';
 export { default as TabCards } from './TabCards.svelte';
+export { default as TabPeek } from './TabPeek.svelte';
 export { default as Texts } from './Texts.svelte';
 export { default as WordPanel } from './WordPanel.svelte';

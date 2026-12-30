@@ -243,6 +243,11 @@ async fn follow(window: WebviewWindow, on: bool) -> Answer<()> {
 async fn volume_keys(window: WebviewWindow, on: bool) -> Answer<()> {
     on_host(window, move |h, _| h.volume_keys(on)).await
 }
+/// A short vibration under the finger.
+#[tauri::command]
+async fn tick(window: WebviewWindow, power: u8) -> Answer<()> {
+    on_host(window, move |h, _| h.tick(power)).await
+}
 #[tauri::command]
 async fn busy(window: WebviewWindow, work: Value) -> Answer<bool> {
     on_host(window, move |h, w| h.busy(w, work)).await
@@ -400,7 +405,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             call, add_folder, folders, forget_folder, delete_files, place, open_folder, speak, open_url, picture, paste, copy, share, language_names, save, take_query, shown, cover, theme, popup_full,
-            dock, keyboard, reading, follow, volume_keys, busy, ask_to_tell, open_main, close
+            dock, keyboard, reading, follow, volume_keys, tick, busy, ask_to_tell, open_main, close
         ])
         .build(context)
         .expect("the app could not start")
