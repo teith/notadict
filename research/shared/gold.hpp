@@ -28,6 +28,7 @@ class Gold {
     struct Affix {
         int lexical;  // 1 it comes from a word of Greek or Latin, 2 from one of this language
         Ids from, words;
+        size_t many = 0;
     };
     static constexpr uint32_t NONE = ~0u;
     std::vector<Set> sets;
@@ -98,11 +99,12 @@ class Gold {
             auto i = affixes.find(a);
             if (i == affixes.end()) continue;
             const Affix& t = i->second;
+            if (t.lexical < 0) continue;
             if (meet(t.from, q.near) || (y.own != NONE && has(t.from, y.own))) return true;
             if (t.lexical && (meet(t.from, q.deep) || has(q.affixes, a))) return true;
             if (t.lexical & 1)
                 for (auto b : q.affixes)
-                    if (auto j = affixes.find(b); j != affixes.end() && (j->second.lexical & 1) && (has(t.from, b) || has(j->second.from, a) || meet(t.words, j->second.words))) return true;
+                    if (auto j = affixes.find(b); j != affixes.end() && j->second.lexical > 0 && (j->second.lexical & 1) && (has(t.from, b) || has(j->second.from, a) || meet(t.words, j->second.words))) return true;
         }
         return false;
     }
@@ -113,6 +115,28 @@ class Gold {
         if (alike(a, x, b, y) || !p.full || !q.full || joined(x, y) || joined(y, x)) return 0;
         if (p.full + q.full < 4 && same_bones(p, q)) return 0;
         return p.full + q.full == 4 ? -1 : -2;
+    }
+
+    /// All adverbs in -ment are not akin, though this was the Latin mente once. What a word has through its affixes is not a root of its own,
+    /// and an affix that a hundredth of all words have is nothing but an affix.
+    void tidy() {
+        size_t words = 0;
+        for (auto& [w, all] : of)
+            for (auto& x : all)
+                if (x.kind != 'f' && x.kind != 'n') {
+                    words++;
+                    for (auto a : sets[x.set].affixes)
+                        if (auto i = affixes.find(a); i != affixes.end()) i->second.many++;
+                }
+        for (auto& [k, a] : affixes)
+            if (a.many > 200 && 110 * a.many > words) a.lexical = -1;
+        for (auto& s : sets) {
+            Ids through;
+            for (auto a : s.affixes)
+                if (auto i = affixes.find(a); i != affixes.end()) through.insert(through.end(), i->second.from.begin(), i->second.from.end());
+            std::sort(through.begin(), through.end());
+            for (auto* ids : {&s.deep, &s.inherited}) ids->erase(std::remove_if(ids->begin(), ids->end(), [&](uint32_t k) { return has(through, k); }), ids->end());
+        }
     }
 
 public:
@@ -168,6 +192,7 @@ public:
         }
         free(line);
         there = pclose(f) == 0;
+        tidy();
     }
     bool knows(const std::string& w) const { return of.count(w); }
     /// Whether a word is there only as a form of another one.

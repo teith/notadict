@@ -679,9 +679,11 @@ impl Engine {
             }
         }
         if let Some((_, out, _)) = to.filter(|_| net::knob("families", 0.0) > 0.0) {
-            let f = Families::find(t, &first, net::knob("fleast", 0.35), net::knob("dear", 0.45), net::knob("tested", 1.0), threads);
-            done(&format!("{lang}: {} families of {n} words, the largest of {}", f.len(), (0..f.len()).map(|i| f.words(i as u32).len()).max().unwrap_or(0)));
-            std::fs::write(out.join(format!("{lang}.families")), (0..n).fold(String::new(), |all, w| all + &t.text(w as u32) + "\t" + &f.of[w].to_string() + "\n"))?;
+            for (name, tested) in [("families", net::knob("tested", 1.0)), ("wide", net::knob("wide", 1000.0))] {
+                let f = Families::find(t, &first, net::knob("fleast", 0.35), net::knob("dear", 0.45), tested, threads);
+                done(&format!("{lang}: {} {name} of {n} words, the largest of {}", f.len(), (0..f.len()).map(|i| f.words(i as u32).len()).max().unwrap_or(0)));
+                std::fs::write(out.join(format!("{lang}.{name}")), (0..n).fold(String::new(), |all, w| all + &t.text(w as u32) + "\t" + &f.of[w].to_string() + "\n"))?;
+            }
         }
         if let Some((_, out, _)) = to.filter(|_| net::knob("rows", 0.0) > 0.0) {
             let least = net::knob("rows", 0.0);
