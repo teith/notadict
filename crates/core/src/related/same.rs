@@ -33,18 +33,15 @@ pub struct Source<'a> {
 }
 
 /// What all dictionaries that lead to one language say together.
-struct Said {
-    /// Where the texts of each word begin, and these.
-    at: Vec<u32>,
-    texts: Vec<u32>,
-    /// Where the words of each text begin, and these, each with how sure it is.
-    from: Vec<u32>,
+#[derive(Default)]
+struct Told {
+    /// How many words each text has, these one after another, each with how sure it is, and how rare each text is.
+    counts: Vec<u32>,
     words: Vec<u32>,
-    /// How rare each text is.
     rare: Vec<f32>,
 }
-impl Said {
-    fn new(words: usize, sources: &[&Source]) -> Said {
+impl Told {
+    fn new(words: usize, sources: &[&Source]) -> Told {
         const LOW: u64 = (1 << KIND) - 1;
         let mut all: Vec<u64> = Vec::with_capacity(sources.iter().map(|s| s.facts.len()).sum());
         for s in sources {
@@ -55,37 +52,77 @@ impl Said {
         let mut heard = vec![0u64; words.div_ceil(64)];
         all.iter().for_each(|f| heard[word_of(*f) as usize / 64] |= 1 << (word_of(*f) % 64));
         let heard = heard.iter().map(|x| x.count_ones()).sum::<u32>() as f32;
-        let (mut from, mut of, mut rare) = (vec![0u32], Vec::<u32>::new(), Vec::new());
+        let mut told = Told::default();
         for text in all.chunk_by(|a, b| text_of(*a) == text_of(*b)) {
-            let before = of.len();
+            let before = told.words.len();
             for same in text.chunk_by(|a, b| a >> KIND == b >> KIND) {
                 let not = same.iter().map(|f| 1.0 - 0.9 * (f & LOW) as f32 / LOW as f32).product::<f32>();
-                of.push(word_of(same[0]) << SURE | ((1.0 - not) * FULL).round() as u32);
+                told.words.push(word_of(same[0]) << SURE | ((1.0 - not) * FULL).round() as u32);
             }
-            let n = of.len() - before;
+            let n = told.words.len() - before;
             if (2..=CROWD).contains(&n) {
-                from.push(of.len() as u32);
-                rare.push((heard / n as f32).ln());
+                told.counts.push(n as u32);
+                told.rare.push((heard / n as f32).ln());
             } else {
-                of.truncate(before);
+                told.words.truncate(before);
             }
         }
-        drop(all);
-        let mut at = vec![0u32; words + 1];
-        of.iter().for_each(|w| at[(w >> SURE) as usize + 1] += 1);
-        (0..words).for_each(|i| at[i + 1] += at[i]);
-        let (mut next, mut texts) = (at.clone(), vec![0u32; of.len()]);
-        for t in 0..rare.len() {
-            for w in &of[from[t] as usize..from[t + 1] as usize] {
+        told.words.shrink_to_fit();
+        told
+    }
+}
+/// The same of all languages, one after another.
+struct Said {
+    /// Where the texts of each language begin.
+    langs: Vec<u32>,
+    /// Where the texts of each word begin, and these.
+    at: Vec<u32>,
+    texts: Vec<u32>,
+    /// Where the words of each text begin, and these.
+    from: Vec<u32>,
+    words: Vec<u32>,
+    rare: Vec<f32>,
+}
+impl Said {
+    fn new(words: usize, told: Vec<Told>) -> Said {
+        let sum = |of: fn(&Told) -> usize| told.iter().map(of).sum::<usize>();
+        let (texts, all) = (sum(|t| t.rare.len()), sum(|t| t.words.len()));
+        let mut said = Said { langs: vec![0], at: vec![0; words + 1], texts: vec![0; all], from: Vec::with_capacity(texts + 1), words: Vec::with_capacity(all), rare: Vec::with_capacity(texts) };
+        said.from.push(0);
+        for t in told {
+            for n in t.counts {
+                said.from.push(said.from[said.from.len() - 1] + n);
+            }
+            said.words.extend(t.words);
+            said.rare.extend(t.rare);
+            said.langs.push(said.rare.len() as u32);
+        }
+        said.words.iter().for_each(|w| said.at[(w >> SURE) as usize + 1] += 1);
+        (0..words).for_each(|i| said.at[i + 1] += said.at[i]);
+        let mut next = said.at.clone();
+        for t in 0..said.rare.len() {
+            for w in &said.words[said.from[t] as usize..said.from[t + 1] as usize] {
                 let to = &mut next[(w >> SURE) as usize];
-                texts[*to as usize] = t as u32;
+                said.texts[*to as usize] = t as u32;
                 *to += 1;
             }
         }
-        Said { at, texts, from, words: of, rare }
+        said
     }
-    fn of(&self, text: usize) -> &[u32] {
-        &self.words[self.from[text] as usize..self.from[text + 1] as usize]
+    /// For each text of a word all others that have it: the number of the language, that of the text, the word, and how much the text says.
+    fn each(&self, w: usize, f: &mut dyn FnMut(usize, u32, usize, f32)) {
+        let sure = |x: u32| x & ((1 << SURE) - 1);
+        let mut lang = 0;
+        for t in &self.texts[self.at[w] as usize..self.at[w + 1] as usize] {
+            while self.langs[lang + 1] <= *t {
+                lang += 1;
+            }
+            let group = &self.words[self.from[*t as usize] as usize..self.from[*t as usize + 1] as usize];
+            let own = group.iter().find(|x| (**x >> SURE) as usize == w).map_or(0, |x| sure(*x));
+            for x in group.iter().filter(|x| (**x >> SURE) as usize != w) {
+                f(lang, *t, (x >> SURE) as usize, self.rare[*t as usize] * own.min(sure(*x)) as f32 / FULL);
+            }
+        }
     }
 }
 
@@ -127,7 +164,9 @@ struct Desk {
     /// The last language that has spoken for a word; then its place in the list.
     last: Vec<u8>,
     seen: Vec<u32>,
-    out: Vec<(u32, Vec<Other>)>,
+    /// The words that it was at, how many others each has, and these.
+    counts: Vec<(u32, u32)>,
+    out: Vec<Other>,
 }
 
 /// `synonyms`, `opposites`: how many dictionaries call two words so.
@@ -136,25 +175,13 @@ pub fn find(words: usize, sources: &[Source], synonyms: &Pairs<u8>, opposites: &
     let mut of: Vec<Vec<&Source>> = vec![vec![]; languages];
     sources.iter().for_each(|s| of[s.to].push(s));
     of.retain(|s| !s.is_empty());
-    let mut said = gather(share(threads, of.len(), 1, Vec::new, |out, i| out.push((i, Said::new(words, &of[i])))));
-    said.sort_by_key(|s| s.0);
-    said.truncate(u8::MAX as usize - 1);
-    let start = || Desk { says: vec![0.0; words], votes: vec![0; words], last: vec![0; words], seen: vec![], out: vec![] };
-    // For each text of a word all others that have it: the number of the language, that of the text, and how much it says.
-    let each = |w: usize, f: &mut dyn FnMut(usize, u32, usize, f32)| {
-        for (l, (_, s)) in said.iter().enumerate() {
-            for t in &s.texts[s.at[w] as usize..s.at[w + 1] as usize] {
-                let group = s.of(*t as usize);
-                let sure = |x: u32| x & ((1 << SURE) - 1);
-                let own = group.iter().find(|x| (**x >> SURE) as usize == w).map_or(0, |x| sure(*x));
-                for x in group.iter().filter(|x| (**x >> SURE) as usize != w) {
-                    f(l, *t, (x >> SURE) as usize, s.rare[*t as usize] * own.min(sure(*x)) as f32 / FULL);
-                }
-            }
-        }
-    };
+    of.truncate(u8::MAX as usize - 1);
+    let mut told = gather(share(threads, of.len(), 1, Vec::new, |out, i| out.push((i, Told::new(words, &of[i])))));
+    told.sort_by_key(|s| s.0);
+    let said = Said::new(words, told.into_iter().map(|t| t.1).collect());
+    let start = || Desk { says: vec![0.0; words], votes: vec![0; words], last: vec![0; words], seen: vec![], counts: vec![], out: vec![] };
     let desks = share(threads, words, 256, start, |d, w| {
-        each(w, &mut |l, _, o, says| {
+        said.each(w, &mut |l, _, o, says| {
             if d.votes[o] == 0 {
                 d.seen.push(o as u32);
             }
@@ -186,11 +213,11 @@ pub fn find(words: usize, sources: &[Source], synonyms: &Pairs<u8>, opposites: &
         best.sort_unstable_by(better);
         d.seen.iter().for_each(|o| d.last[*o as usize] = 0);
         best.iter().enumerate().for_each(|(i, o)| d.last[*o as usize] = i as u8 + 1);
-        let mut shared: Vec<Vec<(u64, f32)>> = vec![vec![]; best.len()];
+        let mut shared: Vec<Vec<(u32, f32)>> = vec![vec![]; best.len()];
         if best.len() > 1 {
-            each(w, &mut |l, t, o, says| {
+            said.each(w, &mut |_, t, o, says| {
                 if let Some(i) = (d.last[o] as usize).checked_sub(1) {
-                    shared[i].push(((l as u64) << 32 | t as u64, says));
+                    shared[i].push((t, says));
                 }
             });
         }
@@ -199,30 +226,34 @@ pub fn find(words: usize, sources: &[Source], synonyms: &Pairs<u8>, opposites: &
                 let named = synonyms.get(w as u32, *o).unwrap_or(0) as u16;
                 Other { word: *o, languages: (d.votes[*o as usize] - NAMED * named) as u8, named: named > 0, sense }
             });
-            d.out.push((w as u32, row.collect()));
+            d.out.extend(row);
+            d.counts.push((w as u32, best.len() as u32));
         }
         for o in d.seen.drain(..) {
             let o = o as usize;
             (d.says[o], d.votes[o], d.last[o]) = (0.0, 0, 0);
         }
     });
-    let mut rows = gather(desks.into_iter().map(|d| d.out).collect());
-    rows.sort_unstable_by_key(|r| r.0);
-    let mut counts = rows.iter().map(|r| (r.0 as usize, r.1.len() as u32)).peekable();
-    let mut all = Same { at: Vec::with_capacity(words + 1), to: Vec::with_capacity(rows.iter().map(|r| r.1.len()).sum()) };
-    let mut n = 0;
-    for w in 0..words {
-        all.at.push(n);
-        n += counts.next_if(|c| c.0 == w).map_or(0, |c| c.1);
+    drop(said);
+    let rows: Vec<(Vec<(u32, u32)>, Vec<Other>)> = desks.into_iter().map(|d| (d.counts, d.out)).collect();
+    let mut at = vec![0u32; words + 1];
+    rows.iter().flat_map(|r| &r.0).for_each(|(w, n)| at[*w as usize + 1] = *n);
+    (0..words).for_each(|i| at[i + 1] += at[i]);
+    let mut to = vec![Other { word: 0, languages: 0, named: false, sense: 0 }; at[words] as usize];
+    for (counts, others) in rows {
+        let mut from = 0;
+        for (w, n) in counts {
+            let start = at[w as usize] as usize;
+            to[start..start + n as usize].copy_from_slice(&others[from..from + n as usize]);
+            from += n as usize;
+        }
     }
-    all.at.push(n);
-    rows.into_iter().for_each(|r| all.to.extend(r.1));
-    all
+    Same { at, to }
 }
 
 /// Parts words by what each of them shares with the word asked for, texts in their order: groups are joined as long as
 /// their words have enough in common on average. The first word is always in group 0, and so on.
-fn senses(of: &[Vec<(u64, f32)>]) -> Vec<u8> {
+fn senses(of: &[Vec<(u32, f32)>]) -> Vec<u8> {
     let n = of.len();
     let sum: Vec<f32> = of.iter().map(|x| x.iter().map(|y| y.1).sum()).collect();
     let mut like = vec![0.0f32; n * n];

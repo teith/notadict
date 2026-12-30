@@ -3,15 +3,15 @@
   // where the groups are folded and a word stands once. See `related_all` in the core, and
   // RelatedWords.svelte for the list of one dictionary.
   import { tick, untrack } from 'svelte';
-  import { backend, type Book, type Related } from './backend';
+  import { backend, type Book, type Related, type Why } from './backend';
   import { number, t } from './i18n';
   import Icon from './Icon.svelte';
   import { grown, met } from './prepare.svelte.ts';
-  import { groupNames, MAYBE } from './related.svelte.ts';
+  import { groupNames, MAYBE, reasons, TOLD } from './related.svelte.ts';
   import { prefs, webOn } from './settings.svelte.ts';
   import Variants from './Variants.svelte';
 
-  let { of, names, chosen, read, goes, sizing = false, onname, onopen, onapart, onfail }: {
+  let { of, names, chosen, read, goes, nameOf, sizing = false, onname, onopen, onapart, onfail }: {
     /** The dictionaries, and how each writes the word that the list belongs to. */
     of: Book[];
     /** What the word may be, and which of them the list is for. */
@@ -21,6 +21,8 @@
     read: string;
     /** It leads on to a list of its own. */
     goes: boolean;
+    /** How a dictionary with this id is called. */
+    nameOf: (id: string) => string;
     /** A finger moves the edge of the panel. The list gets its new width after that. */
     sizing?: boolean;
     onname: (name: string) => void;
@@ -50,6 +52,9 @@
   let turn = $state(0);
   let busy = $state(false);
   let asked = 0;
+  /** What speaks for the words that the reader wants to know it of, and how many of them are asked about at once. */
+  let whys = $state.raw<Record<string, Why>>({});
+  const TOGETHER = 40;
 
   const isOpen = (kind: string) => prefs.panelOpened.includes(kind);
   const size = (parts: { words: string[] }[]) => parts.reduce((n, p) => n + p.words.length, 0);
@@ -68,6 +73,12 @@
     }
     return { kind, count, open, parts: seen, rest: open ? count - size(seen) : 0 };
   }).filter((g) => g.count));
+  let untold = $derived(prefs.relatedWhy ? groups.filter((g) => TOLD.includes(g.kind)).flatMap((g) => g.parts.flatMap((p) => p.words)).filter((w) => !whys[w]).slice(0, TOGETHER) : []);
+  $effect(() => {
+    const [words, list] = [untold, got];
+    if (!words.length) return;
+    void backend.call('related_why', { of, words }).then((r) => void (list === got && (whys = { ...whys, ...r }))).catch(onfail);
+  });
   /** What stands above the words of a part. */
   const title = (kind: string, by: string) => (by === MAYBE ? t('relMaybe') : kind === 'maybe' && groupNames[by] ? t(groupNames[by]) : by);
 
@@ -82,7 +93,7 @@
     if (r) put(r);
   }
   function put(r: All) {
-    [got, fresh, more, others] = [r, undefined, {}, names];
+    [got, fresh, more, others, whys] = [r, undefined, {}, names, {}];
     turn++;
     void tick().then(() => box && (box.scrollTop = 0));
   }
@@ -135,11 +146,14 @@
       {#each groups as g (g.kind)}
         <section data-kind={g.kind}>
           <h2><button aria-expanded={g.open} onclick={() => flip(g.kind)}><span>{t(groupNames[g.kind])}</span> <small>{number(g.count)}<i class={{ open: g.open }}><Icon name="down" /></i></small></button></h2>
+          {#if g.open && TOLD.includes(g.kind)}<button class="why" aria-pressed={prefs.relatedWhy} onclick={() => (prefs.relatedWhy = !prefs.relatedWhy)}>{t('relWhy')}</button>{/if}
           {#each g.parts as p, i (i)}
+            <!-- Nothing moves until it is there for all of them. -->
+            {const told = $derived(prefs.relatedWhy && TOLD.includes(g.kind) && p.words.every((w) => whys[w]))}
             {#if p.by}<h3 dir="auto">{title(g.kind, p.by)}</h3>{/if}
-            <div class={['words', { next: i && !p.by }]}>
+            <div class={['words', { next: i && !p.by, told }]}>
               {#each p.words as w (w)}<button data-word={w} class={{ on: same(w) }} aria-current={same(w) || undefined} dir="auto" onclick={() => onopen(w)}
-                  oncontextmenu={(e) => onapart(w, e)}>{w}{#if goes && same(w)}<Icon name="forward" />{/if}</button>{/each}
+                  oncontextmenu={(e) => onapart(w, e)}>{w}{#if told}{#each reasons(whys[w], got?.word ?? chosen, w, nameOf) as line (line)}<small dir="auto">{line}</small>{/each}{/if}{#if goes && same(w)}<Icon name="forward" />{/if}</button>{/each}
             </div>
           {/each}
           {#if g.rest}<button class="more" onclick={() => (more[g.kind] = (more[g.kind] ?? SOME) + 3 * SOME)}>{t('relMore', number(g.rest))}</button>{/if}
@@ -276,8 +290,41 @@
     word-break: break-word;
   }
   .words button:active,
-  .more:active {
+  .more:active,
+  .why:active {
     background: var(--soft);
+  }
+  /* One under another, each with what speaks for it. */
+  .told {
+    flex-direction: column;
+  }
+  .told button {
+    display: block;
+    padding: 6px 9px;
+  }
+  .told small {
+    display: block;
+    margin-top: 1px;
+    color: var(--dim);
+    font-size: 12px;
+    line-height: 1.35;
+  }
+  .told .on small {
+    color: inherit;
+  }
+  .why {
+    min-height: 32px;
+    margin: 0 0 2px 3px;
+    padding: 4px 9px;
+    border-radius: 10px;
+    color: var(--dim);
+    font-size: 13px;
+    line-height: 1.25;
+    text-align: left;
+  }
+  .why[aria-pressed='true'] {
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
   }
   /* Neither bolder nor wider than before: the other words must not move under the finger. */
   .words .on {

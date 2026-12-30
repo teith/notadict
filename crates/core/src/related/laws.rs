@@ -29,6 +29,13 @@ const SURE: f32 = 0.5;
 const FEW: usize = 8;
 const NAMED: usize = 24;
 
+/// How likely a relative is that is shown as an example, how many roots are, and out of how many of the best they are chosen. A sound
+/// that changes beside another one changes so in so many roots.
+const LIKE: f32 = 0.9;
+const EXAMPLES: usize = 5;
+const OUT_OF: usize = 20;
+const ALSO: u32 = 3;
+
 /// Between the laws and the pieces in the file.
 const APART: &str = "\x0c\n";
 
@@ -41,6 +48,36 @@ struct Law {
     seen: u32,
     /// These roots, and whether they are among the former.
     roots: Vec<(u16, bool)>,
+    /// Some of the best known ones with two words each, the one whose sound comes first in the alphabet before the other.
+    like: Vec<(u16, [String; 2])>,
+}
+/// Two words that show a change: how plainly they do, the plainest first, how badly known they are, their root, whatever else changes.
+type Example = ((u8, u8), u16, [String; 2], Option<String>);
+/// What is known of a change while it is learned: the roots that have it, and examples, the best ones first.
+#[derive(Default)]
+struct Shown {
+    roots: BTreeMap<u16, bool>,
+    like: Vec<Example>,
+}
+impl Shown {
+    fn example(&mut self, new: Example) {
+        // One for each root.
+        match self.like.iter_mut().find(|l| l.1 == new.1) {
+            Some(l) => *l = std::mem::take(l).min(new),
+            None => self.like.push(new),
+        }
+        self.like.sort_unstable();
+        self.like.truncate(OUT_OF);
+    }
+}
+type Changes = HashMap<String, Shown>;
+/// A change between two words, and pairs of other words that show it too.
+#[derive(Debug, PartialEq)]
+pub struct Like {
+    pub turn: [String; 2],
+    pub pairs: Vec<[String; 2]>,
+    /// So many roots have it.
+    pub many: u32,
 }
 type Set = HashSet<Vec<u16>, BuildHasherDefault<Quick>>;
 #[derive(Default, Debug, PartialEq)]
@@ -71,6 +108,8 @@ pub struct Taken<'a> {
 }
 /// Two words as one root.
 struct Turn<'a> {
+    /// What stands before the root in each of them, and the consonants that both begin the root with.
+    fronts: [Letters<'a>; 2],
     before: Letters<'a>,
     one: [Letters<'a>; 3],
     two: [Letters<'a>; 3],
@@ -97,10 +136,25 @@ impl Turn<'_> {
         let (a, b) = if self.one <= self.two { (self.one, self.two) } else { (self.two, self.one) };
         let sorted = |i: usize| [a[i].min(b[i]), a[i].max(b[i])];
         Keys {
+            // See [`Turn::turned`].
             vowels: (a[0] != b[0]).then(|| [text(&[a[0], b[0], a[2], b[2]]), text(&sorted(0))]),
             after: (a[1] != b[1]).then(|| format!("={}", text(&sorted(1)))),
             root: hash(&[self.before, sorted(1)[0]]),
         }
+    }
+    /// How plainly the two words show what changes: bare roots before those with a beginning, and with the same consonants before those
+    /// that change more. None if this may be no root: "e" and "u" in "Zeiten" and "Zeitung", or "Bier" and "Bierbude".
+    fn plain(&self, starts: &Set, x: Letters, y: Letters) -> Option<u8> {
+        let [a, b] = self.fronts;
+        let (even, bare) = (self.one[1] == self.two[1], a.is_empty() as u8 + b.is_empty() as u8);
+        let root = [a, b].iter().all(|f| f.is_empty() || starts.contains(*f));
+        // The one word whole at the beginning of the other one.
+        let built = a.len() != b.len() && (x.starts_with(y) || y.starts_with(x) || !b.is_empty() && x.starts_with(b) || !a.is_empty() && y.starts_with(a));
+        (root && !built && (a == b || even)).then_some(4 * (a != b) as u8 + 2 * (!even) as u8 + (bare == 0) as u8)
+    }
+    /// Whether the second word comes first in each of these: the vowels with the endings, without them, and the consonants.
+    fn turned(&self) -> [bool; 3] {
+        [self.one > self.two, self.one[0] > self.two[0], self.one[1] > self.two[1]]
     }
 }
 
@@ -114,27 +168,38 @@ impl Laws {
         let list: Vec<&[u16]> = best.iter().map(|w| t.words.get(*w as usize)).collect();
         let mut laws = Laws { pieces: Pieces::learn(&list), ..Laws::parts_of(list.into_iter()) };
         let some: Vec<u32> = best.into_iter().filter(|w| t.words.get(*w as usize).len() > 2).take(SHOWN).collect();
-        type Roots = HashMap<String, BTreeMap<u16, bool>>;
-        let found = share(threads, some.len(), 32, Roots::new, |roots, i| {
+        let found = share(threads, some.len(), 32, Changes::new, |all, i| {
             let x = t.words.get(some[i] as usize);
             let own = laws.parts(x);
-            for (c, p) in rows.of(some[i]) {
-                laws.see((x, &own), t.words.get(c as usize), p >= SURE, roots);
+            for ((c, p), hints) in rows.of(some[i]).zip(rows.hints(some[i])) {
+                // Something else than letters has to speak for an example.
+                let known = (p >= LIKE && hints.numbers()[0] > 0.0).then(|| t.known[some[i] as usize].min(t.known[c as usize]));
+                laws.see((x, &own), t.words.get(c as usize), p >= SURE, known, all);
             }
         });
-        let mut all = Roots::new();
+        let mut all = Changes::new();
         for (k, r) in found.into_iter().flatten() {
             let own = all.entry(k).or_default();
-            r.into_iter().for_each(|(root, yes)| *own.entry(root).or_default() |= yes);
+            r.roots.into_iter().for_each(|(root, yes)| *own.roots.entry(root).or_default() |= yes);
+            r.like.into_iter().for_each(|l| own.example(l));
         }
-        laws.all = all.into_iter().map(|(k, r)| (k, law(&r))).filter(|(_, l)| l.yes > 0).collect();
+        laws.all = laws_of(all);
         laws
     }
-    fn see(&self, x: (Letters, &[Part]), y: Letters, yes: bool, roots: &mut HashMap<String, BTreeMap<u16, bool>>) {
+    /// `yes`: they are relatives, `known`: how well the less known one is known, if they may be an example.
+    fn see(&self, x: (Letters, &[Part]), y: Letters, yes: bool, known: Option<u8>, all: &mut Changes) {
         if let Some(t) = turn(&self.starts, x, (y, &self.parts(y))).filter(|t| !t.same()) {
             let k = t.keys();
-            for key in k.vowels.into_iter().flatten().chain(k.after) {
-                *roots.entry(key).or_default().entry(k.root).or_default() |= yes;
+            let plain = known.and_then(|n| Some((t.plain(&self.starts, x.0, y)?, u8::MAX - n)));
+            for (key, turned) in k.vowels.iter().flatten().zip(t.turned()).chain(k.after.iter().zip(t.turned().into_iter().nth(2))) {
+                let shown = all.entry(key.clone()).or_default();
+                *shown.roots.entry(k.root).or_default() |= yes;
+                if let Some(plain) = plain {
+                    let two = [x.0, y].map(String::from_utf16_lossy);
+                    // What the consonants do beside the vowels, or the vowels beside them.
+                    let other = if key.starts_with('=') { k.vowels.as_ref().map(|v| v[1].clone()) } else { k.after.clone() };
+                    shown.example((plain, k.root, if turned { let [a, b] = two; [b, a] } else { two }, other));
+                }
             }
         }
     }
@@ -208,13 +273,27 @@ impl Laws {
         };
         [k.vowels.as_ref().map_or(1.0, |[ends, alone]| rate(ends, rate(alone, 0.05, 4.0), 3.0)), k.after.as_ref().map_or(1.0, |c| rate(c, 0.05, 3.0))]
     }
-    /// Lines: the beginnings, the endings, and each change with its numbers and its roots; and then the pieces.
+    /// What changes between two words, if other roots show it too: the vowels, then the consonants after them.
+    pub fn like(&self, x: &Taken, y: &Taken) -> Vec<Like> {
+        let Some(t) = turn(&self.starts, (x.word, &x.parts), (y.word, &y.parts)).filter(|t| !t.same()) else { return vec![] };
+        let (k, [ends, alone, after]) = (t.keys(), t.turned());
+        let of = |key: &str, turned: bool, at: usize| {
+            let l = self.all.get(key)?;
+            let own = l.roots.iter().any(|r| r.0 == k.root && r.1) || l.like.iter().any(|e| e.0 == k.root);
+            let pairs: Vec<[String; 2]> = l.like.iter().filter(|e| e.0 != k.root).map(|e| { let [a, b] = e.1.clone(); if turned { [b, a] } else { [a, b] } }).collect();
+            (pairs.len() > 1).then(|| Like { turn: [t.one[at], t.two[at]].map(String::from_utf16_lossy), pairs, many: l.yes - own as u32 })
+        };
+        let vowels = k.vowels.as_ref().and_then(|v| of(&v[0], ends, 0).or_else(|| of(&v[1], alone, 0)));
+        vowels.into_iter().chain(k.after.as_ref().and_then(|a| of(a, after, 1))).collect()
+    }
+    /// Lines: the beginnings, the endings, and each change with its numbers, its roots and examples; and then the pieces.
     pub fn write(&self) -> String {
         let list = |of: &Set| of.iter().map(|w| String::from_utf16_lossy(w)).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" ");
         let mut out = format!("{}\n{}\n", list(&self.starts), list(&self.ends));
         for (k, l) in self.all.iter().collect::<BTreeMap<_, _>>() {
             let _ = write!(out, "{k}\t{}\t{}", l.yes, l.seen);
             l.roots.iter().for_each(|(r, yes)| _ = write!(out, "\t{r:x}{}", if *yes { "+" } else { "" }));
+            l.like.iter().for_each(|(r, [a, b])| _ = write!(out, "\t{r:x}~{a}~{b}"));
             out.push('\n');
         }
         out + APART + &self.pieces.write()
@@ -227,8 +306,15 @@ impl Laws {
         let all = lines.map(|l| {
             let mut f = l.split('\t');
             let (key, yes, seen) = (f.next()?, f.next()?.parse().ok()?, f.next()?.parse().ok()?);
-            let roots = f.map(|r| Some((u16::from_str_radix(r.trim_end_matches('+'), 16).ok()?, r.ends_with('+')))).collect::<Option<_>>()?;
-            Some((key.to_string(), Law { yes, seen, roots }))
+            let (mut roots, mut like) = (Vec::new(), Vec::new());
+            let root = |r: &str| u16::from_str_radix(r, 16).ok();
+            for r in f {
+                match r.split_once('~') {
+                    Some((r, words)) => like.push((root(r)?, words.split_once('~').map(|(a, b)| [a.to_string(), b.to_string()])?)),
+                    None => roots.push((root(r.trim_end_matches('+'))?, r.ends_with('+'))),
+                }
+            }
+            Some((key.to_string(), Law { yes, seen, roots, like }))
         });
         Some(Laws { starts, ends, all: all.collect::<Option<_>>()?, pieces: Pieces::read(pieces)? })
     }
@@ -247,16 +333,22 @@ fn turn<'a>(starts: &Set, (x, ours): (Letters<'a>, &[Part<'a>]), (y, theirs): (L
             }
             let how = (alike, same + if alike { a.after.len() } else { 0 }, Reverse(a.end.len() + b.end.len()), Reverse(pa.len() + pb.len()));
             if best.as_ref().is_none_or(|x| how > x.0) {
-                best = Some((how, Turn { before: &x[a.at - same..a.at], one: [a.vowel, a.after, a.end], two: [b.vowel, b.after, b.end] }));
+                best = Some((how, Turn { fronts: [pa, pb], before: &x[a.at - same..a.at], one: [a.vowel, a.after, a.end], two: [b.vowel, b.after, b.end] }));
             }
         }
     }
     best.map(|b| b.1)
 }
-fn law(roots: &BTreeMap<u16, bool>) -> Law {
-    let yes = roots.values().filter(|y| **y).count();
-    let named = roots.iter().filter(|r| yes <= FEW && (*r.1 || roots.len() <= NAMED)).map(|(r, y)| (*r, *y)).collect();
-    Law { yes: yes as u32, seen: roots.len() as u32, roots: named }
+/// The changes that any relatives show.
+fn laws_of(all: Changes) -> Texts<String, Law> {
+    let yes: HashMap<String, u32> = all.iter().map(|(k, r)| (k.clone(), r.roots.values().filter(|y| **y).count() as u32)).collect();
+    let of = |k: &str| yes.get(k).copied().unwrap_or(0);
+    let law = |k: &str, Shown { roots, like }: Shown| {
+        let few = of(k) as usize <= FEW;
+        let like = like.into_iter().filter(|e| e.3.as_ref().is_none_or(|k| of(k) >= ALSO)).take(EXAMPLES).map(|e| (e.1, e.2)).collect();
+        Law { yes: of(k), seen: roots.len() as u32, like, roots: roots.iter().filter(|r| few && (*r.1 || roots.len() <= NAMED)).map(|(r, y)| (*r, *y)).collect() }
+    };
+    all.into_iter().filter(|x| of(&x.0) > 0).map(|(k, r)| { let l = law(&k, r); (k, l) }).collect()
 }
 
 #[cfg(test)]
@@ -268,11 +360,11 @@ mod tests {
         let of = |w: &str| w.encode_utf16().collect::<Vec<u16>>();
         let set = |w: &[&str]| w.iter().map(|w| of(w)).collect::<Set>();
         let mut laws = Laws { starts: set(&["ab", "ge"]), ends: set(&["", "en"]), ..Laws::default() };
-        let mut roots = HashMap::new();
-        for (x, y, yes) in [("fliegen", "flug", true), ("abfliegen", "flug", true), ("schliessen", "schluss", true), ("ziehen", "zug", true), ("biegen", "bug", false), ("singen", "sang", true)] {
-            laws.see((&of(x), &laws.parts(&of(x))), &of(y), yes, &mut roots);
+        let mut all = Changes::new();
+        for (i, (x, y, yes)) in [("fliegen", "flug", true), ("abfliegen", "flug", true), ("schliessen", "schluss", true), ("ziehen", "zug", true), ("biegen", "bug", false), ("singen", "sang", true)].into_iter().enumerate() {
+            laws.see((&of(x), &laws.parts(&of(x))), &of(y), yes, yes.then_some(9 - i as u8), &mut all);
         }
-        laws.all = roots.iter().map(|(k, r)| (k.clone(), law(r))).filter(|l| l.1.yes > 0).collect();
+        laws.all = laws_of(all);
         let l = &laws.all["ie~u~en~"];
         assert_eq!((l.yes, l.seen, l.roots.len()), (3, 4, 4));
         let changes = |x: &str, y: &str| laws.changes((&of(x), &laws.parts(&of(x))), (&of(y), &laws.parts(&of(y))));
@@ -285,6 +377,13 @@ mod tests {
         assert_eq!(changes("flug", "abflug"), [2.0; 2]);
         assert_eq!(changes("flug", "tor"), [-1.0; 2]);
         assert_eq!(changes("guss", "giessen"), [vowels, after]);
+        let like = |x: &str, y: &str| laws.like(&laws.take(&of(x)), &laws.take(&of(y))).into_iter().map(|l| (l.turn.join(">"), l.pairs.iter().map(|p| p.join(" ")).collect::<Vec<_>>().join(", "), l.many)).collect::<Vec<_>>();
+        // No other root changes "h" into "g", so "ziehen" and "Zug" are no example here.
+        assert_eq!(like("giessen", "guss"), [("ie>u".into(), "fliegen flug, schliessen schluss".into(), 3)]);
+        assert_eq!(like("guss", "abgiessen"), [("u>ie".into(), "flug fliegen, schluss schliessen".into(), 3)]);
+        assert!(like("singen", "sang").is_empty() && like("flug", "abflug").is_empty() && like("flug", "abfliegen").is_empty());
+        let plain = |x: &str, y: &str| turn(&laws.starts, (&of(x), &laws.parts(&of(x))), (&of(y), &laws.parts(&of(y)))).and_then(|t| t.plain(&laws.starts, &of(x), &of(y)));
+        assert_eq!([("fliegen", "flug"), ("ziehen", "zug"), ("fliegen", "abflug"), ("gebiert", "geburt"), ("ab", "abfliegen"), ("datieren", "datum")].map(|(x, y)| plain(x, y)), [Some(0), Some(2), Some(4), Some(1), None, None]);
         assert_eq!(Laws::read(&laws.write()).unwrap(), laws);
     }
 }

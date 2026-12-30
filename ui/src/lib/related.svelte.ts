@@ -1,6 +1,6 @@
 // How the list of related words is shown and grows. What it is made from: prepare.svelte.ts.
-import type { Book, Found, Related } from './backend';
-import type { Key } from './i18n';
+import type { Book, Found, Related, Why } from './backend';
+import { t, type Key } from './i18n';
 
 /** Groups by the names that the core gives them, in the order they are shown in. */
 export const groupNames: Record<string, Key> = {
@@ -48,6 +48,22 @@ export function variants(all: Found['dicts']): Variant[] {
 }
 /** More would be nearly all noise: files with forms of other languages. */
 const MOST = 4;
+
+/** Groups whose words can be explained. */
+export const TOLD = ['near', 'family', 'maybe'];
+/** That in a few lines. `word`: the one that the list belongs to, `other`: one of the list, `nameOf`: how a dictionary is called. */
+export function reasons(why: Why, word: string, other: string, nameOf: (id: string) => string): string[] {
+  const NAMES = 2;
+  const two = ([a, b]: string[]) => (a === b ? a : `${a} ~ ${b}`);
+  const out: string[] = [];
+  if (why.said.length) out.push(why.said.map(([, ...texts]) => two(texts)).join(' · '));
+  for (const { turn, pairs } of why.like) out.push(`${turn.join(' → ')}: ${pairs.map(two).join(', ')}`);
+  if (why.named.length) out.push(t('relWhyNamed', why.named.slice(0, NAMES).map(nameOf).join(', ') + (why.named.length > NAMES ? ` +${why.named.length - NAMES}` : '')));
+  if (why.by) out.push(t('relWhyBy', why.by));
+  if (out.length) return out;
+  const inside = word.length > 2 && other.length > word.length && other.toLowerCase().includes(word.toLowerCase());
+  return [inside ? t('relWhyIn', word) : t('relWhyLetters')];
+}
 
 /** So many words of a part are seen at first, and one or two more rather than a button for them. */
 export const FEW = 12;

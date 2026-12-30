@@ -1,6 +1,6 @@
 //! Words of one root as all dictionaries together show them, made of the files that each dictionary
 //! has already. No article is read. See [`net`] and docs/SHARED.md. The app goes through it in [`steps`], and
-//! [`answer`] is what it shows. [`Engine::web`] does the same at once, for experiments.
+//! [`answer`] is what it shows, [`reasons`] why. [`Engine::web`] does the same at once, for experiments.
 
 use super::*;
 use crate::related::{
@@ -24,6 +24,7 @@ use std::{
 };
 
 mod answer;
+mod reasons;
 mod steps;
 mod tongues;
 mod why;
@@ -145,25 +146,29 @@ impl Engine {
         let open = self.open_files(&d.info, &d.live)?;
         let index = d.live.words();
         let mut out = Single { hashes: vec![0u64; index.count as usize], ..Default::default() };
+        // Those that have another place in the order: "ß" is "ss", and the syllables of Korean come behind the signs of Chinese.
+        let mut late: Vec<Vec<u16>> = Vec::new();
         index.walk(0, |n, e| {
             let fold = bare(e.fold);
-            if let Some(w) = net::letters(fold).filter(|_| d.has(n)) {
+            if let Some(w) = net::letters(fold).filter(|w| d.has(n) && net::fits(&d.from, w)) {
                 out.hashes[n as usize] = net::hashed(&w);
                 if every || open.roots.mains.has(n) {
-                    // Others have another place in the order.
                     if fold.contains('ß') {
+                        late.push(w.clone());
                         out.sharp.push((w, fold.to_string()));
                     } else if out.words.is_empty() || out.words.get(out.words.len() - 1) < &w[..] {
                         out.words.push(&w);
+                    } else if out.words.get(out.words.len() - 1) > &w[..] {
+                        late.push(w);
                     }
                 }
             }
             true
         }).ok()?;
-        if !out.sharp.is_empty() {
-            out.sharp = once(out.sharp);
+        out.sharp = once(out.sharp);
+        if !late.is_empty() {
             let mut more = Words::default();
-            out.sharp.iter().for_each(|w| _ = more.push(&w.0));
+            once(late).iter().for_each(|w| _ = more.push(w));
             out.words = net::merge(&[out.words, more]);
         }
         Some(out)
@@ -703,7 +708,7 @@ impl Engine {
                 });
             });
             for (p, s) in found {
-                pairs.push(p);
+                pairs.push(trimmed(p));
                 seen.push(s);
             }
         }
@@ -935,7 +940,12 @@ fn again(t: &Tongue, rows: &Rows, learned: &Learned, told: &Pairs<net::Told>, tr
             }
         });
     });
-    found.into_iter().map(|f| f.0).collect()
+    found.into_iter().map(|f| trimmed(f.0)).collect()
+}
+/// Without room for more: such lists wait for others.
+fn trimmed(mut pairs: Vec<u64>) -> Vec<u64> {
+    pairs.shrink_to_fit();
+    pairs
 }
 /// What each dictionary says of a language, with what its texts are akin to.
 fn sources<'a>(r: &'a Ready, lang: &str, akin: &'a Akins) -> Vec<deep::Source<'a>> {

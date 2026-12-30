@@ -25,7 +25,7 @@
 use super::{
     family::{Map, SHORT},
     forms::{Rule, NONE},
-    laws::Laws,
+    laws::{Laws, Like},
     same::Same,
     shared::{has, likely, put_var, shape, step, sure, var, Hints, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, FAMILY, LIKELY, NEW, UNSEEN},
     twins::{Goes, Marks},
@@ -362,6 +362,26 @@ impl Web {
     /// Whether a folded word is one of its words.
     pub fn knows(&self, word: &str) -> bool {
         self.find(word).is_some()
+    }
+    /// The number that [`Web::kin`] and [`Web::between`] want.
+    pub fn number(&self, word: &str) -> Option<u32> {
+        self.find(word).or_else(|| self.main_of(word))
+    }
+    /// The relatives that a word has by itself, by their numbers, and how likely each is.
+    pub fn kin(&self, w: u32) -> Option<Vec<(u32, f32)>> {
+        Some(self.row(&self.rows(w as usize / BLOCK)?, w)?.into_iter().map(|r| (r.word, r.likely)).collect())
+    }
+    /// The best third word, of a few, that both words are akin to.
+    pub fn between(&self, one: u32, other: u32) -> Option<String> {
+        let (x, y) = (self.kin(one)?, self.kin(other)?);
+        let theirs: HashMap<u32, f32> = y.into_iter().collect();
+        let (by, _) = x.iter().filter_map(|(c, p)| Some((*c, p * theirs.get(c)?))).max_by(|a, b| a.1.total_cmp(&b.1))?;
+        Some(self.texts(by as usize / BLOCK)?.get(by as usize % BLOCK)?.word.clone())
+    }
+    /// What changes between the roots of two words, where other roots show it too.
+    pub fn like(&self, one: &str, other: &str) -> Vec<Like> {
+        let [x, y] = [one, other].map(|w| w.encode_utf16().collect::<Vec<u16>>());
+        self.laws.like(&self.laws.take(&x), &self.laws.take(&y))
     }
     /// The word that this one is a form of, by the rule with the most words behind it.
     fn main_of(&self, form: &str) -> Option<u32> {

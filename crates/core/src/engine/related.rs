@@ -978,7 +978,7 @@ impl Engine {
     /// words near that one.
     fn near(&self, info: &Info, live: &Live, open: Option<&Open>, word: &str) -> Result<(Option<String>, String, Vec<Group>)> {
         let key = fold(word);
-        let near_to = |key: String| Near { live, open, writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), hints: HashMap::new(), forms: HashSet::new(), root: None, groups: Groups::default() };
+        let near_to = |key: String| Near::new(live, open, key);
         let mut near = near_to(key);
         let shown = near.find(info, word)?.map(|w| near.large(&w).unwrap_or(w));
         // "Fand" has an article, and says nothing of "finden". "Befinden" stands apart from "erfinden" without it.
@@ -1726,6 +1726,11 @@ struct Own {
 const ARTICLES: usize = 24;
 const SAME: usize = 64;
 
+impl<'a> Near<'a> {
+    fn new(live: &'a Live, open: Option<&'a Open>, key: String) -> Self {
+        Near { live, open, writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), hints: HashMap::new(), forms: HashSet::new(), root: None, groups: Groups::default() }
+    }
+}
 impl Near<'_> {
     /// Whether an entry is a main headword and not a form of another one.
     fn main(&self, n: u32) -> bool {

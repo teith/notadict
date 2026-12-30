@@ -7,11 +7,12 @@
 
 use super::{
     deep::Source,
-    shared::{fill, gather, knob, share, text_of, word_of, Kins, Masks, Pairs, Rows, Tongue, Voice, CROWD},
+    shared::{fill, gather, knob, lists, share, text_of, word_of, Hints, Kins, Masks, Pairs, Rows, Short, Tongue, Voice, CROWD},
 };
 use std::{
     cmp::{Ordering, Reverse},
     collections::HashMap,
+    sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
 
 /// Which words belong together. Every word is in one family, compounds in that of one of their parts.
@@ -23,37 +24,33 @@ pub struct Families {
     words: Vec<u32>,
 }
 
-/// Things with neighbours, to be put together: how much speaks for each pair, and how many words each thing stands for.
-struct Net {
-    at: Vec<u32>,
-    to: Vec<(u32, f32)>,
-    size: Vec<f32>,
-}
-impl Net {
+/// Things with neighbours, to be put together: how much speaks for each pair.
+trait Net {
+    fn near(&self, thing: usize) -> impl Iterator<Item = (u32, f32)>;
     /// Each thing goes where most speaks for it: what speaks for a family less `dear` for every word in it, so that one link
     /// does not outweigh all those that are not there.
-    fn settle(&self, dear: f32) -> Vec<u32> {
+    /// `mine`: how many words each thing stands for.
+    fn settle(&self, mine: &[f32], dear: f32) -> Vec<u32> {
         const ROUNDS: usize = 12;
-        let n = self.size.len();
+        let n = mine.len();
         let mut of: Vec<u32> = (0..n as u32).collect();
-        let mut size = self.size.clone();
+        let mut size = mine.to_vec();
         let (mut sums, mut touched) = (vec![0f32; n], Vec::<u32>::new());
         for _ in 0..ROUNDS {
             let mut moved = 0;
             for w in 0..n {
-                let near = &self.to[self.at[w] as usize..self.at[w + 1] as usize];
-                if near.is_empty() {
-                    continue;
-                }
-                let (own, mine) = (of[w], self.size[w]);
-                size[own as usize] -= mine;
-                for (c, p) in near {
-                    let f = of[*c as usize];
+                for (c, p) in self.near(w) {
+                    let f = of[c as usize];
                     if sums[f as usize] == 0.0 {
                         touched.push(f);
                     }
                     sums[f as usize] += p;
                 }
+                if touched.is_empty() {
+                    continue;
+                }
+                let (own, mine) = (of[w], mine[w]);
+                size[own as usize] -= mine;
                 let gain = |f: u32| sums[f as usize] - dear * mine * size[f as usize];
                 // It stays where it is if nothing is better, and goes to an empty one if nothing is good.
                 let mut best = (gain(own).max(0.0), if gain(own) >= 0.0 { own } else { w as u32 });
@@ -78,22 +75,65 @@ impl Net {
         of
     }
     /// Families as things of their own.
-    fn joined(&self, of: &[u32], n: usize, threads: usize) -> Net {
-        let mut size = vec![0f32; n];
-        self.size.iter().zip(of).for_each(|(s, f)| size[*f as usize] += s);
-        let mut all: Vec<(u64, f32)> = share(threads, of.len(), 1024, Vec::new, |out, w| {
-            let f = of[w];
-            out.extend(self.to[self.at[w] as usize..self.at[w + 1] as usize].iter().map(|(c, p)| (of[*c as usize], p)).filter(|(g, _)| *g != f).map(|(g, p)| ((f as u64) << 32 | g as u64, *p)));
-        }).into_iter().flatten().collect();
-        all.sort_unstable_by_key(|x| x.0);
-        let (mut at, mut to) = (vec![0u32; n + 1], Vec::new());
-        for run in all.chunk_by(|a, b| a.0 == b.0) {
-            at[(run[0].0 >> 32) as usize + 1] += 1;
-            to.push((run[0].0 as u32, run.iter().map(|x| x.1).sum()));
-        }
-        (0..n).for_each(|i| at[i + 1] += at[i]);
-        Net { at, to, size }
+    fn joined(&self, of: &[u32], n: usize, threads: usize) -> Joined
+    where
+        Self: Sync,
+    {
+        let (from, all) = grouped(of, n);
+        let (at, to) = lists(threads, n, Vec::<(u32, f32)>::new, |own, f, out| {
+            own.clear();
+            for w in &all[from[f] as usize..from[f + 1] as usize] {
+                own.extend(self.near(*w as usize).map(|(c, p)| (of[c as usize], p)).filter(|x| x.0 as usize != f));
+            }
+            own.sort_by_key(|x| x.0);
+            out.extend(own.chunk_by(|a, b| a.0 == b.0).map(|run| (run[0].0, run.iter().map(|x| x.1).sum::<f32>())));
+        });
+        Joined { at, to }
     }
+}
+struct Joined {
+    at: Vec<u32>,
+    to: Vec<(u32, f32)>,
+}
+impl Net for Joined {
+    fn near(&self, thing: usize) -> impl Iterator<Item = (u32, f32)> {
+        self.to[self.at[thing] as usize..self.at[thing + 1] as usize].iter().copied()
+    }
+}
+/// Words with those of their relatives that count: a bit for each by its place, for there are too many of them to be kept once more.
+struct Links<'a> {
+    rows: &'a Rows,
+    count: Vec<AtomicU64>,
+}
+impl<'a> Links<'a> {
+    fn new(rows: &'a Rows, threads: usize, counts: impl Fn(u32, u32, f32, Hints) -> bool + Sync) -> Self {
+        let links = Links { rows, count: (0..rows.len().div_ceil(64)).map(|_| AtomicU64::new(0)).collect() };
+        share(threads, rows.words(), 256, || (), |_, w| {
+            let w = w as u32;
+            for (i, _) in rows.of(w).zip(rows.hints(w)).enumerate().filter(|(_, ((c, p), h))| counts(w, *c, *p, *h)) {
+                let at = rows.first(w) + i;
+                links.count[at / 64].fetch_or(1 << (at % 64), Relaxed);
+            }
+        });
+        links
+    }
+}
+impl Net for Links<'_> {
+    fn near(&self, thing: usize) -> impl Iterator<Item = (u32, f32)> {
+        self.rows.counted(thing as u32, &self.count)
+    }
+}
+/// The things of each group, one after another: where each begins, and all.
+fn grouped(of: &[u32], n: usize) -> (Vec<u32>, Vec<u32>) {
+    let mut at = vec![0u32; n + 1];
+    of.iter().for_each(|f| at[*f as usize + 1] += 1);
+    (0..n).for_each(|i| at[i + 1] += at[i]);
+    let (mut next, mut all) = (at.clone(), vec![0u32; of.len()]);
+    for (w, f) in of.iter().enumerate() {
+        all[next[*f as usize] as usize] = w as u32;
+        next[*f as usize] += 1;
+    }
+    (at, all)
 }
 /// Numbers without gaps, in the order in which they come first.
 fn close(of: &mut [u32]) -> usize {
@@ -115,36 +155,30 @@ impl Families {
     /// and have nothing in common for do not hold a family together, however much they look alike.
     pub fn find(t: &Tongue, rows: &Rows, least: f32, dear: f32, tested: f32, threads: usize) -> Families {
         let words = t.words.len();
-        let links = fill(threads, words, |w| {
-            let w = w as u32;
-            rows.of(w).zip(rows.hints(w)).take_while(|x| x.0 .1 >= least).filter(|((c, _), h)| h.numbers()[0] > 0.0 || t.masks.weight(w, *c) < tested).map(|x| x.0).collect::<Vec<_>>()
-        });
-        let (mut at, mut to) = (vec![0u32; words + 1], Vec::new());
-        for (w, l) in links.into_iter().enumerate() {
-            to.extend(l);
-            at[w + 1] = to.len() as u32;
-        }
-        let mut net = Net { at, to, size: vec![1.0; words] };
-        let mut of: Vec<u32> = (0..words as u32).collect();
-        loop {
-            let mut next = net.settle(dear);
-            let n = close(&mut next);
-            of.iter_mut().for_each(|f| *f = next[*f as usize]);
-            if n == next.len() {
-                break;
+        // Words first, and then families for as long as some of them go together.
+        let links = Links::new(rows, threads, |w, c, p, h| p >= least && (h.numbers()[0] > 0.0 || t.masks.weight(w, c) < tested));
+        let mut size = vec![1.0; words];
+        let mut of = links.settle(&size, dear);
+        let mut n = close(&mut of);
+        let mut net = links.joined(&of, n, threads);
+        drop(links);
+        let mut now = words;
+        let mut last = of.clone();
+        while n < now {
+            let mut sum = vec![0f32; n];
+            size.iter().zip(&last).for_each(|(s, f)| sum[*f as usize] += s);
+            size = sum;
+            now = n;
+            last = net.settle(&size, dear);
+            n = close(&mut last);
+            of.iter_mut().for_each(|f| *f = last[*f as usize]);
+            if n < now {
+                net = net.joined(&last, n, threads);
             }
-            net = net.joined(&next, n, threads);
         }
         let n = close(&mut of);
-        let mut at = vec![0u32; n + 1];
-        of.iter().for_each(|f| at[*f as usize + 1] += 1);
-        (0..n).for_each(|i| at[i + 1] += at[i]);
-        let (mut next, mut list) = (at.clone(), vec![0u32; words]);
-        for (w, f) in of.iter().enumerate() {
-            list[next[*f as usize] as usize] = w as u32;
-            next[*f as usize] += 1;
-        }
-        Families { of, at, words: list }
+        let (at, words) = grouped(&of, n);
+        Families { of, at, words }
     }
     pub fn len(&self) -> usize {
         self.at.len() - 1
@@ -161,20 +195,19 @@ impl Families {
 /// Rows from the words of one family to those of another: how much is believed in them together, how many there are, and the best one.
 #[derive(Clone, Copy, Default)]
 struct Link {
-    sum: f32,
-    many: f32,
-    best: f32,
+    sum: Short,
+    many: Short,
+    best: Short,
 }
-/// What one dictionary has for a pair of families.
+/// What one dictionary has for a pair of families: how rare the texts are that both have, together, the best one, the next one, and how
+/// many there are; and all together and the best one of texts that are akin.
 struct Heard {
     pair: [u32; 2],
-    /// How rare the texts are that both have, together, the best one, the next one, and how many there are.
-    text: [f32; 4],
-    /// The same of texts that are akin.
-    kin: [f32; 3],
+    says: [Short; 6],
 }
-/// What all dictionaries have for a pair of families.
-#[derive(Clone, Copy, Default)]
+/// What all dictionaries have for a pair of families, as it is kept.
+type Kept = [Short; 10];
+#[derive(Default)]
 struct Told {
     said: f32,
     text: f32,
@@ -187,6 +220,15 @@ struct Told {
     any: f32,
     languages: f32,
 }
+impl Told {
+    fn keep(&self) -> Kept {
+        [self.said, self.text, self.best, self.second, self.many, self.akin, self.kin, self.kin_best, self.any, self.languages].map(Short::new)
+    }
+    fn of(kept: Kept) -> Told {
+        let [said, text, best, second, many, akin, kin, kin_best, any, languages] = kept.map(Short::get);
+        Told { said, text, best, second, many, akin, kin, kin_best, any, languages }
+    }
+}
 /// What is known of two families, as the trees get it, and then of two words with regard to them.
 pub const NAMES: [&str; 31] = [
     "same", "fsum", "fbest", "fmany", "said", "text", "tbest", "tsecond", "overlap", "chance", "akin", "kin", "kbest", "langs2", "fboth", "fnone", "sizemin", "sizemax", "heardmin", "heardmax", "lead", "lone", "missing",
@@ -197,7 +239,7 @@ pub struct Kindred {
     pub families: Families,
     links: Pairs<Link>,
     /// To be found from the lesser one.
-    told: Pairs<Told>,
+    told: Pairs<Kept>,
     masks: Masks,
     /// How many texts each dictionary has for a family: the family and the source, and where each family begins.
     at: Vec<u32>,
@@ -222,7 +264,7 @@ impl Kindred {
                 own.clear();
                 own.extend(families.words(f).iter().flat_map(|w| rows.of(*w)).map(|(c, p)| (of[c as usize], p)).filter(|x| x.0 != f));
                 own.sort_unstable_by_key(|x| x.0);
-                let link = |r: &[(u32, f32)]| Link { sum: r.iter().map(|x| x.1).sum(), many: r.len() as f32, best: r.iter().map(|x| x.1).fold(0.0, f32::max) };
+                let link = |r: &[(u32, f32)]| Link { sum: Short::new(r.iter().map(|x| x.1).sum()), many: Short::new(r.len() as f32), best: Short::new(r.iter().map(|x| x.1).fold(0.0, f32::max)) };
                 out.extend(own.chunk_by(|a, b| a.0 == b.0).map(|r| (f, r[0].0, link(r))));
             }
         });
@@ -250,23 +292,24 @@ impl Kindred {
             let (mut x, mut languages) = (Told::default(), 0u64);
             for (source, h) in run {
                 let (weight, to) = (all[*source].1, all[*source].2);
-                let (said, akin) = (h.text[1] >= 3.0, h.kin[1] >= 1.5);
+                let [text, best, second, many, kin, kin_best] = h.says.map(Short::get);
+                let (said, akin) = (best >= 3.0, kin_best >= 1.5);
                 x.said += if said { weight } else { 0.0 };
-                x.text += weight * h.text[0];
-                x.many += weight * h.text[3];
-                for v in [h.text[1], h.text[2]] {
+                x.text += weight * text;
+                x.many += weight * many;
+                for v in [best, second] {
                     (x.best, x.second) = if v > x.best { (v, x.best) } else { (x.best, x.second.max(v)) };
                 }
                 x.akin += if akin { weight } else { 0.0 };
-                x.kin += weight * h.kin[0];
-                x.kin_best = x.kin_best.max(h.kin[1]);
+                x.kin += weight * kin;
+                x.kin_best = x.kin_best.max(kin_best);
                 if said || akin {
                     x.any += weight;
                     languages |= 1 << (to % 64);
                 }
             }
             x.languages = languages.count_ones() as f32;
-            x
+            x.keep()
         };
         let told = Pairs::one_way(n, threads, |some, out| {
             let mut own: Vec<(usize, &Heard)> = Vec::new();
@@ -314,18 +357,18 @@ impl Kindred {
         let heard = |f: u32| self.counts(f).iter().map(|(s, n)| self.weights[*s as usize] * n).sum::<f32>().ln_1p();
         let size = |f: u32| self.families.words(f).len() as f32;
         let ([s, z], [h, k]) = ([size(f), size(g)], [heard(f), heard(g)]);
-        let (link, x, chance, both, lead) = if f == g {
-            (Link::default(), Told::default(), 0.0, 0.0, 1.0)
+        let ([sum, many, best], x, chance, both, lead) = if f == g {
+            ([0.0; 3], Told::default(), 0.0, 0.0, 1.0)
         } else {
             let (v, w) = (self.leads[f as usize], self.leads[g as usize]);
             let lead = rows.of(v).find(|x| x.0 == w).or_else(|| rows.of(w).find(|x| x.0 == v)).map_or(0.0, |x| x.1);
-            let [x, y] = [self.links.get(f, g), self.links.get(g, f)].map(Option::unwrap_or_default);
-            let link = Link { sum: (x.sum + y.sum) / 2.0, many: (x.many + y.many) / 2.0, best: x.best.max(y.best) };
-            (link, self.told.get(f.min(g), f.max(g)).unwrap_or_default(), self.chance(f, g), self.masks.weight(f, g), lead)
+            let [x, y] = [self.links.get(f, g), self.links.get(g, f)].map(|l| l.map_or([0.0; 3], |l| [l.sum, l.many, l.best].map(Short::get)));
+            let link = [(x[0] + y[0]) / 2.0, (x[1] + y[1]) / 2.0, x[2].max(y[2])];
+            (link, self.told.get(f.min(g), f.max(g)).map(Told::of).unwrap_or_default(), self.chance(f, g), self.masks.weight(f, g), lead)
         };
         #[rustfmt::skip]
         let x = [
-            (f == g) as u8 as f32, link.sum / (s * z), link.best, link.many.ln_1p(),
+            (f == g) as u8 as f32, sum / (s * z), best, many.ln_1p(),
             x.said.min(12.0), x.text.ln_1p(), x.best, x.second, x.many / (chance + 1.0), chance.ln_1p(), x.akin.min(12.0), x.kin.ln_1p(), x.kin_best, x.languages, both.min(20.0), (both - x.any).min(20.0),
             s.min(z).ln(), s.max(z).ln(), h.min(k), h.max(k), lead, (s.min(z) == 1.0) as u8 as f32, (chance / (x.many + 0.5)).ln_1p(),
         ];
@@ -473,7 +516,8 @@ fn hear(families: &Families, links: &Pairs<Link>, s: &Voice, kins: &[&Kins]) -> 
         one.iter().for_each(|f| *counts.entry(*f).or_default() += 1.0);
     }
     let n = counts.len().max(1) as f32;
-    let mut all: Vec<(u64, f32, bool)> = Vec::new();
+    // Two families, how rare what they share is, and whether it is akin only.
+    let mut all: Vec<(u32, u32, Short, bool)> = Vec::new();
     let mut last = u64::MAX;
     for g in s.groups() {
         debug_assert!(text_of(g[0]) != last);
@@ -487,7 +531,7 @@ fn hear(families: &Families, links: &Pairs<Link>, s: &Voice, kins: &[&Kins]) -> 
         }
         let rare = (n / one.len() as f32).ln();
         for (i, a) in one.iter().enumerate() {
-            all.extend(one[i + 1..].iter().filter(|b| near(*a, **b)).map(|b| ((*a as u64) << 32 | *b as u64, rare, false)));
+            all.extend(one[i + 1..].iter().filter(|b| near(*a, **b)).map(|b| (*a, *b, Short::new(rare), false)));
         }
     }
     let mut other = Vec::new();
@@ -509,27 +553,28 @@ fn hear(families: &Families, links: &Pairs<Link>, s: &Voice, kins: &[&Kins]) -> 
                 continue;
             }
             for a in one.iter().filter(|a| other.binary_search(a).is_err()) {
-                all.extend(other.iter().filter(|b| one.binary_search(b).is_err() && near(*a, **b)).map(|b| ((*a.min(b) as u64) << 32 | *a.max(b) as u64, rare, true)));
+                all.extend(other.iter().filter(|b| one.binary_search(b).is_err() && near(*a, **b)).map(|b| (*a.min(b), *a.max(b), Short::new(rare), true)));
             }
         }
     }
-    all.sort_unstable_by_key(|x| x.0);
-    let heard = all.chunk_by(|a, b| a.0 == b.0).map(|run| {
-        let (mut text, mut kin) = ([0f32; 4], [0f32; 3]);
-        for (_, rare, akin) in run {
+    all.sort_unstable_by_key(|x| (x.0 as u64) << 32 | x.1 as u64);
+    let heard = all.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)).map(|run| {
+        let [mut text, mut best, mut second, mut many, mut kin, mut kin_best] = [0f32; 6];
+        for (.., rare, akin) in run {
+            let rare = rare.get();
             if *akin {
-                kin[0] += rare;
-                kin[1] = kin[1].max(*rare);
-                kin[2] += 1.0;
+                kin += rare;
+                kin_best = kin_best.max(rare);
             } else {
-                text[0] += rare;
-                (text[1], text[2]) = if *rare > text[1] { (*rare, text[1]) } else { (text[1], text[2].max(*rare)) };
-                text[3] += 1.0;
+                text += rare;
+                (best, second) = if rare > best { (rare, best) } else { (best, second.max(rare)) };
+                many += 1.0;
             }
         }
-        Heard { pair: [(run[0].0 >> 32) as u32, run[0].0 as u32], text, kin }
+        Heard { pair: [run[0].0, run[0].1], says: [text, best, second, many, kin, kin_best].map(Short::new) }
     });
-    let heard = heard.collect();
+    let mut heard: Vec<Heard> = heard.collect();
+    heard.shrink_to_fit();
     let mut seen = vec![0u64; families.len().div_ceil(64)];
     counts.keys().for_each(|f| seen[*f as usize / 64] |= 1 << (f % 64));
     let mut counts: Vec<(u32, f32)> = counts.into_iter().collect();

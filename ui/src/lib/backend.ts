@@ -92,6 +92,17 @@ export interface Book {
   word: string;
 }
 
+/** Why a word stands in the common list of another one. */
+export interface Why {
+  /** Up to three languages, and what stands for either word there: one translation, or two that are related themselves. */
+  said: [lang: string, one: string, other: string][];
+  /** Ids of dictionaries with an article that names one beside the other. */
+  named: string[];
+  /** How the root changes, and other words where it does the same: so many roots do. */
+  like: { turn: [string, string]; pairs: [string, string][]; many: number }[];
+  /** The word through which the two belong together, where nothing speaks for them directly. */
+  by: string | null;
+}
 interface Methods {
   /** Looks for dictionaries; `quick` trusts the last look at the folders. */
   /** `quick`: as they were the last time. `again`: also those that could not be read. */
@@ -135,6 +146,8 @@ interface Methods {
       also what all dictionaries of its language know together: a part named "?", or the group "maybe" with the names of
       groups for its parts, has words that are only possible. */
   related_all: [{ of: Book[]; web?: boolean }, Pick<Related, 'word' | 'groups'> & { left: number }];
+  /** What speaks for some words of that list, by each of them. It is read out of the articles then. */
+  related_why: [{ of: Book[]; words: string[] }, Record<string, Why>];
   /** Words that belong together with a word, as one dictionary has them. */
   related: [{ id: string; word: string }, Related];
   /** One step of the work that `related` needs to know what other articles say. `done` is of the stage, 1 when all.

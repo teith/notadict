@@ -16,7 +16,7 @@ use std::{
     collections::{binary_heap::PeekMut, BinaryHeap, HashMap},
     ops::Range,
     sync::{
-        atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed},
         Mutex, OnceLock,
     },
 };
@@ -74,6 +74,44 @@ pub fn gather<T>(mut all: Vec<Vec<T>>) -> Vec<T> {
     all.for_each(|a| out.extend(a));
     out
 }
+/// Lists for each of `n` things, one after another: where each begins, and all of them. `f` puts down those of one thing with what `start`
+/// has made for its thread.
+pub fn lists<S: Send, T: Send>(threads: usize, n: usize, start: impl Fn() -> S + Sync, f: impl Fn(&mut S, usize, &mut Vec<T>) + Sync) -> (Vec<u32>, Vec<T>) {
+    const PIECE: usize = 1024;
+    let mut parts = gather(share(threads, n.div_ceil(PIECE), 1, || (start(), Vec::new(), Vec::new()), |(own, all, parts), i| {
+        let mut ends = Vec::with_capacity(PIECE);
+        for j in i * PIECE..((i + 1) * PIECE).min(n) {
+            f(own, j, all);
+            ends.push(all.len() as u32);
+        }
+        // No more room than it needs, there are many of them.
+        let mut kept = Vec::with_capacity(all.len());
+        kept.append(all);
+        parts.push((i, ends, kept));
+    }).into_iter().map(|p| p.2).collect());
+    parts.sort_unstable_by_key(|p| p.0);
+    let (mut at, mut all) = (Vec::with_capacity(n + 1), Vec::with_capacity(parts.iter().map(|p| p.2.len()).sum()));
+    at.push(0);
+    for (_, ends, mut own) in parts {
+        let before = all.len() as u32;
+        at.extend(ends.into_iter().map(|e| before + e));
+        all.append(&mut own);
+    }
+    (at, all)
+}
+/// A number in two bytes that is right to one part in four thousand. For numbers of which there are millions, none less than 0.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub(super) struct Short(u16);
+impl Short {
+    /// Eleven bits of the number and five of its size, which goes from 2^-15 to 2^16.
+    const LOW: u32 = (127 - 15) << 11;
+    pub(super) fn new(x: f32) -> Short {
+        Short((((x.max(0.0).to_bits() + 0x800) >> 12).saturating_sub(Self::LOW)).min(u16::MAX as u32) as u16)
+    }
+    pub(super) fn get(self) -> f32 {
+        if self.0 == 0 { 0.0 } else { f32::from_bits((self.0 as u32 + Self::LOW) << 12) }
+    }
+}
 /// Called when a part of the work is done, with what it was.
 pub static DONE: Mutex<Option<fn(&str)>> = Mutex::new(None);
 pub fn done(what: &str) {
@@ -114,21 +152,42 @@ pub fn letters(fold: &str) -> Option<Vec<u16>> {
     if fold.contains('ß') {
         return family::letters(&fold.replace('ß', "ss"));
     }
-    if fold.is_ascii() || !fold.encode_utf16().any(is_sign) {
+    if fold.is_ascii() || !fold.encode_utf16().any(|c| is_sign(c) || is_jamo(c)) {
         return family::letters(fold);
     }
     let all: Vec<u16> = coded(fold).collect();
     (all.len() <= LONG && fold.chars().all(|c| c.is_alphabetic() && c as u32 <= 0xffff)).then_some(all)
 }
-/// A sign of Chinese says as much as some letters do together. It takes as many places in the lists of words, and nothing else has to know
-/// of scripts: one sign that two words share is as good as a root of three letters.
+/// A sign of Chinese says as much as some letters do together, and so does a syllable of Korean, where most words are made of such signs:
+/// "역사", history, and "역시", also, have four letters of five in common and nothing else. It takes as many places in the lists of
+/// words, and nothing else has to know of scripts: one sign that two words share is as good as a root of three letters.
 const SIGN: usize = 3;
 fn is_sign(c: u16) -> bool {
+    is_han(c) || is_syllable(c)
+}
+fn is_han(c: u16) -> bool {
     matches!(c, 0x3400..=0x9fff | 0xf900..=0xfaff)
+}
+fn is_syllable(c: u16) -> bool {
+    matches!(c, 0xac00..=0xd7a3)
+}
+/// The letters that a folded syllable falls into.
+fn is_jamo(c: u16) -> bool {
+    matches!(c, 0x1100..=0x11ff)
+}
+/// A letter, or the syllable that it begins with the next ones.
+fn syllable(c: u16, rest: &mut std::iter::Peekable<impl Iterator<Item = u16>>) -> u16 {
+    if !matches!(c, 0x1100..=0x1112) {
+        return c;
+    }
+    let Some(vowel) = rest.next_if(|v| matches!(v, 0x1161..=0x1175)) else { return c };
+    let last = rest.next_if(|t| matches!(t, 0x11a8..=0x11c2)).map_or(0, |t| t - 0x11a7);
+    0xac00 + ((c - 0x1100) * 21 + vowel - 0x1161) * 28 + last
 }
 /// A folded text as the lists have it.
 pub fn coded(fold: &str) -> impl Iterator<Item = u16> + '_ {
-    fold.encode_utf16().flat_map(|c| std::iter::repeat_n(c, if is_sign(c) { SIGN } else { 1 }))
+    let mut rest = fold.encode_utf16().peekable();
+    std::iter::from_fn(move || rest.next().map(|c| syllable(c, &mut rest))).flat_map(|c| std::iter::repeat_n(c, if is_sign(c) { SIGN } else { 1 }))
 }
 /// The way back.
 pub fn plain(letters: &[u16]) -> String {
@@ -138,10 +197,30 @@ pub fn plain(letters: &[u16]) -> String {
     let mut out = Vec::with_capacity(letters.len());
     let mut i = 0;
     while let Some(c) = letters.get(i) {
-        out.push(*c);
+        if is_syllable(*c) {
+            let n = c - 0xac00;
+            out.extend([0x1100 + n / 588, 0x1161 + n % 588 / 28]);
+            out.extend((n % 28 > 0).then_some(0x11a7 + n % 28));
+        } else {
+            out.push(*c);
+        }
         i += if is_sign(*c) { SIGN } else { 1 };
     }
     String::from_utf16_lossy(&out)
+}
+/// Whether a word may be one of a language by its signs. In files that were read with a wrong encoding once, Japanese and Chinese words
+/// consist of Korean syllables, or of these and other signs together.
+pub fn fits(lang: &str, word: &[u16]) -> bool {
+    let has = |is: fn(u16) -> bool| word.iter().any(|c| is(*c));
+    let (han, korean, kana) = (has(is_han), has(|c| is_syllable(c) || is_jamo(c)), has(|c| matches!(c, 0x3040..=0x30ff)));
+    // Greek, Cyrillic, Arabic and so on.
+    let other = has(|c| matches!(c, 0x370..=0x10ff));
+    match lang {
+        "ja" | "jpn" => !korean && !other,
+        "zh" | "zho" => !korean && !other && !kana,
+        "ko" | "kor" => !other && !kana && !(han && korean),
+        _ => !han && !korean && !kana,
+    }
 }
 /// The same of a word of a [`super::web::Web`].
 pub fn plain_text(word: &str) -> String {
@@ -1747,9 +1826,12 @@ pub(super) fn step(p: f32) -> u8 {
     let p = p.clamp(0.001, 0.999);
     (((p / (1.0 - p)).ln() + 2.2) * 8.0).round().clamp(0.0, SURE as f32) as u8
 }
-pub(super) fn likely(step: u8) -> f32 {
+fn steps() -> &'static [f32; 64] {
     static ALL: OnceLock<[f32; 64]> = OnceLock::new();
-    ALL.get_or_init(|| std::array::from_fn(|step| 1.0 / (1.0 + (2.2 - step as f32 / 8.0).exp())))[(step & SURE) as usize]
+    ALL.get_or_init(|| std::array::from_fn(|step| 1.0 / (1.0 + (2.2 - step as f32 / 8.0).exp())))
+}
+pub(super) fn likely(step: u8) -> f32 {
+    steps()[(step & SURE) as usize]
 }
 /// From here on it does not matter how likely relatives are, but how many dictionaries have them.
 pub(super) fn sure() -> f32 {
@@ -1867,6 +1949,42 @@ impl Rows {
             let w = self.at.partition_point(|x| *x as usize <= i) - 1;
             l.piece(l.code(t, w as u32), l.code(t, self.to[i] & (WORDS as u32 - 1)))
         });
+    }
+    pub(super) fn words(&self) -> usize {
+        self.at.len().saturating_sub(1)
+    }
+    /// The place of the first relative of a word among all.
+    pub(super) fn first(&self, w: u32) -> usize {
+        self.at[w as usize] as usize
+    }
+    /// Those relatives of a word that `count` has a bit for by their places.
+    pub(super) fn counted<'a>(&'a self, w: u32, count: &'a [AtomicU64]) -> impl Iterator<Item = (u32, f32)> + 'a {
+        let (steps, mut at) = (steps(), self.places(w));
+        // The bits of the relatives from this place on.
+        let mut left = count.get(at.start / 64).map_or(0, |b| b.load(Relaxed) >> (at.start % 64));
+        std::iter::from_fn(move || {
+            while left == 0 {
+                let next = (at.start / 64 + 1) * 64;
+                if next >= at.end {
+                    return None;
+                }
+                at.start = next;
+                left = count[next / 64].load(Relaxed);
+            }
+            let skip = left.trailing_zeros() as usize;
+            let i = at.start + skip;
+            if i >= at.end {
+                return None;
+            }
+            // Never past the last bit of 64.
+            left = left >> skip >> 1;
+            at.start = i + 1;
+            if at.start % 64 == 0 {
+                left = count.get(at.start / 64).map_or(0, |b| b.load(Relaxed));
+            }
+            let x = self.to[i];
+            Some((x & (WORDS as u32 - 1), steps[(SURE - less(x) as u8) as usize]))
+        })
     }
     fn places(&self, w: u32) -> Range<usize> {
         self.at[w as usize] as usize..self.at[w as usize + 1] as usize
@@ -2011,6 +2129,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn numbers_in_two_bytes() {
+        assert_eq!([0.0, 1.0, 0.5, 3.0, 17.0].map(|x| Short::new(x).get()), [0.0, 1.0, 0.5, 3.0, 17.0]);
+        for x in [0.0001f32, 0.123, 0.98765, 7.77, 1234.5, 99_999.0] {
+            assert!((Short::new(x).get() / x - 1.0).abs() < 1.0 / 4000.0, "{x}");
+        }
+        assert_eq!((Short::new(-1.0).get(), Short::new(1e-9).get()), (0.0, 0.0));
+        assert!(Short::new(1e9).get() > 100_000.0);
+    }
+
+    #[test]
+    fn lists_one_after_another() {
+        for threads in [1, 3] {
+            let (at, all) = lists(threads, 3000, || 7, |seven, i, out| out.extend((0..i % 4).map(|x| x * *seven + i)));
+            assert_eq!((at.len(), at[3000] as usize), (3001, all.len()));
+            assert!((0..3000).all(|i| all[at[i] as usize..at[i + 1] as usize] == (0..i % 4).map(|x| x * 7 + i).collect::<Vec<_>>()[..]));
+        }
+        assert_eq!(lists(2, 0, || (), |_, i, out| out.push(i)), (vec![0], vec![]));
+    }
+
+    #[test]
+    fn relatives_that_count() {
+        // Words with different numbers of relatives, some of more than one piece of 64 bits, and every pattern of what counts.
+        let sizes = [0usize, 1, 63, 64, 65, 0, 200, 3];
+        let mut at = vec![0u32];
+        sizes.iter().for_each(|n| at.push(at[at.len() - 1] + *n as u32));
+        let rows = Rows { to: (0..at[8]).map(|i| (SURE as u32 - i % 60) << ID | i).collect(), at, marks: vec![] };
+        for so in [|i: usize| i % 3 == 0, |i: usize| i % 64 == 63, |i: usize| i % 64 == 0, |i: usize| i > 190, |_: usize| true, |_: usize| false] {
+            let count: Vec<AtomicU64> = (0..rows.len().div_ceil(64)).map(|w| AtomicU64::new((0..64).filter(|b| so(w * 64 + b)).fold(0, |x, b| x | 1 << b))).collect();
+            for w in 0..8 {
+                let found: Vec<(u32, f32)> = rows.counted(w, &count).collect();
+                assert_eq!(found, rows.of(w).enumerate().filter(|(i, _)| so(rows.first(w) + i)).map(|x| x.1).collect::<Vec<_>>(), "{w}");
+            }
+        }
+    }
+
+    #[test]
     fn what_dictionaries_say_of_a_pair() {
         let all: [(f32, &[u64]); 3] = [(1.0, &[0b11]), (0.5, &[0b11]), (1.0, &[0b01])];
         let m = Masks::new(2, &all);
@@ -2024,6 +2178,17 @@ mod tests {
         let of = |w: &str| letters(w).map(|l| (l.len(), plain(&l)));
         assert_eq!(["学", "学生", "食へる", "はは", "flug", "schloß"].map(of), [Some((3, "学".into())), Some((6, "学生".into())), Some((5, "食へる".into())), None, Some((4, "flug".into())), Some((7, "schloss".into()))]);
         assert_eq!((of("一衣帯水一衣帯水一衣帯水一衣"), of("学 生"), plain_text("電電電話話話")), (None, None, "電話".into()));
+        // Korean comes folded, that is in single letters.
+        for w in ["역사", "물", "읽다", "까닭없이", "tv방송"] {
+            let fold = crate::fold(w);
+            let l = letters(&fold).unwrap();
+            assert_eq!((l.len(), plain(&l)), (w.chars().map(|c| if is_sign(c as u32 as u16) { 3 } else { 1 }).sum(), fold.clone()), "{w}");
+            assert!(l.iter().any(|c| *c == w.encode_utf16().last().unwrap()) && fold != w);
+        }
+        assert_eq!(letters(&crate::fold("역사")).unwrap()[..3], letters(&crate::fold("역시")).unwrap()[..3]);
+        let fits = |lang: &str, w: &str| super::fits(lang, &coded(&crate::fold(w)).collect::<Vec<_>>());
+        assert!(["食べる", "学生", "テレビ", "cd"].iter().all(|w| fits("ja", w)) && !["슬朋", "학생", "жизнь"].iter().any(|w| fits("jpn", w) || fits("zh", w)));
+        assert!(["학생", "學生"].iter().all(|w| fits("ko", w)) && !fits("ko", "始벧") && !fits("zh", "食べる") && !fits("en", "学生") && fits("en", "flügel"));
     }
 
     /// The teaching finds its columns by these names.

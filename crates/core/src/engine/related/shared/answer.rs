@@ -37,7 +37,7 @@ struct Word {
     judged: bool,
 }
 /// What two words are compared by: how the webs have them.
-fn key(word: &str) -> String {
+pub(super) fn key(word: &str) -> String {
     net::letters(&fold(word)).map_or_else(|| fold(word), |l| String::from_utf16_lossy(&l))
 }
 
@@ -69,7 +69,7 @@ impl Asked {
     }
 }
 /// As most of a few dictionaries write it.
-fn written(answers: &[&Asked], word: &str, ways: &[Marks], large: bool) -> Option<String> {
+pub(super) fn written(answers: &[&Asked], word: &str, ways: &[Marks], large: bool) -> Option<String> {
     const FEW: usize = 3;
     let mut all: Vec<(String, usize)> = Vec::new();
     for w in answers.iter().filter_map(|a| a.writes(word, ways, large)).take(FEW) {

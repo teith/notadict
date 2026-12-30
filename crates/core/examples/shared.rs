@@ -15,7 +15,8 @@
 //! it writes what these are learned from, with `why` what other languages say for the words in the lists, with `--who=<word>,…` only which
 //! dictionaries have these words, and what languages all are taken for;
 //! `shared pieces <words> <pairs> <out>`: what the pieces that a list of words is made of say of pairs;
-//! `shared near <file of a web> <folder of models> <word>…`: the relatives of a word.
+//! `shared near <file of a web> <folder of models> <word>…`: the relatives of a word;
+//! `shared lists <folder with webs> <words> <folder of models> <out>`: the lists of `web` once more, by other trees for the second step and the order.
 
 use dict_core::{related::{family::{self, letters, Headwords, Learner, Words}, pieces::Pieces, shared, ties, twins, web}, Engine, Error, Look, Result, Source, Store, Vfs};
 use flate2::{write::GzEncoder, Compression};
@@ -137,9 +138,11 @@ fn main() {
         ["texts", dir, cache, out, ..] => texts(dir, cache, Path::new(out), &rest[4..]),
         ["web", dir, cache, dicts, out] => web(dir, cache, dicts, out, &flag),
         ["near", file, models, ..] => near(file, models, &rest[3..]),
-        ["weave", dir, cache, ..] => weave(dir, cache, &rest[3..]),
+        ["lists", webs, words, models, out] => lists(Path::new(webs), words, Path::new(models), Path::new(out)),
+        ["weave", dir, cache, ..] => weave(dir, cache, &rest[3..], true),
+        ["asked", dir, cache, ..] => weave(dir, cache, &rest[3..], false),
         ["pieces", words, pairs, out] => pieces(words, pairs, out),
-        _ => panic!("shared dump|ask|prepare|letters|texts|web|near|weave|pieces …"),
+        _ => panic!("shared dump|ask|prepare|letters|texts|web|near|lists|weave|asked|pieces …"),
     }
 }
 
@@ -455,9 +458,17 @@ fn texts(dir: &str, cache: &str, out: &Path, wanted: &[&str]) {
     });
 }
 /// Makes the webs as the app does, and shows its lists of some words before and after.
-fn weave(dir: &str, cache: &str, words: &[&str]) {
+fn weave(dir: &str, cache: &str, words: &[&str], make: bool) {
     let e = engine(dir, cache);
     call(&e, "refresh", Value::Null);
+    let why = |word: &str, of: &[Value], words: &[&str]| {
+        let t = Instant::now();
+        let all = call(&e, "related_why", json!({ "of": of, "words": words }));
+        println!("   why {word}: {} words, {:.0} ms {}", words.len(), t.elapsed().as_secs_f64() * 1e3, all["error"]);
+        for w in words {
+            println!("     {w}: {}", all[w]);
+        }
+    };
     let show = |word: &str, web: bool| {
         let found = call(&e, "lookup", json!({ "word": word }));
         let of: Vec<Value> = found["dicts"].as_array().unwrap().iter().map(|d| json!({ "id": d["id"], "word": d["word"] })).collect();
@@ -468,12 +479,15 @@ fn weave(dir: &str, cache: &str, words: &[&str]) {
             for p in g["parts"].as_array().unwrap() {
                 let words: Vec<&str> = p["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap()).collect();
                 println!("  {} [{}] {}: {}", g["kind"].as_str().unwrap(), p["by"].as_str().unwrap(), words.len(), words[..words.len().min(30)].join(", "));
+                if web && g["kind"] == "family" {
+                    why(word, &of, &words[..words.len().min(12)]);
+                }
             }
         }
     };
     let (began, mut steps, mut longest) = (Instant::now(), 0, (0.0, String::new()));
     let mut lang = Value::Null;
-    loop {
+    while make {
         MOST.store(NOW.load(Ordering::Relaxed), Ordering::Relaxed);
         let t = Instant::now();
         let step = call(&e, "weave", json!({}));
@@ -495,6 +509,41 @@ fn weave(dir: &str, cache: &str, words: &[&str]) {
         show(word, false);
         show(word, true);
     }
+}
+fn lists(webs: &Path, words: &str, models: &Path, out: &Path) {
+    let text = std::fs::read_to_string(words).unwrap();
+    let mut asked: HashMap<&str, Vec<String>> = HashMap::new();
+    for (lang, w) in text.lines().filter_map(|l| l.split_once('\t')) {
+        if let Some(w) = shared::letters(&dict_core::fold(w.split('\t').next().unwrap())) {
+            asked.entry(lang).or_default().push(String::from_utf16_lossy(&w));
+        }
+    }
+    std::fs::create_dir_all(out).unwrap();
+    let all: Vec<_> = asked.into_iter().collect();
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+            s.spawn(|| {
+                while let Some((lang, words)) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let Some(web) = File::open(webs.join(format!("{lang}.web"))).ok().and_then(|f| web::Web::open(Arc::new(f)).ok()) else { continue };
+                    let trees = |n: usize| [lang, "all"].iter().find_map(|of| shared::Trees::read(&std::fs::read_to_string(models.join(format!("{of}.{n}.txt"))).ok()?));
+                    let (two, three) = (trees(2).unwrap(), trees(3));
+                    let mut words = words.clone();
+                    words.sort_unstable();
+                    words.dedup();
+                    let mut lines = String::new();
+                    for w in words {
+                        for r in web.near(&w, None, &two, three.as_ref(), 0.2).unwrap_or_default() {
+                            lines += &format!("{}\t{}\t{:.4}\t{:.4}", shared::plain_text(&w), shared::plain_text(&r.word), r.likely, r.place);
+                            r.x[1..].iter().for_each(|x| lines += &format!("\t{x:.4}"));
+                            lines.push('\n');
+                        }
+                    }
+                    std::fs::write(out.join(format!("{lang}.top.tsv")), lines).unwrap();
+                }
+            });
+        }
+    });
 }
 fn near(file: &str, models: &str, words: &[&str]) {
     let web = web::Web::open(Arc::new(File::open(file).unwrap())).unwrap();

@@ -251,7 +251,7 @@ impl Engine {
                                 pairs.push(Rows::pack(i, item.word, p, item.hints));
                             }
                         });
-                    }),
+                    }).into_iter().map(trimmed).collect(),
                     Some((rows, learned)) => again(t, rows, learned, &told, four, &among, threads),
                 });
                 now.at += 1;

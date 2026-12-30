@@ -132,6 +132,8 @@ const defaults = {
   panelOpened: [] as string[],
   /** Kinds of related words that are not shown. */
   relatedOff: [] as string[],
+  /** That list tells of each word why it is there. */
+  relatedWhy: false,
   /** There is a side panel, and it has a list of related words. */
   panel: true,
   panelTied: true,
