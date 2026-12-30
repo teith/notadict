@@ -263,20 +263,26 @@ select {
   transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
 }
 
-/* How many tabs are open. */
+/* How many tabs are open: always a square, also when Android makes letters larger. */
 .count {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-width: 22px;
+  flex: none;
+  box-sizing: border-box;
+  width: 22px;
   height: 22px;
-  padding: 0 4px;
   border: 2px solid currentColor;
   border-radius: 7px;
   color: inherit;
   font-size: 12px;
   line-height: 1;
   font-weight: 700;
+}
+
+.count.two {
+  font-size: 10px;
+  letter-spacing: -0.02em;
 }
 
 /* Work that is going on. */
