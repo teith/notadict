@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, VecDeque};
 /// What is known of the webs, as JSON.
 const NOTES: &str = "webs.json";
 /// Webs of another version are made anew. Nothing has to be read again for that.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// When the app has gone away so many times at the same piece of work, that is left out until something new comes.
 const TRIES: u32 = 5;
 /// So many words are looked at in one step, and so many where memory is short.
@@ -122,6 +122,23 @@ impl Engine {
             webs.remove(0);
         }
         webs.last().map(|w| w.1.clone())
+    }
+    fn web_files(&self) -> Vec<String> {
+        self.store.names().into_iter().filter(|n| n.starts_with("web-") && n.ends_with(".web")).collect()
+    }
+    /// How many bytes all webs take.
+    pub(in crate::engine) fn web_room(&self) -> u64 {
+        self.web_files().iter().map(|name| self.store.size(name)).sum()
+    }
+    /// Deletes all webs. They are made anew when they are wanted again.
+    pub(in crate::engine) fn clear_web(&self) {
+        // Whoever makes one right now ends that step first.
+        let mut work = lock(&self.related.web.work);
+        *work = None;
+        lock(&self.related.web.webs).clear();
+        *lock(&self.related.web.open) = None;
+        self.store.remove(NOTES);
+        self.web_files().iter().for_each(|name| self.store.remove(name));
     }
     /// Whether a piece of work may begin. It is put down that it does: nothing else tells what has brought the app down.
     fn begins(&self, piece: &str) -> Result<bool> {

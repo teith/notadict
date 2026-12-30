@@ -2,7 +2,7 @@
 // it takes its place in the category and is found by its name, explanation, choices
 // and the words in `find`, all in the language of the interface.
 import type { Component } from 'svelte';
-import { native } from '../backend';
+import { backend, native } from '../backend';
 import { t, type Key } from '../i18n';
 import { languages } from '../languages';
 import { wish } from '../prepare.svelte.ts';
@@ -23,7 +23,9 @@ import { parts, type PartId } from './parts.svelte.ts';
 import RelatedGroups from './RelatedGroups.svelte';
 import Reset from './Reset.svelte';
 import Scale from './Scale.svelte';
+import TickPower from './TickPower.svelte';
 import TextsLink from './TextsLink.svelte';
+import Updates from './Updates.svelte';
 
 /** What settings can ask the app for. */
 export interface Host {
@@ -101,6 +103,7 @@ export const options: Option[] = [
   { part: 'touch', head: 'headWord', name: 'setTap', about: 'setTapAbout', find: 'findTap', kind: 'toggle', key: 'tapWord' },
   { part: 'touch', head: 'headWord', name: 'setHoldTab', about: () => (prefs.holdTab ? 'setHoldTabOn' : 'setHoldTabOff'), find: 'findHold', kind: 'toggle', key: 'holdTab' },
   { part: 'touch', head: 'headWord', name: 'setSwipeTab', about: 'setSwipeTabAbout', find: 'findSwipe', kind: 'toggle', key: 'swipeTab' },
+  { part: 'touch', head: 'headWord', name: 'setSwipePhrase', about: 'setSwipePhraseAbout', find: 'findSwipe', when: () => prefs.swipeTab && !prefs.holdTab, kind: 'toggle', key: 'swipePhrase' },
   { part: 'touch', head: 'headGestures', name: 'setDouble', about: 'setDoubleAbout', find: 'findDouble', kind: 'toggle', key: 'doubleTap' },
   { part: 'touch', head: 'headGestures', name: 'setPinch', about: 'setPinchAbout', find: 'findScale', kind: 'choose', key: 'pinch', choices: () => [['one', t('pinchOne')], ['all', t('pinchAll')], ['', t('off')]] },
   { part: 'touch', head: 'headKeys', name: 'setVolume', about: 'setVolumeAbout', when: android, kind: 'toggle', key: 'volumeKeys' },
@@ -110,6 +113,9 @@ export const options: Option[] = [
   { part: 'bars', head: 'headBars', name: 'setSearchLow', about: 'setSearchLowAbout', kind: 'toggle', key: 'searchLow' },
   { part: 'bars', head: 'headBars', name: 'setHideBars', about: 'setHideBarsAbout', find: 'findHideBars', kind: 'toggle', key: 'hideBars' },
   { part: 'bars', head: 'tabs', name: 'setTabs', about: 'setTabsAbout', kind: 'choose', key: 'tabs', choices: () => [['strip', t('tabsStrip')], ['low', t('tabsLow')], ['cards', t('tabsCards')]] },
+  { part: 'bars', head: 'tabs', name: 'setTabsList', about: 'setTabsListAbout', kind: 'choose', key: 'tabsAll', choices: () => [['cards', t('tabsAsCards')], ['list', t('tabsAsList')]] },
+  { part: 'bars', head: 'tabs', name: 'setSwipeTabs', about: 'setSwipeTabsAbout', find: 'findSwipe', kind: 'toggle', key: 'swipeTabs' },
+  { part: 'bars', head: 'tabs', name: 'setTick', about: 'setTickAbout', when: () => android() && prefs.swipeTabs, kind: 'view', view: TickPower },
   { part: 'bars', head: 'tabs', name: 'setEachTab', about: 'setEachTabAbout', kind: 'toggle', key: 'eachTab' },
   { part: 'bars', head: 'tabs', name: 'setBehind', about: 'setBehindAbout', kind: 'toggle', key: 'tabsBehind' },
   { part: 'bars', head: 'headStrip', name: 'setDictIcons', about: 'setDictIconsAbout', kind: 'choose', key: 'dictIcons', choices: () => [['', t('off')], ['top', t('tabsStrip')], ['low', t('tabsLow')]] },
@@ -129,6 +135,8 @@ export const options: Option[] = [
   { part: 'data', head: 'headStats', name: 'setStats', about: 'setStatsAbout', kind: 'toggle', key: 'stats' },
   { part: 'data', name: 'backup', about: 'backupAbout', find: 'findBackup', kind: 'view', view: Backup, block: true },
   { part: 'data', name: 'resetAll', about: 'resetAllAbout', find: 'findReset', kind: 'view', view: Reset },
+  { part: 'data', head: 'updates', name: 'setUpdates', about: 'setUpdatesAbout', find: 'findUpdates', when: () => !!backend.update, kind: 'toggle', key: 'updates' },
+  { part: 'data', head: 'updates', name: 'updateCheck', find: 'findUpdates', when: () => !!backend.update, kind: 'view', view: Updates },
   { part: 'data', name: 'aboutApp', find: 'findAbout', kind: 'view', view: About, block: true },
 ];
 export const aboutOf = (o: Option) => (typeof o.about === 'function' ? o.about() : o.about);

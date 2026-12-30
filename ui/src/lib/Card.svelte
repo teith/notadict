@@ -176,7 +176,7 @@
     if (ready) send({ type: 'twice', on: prefs.doubleTap });
   });
   $effect(() => {
-    if (ready) send({ type: 'wordSwipe', way: wordSwipe });
+    if (ready) send({ type: 'wordSwipe', way: wordSwipe, phrases: prefs.swipePhrase });
   });
   let searched = '';
   $effect(() => {

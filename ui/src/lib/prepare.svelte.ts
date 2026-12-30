@@ -6,7 +6,7 @@
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { over as ended, turn } from './away';
 import { backend, type Dict } from './backend';
-import { t } from './i18n';
+import { number, t } from './i18n';
 import { prefs, setTied, tiedOn, webOn } from './settings.svelte.ts';
 
 export type Kind = 'related' | 'texts' | 'web';
@@ -126,6 +126,25 @@ export function wish(kind: Kind, on: boolean) {
   if (on && kind === 'texts') unreadable.clear();
   goOn();
 }
+/** Deletes one of the three for all dictionaries. It is turned off too, or it would be made anew at once. */
+export async function clear(kind: Kind) {
+  if (kind === 'texts') asked = [];
+  else if (kind === 'related') turns = [];
+  wish(kind, false);
+  // The step that is under way would leave its files behind.
+  while (now.kind === kind) await new Promise((ok) => setTimeout(ok, 50));
+  const room = await backend.call('clear', { kind });
+  if (kind === 'texts') {
+    begun = '';
+    for (const d of host?.dicts() ?? []) d.texts = false;
+  } else if (kind === 'related') {
+    works.clear();
+    spent.clear();
+    failed.clear();
+    await learnRead();
+  }
+  return room;
+}
 /** The reader has opened related words for the first time, so they are wanted. */
 export function met() {
   if (!prefs.tiedUsed) wish('related', true);
@@ -158,6 +177,8 @@ function go() {
 /** Whether texts of a dictionary could be searched and are wanted. */
 export const wanted = (d: Dict) => d.enabled && d.state === 'ready' && !prefs.textsNot.includes(d.id);
 export const cannot = (d: Dict) => unreadable.has(d.id);
+/** About how many megabytes the search in the texts of these takes. */
+export const roomOf = (dicts: Dict[]) => number(Math.max(1, Math.round(dicts.reduce((n, d) => n + (d.body || d.size), 0) / 2e6)));
 /** The dictionary whose texts are next. */
 function text() {
   const left = prefs.textsAhead ? (host?.dicts() ?? []).filter((d) => wanted(d) && !d.texts && !unreadable.has(d.id)).map((d) => d.id) : [];

@@ -307,6 +307,7 @@ private const val LONG = 30_000L
 class Updated : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        updateFile(context).delete()
         val broadcast = AtomicReference(goAsync())
         val end = { broadcast.getAndSet(null)?.finish() ?: Unit }
         main.postDelayed(end, LONG)
@@ -325,10 +326,12 @@ internal const val WORD = "word"
 internal const val TAB = "tab"
 internal const val TAKEN = "taken"
 
+/** After a rotation or from the recents list the old intent comes again. */
+internal fun isOld(intent: Intent) = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0 || intent.getBooleanExtra(TAKEN, false)
+
 /** The text that another app has sent, until the page has taken it. */
 internal fun textOf(intent: Intent?): String? {
-    // After a rotation or from the recents list the old intent comes again.
-    if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0 || intent.getBooleanExtra(TAKEN, false)) return null
+    if (intent == null || isOld(intent)) return null
     val text = when (intent.action) {
         Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
         Intent.ACTION_SEND -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)

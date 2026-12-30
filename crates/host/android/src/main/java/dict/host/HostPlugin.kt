@@ -10,6 +10,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.provider.DocumentsContract
 import android.speech.tts.TextToSpeech
 import android.util.Base64
@@ -123,6 +125,22 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
         invoke.resolve()
     }
 
+    /** A short vibration under a finger, as strong as the reader likes it. */
+    @Command
+    fun tick(invoke: Invoke) {
+        val power = invoke.getArgs().getInt("power").coerceIn(1, 100)
+        val motor = first.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        // Not every motor can be weaker or stronger, but on all of them a shorter push is felt less.
+        val time = 3L + power / 4
+        when {
+            motor == null || !motor.hasVibrator() -> {}
+            Build.VERSION.SDK_INT >= 26 ->
+                motor.vibrate(VibrationEffect.createOneShot(time, if (motor.hasAmplitudeControl()) 20 + power * 235 / 100 else VibrationEffect.DEFAULT_AMPLITUDE))
+            else -> @Suppress("DEPRECATION") motor.vibrate(time)
+        }
+        invoke.resolve()
+    }
+
     /** What the reader is reading in the app; no word on other screens. */
     @Command
     fun reading(invoke: Invoke) {
@@ -156,6 +174,24 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
         activity.startActivity(intent)
         invoke.resolve()
         activity.finish()
+    }
+
+    /** An icon on the home screen, see Pins.kt. */
+    @Command
+    fun pin(invoke: Invoke) {
+        val args = invoke.getArgs()
+        val activity = window(invoke)
+        activity.runOnUiThread {
+            val picked = runCatching { pin(activity, args.getString("group"), args.getString("name"), args.getString("letters")) }.getOrDefault(false)
+            invoke.resolve(JSObject().put("picked", picked))
+        }
+    }
+
+    @Command
+    fun keepPins(invoke: Invoke) {
+        val args = invoke.getArgs()
+        runCatching { keepPins(context, args.getJSONObject("names"), args.getString("gone")) }
+        invoke.resolve()
     }
 
     @Command
@@ -237,6 +273,28 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
         thread {
             try {
                 invoke.resolve(JSObject().put("text", Base64.encodeToString(download(context, url), Base64.NO_WRAP)))
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: e.toString())
+            }
+        }
+    }
+
+    /** New versions of the app, see Update.kt. */
+    @Command
+    fun update(invoke: Invoke) {
+        val step = invoke.getArgs().getString("step")
+        val activity = window(invoke)
+        thread {
+            try {
+                when (step) {
+                    "look" -> invoke.resolve(lookForUpdate(context))
+                    "load" -> {
+                        loadUpdate(context)
+                        invoke.resolve(JSObject())
+                    }
+                    "part" -> invoke.resolve(JSObject().put("part", updatePart()))
+                    else -> installUpdate(activity) { wrong -> if (wrong == null) invoke.resolve(JSObject()) else invoke.reject(wrong) }
+                }
             } catch (e: Exception) {
                 invoke.reject(e.message ?: e.toString())
             }

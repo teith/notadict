@@ -162,6 +162,11 @@ impl<R: Runtime> Host<R> {
         Err("not on this system".into())
     }
 
+    /// Only on Android.
+    pub fn update(&self, _: &WebviewWindow<R>, _: &str) -> Result<serde_json::Value, String> {
+        Err("not on this system".into())
+    }
+
     pub fn paste(&self, _: &WebviewWindow<R>) -> Result<String, String> {
         arboard::Clipboard::new().and_then(|mut c| c.get_text()).map_err(|e| e.to_string())
     }
@@ -208,6 +213,10 @@ impl<R: Runtime> Host<R> {
         Ok(())
     }
 
+    pub fn tick(&self, _power: u8) -> Result<(), String> {
+        Ok(())
+    }
+
     pub fn volume_keys(&self, _on: bool) -> Result<(), String> {
         Ok(())
     }
@@ -222,6 +231,14 @@ impl<R: Runtime> Host<R> {
     }
 
     pub fn open_main(&self, _: &WebviewWindow<R>, _word: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn pin(&self, _: &WebviewWindow<R>, _group: &str, _name: &str, _letters: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+
+    pub fn keep_pins(&self, _names: serde_json::Value, _gone: &str) -> Result<(), String> {
         Ok(())
     }
 

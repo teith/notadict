@@ -29,6 +29,9 @@ impl Store for Mem {
     fn remove(&self, name: &str) {
         self.0.lock().unwrap().remove(name);
     }
+    fn names(&self) -> Vec<String> {
+        self.0.lock().unwrap().keys().cloned().collect()
+    }
 }
 
 struct Book {
@@ -193,8 +196,31 @@ fn files_go_with_their_dictionary() {
     assert_eq!((b.of("glad").as_str(), files(&b)), ("same: [радостный] merry", 3));
     // Asked again, there is nothing to do.
     assert_eq!(b.engine.call("relate", &json!({ "id": b.id })).unwrap()["stage"], "ready");
+    // All of it can go apart from the words, and be made again.
+    let room = b.engine.call("clear", &json!({ "kind": "related" })).unwrap();
+    assert_eq!((files(&b), &room["related"], room["words"].as_u64() > Some(0)), (0, &json!(0), true));
+    let b = b.ready();
+    assert_eq!((b.of("glad").as_str(), files(&b)), ("same: [радостный] merry", 3));
     b.engine.call("forget", &json!({ "id": b.id })).unwrap();
     assert_eq!(files(&b), 0);
+}
+
+/// The search goes one word deep into phrases, but these are all of them.
+#[test]
+fn phrases_with_the_word_far_inside() {
+    let b = Book::new("en-ru.dsl", &dsl("English", "Russian", "water\n\tвода\na drop of water\n\tкапля\nbe in deep and very cold water\n\tбеда\nhot water\n\tкипяток\n"));
+    let size = |b: &Book| b.store.0.lock().unwrap().iter().find(|f| f.0.ends_with(".inner") && !f.0.contains("outlines")).unwrap().1.len();
+    let short = size(&b);
+    let b = b.ready();
+    let all = "phrase: hot water, a drop of water, be in deep and very cold water";
+    assert_eq!(b.of("water"), all);
+    assert!(size(&b) > short);
+    // It stays so after a start, whatever the setting is, and goes back when nobody needs it.
+    b.engine.call("fit", &json!({ "deep": 1 })).unwrap();
+    assert_eq!(b.of("water"), all);
+    b.engine.call("clear", &json!({ "kind": "related" })).unwrap();
+    b.engine.call("fit", &json!({ "deep": 1 })).unwrap();
+    assert_eq!(size(&b), short);
 }
 
 /// Words of a dictionary that takes a while to read, and its text. Three words after each
@@ -1119,6 +1145,11 @@ fn cards() {
     // Definitions are no translations.
     let b = Book::new("a.dsl", &dsl("English", "English", "happy\n\tglad, merry\n"));
     assert_eq!(card(&b, "happy"), some("", "glad, merry", false));
+    // Nor is a menu a definition.
+    let b = Book::new("a.dsl", &dsl("English", "English", "retrieve\n\tContents\n\tverb (1)\n\tmore… (1)\n\t[p]verb[/p]\n\tto find and bring back something\n\t[ex]We taught our dog to retrieve a ball.[/ex]\n"));
+    assert_eq!(card(&b, "retrieve"), some("", "to find and bring back something", false));
+    let strict = b.engine.call("card", &json!({ "word": "retrieve", "strict": true })).unwrap();
+    assert_eq!(strict["text"], "to find and bring back something");
 }
 
 /// All dictionaries together: the webs are made in steps after everything else, only once, and what they add can be opened.
@@ -1182,6 +1213,12 @@ fn one_web_of_all_dictionaries() {
         call(&engine, "arrange", json!({ "order": ids, "off": off }));
         assert_eq!(weave(&engine), 0);
     }
+    // Deleted, they are made anew, and the dictionaries stay prepared.
+    call(&engine, "clear", json!({ "kind": "web" }));
+    assert!(store.get("web-de.web").is_none() && ids.iter().all(|id| call(&engine, "relate", json!({ "id": id }))["stage"] == "ready"));
+    assert_eq!(ask(&engine, true), before);
+    assert!(weave(&engine) > 3);
+    assert_eq!(ask(&engine, true), all);
     // A new one does.
     files.put("c.dsl", book(2, "").as_bytes()).unwrap();
     let id = call(&engine, "refresh", Value::Null).as_array().unwrap().iter().map(|d| d["id"].clone()).find(|id| !ids.contains(id)).unwrap();

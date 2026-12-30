@@ -614,13 +614,15 @@
   {
     /** Where the finger must go: 1 to the right, -1 to the left, 0 for nowhere. */
     let way = 0;
+    /** Selected text goes the same way, whole. */
+    let phrases = false;
     const FAR = 48;
     let off = null;
     /** Shows which word it is, darker once lifting the finger opens it. */
     let shown = [];
-    const show = (range) => {
+    const show = (rects) => {
       const { page, scale } = inBody();
-      shown = [].map.call(range.getClientRects(), (r) => {
+      shown = rects.map((r) => {
         const b = document.createElement('div');
         b.className = 'notadict-word';
         b.style.left = `${(r.left - page.left) / scale - 3}px`;
@@ -630,7 +632,36 @@
         return document.body.appendChild(b);
       });
     };
-    addEventListener('message', (e) => { if (e.source === parent && e.data.type === 'wordSwipe') way = e.data.way; });
+    /** Where the selected text is, line by line. A range would add the boxes of whole elements. */
+    const chosen = () => {
+      const all = getSelection().getRangeAt(0), out = [];
+      const walk = document.createTreeWalker(all.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+      for (let n = walk.currentNode; n; n = walk.nextNode()) {
+        if (n.nodeType !== 3 || !all.intersectsNode(n)) continue;
+        const part = document.createRange();
+        part.selectNodeContents(n);
+        if (n === all.startContainer) part.setStart(n, all.startOffset);
+        if (n === all.endContainer) part.setEnd(n, all.endOffset);
+        for (const { left, right, top, bottom, width, height } of part.getClientRects()) {
+          const last = out[out.length - 1];
+          // Pieces of one line are one mark, or it would be darker where they meet.
+          if (last && Math.abs(last.top - top) < 2 && Math.abs(last.bottom - bottom) < 2 && left < last.right + 2 && right > last.left - 2) {
+            last.left = Math.min(last.left, left);
+            last.right = Math.max(last.right, right);
+            last.width = last.right - last.left;
+          } else if (width > 1) out.push({ left, right, top, bottom, width, height });
+        }
+      }
+      return out;
+    };
+    /** The selected text if it is under the finger. */
+    const phraseAt = (x, y) => {
+      const k = unit(), rects = chosen();
+      if (!rects.some((r) => x >= r.left * k - 3 && x <= r.right * k + 3 && y >= r.top * k - 3 && y <= r.bottom * k + 3)) return null;
+      const word = String(getSelection()).replace(/\u0301/g, '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      return word ? { rects, say: { type: 'lookup', word, apart: true } } : null;
+    };
+    addEventListener('message', (e) => { if (e.source === parent && e.data.type === 'wordSwipe') ({ way, phrases } = e.data); });
     const drop = () => {
       off = null;
       for (const b of shown) b.remove();
@@ -640,8 +671,10 @@
       drop();
       const t = e.touches[0];
       const own = e.target.closest && e.target.closest('input,select,textarea,audio,video');
-      if (!way || e.touches.length > 1 || own || !getSelection().isCollapsed) return;
-      off = { x: t.screenX, y: t.screenY, at: [e.target, t.clientX, t.clientY], far: 0, word: null };
+      if (!way || e.touches.length > 1 || own) return;
+      const phrase = getSelection().isCollapsed ? null : phrases && phraseAt(t.clientX, t.clientY);
+      if (!phrase && !getSelection().isCollapsed) return;
+      off = { x: t.screenX, y: t.screenY, at: [e.target, t.clientX, t.clientY], far: 0, word: null, phrase };
     }, { passive: true });
     addEventListener('touchmove', (e) => {
       if (!off) return;
@@ -650,11 +683,11 @@
       const x = (t.screenX - off.x) * way, y = Math.abs(t.screenY - off.y);
       if (!off.word) {
         if (Math.abs(x) < 6 && y < 6) return;
-        if (e.defaultPrevented || held || !getSelection().isCollapsed || x < y * 1.2 || scrolls(e.target, way)) return drop();
+        if (e.defaultPrevented || held || getSelection().isCollapsed === !!off.phrase || x < y * 1.2 || scrolls(e.target, way)) return drop();
         const found = {};
-        off.word = apart(...off.at, found);
+        off.word = off.phrase ? off.phrase.say : apart(...off.at, found);
         if (!off.word) return drop();
-        show(found.range);
+        show(off.phrase ? off.phrase.rects : [...found.range.getClientRects()]);
       }
       // It turns up or down after all: from here on the page scrolls.
       if (y > 8 && y * 2 > x) return drop();
@@ -665,7 +698,10 @@
     addEventListener('touchcancel', drop);
     // Not before the finger is lifted: one that has gone back by then has thought better of it.
     addEventListener('touchend', () => {
-      if (off && off.word && off.far >= FAR) post(off.word);
+      if (off && off.word && off.far >= FAR) {
+        post(off.word);
+        if (off.phrase) getSelection().removeAllRanges();
+      }
       drop();
     });
   }

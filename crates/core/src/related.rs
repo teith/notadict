@@ -11,7 +11,7 @@
 
 pub mod family;
 pub mod forms;
-mod labels;
+pub(crate) mod labels;
 pub mod laws;
 pub mod parted;
 pub mod pieces;
@@ -1076,7 +1076,7 @@ fn shape(name: &str) -> Shape {
 }
 
 /// Where a tag ends: a `>` inside quotes is a part of an attribute.
-fn tag_end(tag: &str) -> Option<usize> {
+pub(crate) fn tag_end(tag: &str) -> Option<usize> {
     let mut quote = 0u8;
     for (i, b) in tag.bytes().enumerate() {
         match b {
@@ -1090,7 +1090,7 @@ fn tag_end(tag: &str) -> Option<usize> {
 }
 
 /// Attributes of a tag, values without quotes and with entities as they are.
-fn attributes(text: &str) -> impl Iterator<Item = (&str, &str)> {
+pub(crate) fn attributes(text: &str) -> impl Iterator<Item = (&str, &str)> {
     let mut rest = text;
     std::iter::from_fn(move || {
         rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '/');

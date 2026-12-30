@@ -105,3 +105,12 @@ export function take(text: string, into: string) {
     and two examples with translations, which we do not have. */
 export const toReword = (word: string, sound: string, text: string) =>
   [word, sound && `[${sound}]`, text, '', '', '', ''].map((s) => `"${s.replace(/\s+/g, ' ').trim().replace(/"/g, '""')}"`).join(';');
+
+/** A file for Anki: words and articles. Every field is in quotes, or an article that begins with one would swallow the next cards. */
+export function toAnki(cards: { word: string; text: string }[]) {
+  const field = (s: string) => `"${s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\t/g, ' ').replace(/\r?\n/g, '<br>').replace(/"/g, '""')}"`;
+  return ['#separator:tab', '#html:true', ...cards.map((c) => `${field(c.word)}\t${field(c.text)}`), ''].join('\n');
+}
+
+/** One line to paste into Quizlet, which by itself expects a tab in a card and a new line between cards. */
+export const toQuizlet = (word: string, text: string) => [word, text].map((s) => s.replace(/\s+/g, ' ').trim()).join('\t');

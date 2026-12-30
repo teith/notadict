@@ -89,17 +89,39 @@ Several dictionaries are indexed at a time. When their lists have more than 64 M
 
 Formats read their lists of words in pieces (`in_pieces` in `io.rs`), not whole: such a list may have hundreds of megabytes too.
 
+The index of words inside phrases (`.inner`) goes only as deep as the reader searches ("Search inside phrases" in the settings, `Engine::deep`), unless related words were prepared for any dictionary: they show all phrases with a word (`phrases` in `engine/related.rs`), so then it has everything. Its blocks are packed with LZ4: it was larger than all the others together. When the setting changes, or the file is of a version up to 0.8.2, `fit` in `engine/phrases.rs` makes it over, one dictionary after another, some time after a start (`tidy`). A less deep one comes out of the old file and a deeper one out of `.words`, so no dictionary is read. Every new file is written beside the old one and takes its place at the end. The index of words is not packed, for `Index::having` looks through it as it lies in the file.
+
 ## What dictionaries are prepared for
 
-Looking words up needs the index of words. Two more things need work of their own: related words, and the search in the text of articles. They do not depend on each other, and neither is made for somebody who does not use it. Each has a switch on the Dictionaries screen (`Prepared.svelte`), where one also sees how far it is; opening "Related" for the first time turns the first one on, and "Prepare" on the screen of the search in texts the second.
+Looking words up needs the index of words. Two more things need work of their own: related words, and the search in the text of articles. They do not depend on each other, and neither is made for somebody who does not use it. Each has a switch on the Dictionaries screen (`Prepared.svelte`), where one also sees how far it is. The first switch leaves a side panel that was turned off as it is (`tiedApart`): the popup has related words too. Opening "Related" for the first time turns the first one on, and "Prepare" on the screen of the search in texts the second.
+
+The same place tells how much room all of it takes (`room` in `engine.rs`, by the ends of the names of our files, `purpose`) and deletes either of the two for all dictionaries (`clear`). A new kind of file has to be named in `purpose`, or it will be missing in both.
 
 `ui/src/lib/prepare.svelte.ts` is the one queue for both, and for the web of related words over all dictionaries, which comes when all have their own files and has a switch too, see SHARED.md. One dictionary is worked on at a time. A dictionary whose related words somebody looks at goes before everything (`prepare`), then the kind that was asked for last, then the other. Neither goes on while words are indexed or within two seconds after a touch, unless the Dictionaries screen or the search in texts is open. Nothing of it may happen in the first seconds after a start.
 
 Out of sight Android would stop the app after a while, so long work (this and the index of words) asks before each step, `turn` in `away.ts`. In `Away.kt` a service with a notification begins when the window goes away in the middle of such work, and ends when it is seen again. When the reader has stopped it, when the system does not allow it, or in the popup, the answer is no, and the work waits until the app is seen. What is not finished is kept in the settings, so the service also begins when somebody leaves in the first seconds after a start, before the page has come to that work. The page does the work in both cases; when it goes, the service goes too.
 
-## Cards for ReWord
+## Languages and groups of dictionaries
 
-`engine/card.rs` finds the transcription and a few short translations of a word. It reads articles with the reader of related words, but needs nothing prepared: the languages of a dictionary tell which pieces are translations, and one that explains words in their own language is passed over while another translates the word. `toReword` in `favorites.svelte.ts` writes the lines. ReWord takes a CSV file without a heading: seven fields with semicolons between them (word, transcription, translation, two examples with translations).
+A dictionary that does not tell its languages gets them from its name or its file (`of_names` in `lang.rs`). Where a name has only one language, only `from` is set, and the interface takes it for both. After a change there raise the number in `VERSION` in `engine/start.rs`, or dictionaries that are known already keep what they had.
+
+The row of languages on the Dictionaries screen is counted by `langsOf` in `groups.svelte.ts` and is only a view of all dictionaries. So is `lang:?`, the dictionaries that lack one or both languages, which the line of numbers leads to. When one is searched in, its dictionaries are kept in `prefs.inLang`, as a start needs them before the list is there.
+
+A group with conditions has a `rule` (`rules.ts`, `GroupBuild.svelte`). `dicts` holds what came of it, so searching knows nothing of conditions, and `keepRules` looks for new dictionaries after each look into the folders. `own` and `out` are what the reader put in or took out by hand. What a dictionary is about is guessed from its name by the lists of words in `kinds.ts`: a word that is missing goes there.
+
+A group or a language can have an icon on the home screen (`Pins.kt`, from Android 8 on). It opens the app with the id of the group in the intent, which reaches the page as `group` of `Start`, once like a word; `use` in `App.svelte` then chooses the group. Until the page is there the sketch leaves out the name of the group, for it knows only the last one. The Dictionaries screen keeps names of the icons up to date and turns off those of deleted groups.
+
+## Cards for other apps
+
+`engine/card.rs` finds the transcription of a word and a few short translations. It reads articles with the reader of related words, but needs nothing prepared: the languages of a dictionary tell which pieces are translations. A dictionary that explains words in their own language gives a definition instead (`defs.rs`). It is used when no dictionary translates the word, or, with `strict`, when it stands before those that do: so the reader's own order counts (`prefs.cards`, chosen in `Cards.svelte`).
+
+`defs.rs` leaves out menus, links inside the article, examples, labels and grammar. Then it takes what the dictionary marks as a definition by its class (`is_def`; a name that is missing is one more line there), or else lines behind numbers, or else the first line that looks like a sentence. When nothing does, the card has the beginning of the article.
+
+What the apps take, in `favorites.svelte.ts`:
+
+- ReWord: a CSV file in UTF-8 without a heading, seven fields in quotes with semicolons between them (word, transcription, translation, two examples with translations). Readers have imported ours.
+- Anki: text with `#separator:tab` and `#html:true` at the top (since 2.1.54), fields in quotes. The back has the whole article. The first field tells a note from the others, so a second import updates it.
+- Quizlet: no files, only pasted text, by default a tab inside a card and a new line between cards.
 
 ## Related words
 

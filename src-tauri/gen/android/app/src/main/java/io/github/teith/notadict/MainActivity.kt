@@ -13,12 +13,14 @@ import dict.host.begin
 import dict.host.cover
 import dict.host.edges
 import dict.host.expect
+import dict.host.forgetGroup
 import dict.host.leave
 import dict.host.renew
 
 class MainActivity : PageActivity(), Lasting {
   override fun onCreate(savedInstanceState: Bundle?) {
     begin(this, App.LIBRARY)
+    if (savedInstanceState != null) forgetGroup(this)
     expect(this)
     // The bars of the system too: light ones over a dark page would still blink.
     val dark = cover(this) { id }

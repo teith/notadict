@@ -101,7 +101,7 @@ Requires Android 5 or later. On Android 5 and 6 you'll need to update Android Sy
 
 - Keep favourites in folders, and add your own translations and notes to words.
 - Paste a text and tap any word in it to look it up.
-- Export your words for Anki.
+- Turn your words into flashcards for Anki, ReWord and Quizlet.
 
 ### Make it yours
 
@@ -143,7 +143,7 @@ Requires Android 5 or later. On Android 5 and 6 you'll need to update Android Sy
 | Format | Files | What's supported |
 |---|---|---|
 | DSL | `.dsl`, `.dsl.dz`, `.files.zip` | UTF-8, UTF-16, Windows-125x; headword variants, subentries, images, audio |
-| LSD | `.lsd` | Lingvo 11, 12, x3, x5, x6; embedded images |
+| LSD | `.lsd` | Lingvo 7, 9, 11, 12, x3, x5, x6; embedded images |
 | MDict | `.mdx`, `.mdd` | versions 1.x and 2.x, zlib and LZO, encrypted index; styles, scripts, images, audio |
 | StarDict | `.ifo`, `.idx`, `.dict(.dz)`, `.syn` | text, HTML, XDXF |
 | Babylon | `.bgl` | encodings, word forms, embedded images |
@@ -176,7 +176,7 @@ Not supported yet: MDict 3.0 and MDX files locked with a registration key.
 ## Privacy
 
 - **No accounts, ads or analytics.** Favourites, notes, history and statistics stay on your device. You can turn statistics off and delete them.
-- **The internet is used for one thing only:** images and recordings in wiki dictionaries (Slob), and only when you request or allow it.
+- **The internet is used for two things only.** Once a day, the app checks this page on GitHub for a new version; it sends nothing about you or your device, and you can turn this off in Settings → History and data. A new version is downloaded only when you tap "Update". Images and recordings in wiki dictionaries (Slob) are loaded only when you request or allow it.
 - **Articles are isolated.** Each dictionary runs in its own frame, with no access to the network, the app or other dictionaries.
 - **Your files are safe.** The app only reads your dictionaries. It never deletes them unless you tell it to.
 

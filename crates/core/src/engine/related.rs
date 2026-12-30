@@ -600,6 +600,18 @@ impl Engine {
         }
     }
 
+    /// The same for all dictionaries.
+    pub(super) fn clear_related(&self) {
+        // Whoever reads for them right now ends that step first.
+        let mut jobs = self.related.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        jobs.clear();
+        self.related.failed.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.files_for("related").for_each(|name| self.store.remove(&name));
+        let mut open = self.related.open.lock().unwrap_or_else(|e| e.into_inner());
+        open.0.clear();
+        open.1 += 1;
+    }
+
     /// The next question opens its files anew.
     fn close_related(&self, info: &Info) {
         let name = Self::cache_name(info, "kin");
@@ -613,6 +625,9 @@ impl Engine {
     pub(super) fn relate(&self, id: &str) -> Result<Value> {
         let (info, live) = self.live(id)?;
         let (stage, done) = self.relate_step(&info, &live)?;
+        if stage == "ready" {
+            self.fit_related(&info, &live);
+        }
         Ok(json!({ "stage": stage, "done": done }))
     }
 
@@ -642,6 +657,9 @@ impl Engine {
         let (stage, done) = match self.relate_step(info, live) {
             Ok(step) => {
                 state.failed.lock().unwrap_or_else(|e| e.into_inner()).remove(&info.id);
+                if step.0 == "ready" {
+                    self.fit_related(info, live);
+                }
                 step
             }
             Err(_) => {
