@@ -1289,8 +1289,8 @@ fn a_packed_file_is_not_unpacked_for_one_article() {
         let mut letter = || { noise = noise.wrapping_mul(1664525).wrapping_add(1013904223); b'a' + (noise >> 24) as u8 % 26 };
         (0..len).map(|_| letter()).collect()
     };
-    // The picture of the dictionary comes before the articles.
-    let mut data = b"\x13\0\x0c\0\x0bBM picture".to_vec();
+    // The picture of the dictionary and its encoding come before the articles.
+    let mut data = b"\x13\0\x0c\0\x0bBM picture\x73\0\x1aB".to_vec();
     for i in 0..120u32 {
         let (word, text) = (format!("word{i}"), text(50_000));
         let entry = [&[word.len() as u8], word.as_bytes(), &50_000u16.to_be_bytes(), &text].concat();
