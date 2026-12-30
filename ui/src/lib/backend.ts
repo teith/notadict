@@ -309,8 +309,8 @@ export interface Backend {
   follow(on: boolean): void;
   /** Volume keys turn pages while it is on. */
   volumeKeys(on: boolean): void;
-  /** A short vibration under the finger. */
-  tick(how: 'light' | 'medium' | 'strong'): void;
+  /** A short vibration under the finger, from 1 to 100. */
+  tick(power: number): void;
   /** Long work goes on, or with null there is none any more. Answers whether it may go on while nobody looks at the app. */
   busy(work: Busy | null): Promise<boolean>;
   /** Asks the reader, once, whether the app may show how that goes. */
@@ -425,7 +425,7 @@ const app: Backend = {
   reading: (word, tab) => void invoke('reading', { word, tab }),
   follow: (on) => void invoke('follow', { on }),
   volumeKeys: (on) => void invoke('volume_keys', { on }),
-  tick: (how) => void invoke('tick', { how }),
+  tick: (power) => void invoke('tick', { power }),
   busy: (work) => invoke('busy', { work }),
   askToTell: () => void invoke('ask_to_tell'),
   openMain: (word) => void invoke('open_main', { word }),

@@ -253,8 +253,8 @@ async fn volume_keys(window: WebviewWindow, on: bool) -> Answer<()> {
 }
 /// A short vibration under the finger.
 #[tauri::command]
-async fn tick(window: WebviewWindow, how: String) -> Answer<()> {
-    on_host(window, move |h, _| h.tick(&how)).await
+async fn tick(window: WebviewWindow, power: u8) -> Answer<()> {
+    on_host(window, move |h, _| h.tick(power)).await
 }
 #[tauri::command]
 async fn busy(window: WebviewWindow, work: Value) -> Answer<bool> {

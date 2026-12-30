@@ -128,18 +128,14 @@ class HostPlugin(private val first: Activity) : Plugin(first) {
     /** A short vibration under a finger, as strong as the reader likes it. */
     @Command
     fun tick(invoke: Invoke) {
-        val how = invoke.getArgs().getString("how")
+        val power = invoke.getArgs().getInt("power").coerceIn(1, 100)
         val motor = first.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-        val (time, power) = when (how) { "light" -> 8L to 60; "medium" -> 14L to 130; else -> 24L to 255 }
+        // Not every motor can be weaker or stronger, but on all of them a shorter push is felt less.
+        val time = 3L + power / 4
         when {
             motor == null || !motor.hasVibrator() -> {}
-            // The makers of the phone have tuned these to its motor.
-            Build.VERSION.SDK_INT >= 29 -> motor.vibrate(VibrationEffect.createPredefined(when (how) {
-                "light" -> VibrationEffect.EFFECT_TICK
-                "medium" -> VibrationEffect.EFFECT_CLICK
-                else -> VibrationEffect.EFFECT_HEAVY_CLICK
-            }))
-            Build.VERSION.SDK_INT >= 26 -> motor.vibrate(VibrationEffect.createOneShot(time, if (motor.hasAmplitudeControl()) power else VibrationEffect.DEFAULT_AMPLITUDE))
+            Build.VERSION.SDK_INT >= 26 ->
+                motor.vibrate(VibrationEffect.createOneShot(time, if (motor.hasAmplitudeControl()) 20 + power * 235 / 100 else VibrationEffect.DEFAULT_AMPLITUDE))
             else -> @Suppress("DEPRECATION") motor.vibrate(time)
         }
         invoke.resolve()
