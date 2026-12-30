@@ -621,6 +621,10 @@ impl Engine {
         };
         let words = args["asked"].as_str().map_or(Ok(String::new()), std::fs::read_to_string)?;
         self.tell_languages(&mut dicts, threads);
+        if let Some(asked) = args["who"].as_str() {
+            who(&dicts, asked, threads);
+            return Ok(Value::Null);
+        }
         let langs: BTreeSet<&str> = dicts.iter().map(|d| &d.from[..]).filter(|l| !l.is_empty()).collect();
         done(&format!("{} dictionaries of {} languages", dicts.len(), langs.len()));
 
@@ -799,6 +803,27 @@ impl Engine {
             done(&format!("{lang}: {} pairs are explained", pairs.len()));
         }
         Ok((json!({ "first": first.len() }), Some(first)))
+    }
+}
+
+/// Tells which dictionaries have some folded words, what languages these are taken for, and which of them have none.
+fn who(dicts: &[Of], asked: &str, threads: usize) {
+    let asked: BTreeSet<&str> = asked.split(',').collect();
+    let all = each(threads, dicts.len(), |i| {
+        let mut found = BTreeSet::new();
+        let _ = dicts[i].live.words().walk(0, |_, e| {
+            if let Some(w) = letters(bare(e.fold)).and_then(|w| asked.get(&String::from_utf16_lossy(&w)[..])) {
+                found.insert(*w);
+            }
+            true
+        });
+        found
+    });
+    for (d, found) in dicts.iter().zip(all) {
+        if !found.is_empty() || d.from.is_empty() {
+            let some: Vec<&str> = found.into_iter().collect();
+            done(&format!("  who: {} | {} entries, {} to {}, {:.2} | {}", d.info.name, d.live.words().count, d.from, d.to, d.weight, some.join(" ")));
+        }
     }
 }
 

@@ -122,6 +122,18 @@ A question reads the row of the word, those of its sixteen nearest relatives, an
 - **No web yet:** the app answers as 0.8.2 does.
 - **Better over time:** when the web of a language is made, those of the other languages are its mirror. So each new web is a little better than the one before, without any work of its own.
 
+## How it would come into the app
+
+A first version, behind a switch that is off:
+
+- **Engine.** `engine/related/shared.rs` without what is there for trials. The files of a language are gathered dictionary by dictionary, then each of the sixteen parts of its words is looked through, then the file is written. These are the steps, like those of `relate_step`, so the queue can stop between them. If the app is closed in the middle, only the language being made is lost.
+- **Stamp.** The head of each web keeps a hash of the files that it was made of. A web with another hash still answers, and is made anew when there is time.
+- **Queue.** A third kind of work in `prepare.svelte.ts`, when no dictionary waits for its own files any more. So ten dictionaries added at once need one round, not ten.
+- **Answer.** `related_all` asks the webs of the languages of the dictionaries that have the word, and keeps the words that one of these dictionaries has, written as it writes them. The groups are `family`, `near` with a part for each meaning (the panel shows the headings of parts already), and a new folded one for what is only possible. What an article names itself as family is always shown. For words that no web knows the list is made as today.
+- **Trees.** Three files, 44 KB packed.
+- **Room.** `kin` is no longer needed for dictionaries that a web covers. It goes in the release after that, when the switch is gone. Until then both are there.
+- **To watch on phones.** Memory first: with 32 or 64 parts a language needs less at once and takes a little longer. A language that brought the app down several times is left out, as `try_again` does for dictionaries.
+
 ## How it was measured
 
 - **Dictionaries:** 287 free ones of 43 languages (FreeDict, Wiktionaries of reader.dict, WordNet, GCIDE, DPD and others), all prepared by the app itself. A small collection of 69 of them (`small.tsv`) stands for a reader with two to six dictionaries a language.

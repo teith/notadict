@@ -23,7 +23,7 @@ if __name__ == "__main__":
             many = re.match(r"(\w+)\s+\d+ words with 200 relatives and more: .* ([\d.]+) [\d.]+ -> ([\d.]+)", line)
             if many:
                 table[WHAT[5]][many[1], 0], table[WHAT[5]][many[1], i + 1] = many[2], many[3]
-            elif f:
+            elif f and f[1] not in ("made", "common"):
                 at, v = (0 if f[2] == "0.8.2" else i + 1), f[4].split()
                 hard = f[3] or f[1] == "hard"
                 lang = "mean" if f[1] in ("all", "hard") else f[1]

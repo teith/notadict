@@ -8,7 +8,8 @@
 //! `shared web <folder> <cache> <dicts> <out> --langs=deu,fra [--asked=<words>] [--models=<folder>] [--rounds=<n>] [--threads=<n>] [--knobs=<name>:<number>,…] [--why]`:
 //! one web of all dictionaries for each language, out of the files that they have. `dicts` has lines of a name, the language of its words, that
 //! of its translations, two more columns and a weight, and for trials how many entries away its articles stand. Without models
-//! it writes what these are learned from, with `why` what other languages say for the words in the lists;
+//! it writes what these are learned from, with `why` what other languages say for the words in the lists, with `--who=<word>,…` only which
+//! dictionaries have these words, and what languages all are taken for;
 //! `shared near <file of a web> <folder of models> <word>…`: the relatives of a word.
 
 use dict_core::{related::{family::{self, letters, Headwords, Learner, Words}, shared, ties, twins, web}, Engine, Error, Look, Result, Source, Store, Vfs};
@@ -390,7 +391,7 @@ fn web(dir: &str, cache: &str, dicts: &str, out: &str, flag: &dyn Fn(&str) -> Op
     let of: Vec<Value> = lines.iter().filter_map(|l| Some(json!({ "id": ids.get(l[0])?, "from": l[1], "to": l[2], "weight": l[5].parse::<f64>().unwrap(), "shift": l.get(6).and_then(|s| s.parse::<u64>().ok()) }))).collect();
     let langs: Vec<String> = flag("--langs").iter().flat_map(|l| l.split(',')).map(String::from).collect();
     let threads: usize = flag("--threads").map_or(std::thread::available_parallelism().map_or(4, |n| n.get()), |n| n.parse().unwrap());
-    let told = call(&e, "web", json!({ "dicts": of, "langs": langs, "asked": flag("--asked"), "models": flag("--models"), "rounds": flag("--rounds").map_or(1, |n| n.parse::<u64>().unwrap()), "threads": threads, "out": out }));
+    let told = call(&e, "web", json!({ "dicts": of, "langs": langs, "asked": flag("--asked"), "models": flag("--models"), "rounds": flag("--rounds").map_or(1, |n| n.parse::<u64>().unwrap()), "threads": threads, "out": out, "who": flag("--who") }));
     println!("{told}");
 }
 fn near(file: &str, models: &str, words: &[&str]) {
