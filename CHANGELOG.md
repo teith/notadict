@@ -16,7 +16,9 @@
 **Dictionaries**
 - You can rename a dictionary: open its page and tap "Rename". Only the name in the app changes, the files stay as they are. Search on the "Dictionaries" screen finds it by either name, the original name can be restored at any time, and your names are included in backups.
 - With ten or more dictionaries, the Dictionaries screen has a row of languages at the top: tap one to see and search only its dictionaries.
-- You can create a group by conditions, such as language or subject. New dictionaries that match are added to it automatically.
+- You can create a group by conditions: languages, type, words in the name, format and audio. New dictionaries that match are added to it automatically, and the ones you take out stay out.
+- Languages are recognized for more dictionaries. The Dictionaries screen lists the ones where one or both languages were not detected, so you can set them.
+- Folders whose names differ only in case, such as "En-Ru" and "EN-RU", make one group. If you have more than five groups of your own, you can delete them all at once.
 - A group or a language can have its own icon on the home screen that opens the app in it (Android 8 or newer).
 - LSD dictionaries made for Lingvo 7 and 9 now open. Before, the app refused them as unsupported.
 - MDX dictionaries now use the style sheet that has the same name as the dictionary file.
@@ -31,7 +33,7 @@
 - You can open a whole phrase in a new tab with a swipe: select a few words, put your finger on them and swipe left. This is off by default: Settings → Touch and buttons → "Swipe from selected text to open all of it". Turn on the swipe from a word first.
 
 **Tabs**
-- Swipe across the buttons below an article to switch tabs. A preview above them shows where you will land: a quick swipe goes to the next tab, a longer one skips several, and holding your finger at the edge of the screen keeps going, however many tabs are open. The phone gives a light tick for each tab; a slider in the settings makes it weaker, stronger or turns it off. Turn it off in Settings → Tabs and bars.
+- Swipe across the buttons below an article to switch tabs. A preview above them shows where you will land: a quick swipe goes to the next tab, a longer one skips several, and holding your finger at the edge of the screen keeps going, however many tabs are open. The phone gives a light tick for each tab; a slider in the settings makes it weaker, stronger or turns it off. Turn it off in Settings → Tabs and toolbars.
 - "Close…" in the tab overview closes the tabs you haven't opened today, for a week or for a month, or all except the current one. "Undo" brings them back.
 - The tab count always stays a square, and turns into :P from 100 tabs on.
 - The tab overview can be a list instead of cards. Switch with the button at the top of that screen.
