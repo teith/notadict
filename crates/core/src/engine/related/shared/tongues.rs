@@ -13,7 +13,8 @@ const BOTH: f32 = 0.2;
 const SIDE: f32 = 0.15;
 /// So much of the words of each side the letters have to tell from those of the other, and so much if others speak against it.
 const APART: [f32; 2] = [0.75, 0.97];
-/// A word is of one language if so many times more of the dictionaries of that have it. Where there are few they count less.
+/// A word is of one language alone if so many times more dictionaries of that have it, or so many times a greater part of them, and
+/// neither speaks for another. Where there are few they count less.
 const ALONE: f32 = 3.0;
 const FEW: usize = 3;
 /// Where a language has so many dictionaries a word is known if two have it.
@@ -21,6 +22,10 @@ const MANY: usize = 8;
 /// A dictionary of many languages has at least this part of the usual words of one, or this part of its words is of it, and more if
 /// its own language is known.
 const HOLDS: [f32; 2] = [0.1, 0.25];
+/// Two languages have at least this part of the words of a dictionary that goes both ways, and one that does not say its language
+/// has at least this part of its words from the one that it gets.
+const TWO: f32 = 0.85;
+const HEARD: f32 = 0.3;
 
 /// What words others know: a key, the language, and how many dictionaries have it.
 struct Known {
@@ -46,18 +51,18 @@ impl Known {
     /// The language that a word is of alone, and how many dictionaries have it there. `of`: the languages that have it, `own`: the one
     /// of the dictionary that asks, which is counted among them.
     fn alone(&self, of: &[(u64, u16, u16)], own: Option<usize>) -> Option<(usize, usize)> {
-        let (mut best, mut next) = ((0.0, 0, 0), 0.0f32);
+        // How many dictionaries have it and which part of them, in the language with the most and at most in the others.
+        let (mut best, mut others) = ((0, 0.0f32, 0), (0, 0.0f32));
         for (_, l, n) in of {
-            let (l, me) = (*l as usize, (own == Some(*l as usize)) as usize);
-            let n = *n as usize - me;
-            let part = n as f32 / (self.many[l] - me + FEW) as f32;
-            if part > best.0 {
-                (next, best) = (best.0, (part, l, n));
-            } else {
-                next = next.max(part);
-            }
+            let me = (own == Some(*l as usize)) as usize;
+            let (l, n) = (*l as usize, *n as usize - me);
+            let now = (n, n as f32 / (self.many[l] - me + FEW) as f32, l);
+            let less = if (now.0, now.1) > (best.0, best.1) { std::mem::replace(&mut best, now) } else { now };
+            others = (others.0.max(less.0), others.1.max(less.1));
         }
-        (best.0 > 0.0 && best.0 >= ALONE * next).then_some((best.1, best.2))
+        let (n, part, l) = best;
+        let clear = n as f32 >= ALONE * others.0 as f32 || part >= ALONE * others.1;
+        (n > 0 && part >= others.1 && clear).then_some((l, n))
     }
     /// How many of the words are known of each language, and how many are of that alone. `own`: what a dictionary has itself
     /// says nothing of it.
@@ -206,7 +211,9 @@ impl Engine {
                 let votes = known.votes(&words[i], Some(own));
                 let (l, n, _) = best(&votes, Some(own), 1)?;
                 let least = if names[l] == dicts[i].to { SIDE } else { HOLDS[1] };
-                (n >= 20 && n as f32 >= least * all_of(&votes) as f32 && (dicts[i].to.is_empty() || names[l] == dicts[i].to)).then_some(l)
+                let all = all_of(&votes) as f32;
+                let two = n >= 20 && n as f32 >= least * all && (n + votes[own][1]) as f32 >= TWO * all;
+                (two && (dicts[i].to.is_empty() || names[l] == dicts[i].to)).then_some(l)
             });
             let more = second.iter().flatten().count();
             for (i, l) in second.into_iter().enumerate().filter_map(|(i, l)| Some((i, l?))) {
@@ -268,7 +275,7 @@ impl Engine {
                 // Most of the words that are of one language alone are of this one. Encyclopedias have names, mostly of several words.
                 let next = best(&votes, Some(one), 1).map_or(0, |b| b.1);
                 let single = 5 * keys.len() * PART as usize >= 2 * d.live.words().count as usize;
-                if n >= 20 && n >= 3 * next && single {
+                if n >= 20 && n >= 3 * next && single && votes[one][0] as f32 >= HEARD * keys.len() as f32 {
                     return Some((one, None));
                 }
                 // Half of its words are known, or it has half of all that are known of a language with few dictionaries.
@@ -306,12 +313,12 @@ impl Engine {
             if !(all || d.to.is_empty()) {
                 return None;
             }
-            let votes = known.votes(&said[i], None);
-            if let Some(own) = number(&d.from).filter(|_| both[i]) {
-                let other = best(&votes, Some(own), 1).filter(|(_, n, next)| *n >= 10 && 10 * n >= 3 * votes[own][1] && 2 * n >= 3 * next);
-                return Some(other.map_or(own, |o| o.0));
-            }
-            best(&votes, None, 1).filter(|(_, n, next)| *n >= 10 && *n as f32 >= net::knob("lead", 2.0) * *next as f32).map(|b| b.0)
+            let (votes, own) = (known.votes(&said[i], None), number(&d.from));
+            let other = best(&votes, own, 1).filter(|(_, n, next)| *n >= 10 && *n as f32 >= net::knob("lead", 2.0) * *next as f32);
+            let Some(own) = own else { return other.map(|o| o.0) };
+            // Many explain in the language of the headwords what they translate.
+            let (least, all) = (if both[i] { 0.2 } else { SIDE }, all_of(&votes) as f32);
+            other.filter(|o| o.1 as f32 >= least * all).map(|o| o.0).or_else(|| (both[i] || votes[own][1] >= 10 && votes[own][1] as f32 >= 0.5 * all).then_some(own))
         });
         let [mut found, mut right, mut wrong] = [0; 3];
         for ((d, told), both) in dicts.iter_mut().zip(told).zip(both) {
@@ -433,6 +440,12 @@ impl Engine {
                 let mut known = full[&l].along();
                 found.insert(l, keys.iter().filter(|k| known.knows(k.0)).map(|k| k.1).collect());
             }
+            // Encyclopedias have names of all sorts.
+            let mut any = vec![0u64; n.div_ceil(64)];
+            of.iter().flat_map(|l| &found[l]).for_each(|i| any[*i as usize / 64] |= 1 << (i % 64));
+            if own.is_none() && any.iter().map(|b| b.count_ones() as usize).sum::<usize>() < n / 10 {
+                return vec![d.part("", &d.to, None)];
+            }
             done(&format!("  many: {} | {n} entries, {} to {}: {}", d.info.meta.name, d.from, d.to, of.iter().map(|l| format!("{} {}", names[*l], found[l].len())).collect::<Vec<_>>().join(", ")));
             let bits = |of: &[u32]| mask(n, of.iter().map(|i| *i as usize));
             let mut parts: Vec<Of> = of.iter().map(|l| d.part(&names[*l], &d.to, bits(&found[l]))).collect();
@@ -456,14 +469,13 @@ impl Engine {
 mod tests {
     use super::*;
 
-    /// "ban" is a word of both, though a small language has few dictionaries to say so; one of many may have "nguoi" by chance.
+    /// "ban" is a word of both, though more dictionaries of the one have it; one of many may have "nguoi" by chance.
     #[test]
     fn words_of_one_language_alone() {
         let names = ["eng", "vie"].map(String::from);
         let [ban, nguoi, house, none] = [1u64, 2, 3, 4];
-        let (many, few, one) = ([ban, house], [ban, nguoi], [nguoi]);
-        let eng = (0..10).map(|_| ("eng".to_string(), &many[..])).chain([("eng".to_string(), &one[..])]);
-        let of: Vec<(String, &[u64])> = eng.chain((0..3).map(|_| ("vie".to_string(), &few[..]))).collect();
+        let lists: [(&str, usize, &[u64]); 4] = [("eng", 4, &[ban, house]), ("eng", 6, &[house]), ("eng", 1, &[nguoi]), ("vie", 3, &[ban, nguoi])];
+        let of: Vec<(String, &[u64])> = lists.iter().flat_map(|l| (0..l.1).map(|_| (l.0.to_string(), l.2))).collect();
         let known = Known::new(&names, &of);
         assert_eq!(known.votes(&[ban, nguoi, house, none], None), [[3, 1], [2, 1]]);
         assert_eq!(known.usual(), [vec![house], vec![nguoi]]);
