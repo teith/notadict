@@ -675,6 +675,8 @@ impl Engine {
         let Some((dicts, out)) = to else { return Ok((Value::Null, Some(first))) };
         let file = self.file(r, lang, akin, dicts, &first, threads);
         std::fs::write(out.join(format!("{lang}.web")), &file)?;
+        // To see what the lists lack.
+        std::fs::write(out.join(format!("{lang}.words")), (0..n).fold(String::new(), |all, w| all + &t.text(w as u32) + "\n"))?;
         let web = Web::open(Arc::new(file))?;
         let (mut lines, mut apart, mut took, mut folded) = (String::new(), String::new(), Vec::new(), 0);
         let written = |word: &str, ways: &[Marks]| ways.iter().map(|m| twins::written(word, *m)).collect::<Vec<_>>().join("|");
