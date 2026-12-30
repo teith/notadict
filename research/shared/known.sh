@@ -12,7 +12,7 @@ rm -rf $out
 mkdir -p $out
 if [ $whose = free ]; then
   cp $W/in/dicts.tsv $out/dicts.txt
-  from="$W/free $W/anew-2"
+  from="$W/free $W/${FREE:-anew-2}"
 else
   python3 $R/owndicts.py $W/dump-own > $out/dicts.txt 2> /dev/null
   from="$W/own $W/cache-own/all"

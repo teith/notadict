@@ -1,7 +1,7 @@
 #!/bin/bash
 # Teaches the trees of all three steps on the Mac, by the free dictionaries and by those that auf has bought, each with smaller collections
 # of them, and measures what comes out. Of all this only the trees leave the Mac: they hold no word.
-# round.sh <name> [more options of `shared web`]
+# [FREE=<folder with the prepared free dictionaries>] [FIRST=<folder in in/ whose trees of the first step are kept>] round.sh <name> [more options of `shared web`]
 set -u
 W=/Users/art42/work/notadict-shared
 R=$W/src/research/shared
@@ -29,7 +29,7 @@ web() {
   shift 4
   mkdir -p $to
   if [ $whose = free ]; then
-    local from="$W/free $W/anew-2"
+    local from="$W/free $W/${FREE:-anew-2}"
     if [ $part = small ]; then cp $W/in/small.tsv $to/all.txt; else cp $W/in/dicts.tsv $to/all.txt; fi
   else
     local from="$W/own $W/cache-own/all"
@@ -47,11 +47,15 @@ web() {
 seven=deu,fra,pol,fin,eng,spa,nld
 eleven=$seven,ces,hun,lat,tur
 
-echo "first step $(date +%T)"
-for part in all 0.5-1 0.25-1 0.25-2 0.12-1 0.12-2 0.06-1 0.06-2; do web free $part $out/1/free-$part $seven "$@"; done
-for part in all 0.5-1 0.25-1 0.25-2 0.12-1 0.12-2 0.06-1 0.06-2; do web own $part $out/1/own-$part $seven "$@"; done
-grep -hE "written in another way|marks tell apart|something else each" $out/1/*-all/log.txt | sort -u | cut -c1-140
-$W/teach first $W/in/lists $R/eye $trees $out/1/free-all $out/1/free-0.* + $out/1/own-all $out/1/own-0.* || exit 1
+if [ -n "${FIRST:-}" ]; then
+  cp $W/in/$FIRST/*.1.txt $trees/ || exit 1
+else
+  echo "first step $(date +%T)"
+  for part in all 0.5-1 0.25-1 0.25-2 0.12-1 0.12-2 0.06-1 0.06-2; do web free $part $out/1/free-$part $seven "$@"; done
+  for part in all 0.5-1 0.25-1 0.25-2 0.12-1 0.12-2 0.06-1 0.06-2; do web own $part $out/1/own-$part $seven "$@"; done
+  grep -hE "written in another way|marks tell apart|something else each" $out/1/*-all/log.txt | sort -u | cut -c1-140
+  $W/teach first $W/in/lists $R/eye $trees $out/1/free-all $out/1/free-0.* + $out/1/own-all $out/1/own-0.* || exit 1
+fi
 echo "second step $(date +%T)"
 for whose in free own; do web $whose all $out/2/$whose $seven --models=$trees "$@"; done
 $W/teach second $W/in/lists $R/eye $trees $out/2/free + $out/2/own || exit 1

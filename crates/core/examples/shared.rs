@@ -5,6 +5,7 @@
 //! `shared letters <dump> <plan> <words> <out>`: what the letters alone tell of pairs of words in a joined list;
 //! `shared prepare <folder> <cache> [--mode=<0|1|2>] [--part=<i>/<n>]`: makes the files of all dictionaries and tells what that costs: 0 as the app
 //! does, 1 with texts that a single article has, 2 with the texts themselves;
+//! `shared dicts <folder> <cache> <out>`: only the languages of the dictionaries, as `dump` writes them, for owndicts.py;
 //! `shared weave <folder> <cache> <word>…`: the webs as the app makes them, and its lists before and after.
 //!
 //! `shared web <folder> <cache> <dicts> <out> --langs=deu,fra [--asked=<words>] [--models=<folder>] [--rounds=<n>] [--threads=<n>] [--knobs=<name>:<number>,…] [--why]`:
@@ -12,9 +13,10 @@
 //! of its translations, two more columns and a weight, and for trials how many entries away its articles stand. Without models
 //! it writes what these are learned from, with `why` what other languages say for the words in the lists, with `--who=<word>,…` only which
 //! dictionaries have these words, and what languages all are taken for;
+//! `shared pieces <words> <pairs> <out>`: what the pieces that a list of words is made of say of pairs;
 //! `shared near <file of a web> <folder of models> <word>…`: the relatives of a word.
 
-use dict_core::{related::{family::{self, letters, Headwords, Learner, Words}, shared, ties, twins, web}, Engine, Error, Look, Result, Source, Store, Vfs};
+use dict_core::{related::{family::{self, letters, Headwords, Learner, Words}, pieces::Pieces, shared, ties, twins, web}, Engine, Error, Look, Result, Source, Store, Vfs};
 use flate2::{write::GzEncoder, Compression};
 use serde_json::{json, Value};
 use std::{
@@ -99,6 +101,28 @@ fn packed(path: &Path) -> Out {
     GzEncoder::new(BufWriter::new(File::create(path).unwrap()), Compression::fast())
 }
 
+/// What the pieces of the words in a list say of pairs, as numbers.
+fn pieces(words: &str, pairs: &str, out: &str) {
+    let of = |w: &str| w.encode_utf16().collect::<Vec<u16>>();
+    let words: Vec<Vec<u16>> = std::fs::read_to_string(words).unwrap().lines().map(of).collect();
+    let t = Instant::now();
+    let p = Pieces::learn(&words.iter().map(|w| &w[..]).collect::<Vec<_>>());
+    let learned = t.elapsed();
+    let text = p.write();
+    let mut z = GzEncoder::new(vec![], Compression::new(6));
+    z.write_all(text.as_bytes()).unwrap();
+    let (size, t) = (z.finish().unwrap().len(), Instant::now());
+    let p = Pieces::read(&text).unwrap();
+    let read = t.elapsed();
+    let (mut to, t, mut n) = (BufWriter::new(File::create(out).unwrap()), Instant::now(), 0);
+    for l in std::fs::read_to_string(pairs).unwrap().lines() {
+        let (a, b) = l.split_once('\t').map(|(a, b)| (of(a), of(b))).unwrap();
+        p.numbers(&p.word(&a), &p.word(&b)).iter().for_each(|x| to.write_all(&x.to_le_bytes()).unwrap());
+        n += 1;
+    }
+    println!("{} words learned in {learned:.1?}, {size} bytes read in {read:.1?}, {n} pairs in {:.1?}", words.len(), t.elapsed());
+}
+
 fn main() {
     let (flags, rest): (Vec<String>, Vec<String>) = std::env::args().skip(1).partition(|a| a.starts_with("--"));
     let flag = |name: &str| flags.iter().find_map(|f| f.strip_prefix(name)).map(|v| v.trim_start_matches('=').to_string());
@@ -108,10 +132,12 @@ fn main() {
         ["ask", dir, cache, words, out] => ask(dir, cache, words, Path::new(out), flag("--sets"), flag("--plain").is_none(), part_of(flag("--part"))),
         ["prepare", dir, cache] => prepare(dir, cache, flag("--mode").map_or(0, |m| m.parse().unwrap()), part_of(flag("--part"))),
         ["letters", dump, plan, words, out] => letters_of(Path::new(dump), plan, words, Path::new(out)),
+        ["dicts", dir, cache, out] => dicts(dir, cache, Path::new(out)),
         ["web", dir, cache, dicts, out] => web(dir, cache, dicts, out, &flag),
         ["near", file, models, ..] => near(file, models, &rest[3..]),
         ["weave", dir, cache, ..] => weave(dir, cache, &rest[3..]),
-        _ => panic!("shared dump|ask|prepare|letters|web|near|weave …"),
+        ["pieces", words, pairs, out] => pieces(words, pairs, out),
+        _ => panic!("shared dump|ask|prepare|letters|web|near|weave|pieces …"),
     }
 }
 
@@ -398,6 +424,16 @@ fn web(dir: &str, cache: &str, dicts: &str, out: &str, flag: &dyn Fn(&str) -> Op
     println!("{told}");
 }
 /// Makes the webs as the app does, and shows its lists of some words before and after.
+fn dicts(dir: &str, cache: &str, out: &Path) {
+    std::fs::create_dir_all(out).unwrap();
+    let all = call(&engine(dir, cache), "refresh", Value::Null);
+    let names = names_of(&all);
+    let ready = |d: &&Value| d["state"] == "ready" && d["words"].as_u64().unwrap_or(0) > 0;
+    for d in all.as_array().unwrap().iter().filter(ready) {
+        let meta = json!({ "from": d["from"], "to": d["to"] });
+        std::fs::write(out.join(format!("{}.meta.json", names[d["id"].as_str().unwrap()])), meta.to_string()).unwrap();
+    }
+}
 fn weave(dir: &str, cache: &str, words: &[&str]) {
     let e = engine(dir, cache);
     call(&e, "refresh", Value::Null);

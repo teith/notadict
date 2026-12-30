@@ -7,9 +7,10 @@
 //!
 //! ```text
 //! magic | u32 of the head: words, dictionaries, bytes of the letters, of the rules, of the first words, of the texts, of
-//!         the rows, of the words of the same meaning
+//!         the rows, of the words of the same meaning, of the laws
 //! letters: their number | u32 (letter, code) | f32 scores of two letters | f32 of gaps
 //! rules of forms: lines of what goes and what comes instead
+//! how roots change, packed, see [`Laws::write`]
 //! table of the texts: u32 (place of the first word, place of the block) | first words
 //! texts: 32 words each without what they have in common with the one before; for each two bytes: how many dictionaries
 //!        have it, which part of the sources say something of it; then for each the word that it is a form of
@@ -24,6 +25,7 @@
 use super::{
     family::{Map, SHORT},
     forms::{Rule, NONE},
+    laws::Laws,
     same::Same,
     shared::{has, likely, put_var, shape, step, sure, var, Hints, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, FAMILY, LIKELY, NEW, UNSEEN},
     twins::{Goes, Marks},
@@ -36,8 +38,8 @@ use std::{
     sync::Mutex,
 };
 
-const MAGIC: &[u8; 8] = b"DICTWEB8";
-const HEAD: u64 = 40;
+const MAGIC: &[u8; 8] = b"DICTWEB9";
+const HEAD: u64 = 44;
 /// Words in a block.
 const BLOCK: usize = 32;
 /// Set beside the number of languages if a dictionary calls two words synonyms, and beside how likely a relative is if an article has
@@ -74,7 +76,7 @@ impl Blocks {
 }
 
 /// `rows` have to be marked. `forms`: for each word the one that it is a form of, or [`NONE`], and how forms are made.
-pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), goes: &Goes) -> Vec<u8> {
+pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), laws: &Laws, goes: &Goes) -> Vec<u8> {
     let words = &t.words;
     let l = &t.letters;
     let mut letters = (l.size as u32).to_le_bytes().to_vec();
@@ -135,9 +137,13 @@ pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), goes
     }
     let mut out = MAGIC.to_vec();
     let rules: String = forms.1.iter().map(|r| format!("{}\t{}\n", String::from_utf16_lossy(&r.from), String::from_utf16_lossy(&r.to))).collect();
-    [words.len(), t.dicts() as usize, letters.len(), rules.len(), firsts.len(), texts.len(), kin.len(), alike.len()].iter().for_each(|n| out.extend((*n as u32).to_le_bytes()));
+    let mut z = DeflateEncoder::new(Vec::new(), Compression::new(6));
+    z.write_all(laws.write().as_bytes()).unwrap();
+    let laws = z.finish().unwrap();
+    [words.len(), t.dicts() as usize, letters.len(), rules.len(), firsts.len(), texts.len(), kin.len(), alike.len(), laws.len()].iter().for_each(|n| out.extend((*n as u32).to_le_bytes()));
     out.extend(letters);
     out.extend(rules.as_bytes());
+    out.extend(laws);
     table.iter().for_each(|x| out.extend(x.to_le_bytes()));
     out.extend(firsts);
     out.extend(texts);
@@ -246,6 +252,7 @@ pub struct Web {
     letters: Letters,
     /// What goes and what comes instead in forms.
     rules: Vec<(String, String)>,
+    laws: Laws,
     table: Vec<(u32, u32)>,
     firsts: Vec<u8>,
     texts: (u64, u64),
@@ -262,7 +269,7 @@ impl Web {
         if &head[..8] != MAGIC {
             return bad("the web has another version");
         }
-        let [words, dicts, letters, rules, firsts, texts, rows, same] = std::array::from_fn(|i| num(&head[8 + 4 * i..]));
+        let [words, dicts, letters, rules, firsts, texts, rows, same, laws_len] = std::array::from_fn(|i| num(&head[8 + 4 * i..]));
         let l = read_vec(&*src, HEAD, letters as u64)?;
         let l: Vec<&[u8]> = l.chunks_exact(4).collect();
         let (size, codes) = (num(l[0]) as usize, num(l[1]) as usize);
@@ -277,6 +284,10 @@ impl Web {
         let lines = read_vec(&*src, at, rules as u64)?;
         let rules = String::from_utf8_lossy(&lines).lines().filter_map(|l| l.split_once('\t')).map(|(a, b)| (a.to_string(), b.to_string())).collect();
         at += lines.len() as u64;
+        let mut told = String::new();
+        DeflateDecoder::new(&read_vec(&*src, at, laws_len as u64)?[..]).read_to_string(&mut told)?;
+        let Some(laws) = Laws::read(&told) else { return bad("the web has no laws") };
+        at += laws_len as u64;
         let table = read_vec(&*src, at, blocks * 8)?.chunks_exact(8).map(|c| (num(c), num(&c[4..]))).collect();
         at += blocks * 8;
         let firsts = read_vec(&*src, at, firsts as u64)?;
@@ -287,7 +298,7 @@ impl Web {
         let mut data = Vec::new();
         DeflateDecoder::new(&read_vec(&*src, alike.to, src.len() - alike.to)?[..]).read_to_end(&mut data)?;
         let Some(twins) = Goes::read(&data) else { return bad("the web is cut") };
-        Ok(Web { src, words: words as usize, dicts: dicts as f32, letters: kept, rules, table, firsts, texts, kin, alike, twins, read: Mutex::default() })
+        Ok(Web { src, words: words as usize, dicts: dicts as f32, letters: kept, rules, laws, table, firsts, texts, kin, alike, twins, read: Mutex::default() })
     }
     fn first(&self, block: usize) -> &[u8] {
         let to = self.table.get(block + 1).map_or(self.firsts.len(), |t| t.0 as usize);
@@ -456,7 +467,7 @@ impl Web {
             let other = text(c)?;
             let y: Vec<u16> = other.word.encode_utf16().collect();
             let inside = thirds.get(&e.by).filter(|_| e.best > 0.0).map_or(0, |t| has(&x, t) as u8 + has(&y, t) as u8);
-            let p = two.part(&e.numbers(before, inside, hints, &x, &y));
+            let p = two.part(&e.numbers(before, inside, hints, &x, &y, &self.laws));
             if p >= least {
                 let (kind, s) = (kind(&x, &y), shape(&x, &y, own.heard, other.heard));
                 let [voice, rule] = hints.numbers();
@@ -561,7 +572,7 @@ mod tests {
         let mut forms = vec![NONE; names.len()];
         forms[id("fliege") as usize] = id("flug");
         let of_none = vec![NONE; names.len()];
-        let web = Web::open(Arc::new(save(&t, &rows, &same, (&of_none, &rules), &Goes::default()))).unwrap();
+        let web = Web::open(Arc::new(save(&t, &rows, &same, (&of_none, &rules), &Laws::default(), &Goes::default()))).unwrap();
         for (i, w) in names.iter().enumerate() {
             assert_eq!(web.find(w), Some(i as u32), "{w}");
             let mut own: Vec<_> = rows.marked(i as u32).collect();
@@ -587,7 +598,7 @@ mod tests {
         assert_eq!(web.same("flug", None).unwrap(), [Alike { word: "fliege".into(), languages: 1, named: false, sense: 0, ways: vec![] }]);
         assert!(web.same("bung", None).unwrap_or_default().is_empty());
         // Those that have words of their own stand under these.
-        let web = Web::open(Arc::new(save(&t, &rows, &same, (&forms, &rules), &Goes::default()))).unwrap();
+        let web = Web::open(Arc::new(save(&t, &rows, &same, (&forms, &rules), &Laws::default(), &Goes::default()))).unwrap();
         let row = web.near("fliegen", None, &two, None, 0.5).unwrap();
         assert_eq!(row.iter().map(|r| (&r.word[..], r.forms.len())).collect::<Vec<_>>(), [("flug", 1), ("abflug", 0)]);
         assert!(web.same("flug", None).unwrap().is_empty());

@@ -6,6 +6,7 @@
 
 use super::{
     family::{self, common, grown, is_vowel, mix, sum, turned, weighed, Map, Rules, Seen, Way, Words, AFTER, BASE, BEFORE, LONG, PART, SHORT},
+    laws::Laws,
     twins::Twins,
 };
 use std::{
@@ -1794,11 +1795,11 @@ fn less(x: u32) -> u32 {
 /// What is known of a pair when the relatives of relatives are known: how likely it was, the best way through a third
 /// word, the next one, all of them together, how many there are, whether the third word is in both, and how many of its
 /// letters both have ("Haus" and "Tür" are both in "Haustür", but not in the same place); then whether the longer word
-/// begins or ends with the other one, which part of the shorter both begin with, how long that is, and the [`Hints`].
-pub const WAYS: [&str; 13] = ["p1", "best", "second", "sum", "ways", "inside", "over", "begins", "ends", "alike", "short", "voice", "rule"];
+/// begins or ends with the other one, which part of the shorter both begin with, how long that is, the [`Hints`], and what [`Laws`] say.
+pub const WAYS: [&str; 21] = ["p1", "best", "second", "sum", "ways", "inside", "over", "begins", "ends", "alike", "short", "voice", "rule", "vowels", "after", "gain", "rare", "rest", "own", "first", "last"];
 pub struct Far {
     pub word: u32,
-    pub x: [f32; 13],
+    pub x: [f32; 21],
 }
 /// The ways from one word to another.
 #[derive(Clone, Copy, Default)]
@@ -1823,13 +1824,14 @@ impl Ways {
     }
     /// [`WAYS`] of the words `x` and `y`. `p`: how likely the two were by themselves, `inside`: in how many of them the third
     /// word is.
-    pub fn numbers(&self, p: f32, inside: u8, hints: Hints, x: &[u16], y: &[u16]) -> [f32; 13] {
+    pub fn numbers(&self, p: f32, inside: u8, hints: Hints, x: &[u16], y: &[u16], laws: &Laws) -> [f32; 21] {
         let (long, short) = if y.len() > x.len() { (y, x) } else { (x, y) };
         let least = short.len() as f32;
         let [voice, rule] = hints.numbers();
+        let [vowels, after, gain, rare, rest, own, first, last] = laws.numbers(x, y);
         let [begins, ends] = [long.starts_with(short), long.ends_with(short)].map(|b| b as u8 as f32);
         let alike = common(x, y) as f32 / least;
-        [p, self.best, self.second, self.sum.min(6.0), self.many.min(10) as f32, inside as f32, self.over as f32, begins, ends, alike, least, voice, rule]
+        [p, self.best, self.second, self.sum.min(6.0), self.many.min(10) as f32, inside as f32, self.over as f32, begins, ends, alike, least, voice, rule, vowels, after, gain, rare, rest, own, first, last]
     }
 }
 /// So many relatives are asked for theirs, those that are likely enough by themselves; and the best way to new ones.
@@ -1843,7 +1845,7 @@ pub(super) fn has(long: &[u16], short: &[u16]) -> bool {
 }
 impl Tongue {
     /// `rows` have to be marked.
-    pub fn further(&self, w: u32, rows: &Rows, ways: &mut Map<Ways>, f: &mut impl FnMut(Far)) {
+    pub fn further(&self, w: u32, rows: &Rows, laws: &Laws, ways: &mut Map<Ways>, f: &mut impl FnMut(Far)) {
         ways.clear();
         let l = &self.letters;
         for (m, p) in rows.of(w).take(ASKED).take_while(|x| x.1 >= LIKELY) {
@@ -1856,7 +1858,7 @@ impl Tongue {
         let far = |c: u32, p: f32, hints: Hints, e: Ways| {
             let (third, y) = (self.words.get(e.by as usize), self.words.get(c as usize));
             let inside = if e.best > 0.0 { has(x, third) as u8 + has(y, third) as u8 } else { 0 };
-            Far { word: c, x: e.numbers(p, inside, hints, x, y) }
+            Far { word: c, x: e.numbers(p, inside, hints, x, y, laws) }
         };
         for ((c, p), hints) in rows.of(w).zip(rows.hints(w)) {
             f(far(c, p, hints, ways.remove(&(c as u64)).unwrap_or_default()));
@@ -1920,8 +1922,8 @@ mod tests {
         // The likelier one of two that say something of the same words counts, with its hints.
         let rows = Rows::new(&t, vec![Rows::pack(0, 1, 0.5, Hints(15)), Rows::pack(1, 0, 0.9, Hints(5)), Rows::pack(2, 1, 0.3, Hints(8))], 10, 1);
         assert_eq!(rows.of(1).zip(rows.hints(1)).map(|((c, p), h)| (c, (p * 10.0).round(), h)).collect::<Vec<_>>(), [(0, 9.0, Hints(5)), (2, 3.0, Hints(8))]);
-        let x = Ways::default().numbers(UNSEEN, 0, Hints(6), t.words.get(1), t.words.get(0));
-        assert_eq!(x[7..], [0.0, 1.0, 0.0, 4.0, 2.0, 1.0]);
+        let x = Ways::default().numbers(UNSEEN, 0, Hints(6), t.words.get(1), t.words.get(0), &Laws::default());
+        assert_eq!(x[7..15], [0.0, 1.0, 0.0, 4.0, 2.0, 1.0, -1.0, -1.0]);
     }
 
     /// "un" leaves words when it is taken away, "con" what others leave too, "ve" and "co" do so once in a while.

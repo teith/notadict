@@ -5,6 +5,7 @@
 use super::*;
 use crate::related::{
     forms::{self, NONE},
+    laws::Laws,
     same::{self, Same},
     says::Says,
     shared::{self as net, done, fact, fill, gather, share, text_of, Far, Hint, Item, Keys, Kins, Masks, Pairs, Rows, Tongue, Trees, Voice},
@@ -611,7 +612,9 @@ impl Engine {
         let (forms, rules) = self.forms(dicts, lang, t, threads);
         let goes = goes(r, lang, first, &same, akin, threads);
         done(&format!("{lang}: it is known with which of them their relatives go"));
-        let file = web::save(t, first, &same, (&forms, &rules), &goes);
+        let laws = Laws::learn(t, first, threads);
+        done(&format!("{lang}: how its roots change is learned"));
+        let file = web::save(t, first, &same, (&forms, &rules), &laws, &goes);
         done(&format!("{lang}: a file of {} bytes", file.len()));
         file
     }
@@ -776,6 +779,7 @@ fn goes(r: &Ready, lang: &str, rows: &Rows, same: &Same, akin: &Akins, threads: 
 /// What the trees learn from: a line for each pair of a word asked for, with numbers beside it.
 #[allow(clippy::too_many_arguments)]
 fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, first: &Rows, ways: bool, sheet: HashMap<u64, Item>, asked: &[u32], out: &Path, threads: usize) -> Result<()> {
+    let laws = if ways { Laws::learn(t, first, threads) } else { Laws::default() };
     let mut by: HashMap<u32, Vec<u32>> = HashMap::new();
     for key in sheet.keys() {
         let (a, b) = ((key >> 32) as u32, *key as u32);
@@ -784,9 +788,9 @@ fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, first: &Rows, ways: b
     }
     let parts = share(threads, asked.len(), 1, || (vec![], Default::default()), |(parts, kept), i| {
         let w = asked[i];
-        let mut far: HashMap<u32, [f32; 13]> = HashMap::new();
+        let mut far: HashMap<u32, [f32; 21]> = HashMap::new();
         if ways {
-            t.further(w, first, kept, &mut |f: Far| _ = far.insert(f.word, f.x));
+            t.further(w, first, &laws, kept, &mut |f: Far| _ = far.insert(f.word, f.x));
         }
         let mut all = by.get(&w).cloned().unwrap_or_default();
         all.extend(far.keys());
@@ -807,7 +811,7 @@ fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, first: &Rows, ways: b
             if ways {
                 // Those that no list has are not believed in.
                 let [x, y] = [w, c].map(|w| t.words.get(w as usize));
-                let known = far.get(&c).copied().unwrap_or_else(|| net::Ways::default().numbers(net::UNSEEN, 0, net::Hints::default(), x, y));
+                let known = far.get(&c).copied().unwrap_or_else(|| net::Ways::default().numbers(net::UNSEEN, 0, net::Hints::default(), x, y, &laws));
                 known.iter().for_each(|x| numbers.extend(x.to_le_bytes()));
             }
         }
