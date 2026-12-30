@@ -2,7 +2,7 @@
 // it takes its place in the category and is found by its name, explanation, choices
 // and the words in `find`, all in the language of the interface.
 import type { Component } from 'svelte';
-import { native } from '../backend';
+import { backend, native } from '../backend';
 import { t, type Key } from '../i18n';
 import { languages } from '../languages';
 import { panelOn, prefs, setList, setPanel, type Prefs } from '../settings.svelte.ts';
