@@ -1,0 +1,233 @@
+//! What the common list of the side panel takes from the webs. They know which words belong together, the dictionaries that
+//! have the word tell which of these can be opened and how they are written.
+
+use super::*;
+use crate::related::web::{Alike, Near};
+
+/// Words that are so likely stand in the list. If there are enough of them, one of the first needs to be less likely only.
+const SURE: f32 = 0.65;
+const ENOUGH: usize = 10;
+const LESS: f32 = 0.5;
+/// What a list of the dictionaries themselves has and no web can judge: phrases, words of a new dictionary.
+const UNKNOWN: f32 = 0.6;
+/// How much the place in the list of the web counts, and that in the list of the dictionaries.
+const PLACES: [f32; 2] = [1.0, 0.5];
+const AT: f32 = 10.0;
+/// So many possible words of a kind are shown.
+const POSSIBLE: usize = 100;
+/// Another language is asked too if it has at least so many of the dictionaries that the first one has.
+const OTHERS: f32 = 0.34;
+/// How the part with words that are only possible is called. The interface has a name for it.
+pub(super) const MAYBE: &str = "?";
+
+/// A word of a list that is put together.
+struct Word {
+    /// As it is written.
+    shown: String,
+    likely: f32,
+    score: f32,
+    sense: usize,
+}
+/// What two words are compared by.
+fn key(word: &str) -> String {
+    net::letters(&fold(word)).map_or_else(|| fold(word), |l| String::from_utf16_lossy(&l))
+}
+
+impl Asked {
+    /// How this dictionary writes a word of the web, if it has an article about it. `ways`: which marks it may have, `large`: rather
+    /// "Essen" than "essen", if there are both.
+    fn writes(&self, word: &str, ways: &[Marks], large: bool) -> Option<String> {
+        let open = self.open.as_deref()?;
+        let letters: Vec<u16> = word.encode_utf16().collect();
+        // "ß" is "ss" there.
+        let sharp = word.contains("ss").then(|| word.replace("ss", "ß"));
+        for key in std::iter::once(word).chain(sharp.as_deref()) {
+            if !open.roots.filter.maybe(key) {
+                continue;
+            }
+            let found = self.live.words().some(key, SAME).ok()?;
+            let fits = |e: &&(u32, Entry)| open.roots.mains.has(e.0) && (ways.is_empty() || twins::marks(&e.1.word, &letters).is_some_and(|m| ways.contains(&m)));
+            let shown = |(n, e): &(u32, Entry)| match open.large.get(*n as usize) {
+                Some(&bits) if bits != 0 && bits != OTHERWISE => with_capitals(&e.word, bits),
+                _ => e.word.clone(),
+            };
+            // "Bank", not "bank-".
+            if let Some(w) = found.iter().filter(fits).map(shown).min_by_key(|w| (!whole(w), w.starts_with(char::is_uppercase) != large)) {
+                return Some(w);
+            }
+        }
+        None
+    }
+}
+/// As most of a few dictionaries write it.
+fn written(answers: &[&Asked], word: &str, ways: &[Marks], large: bool) -> Option<String> {
+    const FEW: usize = 3;
+    let mut all: Vec<(String, usize)> = Vec::new();
+    for w in answers.iter().filter_map(|a| a.writes(word, ways, large)).take(FEW) {
+        match all.iter_mut().find(|x| x.0 == w) {
+            Some(x) => x.1 += 1,
+            None => all.push((w, 1)),
+        }
+    }
+    all.into_iter().rev().max_by_key(|x| x.1).map(|x| x.0)
+}
+fn score(set: usize, at: usize) -> f32 {
+    PLACES[set] / (AT + at as f32)
+}
+/// Both lists as one: those that are sure, and those that are only possible.
+fn parted(mut all: Vec<Word>, some: usize) -> [Vec<Word>; 2] {
+    all.sort_by(|a, b| b.score.total_cmp(&a.score));
+    let many = all.iter().filter(|w| w.likely >= SURE).count() >= ENOUGH;
+    let mut at = 0..;
+    let (sure, mut maybe): (Vec<Word>, Vec<Word>) = all.into_iter().partition(|w| {
+        let i = at.next().unwrap();
+        w.likely >= SURE || many && i < ENOUGH && w.likely >= LESS
+    });
+    maybe.truncate(some);
+    [sure, maybe]
+}
+fn words(all: Vec<Word>) -> Vec<String> {
+    all.into_iter().map(|w| w.shown).collect()
+}
+
+impl Engine {
+    /// The lists of the dictionaries with what the webs know. As they are where no web has the word.
+    pub(in crate::engine::related) fn with_webs(&self, answers: &[Asked], list: Vec<Group>) -> Vec<Group> {
+        let notes = self.notes();
+        let ids: Vec<&str> = answers.iter().filter(|a| a.shown.is_some()).map(|a| &a.id[..]).collect();
+        let langs = notes.langs_of(&ids);
+        let most = langs.first().map_or(0, |l| l.1);
+        let [_, two, three] = Trees::own();
+        let (mut near, mut same): (Vec<Near>, Vec<Alike>) = Default::default();
+        let mut webs = Vec::new();
+        let mut own: HashSet<String> = answers.iter().flat_map(|a| a.keys.iter().map(|k| key(k))).collect();
+        for (lang, _) in langs.iter().filter(|l| l.1 as f32 >= most as f32 * OTHERS).take(3) {
+            let Some(web) = self.web_of(lang) else { continue };
+            // The word as most of them have it: "befinden" for "befindet".
+            let mut all: Vec<(String, &Asked, usize)> = Vec::new();
+            for a in answers.iter().filter(|a| a.shown.is_some() && notes.has(lang, &a.id)) {
+                let word = key(bare(&a.keys[1]));
+                match all.iter_mut().find(|x| x.0 == word) {
+                    Some(x) => x.2 += 1,
+                    None => all.push((word, a, 1)),
+                }
+            }
+            let Some((word, a, _)) = all.into_iter().rev().max_by_key(|x| x.2) else { continue };
+            // By a rule for forms another language would find something for any word.
+            if !webs.is_empty() && !web.knows(&word) {
+                continue;
+            }
+            let marks = a.shown.as_ref().and_then(|w| twins::marks(w, &word.encode_utf16().collect::<Vec<_>>()));
+            let Some(row) = web.near(&word, marks, two, Some(three), LAST) else { continue };
+            near.extend(row);
+            same.extend(web.same(&word, marks).unwrap_or_default());
+            own.insert(word);
+            webs.push(web);
+        }
+        if webs.is_empty() || near.is_empty() && same.is_empty() {
+            return list;
+        }
+        // A noun has nouns of its meaning.
+        let large = answers.iter().find_map(|a| a.shown.as_ref()).is_some_and(|w| w.starts_with(char::is_uppercase));
+        let there: Vec<&Asked> = answers.iter().filter(|a| a.open.is_some()).collect();
+        let unknown = |word: &str| !webs.iter().any(|w| w.knows(word));
+        let mut out = list;
+        let mut take = |kinds: &[&str]| -> Vec<(String, Vec<String>)> {
+            let (mine, rest) = std::mem::take(&mut out).into_iter().partition::<Vec<Group>, _>(|g| kinds.contains(&g.kind));
+            out = rest;
+            mine.into_iter().flat_map(|g| g.parts).collect()
+        };
+        let (family, close) = (take(&["family"]), take(&["near", "same"]));
+
+        // Words of one root.
+        let mut all: Vec<Word> = Vec::new();
+        let mut at: HashMap<String, usize> = HashMap::new();
+        for r in near.iter().take(SHOWN + POSSIBLE) {
+            if own.contains(&r.word) || at.contains_key(&r.word) {
+                continue;
+            }
+            if let Some(shown) = written(&there, &r.word, &r.ways, false) {
+                let i = all.len();
+                at.insert(r.word.clone(), i);
+                // The first one stays there: that is the word it is made of, more often than not.
+                all.push(Word { shown, likely: r.likely, score: if i == 0 { 1.0 } else { score(0, i) }, sense: 0 });
+            }
+        }
+        let alone = all.is_empty();
+        for (j, w) in family.into_iter().flat_map(|p| p.1).enumerate() {
+            let k = key(&w);
+            match at.get(&k) {
+                Some(i) => all[*i].score += score(1, j),
+                None if alone || unknown(&k) => all.push(Word { shown: w, likely: if alone { LAST } else { UNKNOWN }, score: score(1, j), sense: 0 }),
+                None => {}
+            }
+        }
+        let family = parted(all, POSSIBLE);
+
+        // Those of the same meaning. What articles call synonyms has a group of its own.
+        let named: HashSet<String> = out.iter().filter(|g| ["syn", "ant"].contains(&g.kind)).flat_map(|g| &g.parts).flat_map(|p| &p.1).map(|w| key(w)).collect();
+        let (mut all, mut at): (Vec<Word>, HashMap<String, usize>) = Default::default();
+        for o in same.iter().take(SHOWN) {
+            if own.contains(&o.word) || named.contains(&o.word) || at.contains_key(&o.word) {
+                continue;
+            }
+            if let Some(shown) = written(&there, &o.word, &o.ways, large) {
+                let i = all.len();
+                at.insert(o.word.clone(), i);
+                all.push(Word { shown, likely: if o.named || o.languages > 1 { 1.0 } else { LAST }, score: score(0, i), sense: o.sense as usize });
+            }
+        }
+        // What the words of a meaning are together in a dictionary: a translation that they share.
+        let mut names: HashMap<usize, Vec<(String, usize)>> = HashMap::new();
+        for (j, (by, w)) in close.into_iter().flat_map(|(by, words)| words.into_iter().map(move |w| (by.clone(), w))).enumerate() {
+            match at.get(&key(&w)) {
+                Some(i) => {
+                    all[*i].score += score(1, j);
+                    let names = names.entry(all[*i].sense).or_default();
+                    match names.iter_mut().find(|n| n.0 == by) {
+                        Some(n) => n.1 += 1,
+                        None => names.push((by, 1)),
+                    }
+                }
+                None => all.push(Word { shown: w, likely: LAST, score: score(1, j), sense: usize::MAX }),
+            }
+        }
+        let [sure, near] = parted(all, POSSIBLE);
+        let mut senses: Vec<(usize, Vec<String>)> = Vec::new();
+        for w in sure {
+            match senses.iter_mut().find(|s| s.0 == w.sense) {
+                Some(s) => s.1.push(w.shown),
+                None => senses.push((w.sense, vec![w.shown])),
+            }
+        }
+        // With one meaning there is nothing to tell apart.
+        let many = senses.len() > 1;
+        let mut used = HashSet::new();
+        let mut parts: Vec<(String, Vec<String>)> = Vec::new();
+        for (sense, words) in senses {
+            let best = names.get(&sense).filter(|_| many).and_then(|n| n.iter().rev().filter(|n| !n.0.is_empty() && !used.contains(&n.0)).max_by_key(|n| n.1));
+            let by = best.map_or(String::new(), |n| n.0.clone());
+            used.insert(by.clone());
+            parts.push((by, words));
+        }
+
+        // What is only possible stands below the others, or apart where there is enough without it.
+        let [sure, maybe] = family;
+        let mut apart = Vec::new();
+        for (kind, mut parts, maybe) in [("near", parts, near), ("family", vec![(String::new(), words(sure))], maybe)] {
+            parts.retain(|p| !p.1.is_empty());
+            let few = parts.iter().map(|p| p.1.len()).sum::<usize>() < ENOUGH;
+            if !maybe.is_empty() {
+                if few { parts.push((MAYBE.into(), words(maybe))) } else { apart.insert(0, (kind.to_string(), words(maybe))) }
+            }
+            if !parts.is_empty() {
+                out.push(Group { kind, parts });
+            }
+        }
+        if !apart.is_empty() {
+            out.push(Group { kind: "maybe", parts: apart });
+        }
+        out.sort_by_key(|g| ORDER.iter().position(|k| *k == g.kind));
+        out
+    }
+}

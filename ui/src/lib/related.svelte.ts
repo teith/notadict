@@ -5,8 +5,11 @@ import type { Key } from './i18n';
 /** Groups by the names that the core gives them, in the order they are shown in. */
 export const groupNames: Record<string, Key> = {
   syn: 'relSyn', ant: 'relAnt', near: 'relNear', same: 'relSame', broader: 'relBroader', narrower: 'relNarrower', part: 'relPart', whole: 'relWhole',
-  family: 'relFamily', phrase: 'relPhrase', topic: 'relTopic', card: 'relCard', see: 'relSee', link: 'relLink',
+  family: 'relFamily', maybe: 'relMaybe', phrase: 'relPhrase', topic: 'relTopic', card: 'relCard', see: 'relSee', link: 'relLink',
 };
+
+/** The name of a part with words that are only possible. */
+export const MAYBE = '?';
 
 type Part = Related['groups'][number]['parts'][number];
 /** A group as it stands on the screen. */

@@ -65,6 +65,8 @@ pub(super) struct State {
     open: Mutex<(Vec<(String, Arc<Open>)>, usize)>,
     /// Those that could not be read while nobody looked. After the next start they get another try.
     failed: Mutex<HashSet<String>>,
+    /// What all of them know together.
+    web: shared::State,
 }
 
 /// The Hunspell file for a list, and whether the list is full of forms by it.
@@ -897,14 +899,15 @@ impl Engine {
     /// The same for several dictionaries: how the first of them writes the word, all groups as one list, and
     /// how many dictionaries have files that are still to be made. `of` has pairs of an id and the word as that
     /// dictionary writes it.
-    pub(super) fn related_all(&self, of: &Value) -> Result<Value> {
+    /// With `web` they are asked together too, see [`shared`].
+    pub(super) fn related_all(&self, of: &Value, web: bool) -> Result<Value> {
         let of: Vec<_> = of.as_array().into_iter().flatten().filter_map(|d| Some((self.live(d["id"].as_str()?).ok()?, d["word"].as_str()?))).collect();
         let answers = each(of, |((info, live), word)| {
             let open = self.open_related(&info, &live);
             let ready = live.words().count >= MOST || is_bank(&info) || open.as_ref().is_some_and(|o| o.ties.is_some());
             // One damaged dictionary is no reason to show nothing of the others.
             let (shown, about, groups) = self.near(&info, &live, open.as_deref(), word).unwrap_or_default();
-            (Asked { keys: [fold(word), about], shown, live, open, groups }, ready)
+            (Asked { id: info.id, keys: [fold(word), about], shown, live, open, groups }, ready)
         });
         let left = answers.iter().filter(|a| !a.1).count();
         let mut answers: Vec<Asked> = answers.into_iter().map(|a| a.0).collect();
@@ -912,7 +915,9 @@ impl Engine {
         alike::without_forms(&mut answers);
         alike::without_outvoted(&mut answers);
         let part = |(by, words): (String, Vec<String>)| json!({ "by": by, "words": words });
-        let groups: Vec<_> = joined(answers.into_iter().map(|a| a.groups).collect()).into_iter().map(|g| json!({ "kind": g.kind, "parts": g.parts.into_iter().map(part).collect::<Vec<_>>() })).collect();
+        let list = joined(answers.iter_mut().map(|a| std::mem::take(&mut a.groups)).collect());
+        let list = if web { self.with_webs(&answers, list) } else { list };
+        let groups: Vec<_> = list.into_iter().map(|g| json!({ "kind": g.kind, "parts": g.parts.into_iter().map(part).collect::<Vec<_>>() })).collect();
         Ok(json!({ "word": word, "groups": groups, "left": left }))
     }
 
@@ -956,6 +961,7 @@ impl Engine {
 
 /// What one of several dictionaries answers.
 pub(super) struct Asked {
+    id: String,
     /// The folded word, and the one that its article is about: "befinden" for "befindet".
     keys: [String; 2],
     shown: Option<String>,
@@ -1492,7 +1498,7 @@ const WEAK: u8 = 3;
 const PLACES: [f32; 4] = [1.0, 0.8, 0.5, 0.4];
 
 /// Groups on the screen, in their order.
-const ORDER: [&str; 14] = ["syn", "ant", "near", "same", "broader", "narrower", "part", "whole", "family", "phrase", "topic", "card", "see", "link"];
+const ORDER: [&str; 15] = ["syn", "ant", "near", "same", "broader", "narrower", "part", "whole", "family", "maybe", "phrase", "topic", "card", "see", "link"];
 fn name(kind: Kind) -> &'static str {
     match kind {
         Kind::Syn => "syn",

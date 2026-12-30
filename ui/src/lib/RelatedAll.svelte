@@ -7,8 +7,8 @@
   import { number, t } from './i18n';
   import Icon from './Icon.svelte';
   import { grown, met } from './prepare.svelte.ts';
-  import { groupNames } from './related.svelte.ts';
-  import { prefs } from './settings.svelte.ts';
+  import { groupNames, MAYBE } from './related.svelte.ts';
+  import { prefs, webOn } from './settings.svelte.ts';
   import Variants from './Variants.svelte';
 
   let { of, names, chosen, read, goes, sizing = false, onname, onopen, onapart, onfail }: {
@@ -54,7 +54,8 @@
   const isOpen = (kind: string) => prefs.panelOpened.includes(kind);
   const size = (parts: { words: string[] }[]) => parts.reduce((n, p) => n + p.words.length, 0);
   const total = (all?: All) => (all ? all.groups.reduce((n, g) => n + size(g.parts), 0) : 0);
-  let groups = $derived((got?.groups ?? []).filter((g) => !prefs.relatedOff.includes(g.kind)).map(({ kind, parts }) => {
+  let groups = $derived((got?.groups ?? []).filter((g) => !prefs.relatedOff.includes(g.kind)).map(({ kind, parts: all }) => {
+    const parts = all.filter((p) => p.by !== MAYBE || !prefs.relatedOff.includes('maybe'));
     const count = size(parts), open = isOpen(kind);
     let room = open ? (more[kind] ?? SOME) : 0;
     // One or two more rather than a button for them.
@@ -66,9 +67,11 @@
       room -= p.words.length;
     }
     return { kind, count, open, parts: seen, rest: open ? count - size(seen) : 0 };
-  }));
+  }).filter((g) => g.count));
+  /** What stands above the words of a part. */
+  const title = (kind: string, by: string) => (by === MAYBE ? t('relMaybe') : kind === 'maybe' && groupNames[by] ? t(groupNames[by]) : by);
 
-  const ask = () => backend.call('related_all', { of }).catch(onfail);
+  const ask = () => backend.call('related_all', { of, web: webOn() }).catch(onfail);
   async function show() {
     const mine = ++asked;
     fresh = undefined;
@@ -84,7 +87,7 @@
     void tick().then(() => box && (box.scrollTop = 0));
   }
   $effect(() => {
-    void of;
+    void [of, webOn()];
     untrack(() => void show());
   });
   // A dictionary has been read meanwhile, and knows more than before.
@@ -132,9 +135,9 @@
       {#each groups as g (g.kind)}
         <section data-kind={g.kind}>
           <h2><button aria-expanded={g.open} onclick={() => flip(g.kind)}><span>{t(groupNames[g.kind])}</span> <small>{number(g.count)}<i class={{ open: g.open }}><Icon name="down" /></i></small></button></h2>
-          {#each g.parts as p (p.by)}
-            {#if p.by}<h3 dir="auto">{p.by}</h3>{/if}
-            <div class="words">
+          {#each g.parts as p, i (i)}
+            {#if p.by}<h3 dir="auto">{title(g.kind, p.by)}</h3>{/if}
+            <div class={['words', { next: i && !p.by }]}>
               {#each p.words as w (w)}<button data-word={w} class={{ on: same(w) }} aria-current={same(w) || undefined} dir="auto" onclick={() => onopen(w)}
                   oncontextmenu={(e) => onapart(w, e)}>{w}{#if goes && same(w)}<Icon name="forward" />{/if}</button>{/each}
             </div>
@@ -252,6 +255,10 @@
     flex-wrap: wrap;
     /* The word being read is a little wider than it was, and has to end before the edge. */
     margin: 0 0 4px 3px;
+  }
+  /* Another meaning that has no name. */
+  .next {
+    padding-top: 8px;
   }
   .words button,
   .more {

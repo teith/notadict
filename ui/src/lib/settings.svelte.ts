@@ -105,6 +105,8 @@ const defaults = {
   /** Each of the two lists is that of all dictionaries that have the word, not of one. */
   panelAllWords: true,
   panelAllTied: true,
+  /** The list of related words of all dictionaries is made of what they know together. */
+  tiedWeb: false,
   /** A word of such a list first shows the dictionaries that have it. */
   panelAsk: false,
   /** Groups of related words that are open in it. */
@@ -213,6 +215,8 @@ if ((kept.version ?? 0) < 9) kept.tiedUsed = !!kept.panelRelated;
 export const prefs: Prefs & { version: number } = $state({ ...defaults, theme: load('theme', ''), ...kept, version: VERSION });
 /** Whether all dictionaries are to be read for related words. */
 export const tiedOn = () => tiedMay() && prefs.tiedUsed;
+/** Whether what all dictionaries know together is wanted. */
+export const webOn = () => prefs.tiedWeb && prefs.panelAllTied && tiedOn();
 export function setTied(on: boolean) {
   prefs.panelTied = on;
   if (on) prefs.panel = prefs.tiedUsed = true;

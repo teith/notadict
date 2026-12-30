@@ -1,4 +1,4 @@
-//! For experiments: the file with the web of a language, and the question that the app asks it. See docs/SHARED.md.
+//! The file with the web of a language, and the question that the app asks it. See docs/SHARED.md.
 //!
 //! The file holds what the first look has found: for each word its relatives, how likely each is by itself, and which
 //! piece of the word it has too. The second look, through a third word, is taken when a word is asked for: it needs no
@@ -342,6 +342,10 @@ impl Web {
         }
         let block = from.checked_sub(1)?;
         Some((block * BLOCK + self.texts(block)?.iter().position(|t| t.word == word)?) as u32)
+    }
+    /// Whether a folded word is one of its words.
+    pub fn knows(&self, word: &str) -> bool {
+        self.find(word).is_some()
     }
     /// The word that this one is a form of, by the rule with the most words behind it.
     fn main_of(&self, form: &str) -> Option<u32> {

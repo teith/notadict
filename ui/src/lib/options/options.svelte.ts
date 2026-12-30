@@ -5,6 +5,7 @@ import type { Component } from 'svelte';
 import { native } from '../backend';
 import { t, type Key } from '../i18n';
 import { languages } from '../languages';
+import { wish } from '../prepare.svelte.ts';
 import { panelOn, prefs, setList, setPanel, type Prefs } from '../settings.svelte.ts';
 import SiteList from '../SiteList.svelte';
 import BarsLink from './BarsLink.svelte';
@@ -93,6 +94,7 @@ export const options: Option[] = [
   { part: 'panel', head: 'panelLists', name: 'panelFirst', about: 'panelFirstAbout', when: () => panelOn() && prefs.panelWords && prefs.panelTied, kind: 'choose', key: 'panelFirst', choices: () => [['words', t('kindWords')], ['related', t('related')], ['', t('panelLast')]] },
   { part: 'panel', head: 'panelAll', name: 'panelAllWords', about: 'panelAllWordsAbout', find: 'findPanelAll', when: () => panelOn() && prefs.panelWords, kind: 'toggle', key: 'panelAllWords' },
   { part: 'panel', head: 'panelAll', name: 'panelAllTied', about: 'panelAllTiedAbout', find: 'findPanelAll', when: () => panelOn() && prefs.panelTied, kind: 'toggle', key: 'panelAllTied' },
+  { part: 'panel', head: 'panelAll', name: 'prepWeb', about: 'panelWebAbout', find: 'findPanelAll', when: () => panelOn() && prefs.panelTied && prefs.panelAllTied, kind: 'toggle', key: 'tiedWeb', set: (on) => wish('web', on) },
   { part: 'panel', head: 'panelAll', name: 'panelAsk', about: 'panelAskAbout', find: 'findPanelAll', when: () => panelOn() && ((prefs.panelWords && prefs.panelAllWords) || (prefs.panelTied && prefs.panelAllTied)), kind: 'toggle', key: 'panelAsk' },
   { part: 'panel', name: 'setRelated', about: 'setRelatedAbout', find: 'findRelated', when: () => panelOn() && prefs.panelTied, kind: 'view', view: RelatedGroups, block: true },
 

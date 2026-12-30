@@ -144,17 +144,17 @@ A question reads the row of the word, those of its sixteen nearest relatives, an
 - **No web yet:** the app answers as 0.8.2 does.
 - **Better over time:** when the web of a language is made, those of the other languages are its mirror. So each new web is a little better than the one before, without any work of its own.
 
-## How it would come into the app
+## In the app
 
-A first version, behind a switch that is off:
+Behind a switch that is off, on the Dictionaries screen and in Settings → Side panel. Only the list of all dictionaries together takes from it. The list of one dictionary and the popup are as before.
 
-- **Engine.** `engine/related/shared.rs` without what is there for trials. The files of a language are gathered dictionary by dictionary, then each of the sixteen parts of its words is looked through, then the file is written. These are the steps, like those of `relate_step`, so the queue can stop between them. If the app is closed in the middle, only the language being made is lost.
-- **Stamp.** The head of each web keeps a hash of the files that it was made of. A web with another hash still answers, and is made anew when there is time.
-- **Queue.** A third kind of work in `prepare.svelte.ts`, when no dictionary waits for its own files any more. So ten dictionaries added at once need one round, not ten.
-- **Answer.** `related_all` asks the webs of the languages of the dictionaries that have the word, and keeps the words that one of these dictionaries has, written as it writes them. The groups are `family`, `near` with a part for each meaning (the panel shows the headings of parts already), and a new folded one for what is only possible. What an article names itself as family is always shown. For words that no web knows the list is made as today.
-- **Trees.** Three files, 44 KB packed.
-- **Room.** The webs of 142 dictionaries take 57 MB of 1.23 GB. `kin` (64 MB there) stays, since the order is better with it, see [above](#together-with-the-lists-of-082). `ties` (65 MB) stays, for the webs are made of it.
-- **To watch on phones.** Memory first: with 32 or 64 parts a language needs less at once and takes a little longer. A language that brought the app down several times is left out, as `try_again` does for dictionaries.
+- **Steps** (`engine/related/shared/steps.rs`, method `weave`). First the languages of all dictionaries are told, then each language gives what others can learn from it, then one web after another is made: its files are gathered, its words looked through some 60,000 at a time (20,000 where memory is short), its file written. The queue can stop between any of these. If the app is closed, only the language being made is lost, and what others can learn is gathered again.
+- **What is up to date.** `webs.json` keeps for each web which dictionaries it was made of. Only a dictionary that a web does not have makes it anew. Turning one off or deleting it needs no work, and neither does turning it on again.
+- **Queue** (`prepare.svelte.ts`). A third kind of work, when no dictionary waits for its own files any more. Ten dictionaries added at once need one round.
+- **Answer** (`engine/related/shared/answer.rs`). The webs of the languages of the dictionaries that have the word are asked, up to three. Only words with an article in one of these dictionaries are shown, written as most of them write them. The order is the one of [above](#together-with-the-lists-of-082). `family` has the sure ones, `near` a part for each meaning, named by the translation that its words share in one dictionary. The others are "possible": below the sure ones if there are fewer than ten of these, else in a group of their own. What the web cannot judge (phrases, words of a dictionary that it lacks) stays. If no web knows the word the list is that of 0.8.2.
+- **Trees.** `related/trees/*.z` are `research/shared/trees` packed, 49 KB.
+- **Memory.** Nothing is begun with less than 400 MB free. A piece of work with which the app went away five times in a row is left out until a dictionary is added or the switch is turned off and on.
+- **Not done yet:** webs of languages without any dictionary left are not deleted, phrases, "why is this word here", the popup. Never measured on a phone.
 
 ## How it was measured
 

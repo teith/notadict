@@ -34,7 +34,7 @@ fn kin(kins: &[(u64, u64, f32)], a: u64, b: u64) -> f32 {
 impl Engine {
     /// `pairs`: a word that is asked for and one of its list. Lines with both, a language, what stands for the first one
     /// and for the second one there, and how many dictionaries say so. What says the most comes first.
-    pub(super) fn reasons(&self, r: &Ready, lang: &str, akin: &HashMap<&str, Akin>, dicts: &[Of], pairs: &[(u32, u32)], threads: usize) -> String {
+    pub(super) fn reasons(&self, r: &Ready, lang: &str, akin: &Akins, dicts: &[Of], pairs: &[(u32, u32)], threads: usize) -> String {
         let names: Vec<&str> = r.all.iter().map(|a| &a.to[..]).filter(|l| !l.is_empty() && *l != lang).collect::<BTreeSet<_>>().into_iter().collect();
         let number = |l: &str| names.binary_search(&l).ok();
         let wanted: HashSet<u32> = pairs.iter().flat_map(|p| [p.0, p.1]).collect();
@@ -62,7 +62,7 @@ impl Engine {
             let mut all = Vec::new();
             for (l, name) in names.iter().enumerate() {
                 let (Some(one), Some(other)) = (called.get(&(w, l)), called.get(&(c, l))) else { continue };
-                let kins = akin.get(name).map_or(&[][..], |a| &a.said[..]);
+                let kins = akin.get(*name).map_or(&[][..], |a| &a.said[..]);
                 // The best one of each kind.
                 let mut best: [Option<Reason>; 2] = [None, None];
                 for (x, y) in one.iter().flat_map(|x| other.iter().map(move |y| (x, y))) {

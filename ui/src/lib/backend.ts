@@ -116,8 +116,10 @@ interface Methods {
   /** The same for several dictionaries as one list, where a word stands once. Also rows around the number `middle`,
       or those before the number `to`. */
   leaf: [{ ids: string[]; word?: string; middle?: number; from?: number; to?: number; limit: number }, Methods['neighbours'][1]];
-  /** Words that belong together with a word, as several dictionaries have them. `left` of them are not read yet. */
-  related_all: [{ of: Book[] }, Pick<Related, 'word' | 'groups'> & { left: number }];
+  /** Words that belong together with a word, as several dictionaries have them. `left` of them are not read yet. With `web`
+      also what all dictionaries of its language know together: a part named "?", or the group "maybe" with the names of
+      groups for its parts, has words that are only possible. */
+  related_all: [{ of: Book[]; web?: boolean }, Pick<Related, 'word' | 'groups'> & { left: number }];
   /** Words that belong together with a word, as one dictionary has them. */
   related: [{ id: string; word: string }, Related];
   /** One step of the work that `related` needs to know what other articles say. `done` is of the stage, 1 when all.
@@ -126,6 +128,9 @@ interface Methods {
   /** Ids of dictionaries for which all of that is done. */
   related_ready: [{}, string[]];
   relate: [{ id?: string; keep?: boolean }, { id?: string; stage: 'list' | 'read' | 'ready' | 'failed'; done: number }];
+  /** One step of what all dictionaries know together, when each of them is ready. "later": there is no memory for it now.
+      `lang` is the language whose turn it is, `again` tries once more what has failed. */
+  weave: [{ again?: boolean }, { stage: 'web' | 'ready' | 'later'; done: number; lang?: string }];
   codes: [{}, string[]];
   /** Hunspell dictionaries; one without words could not be read. */
   morphology: [{}, { path: string; words: number }[]];

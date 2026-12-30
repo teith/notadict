@@ -1,4 +1,4 @@
-//! For experiments: words of one root as all dictionaries of a language show them together, see docs/SHARED.md.
+//! Words of one root as all dictionaries of a language show them together, see docs/SHARED.md.
 //!
 //! Nothing here is about any language. All that is known is learned from the files that every dictionary has already:
 //! which endings and which whole roots go with a common translation ("ießen" and "uss"), which letters take turns,
@@ -10,6 +10,7 @@ use super::{
 };
 use std::{
     cmp::{Ordering, Reverse},
+    io::Read,
     collections::{binary_heap::PeekMut, BinaryHeap, HashMap},
     ops::Range,
     sync::{
@@ -31,10 +32,20 @@ pub fn share<T: Send>(threads: usize, n: usize, step: usize, start: impl Fn() ->
             (from..(from + step).min(n)).for_each(|i| f(&mut own, i));
         }
     };
+    // Browsers have no others.
+    if threads < 2 {
+        return vec![work()];
+    }
     std::thread::scope(|s| {
-        let all: Vec<_> = (0..threads.max(1)).map(|_| s.spawn(&work)).collect();
+        let all: Vec<_> = (0..threads).map(|_| s.spawn(&work)).collect();
         all.into_iter().map(|t| t.join().unwrap()).collect()
     })
+}
+fn spread(threads: usize, work: impl Fn() + Sync) {
+    if threads < 2 {
+        return work();
+    }
+    std::thread::scope(|s| (0..threads).for_each(|_| _ = s.spawn(&work)));
 }
 /// A list that several threads fill.
 pub fn fill<T: Send + Clone + Default>(threads: usize, n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
@@ -47,7 +58,7 @@ pub fn fill<T: Send + Clone + Default>(threads: usize, n: usize, f: impl Fn(usiz
             let Some((i, piece)) = next else { return };
             piece.iter_mut().enumerate().for_each(|(j, x)| *x = f(i * PIECE + j));
         };
-        std::thread::scope(|s| (0..threads.max(1)).for_each(|_| _ = s.spawn(&work)));
+        spread(threads, work);
     }
     out
 }
@@ -1596,6 +1607,17 @@ impl Trees {
         }
         Some(Trees { base, roots, nodes })
     }
+    /// Those of the app: for the first look, the second one, and the order. Made by `research/shared/teach.cpp`.
+    pub fn own() -> &'static [Trees; 3] {
+        static OWN: OnceLock<[Trees; 3]> = OnceLock::new();
+        OWN.get_or_init(|| {
+            [&include_bytes!("trees/1.z")[..], include_bytes!("trees/2.z"), include_bytes!("trees/3.z")].map(|file| {
+                let mut text = String::new();
+                flate2::read::DeflateDecoder::new(file).read_to_string(&mut text).unwrap();
+                Trees::read(&text).unwrap()
+            })
+        })
+    }
     /// The logarithm of the odds.
     pub fn odds(&self, x: &[f32]) -> f32 {
         let mut sum = self.base;
@@ -1717,7 +1739,7 @@ impl Rows {
                 }
             }
         };
-        std::thread::scope(|s| (0..threads.max(1)).for_each(|_| _ = s.spawn(&work)));
+        spread(threads, work);
         drop(pieces);
         drop(rows);
         let (mut cut, mut end) = (vec![0u32; words + 1], 0usize);

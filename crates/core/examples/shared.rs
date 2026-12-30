@@ -5,6 +5,8 @@
 //! `shared letters <dump> <plan> <words> <out>`: what the letters alone tell of pairs of words in a joined list;
 //! `shared prepare <folder> <cache> [--mode=<0|1|2>] [--part=<i>/<n>]`: makes the files of all dictionaries and tells what that costs: 0 as the app
 //! does, 1 with texts that a single article has, 2 with the texts themselves;
+//! `shared weave <folder> <cache> <word>…`: the webs as the app makes them, and its lists before and after.
+//!
 //! `shared web <folder> <cache> <dicts> <out> --langs=deu,fra [--asked=<words>] [--models=<folder>] [--rounds=<n>] [--threads=<n>] [--knobs=<name>:<number>,…] [--why]`:
 //! one web of all dictionaries for each language, out of the files that they have. `dicts` has lines of a name, the language of its words, that
 //! of its translations, two more columns and a weight, and for trials how many entries away its articles stand. Without models
@@ -108,7 +110,8 @@ fn main() {
         ["letters", dump, plan, words, out] => letters_of(Path::new(dump), plan, words, Path::new(out)),
         ["web", dir, cache, dicts, out] => web(dir, cache, dicts, out, &flag),
         ["near", file, models, ..] => near(file, models, &rest[3..]),
-        _ => panic!("shared dump|ask|prepare|letters|web|near …"),
+        ["weave", dir, cache, ..] => weave(dir, cache, &rest[3..]),
+        _ => panic!("shared dump|ask|prepare|letters|web|near|weave …"),
     }
 }
 
@@ -393,6 +396,48 @@ fn web(dir: &str, cache: &str, dicts: &str, out: &str, flag: &dyn Fn(&str) -> Op
     let threads: usize = flag("--threads").map_or(std::thread::available_parallelism().map_or(4, |n| n.get()), |n| n.parse().unwrap());
     let told = call(&e, "web", json!({ "dicts": of, "langs": langs, "asked": flag("--asked"), "models": flag("--models"), "rounds": flag("--rounds").map_or(1, |n| n.parse::<u64>().unwrap()), "threads": threads, "out": out, "who": flag("--who") }));
     println!("{told}");
+}
+/// Makes the webs as the app does, and shows its lists of some words before and after.
+fn weave(dir: &str, cache: &str, words: &[&str]) {
+    let e = engine(dir, cache);
+    call(&e, "refresh", Value::Null);
+    let show = |word: &str, web: bool| {
+        let found = call(&e, "lookup", json!({ "word": word }));
+        let of: Vec<Value> = found["dicts"].as_array().unwrap().iter().map(|d| json!({ "id": d["id"], "word": d["word"] })).collect();
+        let t = Instant::now();
+        let all = call(&e, "related_all", json!({ "of": of, "web": web }));
+        println!("== {word}, web: {web}, {} dictionaries, {:.0} ms {}", of.len(), t.elapsed().as_secs_f64() * 1e3, all["error"]);
+        for g in all["groups"].as_array().into_iter().flatten().filter(|g| web || ["near", "same", "family"].iter().any(|k| g["kind"] == *k)) {
+            for p in g["parts"].as_array().unwrap() {
+                let words: Vec<&str> = p["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap()).collect();
+                println!("  {} [{}] {}: {}", g["kind"].as_str().unwrap(), p["by"].as_str().unwrap(), words.len(), words[..words.len().min(30)].join(", "));
+            }
+        }
+    };
+    let (began, mut steps, mut longest) = (Instant::now(), 0, (0.0, String::new()));
+    let mut lang = Value::Null;
+    loop {
+        MOST.store(NOW.load(Ordering::Relaxed), Ordering::Relaxed);
+        let t = Instant::now();
+        let step = call(&e, "weave", json!({}));
+        let took = t.elapsed().as_secs_f64();
+        if took > longest.0 {
+            longest = (took, step.to_string());
+        }
+        if step["lang"] != lang || step["stage"] != "web" {
+            println!("{:7.1} s {:5} MB {step}", began.elapsed().as_secs_f64(), MOST.load(Ordering::Relaxed) >> 20);
+            lang = step["lang"].clone();
+        }
+        steps += 1;
+        if step["stage"] != "web" {
+            break;
+        }
+    }
+    println!("{steps} steps, the longest {:.1} s: {}", longest.0, longest.1);
+    for word in words {
+        show(word, false);
+        show(word, true);
+    }
 }
 fn near(file: &str, models: &str, words: &[&str]) {
     let web = web::Web::open(Arc::new(File::open(file).unwrap())).unwrap();

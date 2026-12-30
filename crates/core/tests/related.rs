@@ -1120,3 +1120,87 @@ fn cards() {
     let b = Book::new("a.dsl", &dsl("English", "English", "happy\n\tglad, merry\n"));
     assert_eq!(card(&b, "happy"), some("", "glad, merry", false));
 }
+
+/// All dictionaries together: the webs are made in steps after everything else, only once, and what they add can be opened.
+#[test]
+fn one_web_of_all_dictionaries() {
+    let roots: Vec<String> = "bl br fl gr kl kr pf schl schn schr st str tr w z".split(' ').flat_map(|a| ["acht", "eld", "ing", "ock", "und", "ehr"].map(|b| format!("{a}{b}"))).collect();
+    let book = |n: usize, more: &str| {
+        let mut all = String::new();
+        for (i, root) in roots.iter().enumerate() {
+            for (j, start) in ["", "be", "ver", "aus"].iter().enumerate() {
+                all += &format!("{start}{root}en\n\t[m1]1) [trn]meaning{i}x{j}[/trn][/m]\n\t[m1]2) [trn]other{i}[/trn][/m]\n");
+            }
+            all += &format!("{root}ung\n\t[m1][trn]other{i}[/trn], [trn]thing{i}n{n}[/trn][/m]\n");
+        }
+        dsl("German", "English", &(all + more))
+    };
+    let files = Mem::default();
+    files.put("a.dsl", book(0, "").as_bytes()).unwrap();
+    files.put("b.dsl", book(1, "blachter\n\t[m1][trn]other0[/trn][/m]\n").as_bytes()).unwrap();
+    let (files, store) = (Arc::new(files), Arc::new(Mem::default()));
+    let engine = Engine::new(files.clone(), store.clone());
+    let call = |engine: &Engine, method: &str, args: Value| engine.call(method, &args).unwrap();
+    let ids: Vec<Value> = call(&engine, "refresh", Value::Null).as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+    // Nothing is there to make one of.
+    assert_eq!(call(&engine, "weave", json!({}))["stage"], "ready");
+    for id in &ids {
+        call(&engine, "index", json!({ "id": id }));
+        while call(&engine, "relate", json!({ "id": id }))["stage"] != "ready" {}
+    }
+    let ask = |engine: &Engine, web: bool| call(engine, "related_all", json!({ "of": ids.iter().map(|id| json!({ "id": id, "word": "blachten" })).collect::<Vec<_>>(), "web": web }));
+    // Without webs the list is what it was.
+    let before = ask(&engine, false);
+    assert_eq!(ask(&engine, true), before);
+    let weave = |engine: &Engine| {
+        let (mut steps, mut last) = (0, 0.0);
+        loop {
+            let step = call(engine, "weave", json!({}));
+            if step["stage"] == "ready" {
+                return steps;
+            }
+            assert_eq!(step["stage"], "web", "{step}");
+            assert!(step["done"].as_f64().unwrap() >= last, "{step}");
+            (steps, last) = (steps + 1, step["done"].as_f64().unwrap());
+        }
+    };
+    assert!(weave(&engine) > 3);
+    assert!(store.get("web-de.web").is_some());
+    assert_eq!(weave(&engine), 0);
+    assert_eq!(ask(&engine, false), before);
+    let all = ask(&engine, true);
+    let words = |all: &Value| all["groups"].as_array().unwrap().iter().flat_map(|g| g["parts"].as_array().unwrap()).flat_map(|p| p["words"].as_array().unwrap()).map(|w| w.as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert!(words(&all).iter().any(|w| w == "beblachten"), "{all}");
+    for w in words(&all) {
+        assert!(!call(&engine, "lookup", json!({ "word": w }))["dicts"].as_array().unwrap().is_empty(), "{w}");
+    }
+    // They are there after a start, and a dictionary that is turned off or on again needs no others.
+    let engine = Engine::new(files.clone(), store.clone());
+    call(&engine, "refresh", Value::Null);
+    assert_eq!(ask(&engine, true), all);
+    for off in [vec![ids[1].clone()], vec![]] {
+        call(&engine, "arrange", json!({ "order": ids, "off": off }));
+        assert_eq!(weave(&engine), 0);
+    }
+    // A new one does.
+    files.put("c.dsl", book(2, "").as_bytes()).unwrap();
+    let id = call(&engine, "refresh", Value::Null).as_array().unwrap().iter().map(|d| d["id"].clone()).find(|id| !ids.contains(id)).unwrap();
+    call(&engine, "index", json!({ "id": id }));
+    while call(&engine, "relate", json!({ "id": id }))["stage"] != "ready" {}
+    assert!(weave(&engine) > 3);
+    // Whoever is stopped at the same place each time is left out some day.
+    files.put("d.dsl", book(3, "").as_bytes()).unwrap();
+    let mut left = 0;
+    loop {
+        let engine = Engine::new(files.clone(), store.clone());
+        let id = call(&engine, "refresh", Value::Null).as_array().unwrap().iter().find(|d| d["path"] == "d.dsl").unwrap()["id"].clone();
+        call(&engine, "index", json!({ "id": id }));
+        while call(&engine, "relate", json!({ "id": id }))["stage"] != "ready" {}
+        if call(&engine, "weave", json!({}))["lang"].is_null() {
+            break;
+        }
+        left += 1;
+        assert!(left < 9);
+    }
+    assert_eq!(left, 5);
+}

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+**Related words across all dictionaries (trial, off by default)**
+- "Shared word network" compares all of your dictionaries and finds related words that none of them connects on its own, such as "Flug" for "fliegen". Less certain words are listed under "Possibly related". Turn it on under Dictionaries or in Settings → Side panel. It runs in the background, and your dictionaries stay prepared.
+
 ## 0.8.2
 
 **Side panel: all dictionaries together**

@@ -1,10 +1,11 @@
 <script lang="ts">
   // What dictionaries are prepared for besides looking words up: two things that do not depend on
-  // each other, each with a switch of its own and with what has become of it.
+  // each other, and what all of them know together, each with a switch of its own and with what has become of it.
   import { backend, type Dict } from './backend';
   import { number, t } from './i18n';
+  import { languageName } from './lang';
   import { cannot, failed, learnRead, now, over, read, wanted, wish, type Kind } from './prepare.svelte.ts';
-  import { prefs, tiedOn } from './settings.svelte.ts';
+  import { prefs, tiedOn, webOn } from './settings.svelte.ts';
 
   let { dicts }: { dicts: Dict[] } = $props();
 
@@ -21,6 +22,7 @@
     const size = number(Math.max(1, Math.round(some.reduce((n, d) => n + (d.texts ? 0 : d.size), 0) / 2e6)));
     return [
       row('related', t('prepRelated'), t('prepRelatedAbout'), tiedOn(), ready, (d) => read.has(d.id), over.related),
+      ...(tiedOn() && prefs.panelAllTied ? [web()] : []),
       row('texts', t('prepTexts'), t('prepTextsAbout', size), prefs.textsAhead, some, (d) => d.texts, some.every((d) => d.texts || cannot(d))),
     ];
   });
@@ -28,6 +30,13 @@
     wish(kind, on);
     // It takes long, so it will be left alone with it.
     if (on) backend.askToTell?.();
+  }
+  /** It is of all dictionaries, and comes after them. */
+  function web() {
+    const on = webOn(), part = now.kind === 'web' ? now.part : undefined;
+    const line = part !== undefined ? t('prepNow', `${Math.round(part * 100)}%${now.id ? `: ${languageName(now.id)}` : ''}`)
+      : !on ? t('prepWebAbout') : over.web ? t('prepAll') : t('prepWaits');
+    return { kind: 'web' as Kind, name: t('prepWeb'), on, part, lines: [line] };
   }
   /** `over`: nothing more will come. */
   function row(kind: Kind, name: string, about: string, on: boolean, all: Dict[], has: (d: Dict) => boolean, over: boolean) {
