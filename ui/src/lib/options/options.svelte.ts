@@ -101,6 +101,7 @@ export const options: Option[] = [
   { part: 'touch', head: 'headWord', name: 'setTap', about: 'setTapAbout', find: 'findTap', kind: 'toggle', key: 'tapWord' },
   { part: 'touch', head: 'headWord', name: 'setHoldTab', about: () => (prefs.holdTab ? 'setHoldTabOn' : 'setHoldTabOff'), find: 'findHold', kind: 'toggle', key: 'holdTab' },
   { part: 'touch', head: 'headWord', name: 'setSwipeTab', about: 'setSwipeTabAbout', find: 'findSwipe', kind: 'toggle', key: 'swipeTab' },
+  { part: 'touch', head: 'headWord', name: 'setSwipePhrase', about: 'setSwipePhraseAbout', find: 'findSwipe', when: () => prefs.swipeTab && !prefs.holdTab, kind: 'toggle', key: 'swipePhrase' },
   { part: 'touch', head: 'headGestures', name: 'setDouble', about: 'setDoubleAbout', find: 'findDouble', kind: 'toggle', key: 'doubleTap' },
   { part: 'touch', head: 'headGestures', name: 'setPinch', about: 'setPinchAbout', find: 'findScale', kind: 'choose', key: 'pinch', choices: () => [['one', t('pinchOne')], ['all', t('pinchAll')], ['', t('off')]] },
   { part: 'touch', head: 'headKeys', name: 'setVolume', about: 'setVolumeAbout', when: android, kind: 'toggle', key: 'volumeKeys' },

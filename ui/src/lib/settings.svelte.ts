@@ -197,6 +197,8 @@ const defaults = {
   pinch: 'one' as 'one' | 'all' | '',
   /** A swipe from a word, the way that closes the side panel, opens it in a new tab. Holding can select meanwhile. */
   swipeTab: false,
+  /** The same swipe from selected text opens all of it. */
+  swipePhrase: false,
   /** New tabs wait until they are chosen. */
   tabsBehind: true,
   /** Web pages about a word; its place in the address is %GDWORD%, as in GoldenDict. */

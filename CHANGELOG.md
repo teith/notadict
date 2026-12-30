@@ -16,6 +16,8 @@
 - "Search in articles" no longer says that it will take up 1 MB when all dictionaries are ready, and the estimate is now right for StarDict, DICT and EPWING dictionaries.
 - The Dictionaries screen now shows how much space the indexes take up. "Related words" and "Search in articles" can each be deleted for all dictionaries with one tap. This turns the feature off; turn it back on to prepare the dictionaries again.
 - Indexes take up much less space. The part that finds words inside phrases now goes only as deep as "Search inside phrases" is set to, and is compressed. If you use "Related words", which shows all phrases, it is only compressed. Your existing indexes are converted in the background after the update; dictionaries don't need to be indexed again. If you raise that setting, longer phrases appear in results once the indexes have been updated.
+**Articles**
+- You can open a whole phrase in a new tab with a swipe: select a few words, put your finger on them and swipe left. This is off by default: Settings → Touch and buttons → "Swipe from selected text to open all of it". Turn on the swipe from a word first.
 
 ## 0.8.2
 
