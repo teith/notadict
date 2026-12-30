@@ -18,6 +18,15 @@ export const update = $state({
   /** The settings are opened for it. */
   sought: false,
 });
+/** What is new, line by line, up to the table of files. Only as text: it comes from the internet. */
+export function newsOf({ notes }: Newer) {
+  const lines = notes.split(/\r?\n/).map((line) => line.trim());
+  const end = lines.findIndex((line) => line.startsWith('|'));
+  return (end < 0 ? lines : lines.slice(0, end)).filter(Boolean).map((line) => ({
+    kind: /^[-*] /.test(line) ? 'item' : /^(\*\*.*\*\*|#+ .*)$/.test(line) ? 'head' : '',
+    text: line.replace(/^([-*]|#+) /, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*\*|`/g, ''),
+  }));
+}
 const busy = () => update.state === 'looking' || update.state === 'loading';
 
 export async function look() {

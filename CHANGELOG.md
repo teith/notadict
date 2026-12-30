@@ -4,7 +4,7 @@
 
 **Updates**
 - The app checks GitHub for new versions once a day and tells you when there is one. You can turn this off in Settings → History and data → "Check for new versions", or check by hand there.
-- You can download and install a new version right in the app. Nothing is downloaded until you tap "Update". The app checks the file before installing it, and Android asks you to confirm. The first time, it also asks you to allow installs from notadict.
+- You can read what's new in a version, then download and install it right in the app. Nothing is downloaded until you tap "Update". The app checks the file before installing it, and Android asks you to confirm. The first time, it also asks you to allow installs from notadict.
 
 ## 0.8.2
 

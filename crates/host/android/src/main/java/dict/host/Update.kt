@@ -57,7 +57,7 @@ internal fun isNewer(a: String, b: String): Boolean {
     return false
 }
 
-/** `{ version, size, page }`, or nothing in it when this is the last version. */
+/** `{ version, size, page, notes }`, or nothing in it when this is the last version. */
 internal fun lookForUpdate(context: Context): JSObject {
     // Drafts and trial versions are never the latest one.
     val last = JSONObject(get(LATEST).use { it.body!!.string() })
@@ -78,7 +78,7 @@ internal fun lookForUpdate(context: Context): JSObject {
     val size = file.getLong("size")
     if (!url.startsWith("$REPO/download/") || !sha.startsWith("sha256:") || size !in 1..MOST) throw Exception("no file for this device")
     release = Release(url, size, sha.removePrefix("sha256:"))
-    return JSObject().put("version", version).put("size", size).put("page", "$REPO/tag/v$version")
+    return JSObject().put("version", version).put("size", size).put("page", "$REPO/tag/v$version").put("notes", last.optString("body"))
 }
 
 private fun hex(sum: MessageDigest) = sum.digest().joinToString("") { "%02x".format(java.util.Locale.ROOT, it) }
