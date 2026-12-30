@@ -209,7 +209,7 @@ fn files_go_with_their_dictionary() {
 #[test]
 fn phrases_with_the_word_far_inside() {
     let b = Book::new("en-ru.dsl", &dsl("English", "Russian", "water\n\tвода\na drop of water\n\tкапля\nbe in deep and very cold water\n\tбеда\nhot water\n\tкипяток\n"));
-    let size = |b: &Book| b.store.0.lock().unwrap().iter().find(|f| f.0.ends_with(".inner")).unwrap().1.len();
+    let size = |b: &Book| b.store.0.lock().unwrap().iter().find(|f| f.0.ends_with(".inner") && !f.0.contains("outlines")).unwrap().1.len();
     let short = size(&b);
     let b = b.ready();
     let all = "phrase: hot water, a drop of water, be in deep and very cold water";
