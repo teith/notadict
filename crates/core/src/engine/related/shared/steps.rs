@@ -15,7 +15,8 @@ const VERSION: u32 = 1;
 const TRIES: u32 = 5;
 /// So many words are looked at in one step, and so many where memory is short.
 const SOME: [usize; 2] = [60_000, 20_000];
-/// In bytes. With less than the first one nothing is begun, and with less than the second one memory is short.
+/// In bytes. With less than the first one nothing is begun and what was begun is given up, so that the system does not close
+/// the app, and with less than the second one memory is short.
 const FREE: [u64; 2] = [400 << 20, 1500 << 20];
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -151,6 +152,11 @@ impl Engine {
             json!({ "stage": "web", "done": ((w.done + part) / w.all).min(0.99), "lang": lang })
         };
         let short = self.store.free().map(|free| FREE.map(|least| free < least));
+        if short.is_some_and(|s| s[0]) && work.is_some() {
+            // The webs that are done stay.
+            *work = None;
+            return Ok(json!({ "stage": "later", "done": 0 }));
+        }
         let Some(w) = &mut *work else {
             if names.is_subset(&self.notes().seen) {
                 return Ok(json!({ "stage": "ready", "done": 1 }));
