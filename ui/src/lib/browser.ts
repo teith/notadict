@@ -67,6 +67,7 @@ export function browser(): Backend {
     reading: () => {},
     follow: () => {},
     volumeKeys: () => {},
+    tick: (how) => void navigator.vibrate?.({ light: 8, medium: 16, strong: 30 }[how]),
     busy: async () => true,
     openMain: () => {},
     close: () => {},

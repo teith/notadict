@@ -183,6 +183,8 @@ const defaults = {
   tabsAll: 'cards' as 'cards' | 'list',
   /** A finger that goes sideways over the buttons under an article leafs through tabs. */
   swipeTabs: true,
+  /** How strongly the phone ticks when another tab is under that finger; empty for not at all. */
+  tick: 'light' as '' | 'light' | 'medium' | 'strong',
   /** Icons of the dictionaries that have the word, in a row above the article or at the bottom. */
   dictIcons: '' as '' | 'top' | 'low',
   /** Their names stand beside the icons. */

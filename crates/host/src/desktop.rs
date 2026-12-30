@@ -213,6 +213,10 @@ impl<R: Runtime> Host<R> {
         Ok(())
     }
 
+    pub fn tick(&self, _how: &str) -> Result<(), String> {
+        Ok(())
+    }
+
     pub fn volume_keys(&self, _on: bool) -> Result<(), String> {
         Ok(())
     }

@@ -54,7 +54,7 @@ interface Common {
 export type Option = Common &
   (
     | { kind: 'toggle'; key: Of<boolean>; /** What is in force, when more than this one key decides. */ now?: () => boolean; set?: (on: boolean) => void }
-    | { kind: 'choose'; key: Of<Choice>; choices: () => (readonly [Choice, string])[]; /** What is in force, when it is not what was chosen. */ now?: () => Choice }
+    | { kind: 'choose'; key: Of<Choice>; choices: () => (readonly [Choice, string])[]; set?: (to: Choice) => void; /** What is in force, when it is not what was chosen. */ now?: () => Choice }
     /** Draws itself: one row of a card, or with `block` a card of its own under its name. */
     | { kind: 'view'; /* Takes `host: Host` if it needs the app. */ view: Component<any>; block?: boolean }
   );
@@ -111,6 +111,8 @@ export const options: Option[] = [
   { part: 'bars', head: 'tabs', name: 'setTabs', about: 'setTabsAbout', kind: 'choose', key: 'tabs', choices: () => [['strip', t('tabsStrip')], ['low', t('tabsLow')], ['cards', t('tabsCards')]] },
   { part: 'bars', head: 'tabs', name: 'setTabsList', about: 'setTabsListAbout', kind: 'choose', key: 'tabsAll', choices: () => [['cards', t('tabsAsCards')], ['list', t('tabsAsList')]] },
   { part: 'bars', head: 'tabs', name: 'setSwipeTabs', about: 'setSwipeTabsAbout', find: 'findSwipe', kind: 'toggle', key: 'swipeTabs' },
+  { part: 'bars', head: 'tabs', name: 'setTick', about: 'setTickAbout', when: () => android() && prefs.swipeTabs, kind: 'choose', key: 'tick', choices: () => [['', t('off')], ['light', t('tickLight')], ['medium', t('tickMedium')], ['strong', t('tickStrong')]],
+    set: (to) => { prefs.tick = to as typeof prefs.tick; if (prefs.tick) backend.tick(prefs.tick); } },
   { part: 'bars', head: 'tabs', name: 'setEachTab', about: 'setEachTabAbout', kind: 'toggle', key: 'eachTab' },
   { part: 'bars', head: 'tabs', name: 'setBehind', about: 'setBehindAbout', kind: 'toggle', key: 'tabsBehind' },
   { part: 'bars', head: 'headStrip', name: 'setDictIcons', about: 'setDictIconsAbout', kind: 'choose', key: 'dictIcons', choices: () => [['', t('off')], ['top', t('tabsStrip')], ['low', t('tabsLow')]] },

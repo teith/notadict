@@ -10,7 +10,7 @@
 - The app checks GitHub for new versions once a day and tells you when there is one. You can turn this off in Settings → History and data → "Check for new versions", or check by hand there.
 - You can download and install a new version right in the app. Nothing is downloaded until you tap "Update". The app checks the file before installing it, and Android asks you to confirm. The first time, it also asks you to allow installs from notadict.
 **Tabs**
-- Swipe across the buttons below an article to switch tabs. A preview above them shows where you will land: a quick swipe goes to the next tab, a longer one skips several, and going back to where you started cancels. Turn it off in Settings → Tabs and bars.
+- Swipe across the buttons below an article to switch tabs. A preview above them shows where you will land: a quick swipe goes to the next tab, a longer one skips several, and holding your finger at the edge of the screen keeps going, however many tabs are open. The phone gives a light tick for each tab; choose how strong, or turn it off. Turn it off in Settings → Tabs and bars.
 - The tab overview can be a list instead of cards. Switch with the button at the top of that screen.
 - Turning on "Related words" on the Dictionaries screen no longer turns the side panel back on if you have turned it off. The pop-up window can then still show related words.
 - "Search in articles" no longer says that it will take up 1 MB when all dictionaries are ready, and the estimate is now right for StarDict, DICT and EPWING dictionaries.

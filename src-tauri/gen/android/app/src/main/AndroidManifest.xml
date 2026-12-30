@@ -4,6 +4,9 @@
          see pictures.ts and updates.svelte.ts in ui/src/lib. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- The tick under a finger that goes over tabs, and when something is picked up to be moved. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
