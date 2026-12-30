@@ -36,7 +36,7 @@ struct Word {
     /// A web knows it.
     judged: bool,
 }
-/// What two words are compared by.
+/// What two words are compared by: how the webs have them.
 fn key(word: &str) -> String {
     net::letters(&fold(word)).map_or_else(|| fold(word), |l| String::from_utf16_lossy(&l))
 }
@@ -47,9 +47,10 @@ impl Asked {
     fn writes(&self, word: &str, ways: &[Marks], large: bool) -> Option<String> {
         let open = self.open.as_deref()?;
         let letters: Vec<u16> = word.encode_utf16().collect();
+        let word = net::plain(&letters);
         // "ß" is "ss" there.
         let sharp = word.contains("ss").then(|| word.replace("ss", "ß"));
-        for key in std::iter::once(word).chain(sharp.as_deref()) {
+        for key in std::iter::once(&word[..]).chain(sharp.as_deref()) {
             if !open.roots.filter.maybe(key) {
                 continue;
             }

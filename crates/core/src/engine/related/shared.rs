@@ -802,10 +802,10 @@ impl Engine {
             for r in row {
                 folded += r.forms.len();
                 if marks.is_some() {
-                    let _ = writeln!(apart, "{shown}\tfamily\t{}\t{}\t{:.4}", r.word, written(&r.word, &r.ways), r.likely);
+                    let _ = writeln!(apart, "{shown}\tfamily\t{}\t{}\t{:.4}", net::plain_text(&r.word), written(&r.word, &r.ways), r.likely);
                     continue;
                 }
-                let _ = write!(lines, "{w}\t{}\t{:.4}\t{:.4}", r.word, r.likely, r.place);
+                let _ = write!(lines, "{}\t{}\t{:.4}\t{:.4}", net::plain_text(w), net::plain_text(&r.word), r.likely, r.place);
                 r.x[1..].iter().for_each(|x| _ = write!(lines, "\t{x:.4}"));
                 lines.push('\n');
             }
@@ -829,8 +829,8 @@ impl Engine {
             }
             for o in row {
                 let _ = match marks {
-                    Some(_) => writeln!(apart, "{shown}\tsame\t{}\t{}\t{}", o.word, written(&o.word, &o.ways), o.languages),
-                    None => writeln!(lines, "{w}\t{}\t{}\t{}\t{}", o.word, o.languages, o.named as u8, o.sense),
+                    Some(_) => writeln!(apart, "{shown}\tsame\t{}\t{}\t{}", net::plain_text(&o.word), written(&o.word, &o.ways), o.languages),
+                    None => writeln!(lines, "{}\t{}\t{}\t{}\t{}", net::plain_text(w), net::plain_text(&o.word), o.languages, o.named as u8, o.sense),
                 };
             }
         }
@@ -897,7 +897,7 @@ fn kept_marks(t: &Tongue, text: &str) -> origins::Marks {
     for l in text.lines().skip(1) {
         let mut l = l.split('\t');
         let Some((of, name, rate)) = l.next().zip(l.next()).zip(l.next()).map(|((a, b), c)| (a, b, c)) else { continue };
-        let Some(of) = t.find(&of.encode_utf16().collect::<Vec<_>>()) else { continue };
+        let Some(of) = t.find(&net::coded(of).collect::<Vec<_>>()) else { continue };
         let item = *names.entry(name).or_insert_with(|| {
             out.names.push(name.to_string());
             out.names.len() as u32 - 1

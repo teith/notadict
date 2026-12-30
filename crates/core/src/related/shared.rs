@@ -110,7 +110,41 @@ pub fn hashed(word: &[u16]) -> u64 {
 /// The letters of a folded word as [`family::letters`], with "ss" for "ß" as Unicode has it for comparing: "Schloß" and "Schloss" are one
 /// word, and that "Maße" and "Masse" are two the [`Twins`] know.
 pub fn letters(fold: &str) -> Option<Vec<u16>> {
-    if fold.contains('ß') { family::letters(&fold.replace('ß', "ss")) } else { family::letters(fold) }
+    if fold.contains('ß') {
+        return family::letters(&fold.replace('ß', "ss"));
+    }
+    if fold.is_ascii() || !fold.encode_utf16().any(is_sign) {
+        return family::letters(fold);
+    }
+    let all: Vec<u16> = coded(fold).collect();
+    (all.len() <= LONG && fold.chars().all(|c| c.is_alphabetic() && c as u32 <= 0xffff)).then_some(all)
+}
+/// A sign of Chinese says as much as some letters do together. It takes as many places in the lists of words, and nothing else has to know
+/// of scripts: one sign that two words share is as good as a root of three letters.
+const SIGN: usize = 3;
+fn is_sign(c: u16) -> bool {
+    matches!(c, 0x3400..=0x9fff | 0xf900..=0xfaff)
+}
+/// A folded text as the lists have it.
+pub fn coded(fold: &str) -> impl Iterator<Item = u16> + '_ {
+    fold.encode_utf16().flat_map(|c| std::iter::repeat_n(c, if is_sign(c) { SIGN } else { 1 }))
+}
+/// The way back.
+pub fn plain(letters: &[u16]) -> String {
+    if !letters.iter().any(|c| is_sign(*c)) {
+        return String::from_utf16_lossy(letters);
+    }
+    let mut out = Vec::with_capacity(letters.len());
+    let mut i = 0;
+    while let Some(c) = letters.get(i) {
+        out.push(*c);
+        i += if is_sign(*c) { SIGN } else { 1 };
+    }
+    String::from_utf16_lossy(&out)
+}
+/// The same of a word of a [`super::web::Web`].
+pub fn plain_text(word: &str) -> String {
+    if word.is_ascii() { word.to_string() } else { plain(&word.encode_utf16().collect::<Vec<_>>()) }
 }
 
 /// Powers of the base of the hashes, and what undoes them.
@@ -1092,7 +1126,7 @@ impl Tongue {
         self.heads = heads;
     }
     pub fn text(&self, w: u32) -> String {
-        String::from_utf16_lossy(self.words.get(w as usize))
+        plain(self.words.get(w as usize))
     }
     /// How many dictionaries there are.
     pub(super) fn dicts(&self) -> f32 {
@@ -1921,6 +1955,13 @@ mod tests {
         assert_eq!((m.weight(0, 1), m.count(0, 1), m.count(0, 0), m.any(0, 1)), (1.5, 2, 3, true));
         let s = Stated::new([MEANING, FAMILY, MEANING].into_iter());
         assert_eq!([FAMILY, MEANING, FORM].map(|k| s.says(k)), [true, true, false]);
+    }
+
+    #[test]
+    fn signs_of_chinese_take_more_places() {
+        let of = |w: &str| letters(w).map(|l| (l.len(), plain(&l)));
+        assert_eq!(["学", "学生", "食へる", "はは", "flug", "schloß"].map(of), [Some((3, "学".into())), Some((6, "学生".into())), Some((5, "食へる".into())), None, Some((4, "flug".into())), Some((7, "schloss".into()))]);
+        assert_eq!((of("一衣帯水一衣帯水一衣帯水一衣"), of("学 生"), plain_text("電電電話話話")), (None, None, "電話".into()));
     }
 
     /// The teaching finds its columns by these names.

@@ -13,7 +13,7 @@
 use super::{
     families::Families,
     family::{mix, Map},
-    shared::{fill, share, Rows, Tongue},
+    shared::{coded, fill, share, Rows, Tongue},
 };
 use std::collections::HashMap;
 
@@ -106,7 +106,7 @@ impl Texts {
             let ids: Vec<u32> = names.into_iter().map(|name| {
                 *by.entry(name).or_insert_with(|| {
                     let letters = if name.chars().next().is_some_and(char::is_alphabetic) { name.chars().count().min(200) as u8 } else { 0 };
-                    let word = if letters > 0 { t.find(&name.encode_utf16().collect::<Vec<_>>()).unwrap_or(NONE) } else { NONE };
+                    let word = if letters > 0 { t.find(&coded(name).collect::<Vec<_>>()).unwrap_or(NONE) } else { NONE };
                     texts.all.push(Item { word, at: texts.text.len() as u32, letters, digit: name.starts_with(|c: char| c.is_ascii_digit()) });
                     texts.text += name;
                     texts.all.len() as u32 - 1
@@ -481,7 +481,7 @@ impl Origins {
         for b in pools.iter_mut().chain([&mut words]) {
             b.norms = fill(threads, b.at.len() - 1, |i| b.of(i as u32).iter().map(|(x, l)| (value(*l) * rare[*x as usize]).powi(2)).sum::<f32>().sqrt());
         }
-        let word = fill(threads, names.len(), |i| t.find(&names[i].encode_utf16().collect::<Vec<_>>()).unwrap_or(NONE));
+        let word = fill(threads, names.len(), |i| t.find(&coded(&names[i]).collect::<Vec<_>>()).unwrap_or(NONE));
         let [a, b] = pools;
         Origins { words, of: families.map(|f| f.of.clone()), families: [a, b], rare, word, names }
     }

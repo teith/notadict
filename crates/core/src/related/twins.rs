@@ -11,7 +11,7 @@
 
 use super::{
     family::{Words, LONG, SHORT},
-    shared::{fact, put_var, text_of, var, word_of, Kins, Voice},
+    shared::{coded, fact, plain, put_var, text_of, var, word_of, Kins, Voice},
 };
 use crate::fold;
 use std::collections::{HashMap, HashSet};
@@ -36,7 +36,7 @@ pub fn marks(word: &str, letters: &[u16]) -> Option<Marks> {
         let small = c.to_lowercase().next().unwrap_or(c);
         let bare = if small == 'ß' { "ss".to_string() } else { fold(small.encode_utf8(&mut [0; 4])) };
         let from = at;
-        for x in bare.encode_utf16() {
+        for x in coded(&bare) {
             if letters.get(at) != Some(&x) {
                 return None;
             }
@@ -60,7 +60,7 @@ pub fn written(word: &str, m: Marks) -> String {
     // "ß" stands for two letters.
     let sharp = |i: usize| mark(m, i) == 'ß' as u16;
     let letters = word.encode_utf16().enumerate().filter(|(i, _)| *i == 0 || !sharp(i - 1)).map(|(i, c)| Some(mark(m, i)).filter(|x| *x != 0).unwrap_or(c));
-    String::from_utf16_lossy(&letters.collect::<Vec<u16>>())
+    plain(&letters.collect::<Vec<u16>>())
 }
 
 /// Of more ways to write a word than that the rarest are left out.
