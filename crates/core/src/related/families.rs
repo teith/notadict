@@ -5,8 +5,14 @@
 //! And what two words share has to be the root of both: "nager" is in "retournage", but this one belongs to "tourner", "retour" and
 //! twenty others that have nothing of "nager".
 
-use super::shared::{fill, gather, knob, share, text_of, word_of, Kins, Masks, Pairs, Rows, Tongue, Voice, CROWD};
-use std::collections::HashMap;
+use super::{
+    deep::Source,
+    shared::{self, fill, gather, knob, share, text_of, word_of, Kins, Masks, Pairs, Rows, Tongue, Voice, CROWD},
+};
+use std::{
+    cmp::{Ordering, Reverse},
+    collections::HashMap,
+};
 
 /// Which words belong together. Every word is in one family, compounds in that of one of their parts.
 pub struct Families {
@@ -105,11 +111,17 @@ fn close(of: &mut [u32]) -> usize {
 }
 
 impl Families {
-    /// `least`: how likely relatives are that count, `dear`: see [`Net::settle`].
-    pub fn find(rows: &Rows, words: usize, least: f32, dear: f32, threads: usize) -> Families {
+    /// `least`: how likely relatives are that count, `dear`: see [`Net::settle`]. Two that so many dictionaries (`tested`) tell of
+    /// and have nothing in common for do not hold a family together, however much they look alike.
+    pub fn find(t: &Tongue, rows: &Rows, least: f32, dear: f32, tested: f32, threads: usize) -> Families {
+        let words = t.words.len();
+        let links = fill(threads, words, |w| {
+            let w = w as u32;
+            rows.of(w).zip(rows.hints(w)).take_while(|x| x.0 .1 >= least).filter(|((c, _), h)| h.numbers()[0] > 0.0 || t.masks.weight(w, *c) < tested).map(|x| x.0).collect::<Vec<_>>()
+        });
         let (mut at, mut to) = (vec![0u32; words + 1], Vec::new());
-        for w in 0..words {
-            to.extend(rows.of(w as u32).take_while(|x| x.1 >= least));
+        for (w, l) in links.into_iter().enumerate() {
+            to.extend(l);
             at[w + 1] = to.len() as u32;
         }
         let mut net = Net { at, to, size: vec![1.0; words] };
@@ -176,13 +188,13 @@ struct Told {
     any: f32,
     languages: f32,
 }
-/// What is known of two families, as the trees get it.
-pub const NAMES: [&str; 43] = [
-    "same", "fsum", "fbest", "fmany", "said", "text", "tbest", "tsecond", "overlap", "chance", "akin", "kin", "kbest", "langs2", "fboth", "fnone", "sizemin", "sizemax", "partmin", "partmax", "coremin", "coremax", "outmin", "outmax",
-    "openmin", "openmax", "rivalmin", "rivalmax", "allymin", "allymax", "strongmin", "strongmax", "ownmin", "ownmax", "heardmin", "heardmax", "lead", "piecemin", "piecemax", "p", "lone", "missing", "best_out",
+/// What is known of two families, as the trees get it, and then of two words with regard to them.
+pub const NAMES: [&str; 31] = [
+    "same", "fsum", "fbest", "fmany", "said", "text", "tbest", "tsecond", "overlap", "chance", "akin", "kin", "kbest", "langs2", "fboth", "fnone", "sizemin", "sizemax", "heardmin", "heardmax", "lead", "lone", "missing",
+    "partmin", "partmax", "ownmin", "ownmax", "coremin", "coremax", "outmin", "outmax",
 ];
+const PAIR: usize = 23;
 pub struct Kindred<'a> {
-    t: &'a Tongue,
     rows: &'a Rows,
     pub families: Families,
     links: Pairs<Link>,
@@ -192,16 +204,17 @@ pub struct Kindred<'a> {
     at: Vec<u32>,
     counts: Vec<(u16, f32)>,
     weights: Vec<f32>,
-    /// Letters of each word that most of its family have.
+    /// Letters of each word that most of its family have, and the best known word of each family.
     cores: Vec<u32>,
+    leads: Vec<u32>,
 }
 /// Relatives of a word that are looked at to see what others have in common with it.
 const MATES: usize = 24;
-const STRONG: f32 = 0.9;
+pub(super) const STRONG: f32 = 0.9;
 
 impl<'a> Kindred<'a> {
-    /// `all`: what each dictionary says, its weight, the number of the language that it leads to, and which texts are akin in that one.
-    pub fn new(t: &'a Tongue, rows: &'a Rows, families: Families, all: &[(&Voice, f32, usize, Vec<&Kins>)], threads: usize) -> Self {
+    /// `rows` have to be marked.
+    pub fn new(t: &'a Tongue, rows: &'a Rows, families: Families, all: &[Source], threads: usize) -> Self {
         let n = families.len();
         let of = &families.of;
         let mut between = gather(share(threads, of.len(), 1024, Vec::new, |out: &mut Vec<(u64, f32)>, w| {
@@ -258,17 +271,17 @@ impl<'a> Kindred<'a> {
         };
         let told = Pairs::new(n, || heard.chunk_by(|a, b| a.pair == b.pair).map(|r| ((r[0].pair >> 32) as u32, r[0].pair as u32, sum(r))));
         drop(heard);
-        let l = &t.letters;
         let cores = fill(threads, of.len(), |w| {
             let (mut sums, mut all) = ([0f32; 32], 0f32);
-            for (c, p) in rows.of(w as u32).filter(|x| of[x.0 as usize] == of[w]).take(MATES).take_while(|x| x.1 >= 0.5) {
-                let m = l.piece(l.code(t, w as u32), l.code(t, c)).bits();
+            for (_, p, piece) in rows.marked(w as u32).filter(|x| of[x.0 as usize] == of[w]).take(MATES).take_while(|x| x.1 >= 0.5) {
+                let m = piece.bits();
                 all += p;
                 (0..32).filter(|i| m >> i & 1 != 0).for_each(|i| sums[i] += p);
             }
             if all == 0.0 { ((1u64 << t.words.get(w).len().min(32)) - 1) as u32 } else { (0..32).filter(|i| sums[*i] >= 0.6 * all).fold(0, |b, i| b | 1 << i) }
         });
-        Kindred { t, rows, families, links, told, masks, at, counts, weights: all.iter().map(|x| x.1).collect(), cores }
+        let leads = fill(threads, n, |f| *families.words(f as u32).iter().max_by_key(|w| (t.known[**w as usize], Reverse(**w))).unwrap());
+        Kindred { rows, families, links, told, masks, at, counts, weights: all.iter().map(|x| x.1).collect(), cores, leads }
     }
     fn counts(&self, f: u32) -> &[(u16, f32)] {
         &self.counts[self.at[f as usize] as usize..self.at[f as usize + 1] as usize]
@@ -279,9 +292,9 @@ impl<'a> Kindred<'a> {
         let (mut i, mut j, mut sum) = (0, 0, 0.0);
         while i < x.len() && j < y.len() {
             match x[i].0.cmp(&y[j].0) {
-                std::cmp::Ordering::Less => i += 1,
-                std::cmp::Ordering::Greater => j += 1,
-                std::cmp::Ordering::Equal => {
+                Ordering::Less => i += 1,
+                Ordering::Greater => j += 1,
+                Ordering::Equal => {
                     sum += self.weights[x[i].0 as usize] * x[i].1.min(y[j].1);
                     (i, j) = (i + 1, j + 1);
                 }
@@ -289,97 +302,151 @@ impl<'a> Kindred<'a> {
         }
         sum
     }
-    fn heard(&self, f: u32) -> f32 {
-        self.counts(f).iter().map(|(s, n)| self.weights[*s as usize] * n).sum()
-    }
-    /// A word as others are laid beside it.
-    pub fn word(&self, w: u32) -> Own {
-        let mut by: HashMap<u32, (f32, f32)> = HashMap::new();
-        let mut to: HashMap<u32, f32> = HashMap::new();
-        for (c, p) in self.rows.of(w) {
-            let sum = by.entry(self.families.of[c as usize]).or_default();
-            (sum.0, sum.1) = (sum.0 + p, sum.1 + 1.0);
-            to.insert(c, p);
-        }
-        let strong = self.rows.of(w).take(MATES).take_while(|x| x.1 >= STRONG).map(|x| x.0).collect();
-        Own { word: w, by, to, strong }
-    }
-    /// What the relatives of `b` have to say of its being akin to `a`: how many are strong ones, how many of them are no relatives of `a`,
-    /// how much of what the two share belongs to those, and how much to relatives of both.
-    fn others(&self, a: &Own, b: &Own) -> [f32; 5] {
-        let l = &self.t.letters;
-        let y = l.code(self.t, b.word);
-        let m = l.piece(y, l.code(self.t, a.word)).bits();
-        let size = (m.count_ones() as f32).max(1.0);
-        let (mut n, mut open, mut rival, mut ally, mut out) = (0f32, 0f32, 0f32, 0f32, 0f32);
-        for r in b.strong.iter().filter(|r| **r != a.word) {
-            let akin = a.to.get(r).copied().unwrap_or(0.0);
-            let over = (l.piece(y, l.code(self.t, *r)).bits() & m).count_ones() as f32 / size;
-            n += 1.0;
-            open += (akin < 0.35) as u8 as f32;
-            rival += over * (1.0 - akin);
-            ally += over * akin;
-            out = out.max(over * (1.0 - akin));
-        }
-        let part = |x: f32| if n > 0.0 { x / n } else { -1.0 };
-        [n.ln_1p(), part(open), part(rival), part(ally), out]
-    }
-    pub fn numbers(&self, a: &Own, b: &Own) -> [f32; 43] {
-        let of = &self.families.of;
-        let (f, g) = (of[a.word as usize], of[b.word as usize]);
-        let p = a.to.get(&b.word).copied().unwrap_or(0.0);
+    /// The first of [`NAMES`], for two families.
+    fn pair(&self, f: u32, g: u32) -> [f32; PAIR] {
+        let heard = |f: u32| self.counts(f).iter().map(|(s, n)| self.weights[*s as usize] * n).sum::<f32>().ln_1p();
         let size = |f: u32| self.families.words(f).len() as f32;
-        let link = if f == g { Link::default() } else { self.links.get(f, g).unwrap_or_default() };
-        let x = if f == g { Told::default() } else { self.told.get(f, g).unwrap_or_default() };
-        let chance = if f == g { 0.0 } else { self.chance(f, g) };
-        let both = if f == g { 0.0 } else { self.masks.weight(f, g) };
-        // Whether others of the family of the one are akin to the other one.
-        let part = |x: &Own, g: u32, y: &Own| {
-            let n = size(g) - 1.0 - (of[x.word as usize] == g) as u8 as f32;
-            let sum = x.by.get(&g).map_or(0.0, |s| s.0) - x.to.get(&y.word).copied().unwrap_or(0.0);
-            if n > 0.0 { sum / n } else { -1.0 }
+        let ([s, z], [h, k]) = ([size(f), size(g)], [heard(f), heard(g)]);
+        let (link, x, chance, both, lead) = if f == g {
+            (Link::default(), Told::default(), 0.0, 0.0, 1.0)
+        } else {
+            let (v, w) = (self.leads[f as usize], self.leads[g as usize]);
+            let lead = self.rows.of(v).find(|x| x.0 == w).or_else(|| self.rows.of(w).find(|x| x.0 == v)).map_or(0.0, |x| x.1);
+            (self.links.get(f, g).unwrap_or_default(), self.told.get(f, g).unwrap_or_default(), self.chance(f, g), self.masks.weight(f, g), lead)
         };
-        let own = |x: &Own| {
-            let f = of[x.word as usize];
-            let n = size(f) - 1.0;
-            if n > 0.0 { x.by.get(&f).map_or(0.0, |s| s.0) / n } else { -1.0 }
-        };
-        let l = &self.t.letters;
-        let core = |x: &Own, y: &Own| {
-            let m = l.piece(l.code(self.t, x.word), l.code(self.t, y.word)).bits();
-            let core = self.cores[x.word as usize];
-            [(m & core).count_ones() as f32 / (core.count_ones() as f32).max(1.0), (m & !core).count_ones() as f32 / (m.count_ones() as f32).max(1.0), m.count_ones() as f32]
-        };
-        let both_ways = |x: f32, y: f32| [x.min(y), x.max(y)];
-        let ([c1, o1, m1], [c2, o2, m2]) = (core(a, b), core(b, a));
-        let ([n1, open1, rival1, ally1, out1], [n2, open2, rival2, ally2, out2]) = (self.others(a, b), self.others(b, a));
-        let [smin, smax] = both_ways(size(f), size(g));
-        let [pmin, pmax] = both_ways(part(a, g, b), part(b, f, a));
-        let [cmin, cmax] = both_ways(c1, c2);
-        let [omin, omax] = both_ways(o1, o2);
-        let [wmin, wmax] = both_ways(own(a), own(b));
-        let [hmin, hmax] = both_ways(self.heard(f), self.heard(g));
-        // The best known words of both.
-        let lead = |f: u32| *self.families.words(f).iter().max_by_key(|w| (self.t.known[**w as usize], std::cmp::Reverse(**w))).unwrap();
-        let (v, w) = (lead(f), lead(g));
-        let lead = if f == g { 1.0 } else { self.rows.of(v).find(|x| x.0 == w).or_else(|| self.rows.of(w).find(|x| x.0 == v)).map_or(0.0, |x| x.1) };
         #[rustfmt::skip]
         let x = [
-            (f == g) as u8 as f32, link.sum / (size(f) * size(g)), link.best, link.many.ln_1p(),
+            (f == g) as u8 as f32, link.sum / (s * z), link.best, link.many.ln_1p(),
             x.said.min(12.0), x.text.ln_1p(), x.best, x.second, x.many / (chance + 1.0), chance.ln_1p(), x.akin.min(12.0), x.kin.ln_1p(), x.kin_best, x.languages, both.min(20.0), (both - x.any).min(20.0),
-            smin.ln(), smax.ln(), pmin, pmax, cmin, cmax, omin, omax,
-            open1.min(open2), open1.max(open2), rival1.min(rival2), rival1.max(rival2), ally1.min(ally2), ally1.max(ally2), n1.min(n2), n1.max(n2),
-            wmin, wmax, hmin.ln_1p(), hmax.ln_1p(), lead, m1.min(m2), m1.max(m2), p, (smin == 1.0) as u8 as f32, (chance / (x.many + 0.5)).ln_1p(), out1.max(out2),
+            s.min(z).ln(), s.max(z).ln(), h.min(k), h.max(k), lead, (s.min(z) == 1.0) as u8 as f32, (chance / (x.many + 0.5)).ln_1p(),
         ];
         x
     }
 }
-/// A word with its relatives: how much is believed in those of each family, and which ones are sure.
-pub struct Own {
-    word: u32,
-    by: HashMap<u32, (f32, f32)>,
-    to: HashMap<u32, f32>,
-    strong: Vec<u32>,
+/// What is known of the letters that two words share: of either word a bit for each, and how likely the two were.
+pub struct Shared {
+    pub bits: [u32; 2],
+    pub p: f32,
+}
+/// How much is believed in the relatives of a word that each family has, for one word at a time.
+pub struct Sums {
+    of: u32,
+    all: Vec<f32>,
+    pairs: HashMap<u32, [f32; PAIR]>,
+}
+impl Kindred<'_> {
+    pub fn sums(&self) -> Sums {
+        Sums { of: 0, all: vec![0.0; self.families.len()], pairs: HashMap::new() }
+    }
+    /// Turns to a word.
+    pub fn turn(&self, sums: &mut Sums, w: u32) {
+        let of = &self.families.of;
+        self.rows.of(sums.of).for_each(|(c, _)| sums.all[of[c as usize] as usize] = 0.0);
+        self.rows.of(w).for_each(|(c, p)| sums.all[of[c as usize] as usize] += p);
+        sums.of = w;
+        sums.pairs.clear();
+    }
+    /// [`NAMES`] of the word that `sums` are turned to and another one.
+    pub fn numbers(&self, sums: &mut Sums, b: u32, shared: &Shared) -> [f32; NAMES.len()] {
+        let (a, of) = (sums.of, &self.families.of);
+        let (f, g) = (of[a as usize], of[b as usize]);
+        let of_two = *sums.pairs.entry(g).or_insert_with(|| self.pair(f, g));
+        // How much of the relatives of the other word belong to either family.
+        let (mut theirs, mut own) = (0f32, 0f32);
+        for (c, p) in self.rows.of(b) {
+            let h = of[c as usize];
+            theirs += if h == f { p } else { 0.0 };
+            own += if h == g { p } else { 0.0 };
+        }
+        let size = |f: u32| self.families.words(f).len() as f32;
+        // Whether others of the family of the one are akin to the other one.
+        let less = 1.0 + (f == g) as u8 as f32;
+        let part = |sum: f32, n: f32| if n > 0.0 { sum / n } else { -1.0 };
+        let (p, q) = (part(sums.all[g as usize] - shared.p, size(g) - less), part(theirs - shared.p, size(f) - less));
+        let (x, y) = (part(sums.all[f as usize], size(f) - 1.0), part(own, size(g) - 1.0));
+        let core = |w: u32, m: u32| {
+            let core = self.cores[w as usize];
+            [(m & core).count_ones() as f32 / (core.count_ones() as f32).max(1.0), (m & !core).count_ones() as f32 / (m.count_ones() as f32).max(1.0)]
+        };
+        let ([c, o], [d, r]) = (core(a, shared.bits[0]), core(b, shared.bits[1]));
+        let mut out = [0f32; NAMES.len()];
+        out[..PAIR].copy_from_slice(&of_two);
+        out[PAIR..].copy_from_slice(&[p.min(q), p.max(q), x.min(y), x.max(y), c.min(d), c.max(d), o.min(r), o.max(r)]);
+        out
+    }
+}
+
+/// What the sure relatives of two words have to say: how many there are, which part of them is no relative of the other word, how much of what
+/// the two share these have too, and how much relatives of both have; then how much the two share, how likely they are, and the relative of
+/// one that has most of it and is none of the other; and which part of those that some dictionary tells of beside the other word has a text in
+/// common with it, and how many these are: who is believed for his letters alone cannot speak for others.
+pub const MATED: [&str; 16] = ["openmin", "openmax", "rivalmin", "rivalmax", "allymin", "allymax", "strongmin", "strongmax", "piecemin", "piecemax", "p", "best_out", "vouchmin", "vouchmax", "vouchers", "vouchersmax"];
+/// A word with its sure relatives and the letters of it that each of them has, and where in its row each word is.
+pub struct Mates {
+    of: u32,
+    strong: Vec<(u32, u32)>,
+    /// One more than the place, up to 300.
+    at: Vec<u16>,
+}
+impl Mates {
+    pub fn new(words: usize) -> Mates {
+        Mates { of: 0, strong: vec![], at: vec![0; words] }
+    }
+    pub fn turn(&mut self, rows: &Rows, w: u32) {
+        rows.of(self.of).for_each(|(c, _)| self.at[c as usize] = 0);
+        self.strong.clear();
+        for (i, (c, p, piece)) in rows.marked(w).enumerate() {
+            self.at[c as usize] = i as u16 + 1;
+            if i < MATES && p >= STRONG {
+                self.strong.push((c, piece.bits()));
+            }
+        }
+        self.of = w;
+    }
+    /// How likely a word is akin, and the letters of the own word that it has.
+    pub fn find(&self, rows: &Rows, c: u32) -> Option<(f32, u32)> {
+        match self.at[c as usize] {
+            0 => None,
+            i => rows.marked(self.of).nth(i as usize - 1).map(|x| (x.1, x.2.bits())),
+        }
+    }
+    /// What two words share.
+    pub fn shared(&self, other: &Mates, t: &Tongue, rows: &Rows) -> Shared {
+        let l = &t.letters;
+        let bits = |x: &Mates, y: &Mates, found: Option<(f32, u32)>| found.map_or_else(|| l.piece(l.code(t, x.of), l.code(t, y.of)).bits(), |f| f.1);
+        let (one, two) = (self.find(rows, other.of), other.find(rows, self.of));
+        Shared { p: one.or(two).map_or(0.0, |f| f.0), bits: [bits(self, other, one), bits(other, self, two)] }
+    }
+    /// [`MATED`].
+    pub fn numbers(&self, other: &Mates, shared: &Shared, t: &Tongue, rows: &Rows, told: &Pairs<shared::Told>) -> [f32; MATED.len()] {
+        // What the relatives of `y` say of `x`.
+        let ask = |x: &Mates, y: &Mates, m: u32| {
+            let size = (m.count_ones() as f32).max(1.0);
+            let (mut n, mut open, mut rival, mut ally, mut out, mut asked, mut yes) = (0f32, 0f32, 0f32, 0f32, 0f32, 0f32, 0f32);
+            for (r, bits) in y.strong.iter().filter(|r| r.0 != x.of) {
+                let akin = match x.at[*r as usize] {
+                    0 => 0.0,
+                    i => rows.at(x.of, i as usize - 1),
+                };
+                let over = (bits & m).count_ones() as f32 / size;
+                n += 1.0;
+                open += (akin < 0.35) as u8 as f32;
+                rival += over * (1.0 - akin);
+                ally += over * akin;
+                out = out.max(over * (1.0 - akin));
+                if t.masks.any(x.of, *r) {
+                    asked += 1.0;
+                    yes += told.get(x.of, *r).is_some_and(|t| t.get(8) > 0.0) as u8 as f32;
+                }
+            }
+            let part = |x: f32, n: f32| if n > 0.0 { x / n } else { -1.0 };
+            [part(open, n), part(rival, n), part(ally, n), n.ln_1p(), out, part(yes, asked), asked.ln_1p()]
+        };
+        let (x, y) = (ask(self, other, shared.bits[1]), ask(other, self, shared.bits[0]));
+        let (min, max) = (|i: usize| x[i].min(y[i]), |i: usize| x[i].max(y[i]));
+        let [m, n] = shared.bits.map(|b| b.count_ones() as f32);
+        [min(0), max(0), min(1), max(1), min(2), max(2), min(3), max(3), m.min(n), m.max(n), shared.p, max(4), min(5), max(5), min(6), max(6)]
+    }
 }
 
 /// What one dictionary says of families: of pairs that have rows between them, how many texts it has for each, and which ones it tells of.

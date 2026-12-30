@@ -309,7 +309,7 @@ impl Masks {
         let of = |w: u32| &self.bits[w as usize * self.width..][..self.width];
         of(a).iter().zip(of(b)).map(|(a, b)| a & b)
     }
-    fn any(&self, a: u32, b: u32) -> bool {
+    pub(super) fn any(&self, a: u32, b: u32) -> bool {
         self.both(a, b).any(|x| x != 0)
     }
     fn count(&self, a: u32, b: u32) -> u32 {
@@ -1499,12 +1499,12 @@ impl Tongue {
         });
     }
 
-    /// Everything that may be akin to a word, with what is known of each.
-    pub fn look(&self, w: u32, told: &Pairs<Told>, f: &mut impl FnMut(Item)) {
+    /// Everything that may be akin to a word, with what is known of each. `wanted`: words that are of interest.
+    pub fn look(&self, w: u32, told: &Pairs<Told>, wanted: impl Fn(u32) -> bool, f: &mut impl FnMut(Item)) {
         let mut all = Vec::new();
         self.candidates(w, told, &mut all);
         let x = self.words.get(w as usize);
-        for c in &all {
+        for c in all.iter().filter(|c| wanted(c.word)) {
             let (score, pa, pb) = self.letters.of(self, w, c.word);
             let surprise = self.letters.surprise(score);
             let t = told.get(w, c.word);
@@ -1595,6 +1595,8 @@ struct Node {
     value: f32,
     next: [u32; 2],
 }
+/// Beyond these odds nothing changes any more.
+const CLEAR: f32 = 7.0;
 impl Trees {
     pub fn read(text: &str) -> Option<Trees> {
         let mut parts = text.split_ascii_whitespace();
@@ -1625,7 +1627,11 @@ impl Trees {
     /// The logarithm of the odds.
     pub fn odds(&self, x: &[f32]) -> f32 {
         let mut sum = self.base;
-        for root in &self.roots {
+        for (i, root) in self.roots.iter().enumerate() {
+            // What is this clear stays so.
+            if i & 31 == 0 && sum.abs() > CLEAR {
+                break;
+            }
             let mut n = &self.nodes[*root as usize];
             while n.of >= 0 {
                 n = &self.nodes[n.next[(x[n.of as usize] > n.value) as usize] as usize];
@@ -1646,7 +1652,8 @@ pub(super) fn step(p: f32) -> u8 {
     (((p / (1.0 - p)).ln() + 2.2) * 8.0).round().clamp(0.0, SURE as f32) as u8
 }
 pub(super) fn likely(step: u8) -> f32 {
-    1.0 / (1.0 + (2.2 - step as f32 / 8.0).exp())
+    static ALL: OnceLock<[f32; 64]> = OnceLock::new();
+    ALL.get_or_init(|| std::array::from_fn(|step| 1.0 / (1.0 + (2.2 - step as f32 / 8.0).exp())))[(step & SURE) as usize]
 }
 /// From here on it does not matter how likely relatives are, but how many dictionaries have them.
 pub(super) fn sure() -> f32 {
@@ -1775,6 +1782,10 @@ impl Rows {
     pub(super) fn hints(&self, w: u32) -> impl Iterator<Item = Hints> + '_ {
         self.to[self.places(w)].iter().map(|x| Hints((x >> (ID + 6)) as u8))
     }
+    /// How likely the relative at a place is.
+    pub(super) fn at(&self, w: u32, i: usize) -> f32 {
+        likely(SURE - less(self.to[self.places(w).start + i]) as u8)
+    }
     /// Words and how likely each is akin.
     pub fn of(&self, w: u32) -> impl Iterator<Item = (u32, f32)> + '_ {
         self.to[self.places(w)].iter().map(|x| (x & (WORDS as u32 - 1), likely(SURE - less(*x) as u8)))
@@ -1800,10 +1811,6 @@ fn less(x: u32) -> u32 {
 /// letters both have ("Haus" and "Tür" are both in "Haustür", but not in the same place); then whether the longer word
 /// begins or ends with the other one, which part of the shorter both begin with, how long that is, the [`Hints`], and what [`Laws`] say.
 pub const WAYS: [&str; 21] = ["p1", "best", "second", "sum", "ways", "inside", "over", "begins", "ends", "alike", "short", "voice", "rule", "vowels", "coda", "gain", "scarce", "rest", "own", "first", "last"];
-pub struct Far {
-    pub word: u32,
-    pub x: [f32; 21],
-}
 /// The ways from one word to another.
 #[derive(Clone, Copy, Default)]
 pub struct Ways {
@@ -1840,35 +1847,30 @@ impl Ways {
 /// So many relatives are asked for theirs, those that are likely enough by themselves; and the best way to new ones.
 pub(super) const ASKED: usize = 16;
 pub(super) const LIKELY: f32 = 0.3;
-pub(super) const NEW: f32 = 0.25;
+pub const NEW: f32 = 0.25;
 /// How likely two words are that no look has found.
 pub const UNSEEN: f32 = 0.03;
 pub(super) fn has(long: &[u16], short: &[u16]) -> bool {
     long.windows(short.len()).any(|s| s == short)
 }
 impl Tongue {
-    /// `rows` have to be marked.
-    pub fn further(&self, w: u32, rows: &Rows, laws: &Laws, ways: &mut Map<Ways>, f: &mut impl FnMut(Far)) {
+    /// The ways from a word to others through its nearest relatives. `rows` have to be marked. `wanted`: words that they are of interest for.
+    pub fn ways(&self, w: u32, rows: &Rows, ways: &mut Map<Ways>, wanted: impl Fn(u32) -> bool) {
         ways.clear();
         let l = &self.letters;
         for (m, p) in rows.of(w).take(ASKED).take_while(|x| x.1 >= LIKELY) {
             let mine = l.piece(l.code(self, m), l.code(self, w));
-            for (c, q, piece) in rows.marked(m).filter(|x| x.0 != w) {
+            for (c, q, piece) in rows.marked(m).filter(|x| x.0 != w && wanted(x.0)) {
                 ways.entry(c as u64).or_default().add(p * q, m, || mine.over(piece));
             }
         }
-        let x = self.words.get(w as usize);
-        let far = |c: u32, p: f32, hints: Hints, e: Ways| {
-            let (third, y) = (self.words.get(e.by as usize), self.words.get(c as usize));
-            let inside = if e.best > 0.0 { has(x, third) as u8 + has(y, third) as u8 } else { 0 };
-            Far { word: c, x: e.numbers(p, inside, hints, x, y, laws) }
-        };
-        for ((c, p), hints) in rows.of(w).zip(rows.hints(w)) {
-            f(far(c, p, hints, ways.remove(&(c as u64)).unwrap_or_default()));
-        }
-        for (c, e) in ways.iter().filter(|(_, e)| e.best >= NEW) {
-            f(far(*c as u32, UNSEEN, Hints::default(), *e));
-        }
+    }
+    /// [`WAYS`] of two words. `p`: how likely they were by themselves.
+    pub fn way(&self, w: u32, c: u32, p: f32, hints: Hints, e: Ways, laws: &Laws) -> [f32; 21] {
+        let (x, y) = (self.words.get(w as usize), self.words.get(c as usize));
+        let third = self.words.get(e.by as usize);
+        let inside = if e.best > 0.0 { has(x, third) as u8 + has(y, third) as u8 } else { 0 };
+        e.numbers(p, inside, hints, x, y, laws)
     }
     /// In how many of the dictionaries a word is, and how many of the sources say something of it, both as parts.
     pub(super) fn heard_of(&self, w: u32) -> [f32; 2] {

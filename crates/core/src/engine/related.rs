@@ -897,6 +897,41 @@ impl Engine {
         }))
     }
 
+    /// For experiments: the text of every article, a line for each: its first entry, the folded word, the text.
+    pub(super) fn dump_texts(&self, id: &str, path: &str) -> Result<Value> {
+        use std::io::Write;
+        let (info, live) = self.live(id)?;
+        let open = self.open_related(&info, &live);
+        let mut all: Vec<(Place, u32)> = vec![];
+        live.words().places(|n, loc| all.push((loc, n)))?;
+        all.sort_unstable();
+        let mut out = flate2::write::GzEncoder::new(std::io::BufWriter::new(std::fs::File::create(path)?), flate2::Compression::fast());
+        let mut many = 0;
+        for card in all.chunk_by(|a, b| a.0 == b.0) {
+            let main = open.as_ref().and_then(|o| card.iter().find(|d| o.roots.mains.has(d.1))).unwrap_or(&card[0]).1;
+            let Some(e) = live.words().get(main)? else { continue };
+            if let Ok(Article::Html(html)) = live.dict()?.article(&e.word, card[0].0) {
+                // Folded words and signs, with spaces between them.
+                let (text, mut line) = (crate::text::plain(&html), String::new());
+                let mut rest = &text[..];
+                while let Some(c) = rest.chars().next() {
+                    let word = |c: char| crate::fold::is_word(c) || unicode_normalization::char::is_combining_mark(c);
+                    let end = if word(c) { rest.find(|c| !word(c)).unwrap_or(rest.len()) } else { c.len_utf8() };
+                    let item = if word(c) { fold(&rest[..end]) } else if c == '\n' { "\u{b6}".into() } else { c.to_string() };
+                    if !item.trim().is_empty() {
+                        line.push(' ');
+                        line += &item;
+                    }
+                    rest = &rest[end..];
+                }
+                let _ = writeln!(out, "{main}\t{}\t{}", bare(&e.fold), line.trim_start());
+                many += 1;
+            }
+        }
+        out.finish()?.flush()?;
+        Ok(json!({ "articles": many }))
+    }
+
     /// Words that belong together with a word, in groups. `roots` and `ties` tell which
     /// files were there: without them some groups are missing.
     pub(super) fn related(&self, id: &str, word: &str) -> Result<Value> {

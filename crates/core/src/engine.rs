@@ -601,6 +601,7 @@ impl Engine {
             "related_ready" => Ok(self.related_ready()),
             // For experiments.
             "dump" => self.dump(s("id"), s("path")),
+            "dump_texts" => self.dump_texts(s("id"), s("path")),
             "web" => self.web(args),
             "weave" => self.weave_step(args["again"] == true),
             "said" => Ok(json!(related::SAID.lock().unwrap().replace(vec![]))),

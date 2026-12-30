@@ -5,6 +5,7 @@
 //! `shared letters <dump> <plan> <words> <out>`: what the letters alone tell of pairs of words in a joined list;
 //! `shared prepare <folder> <cache> [--mode=<0|1|2>] [--part=<i>/<n>]`: makes the files of all dictionaries and tells what that costs: 0 as the app
 //! does, 1 with texts that a single article has, 2 with the texts themselves;
+//! `shared texts <folder> <cache> <out> <name>…`: the texts of all articles of some dictionaries;
 //! `shared dicts <folder> <cache> <out>`: only the languages of the dictionaries, as `dump` writes them, for owndicts.py;
 //! `shared weave <folder> <cache> <word>…`: the webs as the app makes them, and its lists before and after.
 //!
@@ -133,11 +134,12 @@ fn main() {
         ["prepare", dir, cache] => prepare(dir, cache, flag("--mode").map_or(0, |m| m.parse().unwrap()), part_of(flag("--part"))),
         ["letters", dump, plan, words, out] => letters_of(Path::new(dump), plan, words, Path::new(out)),
         ["dicts", dir, cache, out] => dicts(dir, cache, Path::new(out)),
+        ["texts", dir, cache, out, ..] => texts(dir, cache, Path::new(out), &rest[4..]),
         ["web", dir, cache, dicts, out] => web(dir, cache, dicts, out, &flag),
         ["near", file, models, ..] => near(file, models, &rest[3..]),
         ["weave", dir, cache, ..] => weave(dir, cache, &rest[3..]),
         ["pieces", words, pairs, out] => pieces(words, pairs, out),
-        _ => panic!("shared dump|ask|prepare|letters|web|near|weave|pieces …"),
+        _ => panic!("shared dump|ask|prepare|letters|texts|web|near|weave|pieces …"),
     }
 }
 
@@ -423,7 +425,6 @@ fn web(dir: &str, cache: &str, dicts: &str, out: &str, flag: &dyn Fn(&str) -> Op
     let told = call(&e, "web", json!({ "dicts": of, "langs": langs, "asked": flag("--asked"), "models": flag("--models"), "rounds": flag("--rounds").map_or(1, |n| n.parse::<u64>().unwrap()), "threads": threads, "out": out, "who": flag("--who") }));
     println!("{told}");
 }
-/// Makes the webs as the app does, and shows its lists of some words before and after.
 fn dicts(dir: &str, cache: &str, out: &Path) {
     std::fs::create_dir_all(out).unwrap();
     let all = call(&engine(dir, cache), "refresh", Value::Null);
@@ -434,6 +435,26 @@ fn dicts(dir: &str, cache: &str, out: &Path) {
         std::fs::write(out.join(format!("{}.meta.json", names[d["id"].as_str().unwrap()])), meta.to_string()).unwrap();
     }
 }
+/// The texts of all articles of some dictionaries, several at a time.
+fn texts(dir: &str, cache: &str, out: &Path, wanted: &[&str]) {
+    std::fs::create_dir_all(out).unwrap();
+    let e = engine(dir, cache);
+    let names = names_of(&call(&e, "refresh", Value::Null));
+    let all: Vec<(&String, &String)> = names.iter().filter(|(_, name)| wanted.contains(&&name[..])).collect();
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+            s.spawn(|| {
+                while let Some((id, name)) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let t = Instant::now();
+                    let told = call(&e, "dump_texts", json!({ "id": id, "path": out.join(format!("{name}.texts.gz")) }));
+                    println!("{name}: {told}, {:.1} s", t.elapsed().as_secs_f64());
+                }
+            });
+        }
+    });
+}
+/// Makes the webs as the app does, and shows its lists of some words before and after.
 fn weave(dir: &str, cache: &str, words: &[&str]) {
     let e = engine(dir, cache);
     call(&e, "refresh", Value::Null);

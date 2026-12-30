@@ -9,6 +9,7 @@
 //! [`read`] goes through the page of an article once and finds all of them. It never
 //! guesses words: whatever it takes for one has to be `known`, a headword.
 
+pub mod deep;
 pub mod families;
 pub mod family;
 pub mod forms;
@@ -20,6 +21,7 @@ pub mod roots;
 pub mod same;
 pub mod says;
 pub mod shared;
+pub mod stretch;
 pub mod ties;
 pub mod twins;
 pub mod web;

@@ -4,12 +4,13 @@
 
 use super::*;
 use crate::related::{
-    families::{self, Families, Kindred},
+    deep::{self, Deep},
+    families::Families,
     forms::{self, NONE},
     laws::Laws,
     same::{self, Same},
     says::Says,
-    shared::{self as net, done, fact, fill, gather, share, text_of, Far, Hint, Item, Keys, Kins, Masks, Pairs, Rows, Tongue, Trees, Voice},
+    shared::{self as net, done, fact, fill, gather, share, text_of, Hint, Item, Keys, Kins, Masks, Pairs, Rows, Tongue, Trees, Voice},
     twins::{self, Goes, Marks, Spelled, Twins},
     web::{self, Web},
 };
@@ -558,7 +559,7 @@ impl Engine {
             let mut next = Akins::new();
             for lang in langs.iter().filter(|l| akin.contains_key(**l)) {
                 let Some(r) = self.prepare(&dicts, lang, &akin, false, threads) else { continue };
-                if let (_, Some(rows)) = self.weave(&r, lang, &akin, [1, 2, 3].map(|n| models(*lang, n)), &[], None, threads)? {
+                if let (_, Some(rows)) = self.weave(&r, lang, &akin, [1, 2, 3, 4].map(|n| models(*lang, n)), &[], None, threads)? {
                     next.insert(lang.to_string(), self.akin_of(&r.tongue, &rows, threads));
                 }
             }
@@ -577,7 +578,15 @@ impl Engine {
                 Some((written.unwrap_or(&bare).to_string(), bare.clone(), written.map(|w| twins::marks(w, &of).unwrap_or(0))))
             }).collect();
             let asked: Vec<Wanted> = asked.into_iter().collect();
-            let made = self.weave(&r, lang, &akin, [1, 2, 3].map(|n| models(lang, n)), &asked, Some((&dicts[..], out)), threads)?.0;
+            // Where a second word stands beside it only this pair is written.
+            let id = |w: &str| net::letters(&fold(w)).and_then(|w| r.tongue.find(&w));
+            let only: HashSet<u64> = words.lines().filter_map(|l| {
+                let mut l = l.split('\t');
+                let (of, a, b) = (l.next()?, l.next()?, l.next()?);
+                if of != lang { return None }
+                Some(pair(id(a)?, id(b)?))
+            }).collect();
+            let made = self.weave(&r, lang, &akin, [1, 2, 3, 4].map(|n| models(lang, n)), &asked, Some((&dicts[..], out, &only)), threads)?.0;
             told.push(json!({ "lang": lang, "words": r.tongue.words.len(), "sources": r.all.len(), "made": made }));
         }
         Ok(json!(told))
@@ -622,7 +631,7 @@ impl Engine {
 
     /// Both looks at all words of a language. Without `to`, all dictionaries and a folder, nothing is written.
     #[allow(clippy::too_many_arguments)]
-    fn weave(&self, r: &Ready, lang: &str, akin: &Akins, [one, two, three]: [Option<Trees>; 3], asked: &[Wanted], to: Option<(&[Of], &Path)>, threads: usize) -> Result<(Value, Option<Rows>)> {
+    fn weave(&self, r: &Ready, lang: &str, akin: &Akins, [one, two, three, four]: [Option<Trees>; 4], asked: &[Wanted], to: Option<(&[Of], &Path, &HashSet<u64>)>, threads: usize) -> Result<(Value, Option<Rows>)> {
         let (t, n) = (&r.tongue, r.tongue.words.len());
         let ids: BTreeSet<u32> = asked.iter().filter_map(|w| t.find(&w.1.encode_utf16().collect::<Vec<_>>())).collect();
         // A pair with a word asked for may be found by the other one.
@@ -636,7 +645,7 @@ impl Engine {
             told = self.told_of(r, lang, akin, &among, threads);
             let found = share(threads, among.len(), 64, Seen::default, |(pairs, sheet), w| {
                 let w = among.start + w as u32;
-                t.look(w, &told, &mut |item| {
+                t.look(w, &told, |_| true, &mut |item| {
                     let p = one.as_ref().map(|m| m.part(&item.x));
                     if let Some(p) = p.filter(|p| *p >= believed) {
                         pairs.push(Rows::pack(w, item.word, p, item.hints));
@@ -663,26 +672,28 @@ impl Engine {
             first.mark(t, threads);
         }
         done(&format!("{lang}: {} relatives after the first look", first.len()));
-        if let Some((_, out)) = to.filter(|_| net::knob("families", 0.0) > 0.0) {
-            let f = Families::find(&first, n, net::knob("fleast", 0.35), net::knob("dear", 0.3), threads);
+        if let Some(trees) = four.filter(|_| parts == 1) {
+            for _ in 0..net::knob("again", 1.0) as usize {
+                first = again(t, &first, &told, &sources(r, lang, akin), &trees, threads);
+                done(&format!("{lang}: {} relatives after another one", first.len()));
+            }
+        }
+        if let Some((_, out, _)) = to.filter(|_| net::knob("families", 0.0) > 0.0) {
+            let f = Families::find(t, &first, net::knob("fleast", 0.35), net::knob("dear", 0.45), net::knob("tested", 1.0), threads);
             done(&format!("{lang}: {} families of {n} words, the largest of {}", f.len(), (0..f.len()).map(|i| f.words(i as u32).len()).max().unwrap_or(0)));
             std::fs::write(out.join(format!("{lang}.families")), (0..n).fold(String::new(), |all, w| all + &t.text(w as u32) + "\t" + &f.of[w].to_string() + "\n"))?;
         }
+        if let Some((_, out, _)) = to.filter(|_| net::knob("rows", 0.0) > 0.0) {
+            let least = net::knob("rows", 0.0);
+            let lines = share(threads, n, 1024, String::new, |s, w| {
+                rows_of(&first, w as u32, least).for_each(|(c, p)| _ = writeln!(s, "{}\t{}\t{p:.3}", t.text(w as u32), t.text(c)));
+            });
+            std::fs::write(out.join(format!("{lang}.rows")), lines.concat())?;
+        }
         if one.is_none() || two.is_none() {
-            if let Some((_, out)) = to.filter(|_| parts == 1) {
-                let names = names_of(r);
-                let kindred = one.is_some().then(|| {
-                    let f = Families::find(&first, n, net::knob("fleast", 0.35), net::knob("dear", 0.45), threads);
-                    done(&format!("{lang}: {} families", f.len()));
-                    let all: Vec<(&Voice, f32, usize, Vec<&Kins>)> = r.all.iter().filter(|a| a.weight >= COUNTS).map(|a| {
-                        let of = akin.get(&a.to[..]).map(|k| &k.said).into_iter().chain(akin.get(lang).filter(|_| a.own).map(|k| &k.named)).collect();
-                        (&a.voice, a.weight, names.binary_search(&&a.to[..]).unwrap(), of)
-                    }).collect();
-                    let k = Kindred::new(t, &first, f, &all, threads);
-                    done(&format!("{lang}: it is known what families have in common"));
-                    k
-                });
-                sheets(t, lang, &told, &first, kindred.as_ref(), sheet, &ids.iter().copied().collect::<Vec<_>>(), out, threads)?;
+            if let Some((_, out, only)) = to.filter(|_| parts == 1) {
+                let deep = one.is_some().then(|| Deep::new(t, &first, &told, &sources(r, lang, akin), threads));
+                sheets(t, lang, &told, deep, sheet, &ids.iter().copied().collect::<Vec<_>>(), only, out, threads)?;
                 done(&format!("{lang}: its sheet is written"));
             }
             return Ok((json!({ "first": first.len() }), None));
@@ -691,7 +702,7 @@ impl Engine {
 
         // The second one, through a third word, is taken when a word is asked for.
         let two = two.unwrap();
-        let Some((dicts, out)) = to else { return Ok((Value::Null, Some(first))) };
+        let Some((dicts, out, _)) = to else { return Ok((Value::Null, Some(first))) };
         let file = self.file(r, lang, akin, dicts, &first, threads);
         std::fs::write(out.join(format!("{lang}.web")), &file)?;
         // To see what the lists lack.
@@ -756,6 +767,10 @@ impl Engine {
     }
 }
 
+/// Relatives of a word that come behind it in the list.
+fn rows_of(rows: &Rows, w: u32, least: f32) -> impl Iterator<Item = (u32, f32)> + '_ {
+    rows.of(w).take_while(move |x| x.1 >= least).filter(move |x| x.0 > w)
+}
 /// The languages that the sources lead to, in order.
 fn names_of(r: &Ready) -> Vec<&str> {
     r.all.iter().map(|a| &a.to[..]).collect::<BTreeSet<_>>().into_iter().collect()
@@ -797,56 +812,108 @@ fn goes(r: &Ready, lang: &str, rows: &Rows, same: &Same, akin: &Akins, threads: 
     Goes::new(&t.words, &t.twins, near, gather(votes))
 }
 
-/// What the trees learn from: a line for each pair of a word asked for, with numbers beside it.
+/// Another look at the relatives that the first one has found, now that it is known what families have in common.
+fn again(t: &Tongue, rows: &Rows, told: &Pairs<net::Told>, all: &[deep::Source], trees: &Trees, threads: usize) -> Rows {
+    let n = t.words.len();
+    let mut deep = Deep::new(t, rows, told, all, threads);
+    deep.share(&|w| rows.of(w as u32).filter(|x| x.0 as usize > w).map(|x| (w as u32, x.0)).collect(), n, threads);
+    let believed = net::knob("first", FIRST);
+    let found = share(threads, n, 64, || (Vec::new(), deep.sides(), Vec::<u32>::new()), |(pairs, sides, row), w| {
+        let w = w as u32;
+        row.clear();
+        row.extend(rows.of(w).map(|x| x.0));
+        if row.is_empty() {
+            return;
+        }
+        row.sort_unstable();
+        let there = |c: u32| row.binary_search(&c).is_ok();
+        deep.turn(sides, w, there);
+        t.look(w, told, there, &mut |item| {
+            let p = trees.part(&deep.numbers(sides, w, &item));
+            if p >= believed {
+                pairs.push(Rows::pack(w, item.word, p, item.hints));
+            }
+        });
+    });
+    drop(deep);
+    let mut rows = Rows::new(t, gather(found.into_iter().map(|f| f.0).collect()), net::knob("keep", KEEP) as usize, threads);
+    rows.mark(t, threads);
+    rows
+}
+/// What each dictionary says of a language, with what its texts are akin to.
+fn sources<'a>(r: &'a Ready, lang: &str, akin: &'a Akins) -> Vec<deep::Source<'a>> {
+    let names = names_of(r);
+    r.all.iter().filter(|a| a.weight >= COUNTS).map(|a| {
+        let of = akin.get(&a.to[..]).map(|k| &k.said).into_iter().chain(akin.get(lang).filter(|_| a.own).map(|k| &k.named)).collect();
+        (&a.voice, a.weight, names.binary_search(&&a.to[..]).unwrap(), of)
+    }).collect()
+}
+/// What the trees learn from: a line for each pair of a word asked for, with numbers beside it. `only`: these pairs alone, if there are any.
 #[allow(clippy::too_many_arguments)]
-fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, first: &Rows, kindred: Option<&Kindred>, sheet: HashMap<u64, Item>, asked: &[u32], out: &Path, threads: usize) -> Result<()> {
-    let ways = kindred.is_some();
-    let laws = if ways { Laws::learn(t, first, threads) } else { Laws::default() };
+fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, mut deep: Option<Deep>, sheet: HashMap<u64, Item>, asked: &[u32], only: &HashSet<u64>, out: &Path, threads: usize) -> Result<()> {
+    // Only which pairs there are.
+    let bare = net::knob("bare", 0.0) > 0.0;
     let mut by: HashMap<u32, Vec<u32>> = HashMap::new();
     for key in sheet.keys() {
         let (a, b) = ((key >> 32) as u32, *key as u32);
         by.entry(a).or_default().push(b);
         by.entry(b).or_default().push(a);
     }
-    let parts = share(threads, asked.len(), 1, || (vec![], Default::default()), |(parts, kept), i| {
+    let wanted = |w: u32, c: u32| only.is_empty() || only.contains(&pair(w, c));
+    // The pairs come first, for what they share has to be known.
+    let mut found = share(threads, asked.len(), 1, || (vec![], deep.as_ref().map(Deep::sides)), |(parts, sides), i| {
         let w = asked[i];
-        let mut far: HashMap<u32, [f32; 21]> = HashMap::new();
-        if ways {
-            t.further(w, first, &laws, kept, &mut |f: Far| _ = far.insert(f.word, f.x));
+        let mut all: Vec<(u32, f32, f32)> = by.get(&w).into_iter().flatten().copied().filter(|c| wanted(w, *c)).map(|c| (c, 0.0, 0.0)).collect();
+        if let Some((d, s)) = deep.as_ref().zip(sides.as_mut()) {
+            d.turn(s, w, |c| wanted(w, c));
+            all.extend(d.ways(s).filter(|x| x.1 > net::UNSEEN || x.2 >= net::NEW));
         }
-        let mut all = by.get(&w).cloned().unwrap_or_default();
-        all.extend(far.keys());
-        all.sort_unstable();
-        all.dedup();
+        all.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.2.total_cmp(&a.2)));
+        all.dedup_by_key(|x| x.0);
+        parts.push((i, all));
+    }).into_iter().flat_map(|p| p.0).collect::<Vec<_>>();
+    found.sort_by_key(|p| p.0);
+    if let Some(d) = deep.as_mut().filter(|_| !bare) {
+        d.share(&|i| found[i].1.iter().map(|c| (asked[found[i].0], c.0)).collect(), found.len(), threads);
+    }
+    let parts = share(threads, found.len(), 1, || (Vec::new(), deep.as_ref().map(Deep::sides)), |(parts, sides), i| {
+        let (at, all) = &found[i];
+        let w = asked[*at];
         let (mut lines, mut numbers) = (String::new(), Vec::<u8>::new());
-        let own = kindred.map(|k| k.word(w));
-        for c in all {
+        if let Some((d, s)) = deep.as_ref().zip(sides.as_mut()).filter(|_| !bare) {
+            d.turn(s, w, |c| all.binary_search_by_key(&c, |x| x.0).is_ok());
+        }
+        for (c, p, best) in all.iter().copied() {
+            if bare {
+                let _ = writeln!(lines, "{}\t{}\t{p:.3}\t{best:.3}", t.text(w), t.text(c));
+                continue;
+            }
             let new;
             let item = match sheet.get(&pair(w, c)) {
-                Some(x) => x,
+                // It may have been seen from the other side.
+                Some(i) => &Item { word: c, from: i.from, x: i.x, hints: i.hints },
                 None => {
                     new = t.judge(w, c, told);
                     &new
                 }
             };
             let _ = writeln!(lines, "{}\t{}\t{}", t.text(w), t.text(c), item.from);
-            item.x.iter().for_each(|x| numbers.extend(x.to_le_bytes()));
-            if ways {
-                // Those that no list has are not believed in.
-                let [x, y] = [w, c].map(|w| t.words.get(w as usize));
-                let known = far.get(&c).copied().unwrap_or_else(|| net::Ways::default().numbers(net::UNSEEN, 0, net::Hints::default(), x, y, &laws));
-                known.iter().for_each(|x| numbers.extend(x.to_le_bytes()));
-            }
-            if let (Some(k), Some(own)) = (kindred, &own) {
-                k.numbers(own, &k.word(c)).iter().for_each(|x| numbers.extend(x.to_le_bytes()));
+            let mut put = |x: &[f32]| x.iter().for_each(|x| numbers.extend(x.to_le_bytes()));
+            match deep.as_ref().zip(sides.as_mut()) {
+                Some((d, s)) => put(&d.numbers(s, w, item)),
+                None => put(&item.x),
             }
         }
         parts.push((i, lines, numbers));
     });
-    let mut parts: Vec<(usize, String, Vec<u8>)> = parts.into_iter().flat_map(|p| p.0).collect();
+    let parts: Vec<Vec<_>> = parts.into_iter().map(|p| p.0).collect();
+    let mut parts: Vec<(usize, String, Vec<u8>)> = parts.into_iter().flatten().collect();
     parts.sort_by_key(|p| p.0);
     std::fs::write(out.join(format!("{lang}.tsv")), parts.iter().map(|p| &p.1[..]).collect::<String>())?;
+    if bare {
+        return Ok(());
+    }
     std::fs::write(out.join(format!("{lang}.x")), parts.iter().map(|p| &p.2[..]).collect::<Vec<_>>().concat())?;
-    let names = net::NAMES.iter().chain(net::WAYS.iter().filter(|_| ways)).chain(families::NAMES.iter().filter(|_| ways)).fold(String::new(), |all, n| all + n + "\n");
-    Ok(std::fs::write(out.join("names"), names)?)
+    let names = if deep.is_some() { deep::names() } else { net::NAMES.iter().map(|n| n.to_string()).collect() };
+    Ok(std::fs::write(out.join("names"), names.join("\n") + "\n")?)
 }
