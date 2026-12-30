@@ -1,21 +1,22 @@
 //! All that is known of two words once the first look has been taken: what the dictionaries say of them, the ways between them, what their
-//! families have in common, who speaks for them, and who else has the letters that they share.
+//! families have in common, who speaks for them, who else has the letters that they share, and what is stated of their origins.
 
 use super::{
     families::{self, Families, Kindred, Mates, Sums},
     family::Map,
     laws::Laws,
-    shared::{self as net, done, Hints, Item, Kins, Pairs, Rows, Told, Tongue, Voice, Ways},
+    origins::{self, Origins},
+    shared::{self as net, done, Hints, Item, Kins, Rows, Tongue, Voice, Ways},
     stretch::{self, Stretches},
 };
 
 /// What the trees get: [`net::NAMES`], [`net::WAYS`], [`families::NAMES`] of close families and of wide ones, [`families::MATED`], two numbers of
-/// silence, and [`stretch::NAMES`].
-pub const NUMBERS: usize = net::NUMBERS + net::WAYS.len() + 2 * families::NAMES.len() + families::MATED.len() + 2 + stretch::NAMES.len();
+/// silence, [`stretch::NAMES`] and [`origins::NAMES`].
+pub const NUMBERS: usize = net::NUMBERS + net::WAYS.len() + 2 * families::NAMES.len() + families::MATED.len() + 2 + stretch::NAMES.len() + origins::NAMES.len();
 pub fn names() -> Vec<String> {
     let mut names: Vec<String> = net::NAMES.iter().chain(&net::WAYS).chain(&families::NAMES).map(|n| n.to_string()).collect();
     names.extend(families::NAMES.iter().map(|n| format!("{n}.1")));
-    names.extend(families::MATED.iter().chain(&["silent", "fsilent"]).chain(&stretch::NAMES).map(|n| n.to_string()));
+    names.extend(families::MATED.iter().chain(&["silent", "fsilent"]).chain(&stretch::NAMES).chain(&origins::NAMES).map(|n| n.to_string()));
     names
 }
 fn place(name: &str, of: &[&str]) -> usize {
@@ -25,14 +26,39 @@ fn place(name: &str, of: &[&str]) -> usize {
 /// A dictionary: what it says, its weight, the number of the language that it leads to, and which texts are akin in that one.
 pub type Source<'a> = (&'a Voice, f32, usize, Vec<&'a Kins>);
 
+/// What all rows of a language teach before two words are laid side by side.
+pub struct Learned {
+    laws: Laws,
+    /// Close families, and those that hold together by what is believed alone.
+    kindred: [Kindred; 2],
+    stretches: Option<Stretches>,
+    origins: Origins,
+}
+impl Learned {
+    /// `rows` have to be marked.
+    pub fn new(t: &Tongue, rows: &Rows, all: &[Source], marks: &[origins::Marks], threads: usize) -> Learned {
+        let laws = Laws::learn(t, rows, threads);
+        let kindred = [("tested", 1.0), ("wide", 1000.0)].map(|(name, tested)| {
+            let f = Families::find(t, rows, net::knob("fleast", 0.35), net::knob("dear", 0.45), net::knob(name, tested), threads);
+            done(&format!("{} families", f.len()));
+            Kindred::new(t, rows, f, all, threads)
+        });
+        done("it is known what families have in common");
+        let origins = Origins::new(t, marks, [&kindred[0].families, &kindred[1].families], threads);
+        Learned { laws, kindred, stretches: None, origins }
+    }
+    /// Looks who else has the letters that some pairs share. `pairs`: those of the i-th of `n` parts.
+    pub fn share(&mut self, t: &Tongue, pairs: &(dyn Fn(usize) -> Vec<(u32, u32)> + Sync), n: usize, threads: usize) {
+        self.stretches = Some(Stretches::new(t, &self.kindred[0].families, pairs, n, threads));
+        done("it is known who else has which letters");
+    }
+}
+
+/// The language, its rows and what is learned from these.
 pub struct Deep<'a> {
     t: &'a Tongue,
     rows: &'a Rows,
-    told: &'a Pairs<Told>,
-    laws: Laws,
-    /// Close families, and those that hold together by what is believed alone.
-    kindred: [Kindred<'a>; 2],
-    stretches: Option<Stretches>,
+    l: &'a Learned,
     /// Places of some numbers.
     at: [usize; 4],
 }
@@ -42,33 +68,21 @@ pub struct Sides {
     two: Mates,
     sums: [Sums; 2],
     ways: Map<Ways>,
+    origin: origins::Side,
 }
 impl<'a> Deep<'a> {
-    /// `rows` have to be marked.
-    pub fn new(t: &'a Tongue, rows: &'a Rows, told: &'a Pairs<Told>, all: &[Source], threads: usize) -> Deep<'a> {
-        let laws = Laws::learn(t, rows, threads);
-        let kindred = [("tested", 1.0), ("wide", 1000.0)].map(|(name, tested)| {
-            let f = Families::find(t, rows, net::knob("fleast", 0.35), net::knob("dear", 0.45), net::knob(name, tested), threads);
-            done(&format!("{} families", f.len()));
-            Kindred::new(t, rows, f, all, threads)
-        });
-        done("it is known what families have in common");
-        let at = [place("r1", &net::NAMES), place("r2", &net::NAMES), place("none_of", &net::NAMES), place("fnone", &families::NAMES)];
-        Deep { t, rows, told, laws, kindred, stretches: None, at }
-    }
-    /// Looks who else has the letters that some pairs share. `pairs`: those of the i-th of `n` parts.
-    pub fn share(&mut self, pairs: &(dyn Fn(usize) -> Vec<(u32, u32)> + Sync), n: usize, threads: usize) {
-        self.stretches = Some(Stretches::new(self.t, &self.kindred[0].families, pairs, n, threads));
-        done("it is known who else has which letters");
+    pub fn new(t: &'a Tongue, rows: &'a Rows, l: &'a Learned) -> Deep<'a> {
+        Deep { t, rows, l, at: [place("r1", &net::NAMES), place("r2", &net::NAMES), place("none_of", &net::NAMES), place("fnone", &families::NAMES)] }
     }
     pub fn sides(&self) -> Sides {
         let n = self.t.words.len();
-        Sides { one: Mates::new(n), two: Mates::new(n), sums: [self.kindred[0].sums(), self.kindred[1].sums()], ways: Map::default() }
+        Sides { one: Mates::new(n), two: Mates::new(n), sums: [self.l.kindred[0].sums(), self.l.kindred[1].sums()], ways: Map::default(), origin: origins::Side::default() }
     }
     /// Turns to a word that others are laid beside. `wanted`: these.
     pub fn turn(&self, s: &mut Sides, w: u32, wanted: impl Fn(u32) -> bool) {
         s.one.turn(self.rows, w);
-        self.kindred.iter().zip(&mut s.sums).for_each(|(k, sums)| k.turn(sums, w));
+        self.l.kindred.iter().zip(&mut s.sums).for_each(|(k, sums)| k.turn(self.rows, sums, w));
+        self.l.origins.turn(&mut s.origin, w);
         self.t.ways(w, self.rows, &mut s.ways, wanted);
     }
     /// The words that there are ways to: how likely each was by itself, and the best way.
@@ -89,16 +103,17 @@ impl<'a> Deep<'a> {
         put(&item.x);
         // Those that no list has are not believed in.
         let believed = if shared.p > 0.0 { (shared.p, item.hints) } else { (net::UNSEEN, Hints::default()) };
-        put(&t.way(w, c, believed.0, believed.1, s.ways.get(&(c as u64)).copied().unwrap_or_default(), &self.laws));
-        let close = self.kindred[0].numbers(&mut s.sums[0], c, &shared);
+        put(&t.way(w, c, believed.0, believed.1, s.ways.get(&(c as u64)).copied().unwrap_or_default(), &self.l.laws));
+        let close = self.l.kindred[0].numbers(self.rows, &mut s.sums[0], c, &shared);
         put(&close);
-        put(&self.kindred[1].numbers(&mut s.sums[1], c, &shared));
-        put(&s.one.numbers(&s.two, &shared, t, self.rows, self.told));
+        put(&self.l.kindred[1].numbers(self.rows, &mut s.sums[1], c, &shared));
+        put(&s.one.numbers(&s.two, &shared, t, self.rows));
         // How surprising it is that nothing is told, if words that differ like this mostly have something in common.
         let [r1, r2, none, fnone] = self.at;
         let quiet = -(1.0 - item.x[r1].max(item.x[r2]).min(0.97)).ln();
         put(&[quiet * item.x[none].max(0.0), quiet * close[fnone].max(0.0)]);
-        put(&self.stretches.as_ref().map_or([0.0; 9], |s| s.numbers(t, w, c)));
+        put(&self.l.stretches.as_ref().map_or([0.0; 9], |s| s.numbers(t, w, c)));
+        put(&self.l.origins.numbers(&mut s.origin, c));
         out
     }
 }

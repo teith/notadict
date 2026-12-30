@@ -1613,11 +1613,12 @@ impl Trees {
         }
         Some(Trees { base, roots, nodes })
     }
-    /// Those of the app: for the first look, the second one, and the order. Made by `research/shared/teach.cpp`.
-    pub fn own() -> &'static [Trees; 3] {
-        static OWN: OnceLock<[Trees; 3]> = OnceLock::new();
+    /// Those of the app: for the first look, for words that only a third one leads to, for the order, and for another look with all
+    /// that families have in common. Made by `research/shared/teach.cpp`.
+    pub fn own() -> &'static [Trees; 4] {
+        static OWN: OnceLock<[Trees; 4]> = OnceLock::new();
         OWN.get_or_init(|| {
-            [&include_bytes!("trees/1.z")[..], include_bytes!("trees/2.z"), include_bytes!("trees/3.z")].map(|file| {
+            [&include_bytes!("trees/1.z")[..], include_bytes!("trees/2.z"), include_bytes!("trees/3.z"), include_bytes!("trees/4.z")].map(|file| {
                 let mut text = String::new();
                 flate2::read::DeflateDecoder::new(file).read_to_string(&mut text).unwrap();
                 Trees::read(&text).unwrap()
@@ -1782,9 +1783,10 @@ impl Rows {
     pub(super) fn hints(&self, w: u32) -> impl Iterator<Item = Hints> + '_ {
         self.to[self.places(w)].iter().map(|x| Hints((x >> (ID + 6)) as u8))
     }
-    /// How likely the relative at a place is.
-    pub(super) fn at(&self, w: u32, i: usize) -> f32 {
-        likely(SURE - less(self.to[self.places(w).start + i]) as u8)
+    /// How likely the relative at a place is, and whether dictionaries speak for it.
+    pub(super) fn at(&self, w: u32, i: usize) -> (f32, bool) {
+        let x = self.to[self.places(w).start + i];
+        (likely(SURE - less(x) as u8), Hints((x >> (ID + 6)) as u8).numbers()[0] > 0.0)
     }
     /// Words and how likely each is akin.
     pub fn of(&self, w: u32) -> impl Iterator<Item = (u32, f32)> + '_ {
@@ -1822,6 +1824,9 @@ pub struct Ways {
     over: u32,
 }
 impl Ways {
+    pub fn best(&self) -> f32 {
+        self.best
+    }
     /// Through the word `by`, of which both have so many letters in common.
     pub(super) fn add(&mut self, likely: f32, by: u32, over: impl FnOnce() -> u32) {
         if likely > self.best {

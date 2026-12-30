@@ -7,7 +7,7 @@
 
 use super::{
     deep::Source,
-    shared::{self, fill, gather, knob, share, text_of, word_of, Kins, Masks, Pairs, Rows, Tongue, Voice, CROWD},
+    shared::{fill, gather, knob, share, text_of, word_of, Kins, Masks, Pairs, Rows, Tongue, Voice, CROWD},
 };
 use std::{
     cmp::{Ordering, Reverse},
@@ -194,8 +194,7 @@ pub const NAMES: [&str; 31] = [
     "partmin", "partmax", "ownmin", "ownmax", "coremin", "coremax", "outmin", "outmax",
 ];
 const PAIR: usize = 23;
-pub struct Kindred<'a> {
-    rows: &'a Rows,
+pub struct Kindred {
     pub families: Families,
     links: Pairs<Link>,
     told: Pairs<Told>,
@@ -212,9 +211,9 @@ pub struct Kindred<'a> {
 const MATES: usize = 24;
 pub(super) const STRONG: f32 = 0.9;
 
-impl<'a> Kindred<'a> {
-    /// `rows` have to be marked.
-    pub fn new(t: &'a Tongue, rows: &'a Rows, families: Families, all: &[Source], threads: usize) -> Self {
+impl Kindred {
+    /// `rows` have to be marked. All further questions are asked with the same ones.
+    pub fn new(t: &Tongue, rows: &Rows, families: Families, all: &[Source], threads: usize) -> Self {
         let n = families.len();
         let of = &families.of;
         let mut between = gather(share(threads, of.len(), 1024, Vec::new, |out: &mut Vec<(u64, f32)>, w| {
@@ -281,7 +280,7 @@ impl<'a> Kindred<'a> {
             if all == 0.0 { ((1u64 << t.words.get(w).len().min(32)) - 1) as u32 } else { (0..32).filter(|i| sums[*i] >= 0.6 * all).fold(0, |b, i| b | 1 << i) }
         });
         let leads = fill(threads, n, |f| *families.words(f as u32).iter().max_by_key(|w| (t.known[**w as usize], Reverse(**w))).unwrap());
-        Kindred { rows, families, links, told, masks, at, counts, weights: all.iter().map(|x| x.1).collect(), cores, leads }
+        Kindred { families, links, told, masks, at, counts, weights: all.iter().map(|x| x.1).collect(), cores, leads }
     }
     fn counts(&self, f: u32) -> &[(u16, f32)] {
         &self.counts[self.at[f as usize] as usize..self.at[f as usize + 1] as usize]
@@ -303,7 +302,7 @@ impl<'a> Kindred<'a> {
         sum
     }
     /// The first of [`NAMES`], for two families.
-    fn pair(&self, f: u32, g: u32) -> [f32; PAIR] {
+    fn pair(&self, rows: &Rows, f: u32, g: u32) -> [f32; PAIR] {
         let heard = |f: u32| self.counts(f).iter().map(|(s, n)| self.weights[*s as usize] * n).sum::<f32>().ln_1p();
         let size = |f: u32| self.families.words(f).len() as f32;
         let ([s, z], [h, k]) = ([size(f), size(g)], [heard(f), heard(g)]);
@@ -311,7 +310,7 @@ impl<'a> Kindred<'a> {
             (Link::default(), Told::default(), 0.0, 0.0, 1.0)
         } else {
             let (v, w) = (self.leads[f as usize], self.leads[g as usize]);
-            let lead = self.rows.of(v).find(|x| x.0 == w).or_else(|| self.rows.of(w).find(|x| x.0 == v)).map_or(0.0, |x| x.1);
+            let lead = rows.of(v).find(|x| x.0 == w).or_else(|| rows.of(w).find(|x| x.0 == v)).map_or(0.0, |x| x.1);
             (self.links.get(f, g).unwrap_or_default(), self.told.get(f, g).unwrap_or_default(), self.chance(f, g), self.masks.weight(f, g), lead)
         };
         #[rustfmt::skip]
@@ -334,26 +333,26 @@ pub struct Sums {
     all: Vec<f32>,
     pairs: HashMap<u32, [f32; PAIR]>,
 }
-impl Kindred<'_> {
+impl Kindred {
     pub fn sums(&self) -> Sums {
         Sums { of: 0, all: vec![0.0; self.families.len()], pairs: HashMap::new() }
     }
     /// Turns to a word.
-    pub fn turn(&self, sums: &mut Sums, w: u32) {
+    pub fn turn(&self, rows: &Rows, sums: &mut Sums, w: u32) {
         let of = &self.families.of;
-        self.rows.of(sums.of).for_each(|(c, _)| sums.all[of[c as usize] as usize] = 0.0);
-        self.rows.of(w).for_each(|(c, p)| sums.all[of[c as usize] as usize] += p);
+        rows.of(sums.of).for_each(|(c, _)| sums.all[of[c as usize] as usize] = 0.0);
+        rows.of(w).for_each(|(c, p)| sums.all[of[c as usize] as usize] += p);
         sums.of = w;
         sums.pairs.clear();
     }
     /// [`NAMES`] of the word that `sums` are turned to and another one.
-    pub fn numbers(&self, sums: &mut Sums, b: u32, shared: &Shared) -> [f32; NAMES.len()] {
+    pub fn numbers(&self, rows: &Rows, sums: &mut Sums, b: u32, shared: &Shared) -> [f32; NAMES.len()] {
         let (a, of) = (sums.of, &self.families.of);
         let (f, g) = (of[a as usize], of[b as usize]);
-        let of_two = *sums.pairs.entry(g).or_insert_with(|| self.pair(f, g));
+        let of_two = *sums.pairs.entry(g).or_insert_with(|| self.pair(rows, f, g));
         // How much of the relatives of the other word belong to either family.
         let (mut theirs, mut own) = (0f32, 0f32);
-        for (c, p) in self.rows.of(b) {
+        for (c, p) in rows.of(b) {
             let h = of[c as usize];
             theirs += if h == f { p } else { 0.0 };
             own += if h == g { p } else { 0.0 };
@@ -418,14 +417,14 @@ impl Mates {
         Shared { p: one.or(two).map_or(0.0, |f| f.0), bits: [bits(self, other, one), bits(other, self, two)] }
     }
     /// [`MATED`].
-    pub fn numbers(&self, other: &Mates, shared: &Shared, t: &Tongue, rows: &Rows, told: &Pairs<shared::Told>) -> [f32; MATED.len()] {
+    pub fn numbers(&self, other: &Mates, shared: &Shared, t: &Tongue, rows: &Rows) -> [f32; MATED.len()] {
         // What the relatives of `y` say of `x`.
         let ask = |x: &Mates, y: &Mates, m: u32| {
             let size = (m.count_ones() as f32).max(1.0);
             let (mut n, mut open, mut rival, mut ally, mut out, mut asked, mut yes) = (0f32, 0f32, 0f32, 0f32, 0f32, 0f32, 0f32);
             for (r, bits) in y.strong.iter().filter(|r| r.0 != x.of) {
-                let akin = match x.at[*r as usize] {
-                    0 => 0.0,
+                let (akin, said) = match x.at[*r as usize] {
+                    0 => (0.0, false),
                     i => rows.at(x.of, i as usize - 1),
                 };
                 let over = (bits & m).count_ones() as f32 / size;
@@ -436,7 +435,7 @@ impl Mates {
                 out = out.max(over * (1.0 - akin));
                 if t.masks.any(x.of, *r) {
                     asked += 1.0;
-                    yes += told.get(x.of, *r).is_some_and(|t| t.get(8) > 0.0) as u8 as f32;
+                    yes += said as u8 as f32;
                 }
             }
             let part = |x: f32, n: f32| if n > 0.0 { x / n } else { -1.0 };

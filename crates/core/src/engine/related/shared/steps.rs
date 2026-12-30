@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, VecDeque};
 /// What is known of the webs, as JSON.
 const NOTES: &str = "webs.json";
 /// Webs of another version are made anew. Nothing has to be read again for that.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 /// When the app has gone away so many times at the same piece of work, that is left out until something new comes.
 const TRIES: u32 = 5;
 /// So many words are looked at in one step, and so many where memory is short.
@@ -58,6 +58,8 @@ struct Now {
     parts: usize,
     at: usize,
     pairs: Vec<Vec<u64>>,
+    /// What the first look has found and what that teaches, when it is over.
+    first: Option<(Rows, Learned)>,
 }
 struct Work {
     /// All dictionaries that can be used. With others the work begins anew.
@@ -164,7 +166,7 @@ impl Engine {
             *work = None;
         }
         let answer = |w: &Work| {
-            let part = w.now.as_ref().map_or(0.0, |n| (n.at + 1) as f64 / (n.parts + 2) as f64);
+            let part = w.now.as_ref().map_or(0.0, |n| (n.at + 1 + (n.parts + 1) * n.first.is_some() as usize) as f64 / (2 * n.parts + 3) as f64);
             let lang = w.now.as_ref().map(|n| &n.lang).or(w.first.front()).or(w.langs.front());
             json!({ "stage": "web", "done": ((w.done + part) / w.all).min(0.99), "lang": lang })
         };
@@ -234,27 +236,36 @@ impl Engine {
     /// Does the next piece and answers whether there was one.
     fn weave_on(&self, w: &mut Work, short: bool) -> Result<bool> {
         let threads = threads();
-        let [one, ..] = Trees::own();
+        let [one, .., four] = Trees::own();
         if let Some(now) = &mut w.now {
             let (t, n) = (&now.ready.tongue, now.ready.tongue.words.len());
             if now.at < now.parts {
                 let among = (n * now.at / now.parts) as u32..(n * (now.at + 1) / now.parts) as u32;
                 let told = self.told_of(&now.ready, &now.lang, &w.akin, &among, threads);
-                now.pairs.extend(share(threads, among.len(), 64, Vec::new, |pairs, i| {
-                    let i = among.start + i as u32;
-                    t.look(i, &told, |_| true, &mut |item| {
-                        let p = one.part(&item.x);
-                        if p >= FIRST {
-                            pairs.push(Rows::pack(i, item.word, p, item.hints));
-                        }
-                    });
-                }));
+                now.pairs.extend(match &now.first {
+                    None => share(threads, among.len(), 64, Vec::new, |pairs, i| {
+                        let i = among.start + i as u32;
+                        t.look(i, &told, |_| true, &mut |item| {
+                            let p = one.part(&item.x);
+                            if p >= FIRST {
+                                pairs.push(Rows::pack(i, item.word, p, item.hints));
+                            }
+                        });
+                    }),
+                    Some((rows, learned)) => again(t, rows, learned, &told, four, &among, threads),
+                });
                 now.at += 1;
                 return Ok(true);
             }
+            let mut rows = Rows::new(t, gather(std::mem::take(&mut now.pairs)), KEEP as usize, threads);
+            rows.mark(t, threads);
+            if now.first.is_none() {
+                let learned = learned(t, &rows, &sources(&now.ready, &now.lang, &w.akin), &[], threads);
+                (now.first, now.at) = (Some((rows, learned)), 0);
+                return Ok(true);
+            }
             let Some(now) = w.now.take() else { return Ok(true) };
-            let mut first = Rows::new(&now.ready.tongue, gather(now.pairs), KEEP as usize, threads);
-            first.mark(&now.ready.tongue, threads);
+            let first = rows;
             let file = self.file(&now.ready, &now.lang, &w.akin, &w.dicts, &first, threads);
             self.store.put(&name_of(&now.lang), &file)?;
             self.woven(w, &now.lang, true)?;
@@ -276,7 +287,7 @@ impl Engine {
             match ready {
                 Some(ready) => {
                     let parts = ready.tongue.words.len().div_ceil(SOME[short as usize]).clamp(1, 64);
-                    w.now = Some(Now { lang, ready, parts, at: 0, pairs: vec![] });
+                    w.now = Some(Now { lang, ready, parts, at: 0, pairs: vec![], first: None });
                 }
                 None => {
                     // An old one is better than none.
