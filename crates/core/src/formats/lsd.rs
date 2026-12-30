@@ -1,7 +1,8 @@
-//! ABBYY Lingvo compiled dictionaries, versions 11 to x6.
+//! ABBYY Lingvo compiled dictionaries, versions 7, 9 and 11 to x6.
 //!
 //! Ported from lsd2dsl (MIT licence, see THIRD_PARTY.md). Articles inside are
-//! DSL text, so rendering is shared with the DSL format.
+//! DSL text, so rendering is shared with the DSL format. lsd2dsl starts at
+//! version 11; 7 and 9 were worked out from real files: only the header differs.
 
 use super::{
     base_name,
@@ -80,7 +81,7 @@ impl Lsd {
         }
         let version = r.u32_le()?;
         let kind = match version {
-            0x110001 | 0x120001 | 0x132001 | 0x142001 | 0x152001 => Kind::User,
+            0x70000 | 0x90000 | 0x110001 | 0x120001 | 0x132001 | 0x142001 | 0x152001 => Kind::User,
             0x131001 => Kind::OldSystem,
             0x141004 => Kind::System,
             0x151005 => Kind::Scrambled,
@@ -100,36 +101,40 @@ impl Lsd {
 
         let n = r.byte()? as usize;
         let name = String::from_utf16_lossy(&r.text(n)?);
-        for _ in 0..2 {
-            let n = r.byte()? as usize;
-            r.text(n)?;
+        let (mut icon, mut files) = (Vec::new(), HashMap::new());
+        // The rest differs before version 11, and nothing there is needed.
+        let old = version < 0x110000;
+        if !old {
+            for _ in 0..2 {
+                let n = r.byte()? as usize;
+                r.text(n)?;
+            }
+            let capitals = r.bits(32)?.swap_bytes();
+            let capitals = if capitals > 0x10000 { return bad("header") } else { capitals };
+            r.text(capitals as usize)?;
+            if version > 0x120000 {
+                let n = r.u16_le()? as usize;
+                icon = r.bytes(n)?;
+            }
+            if version > 0x140000 {
+                r.bytes(4)?;
+            }
+            let files_at = r.u32_le()? as u64;
+            let data_at = r.u32_le()? as u64;
+            files = match version {
+                v if v < 0x120000 => HashMap::new(),
+                // Headings hold absolute offsets.
+                v if v < 0x140000 => read_files(&src, files_at, 0)?,
+                _ => read_files(&src, files_at, data_at)?,
+            };
         }
-        let capitals = r.bits(32)?.swap_bytes();
-        let capitals = if capitals > 0x10000 { return bad("header") } else { capitals };
-        r.text(capitals as usize)?;
-        let mut icon = Vec::new();
-        if version > 0x120000 {
-            let n = r.u16_le()? as usize;
-            icon = r.bytes(n)?;
-        }
-        if version > 0x140000 {
-            r.bytes(4)?;
-        }
-        let files_at = r.u32_le()? as u64;
-        let data_at = r.u32_le()? as u64;
-        let files = match version {
-            v if v < 0x120000 => HashMap::new(),
-            // Headings hold absolute offsets.
-            v if v < 0x140000 => read_files(&src, files_at, 0)?,
-            _ => read_files(&src, files_at, data_at)?,
-        };
 
         let name = name.trim();
         let meta = Meta {
             name: if name.is_empty() { base_name(path) } else { name }.to_string(),
             format: "LSD".into(),
-            from: language(from),
-            to: language(to),
+            from: if old { old_language(from) } else { language(from) },
+            to: if old { old_language(to) } else { language(to) },
         };
         Ok(Lsd { src, meta, kind, about_at, tables_at, articles_at, pages_at, pages, entries, files, tables: OnceLock::new(), abbr: Abbreviations::new(), icon })
     }
@@ -356,6 +361,12 @@ impl Dictionary for Lsd {
     }
 }
 
+/// Lingvo's own language ids, before it took those of Windows. Only Russian has
+/// been seen in a file; the rest stay unknown rather than guessed.
+fn old_language(id: u16) -> String {
+    if id == 2 { "Russian" } else { "" }.into()
+}
+
 /// Windows language ids. Only the primary language matters here.
 fn language(lcid: u16) -> String {
     match lcid & 0x3ff {
@@ -404,6 +415,26 @@ mod tests {
             assert_eq!(got, ["Abc", "Abcde", "Abcdefg", "Abcdefg123", "Abcdefg123ZzzzZ", "anotherone", "Zzxx"], "{v}");
             assert_eq!(d.about().unwrap(), "yjsakfabcdaskdhabbdfjkgh1jkh33jkhj331ddj", "{v}");
             assert_eq!(open(&format!("overlay_{v}.lsd")).about(), None);
+        }
+    }
+
+    /// The tables, headwords and articles are those of version 12.
+    #[test]
+    fn lingvo_7_and_9() {
+        let mut data = std::fs::read(DirVfs::fixtures().0.join("lsd/headingsTestDict1_12.lsd")).unwrap();
+        data[48..52].copy_from_slice(&[2, 0, 2, 0]);
+        // Version 9 has two more bytes after the name; nothing past the name may matter.
+        let after = 53 + 2 * data[52] as usize;
+        data[after..after + 2].copy_from_slice(&[0xff, 0xff]);
+        for v in [0x70000u32, 0x90000] {
+            data[8..12].copy_from_slice(&v.to_le_bytes());
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("a.lsd"), &data).unwrap();
+            let d = Lsd::open(&DirVfs(dir.path().into()), "a.lsd").unwrap();
+            assert_eq!((d.meta.from.as_str(), d.meta.to.as_str()), ("Russian", "Russian"));
+            assert_eq!(headings(&d).len(), 7);
+            assert_eq!(headings(&d)[1].0, "Abcde");
+            assert_eq!(d.about().unwrap(), "yjsakfabcdaskdhabbdfjkgh1jkh33jkhj331ddj");
         }
     }
 

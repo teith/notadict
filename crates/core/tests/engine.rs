@@ -1,6 +1,6 @@
 //! Whole path from files to a page, the way the app uses it.
 
-use dict_core::{Engine, Error, Look, ReadAt, Result, Source, Store, Vfs};
+use dict_core::{Engine, Error, Index, IndexBuilder, Look, ReadAt, Result, Source, Store, Vfs};
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::PathBuf, sync::{atomic::{AtomicUsize, Ordering::SeqCst}, Arc, Barrier, Mutex}};
 
@@ -174,6 +174,36 @@ fn styles_of_an_mdd_lead_to_its_files() {
         assert_eq!(get(&format!("/file/{id}/{letter}/s.css")).unwrap(), ("text/css", format!("b{{background:url({picture})}}")));
         assert!(get(&picture).unwrap().1.ends_with("PNG fake"));
     }
+}
+
+#[test]
+fn a_style_sheet_named_like_the_mdx_needs_no_link() {
+    let mdx = include_bytes!("fixtures/mdx/plain.mdx").to_vec();
+    let css = |color: &str| format!("b{{color:{color}}}").into_bytes();
+    let files = vec![
+        ("d/A b#1.mdx", mdx.clone(), None),
+        ("d/a B#1.CSS", css("red"), None),
+        // Articles of this one ask for it themselves.
+        ("e/s.mdx", mdx.clone(), None),
+        ("e/s.css", css("lime"), None),
+        ("f/c.mdx", mdx, None),
+        ("f/other.css", css("blue"), None),
+    ];
+    let e = Engine::new(Arc::new(Dated(files)), Arc::new(Mem::default()));
+    let id = |path: &str| {
+        let all = e.call("refresh", &Value::Null).unwrap();
+        let id = all.as_array().unwrap().iter().find(|d| d["path"] == path).unwrap()["id"].as_str().unwrap().to_string();
+        e.call("index", &json!({ "id": id })).unwrap();
+        id
+    };
+    let (a, s, c) = (id("d/A b#1.mdx"), id("e/s.mdx"), id("f/c.mdx"));
+    assert_eq!(html(&e, &a, "WORD0001").matches("color:red").count(), 1);
+    assert_eq!(html(&e, &s, "naive").matches("color:lime").count(), 1);
+    assert!(!html(&e, &c, "WORD0001").contains("color:blue"));
+    let page = e.serve("http://x", &format!("/page/{a}/WORD0001?")).unwrap().1;
+    let page = String::from_utf8_lossy(&page);
+    let href = page.split("rel=\"stylesheet\" href=\"http://x").nth(1).unwrap().split('"').next().unwrap();
+    assert_eq!(e.serve("http://x", href).unwrap().1.as_slice(), b"b{color:red}");
 }
 
 /// Files in memory, with the times of their changes.
@@ -371,6 +401,7 @@ fn the_arrangement_from_a_backup_waits_for_its_dictionaries() {
     order.insert(0, first.clone());
     e.call("arrange", &json!({ "order": order, "off": [off] })).unwrap();
     e.call("languages", &json!({ "id": first, "from": "de", "to": "fr" })).unwrap();
+    e.call("rename", &json!({ "id": first, "name": "Mine" })).unwrap();
     let saved = e.call("settings", &Value::Null).unwrap();
     let wanted: Vec<_> = order.iter().map(|id| (id.clone(), id != off)).collect();
 
@@ -381,13 +412,48 @@ fn the_arrangement_from_a_backup_waits_for_its_dictionaries() {
     e.call("arrange", &json!({ "order": [], "off": [] })).unwrap();
     let all = e.call("refresh", &Value::Null).unwrap();
     assert_eq!(list(&all), wanted);
-    assert_eq!((&all[0]["from"], &all[0]["to"]), (&json!("de"), &json!("fr")));
+    assert_eq!((&all[0]["from"], &all[0]["to"], &all[0]["name"]), (&json!("de"), &json!("fr"), &json!("Mine")));
 
     // And into an app that has them already.
     let (e, _) = engine(Default::default());
     let all = e.call("restore", &saved).unwrap();
     assert_eq!(list(&all), wanted);
     assert_eq!(all[0]["from"], "de");
+}
+
+#[test]
+fn a_dictionary_with_another_name() {
+    let store = Arc::new(Mem::default());
+    let (e, ids) = engine(store.clone());
+    let id = &ids["mdx/plain.mdx"];
+    let names = |all: Value| {
+        let d = all.as_array().unwrap().iter().find(|d| d["id"] == **id).unwrap().clone();
+        (d["name"].as_str().unwrap().to_string(), d["title"].clone())
+    };
+    let found = |e: &Engine| {
+        let r = e.call("lookup", &json!({ "word": "word0001", "dicts": [id] })).unwrap();
+        r["dicts"][0]["name"].as_str().unwrap().to_string()
+    };
+    let rename = |e: &Engine, name: &str| names(e.call("rename", &json!({ "id": id, "name": name })).unwrap());
+    let own = names(e.call("dicts", &Value::Null).unwrap()).0;
+    assert_eq!(found(&e), own);
+    assert_eq!(rename(&e, "  My \n one "), ("My one".into(), json!(own)));
+    assert_eq!(found(&e), "My one");
+    // The second name does not take the first one for the dictionary's own.
+    assert_eq!(rename(&e, "Other"), ("Other".into(), json!(own)));
+    e.call("index", &json!({ "id": id, "again": true })).unwrap();
+    assert_eq!(names(e.call("dicts", &Value::Null).unwrap()), ("Other".into(), json!(own)));
+
+    // It stays after a start, from the catalogue and from the files.
+    let e = Engine::new(Arc::new(Fixtures), store);
+    for quick in [true, false] {
+        assert_eq!(names(e.call("refresh", &json!({ "quick": quick })).unwrap()), ("Other".into(), json!(own)));
+    }
+    assert_eq!(found(&e), "Other");
+    assert_eq!(rename(&e, " "), (own.clone(), Value::Null));
+    assert_eq!(rename(&e, &own), (own.clone(), Value::Null));
+    assert_eq!(found(&e), own);
+    assert!(e.call("rename", &json!({ "id": "nothing", "name": "x" })).is_err());
 }
 
 #[test]
@@ -438,6 +504,7 @@ fn languages_phrases_typos_and_forms() {
     let words = |a: Value| -> Vec<String> {
         call("suggest", a)["words"].as_array().unwrap().iter().map(|w| format!("{}{}", if w["inner"] == true { "+" } else { "" }, w["word"].as_str().unwrap())).collect()
     };
+    call("fit", json!({ "deep": 2 }));
     assert_eq!(words(json!({ "query": "dog", "deep": 0 })), ["dog"]);
     assert_eq!(words(json!({ "query": "dog", "deep": 1 })), ["dog", "+hot dog"]);
     assert_eq!(words(json!({ "query": "dog", "deep": 2 })), ["dog", "+hot dog", "+in the dog house"]);
@@ -511,6 +578,14 @@ fn languages_phrases_typos_and_forms() {
     assert_eq!((r["hits"][0]["word"].as_str(), r["next"].is_null()), (Some("dog"), false));
     assert_eq!(call("forget_text", json!({ "id": one }))[1]["texts"], false);
     assert_eq!(texts("хот", Value::Null)["hits"], json!([]));
+    // For all of them, and nothing else goes with it.
+    let room = call("room", json!({}));
+    assert!(["words", "texts"].iter().all(|k| room[k].as_u64() > Some(0)), "{room}");
+    let left = call("clear", json!({ "kind": "texts" }));
+    assert_eq!((&left["words"], &left["related"], &left["texts"]), (&room["words"], &room["related"], &json!(0)));
+    assert!(call("dicts", json!({})).as_array().unwrap().iter().all(|d| d["texts"] == false));
+    assert_eq!(texts("dog", Value::Null)["missing"].as_array().unwrap().len(), 3);
+    assert!(e.call("clear", &json!({ "kind": "words" })).is_err());
 
     // Own languages can be replaced and come back.
     call("languages", json!({ "id": one, "from": "de", "to": "" }));
@@ -674,6 +749,61 @@ fn an_article_needs_no_list_of_all_files() {
     let (e, _) = start(false);
     e.wake();
     assert_eq!((article(&e, &id), e.call("files", &json!({ "id": id })).unwrap()), (html, all));
+}
+
+/// The index of words inside phrases goes as deep as the reader searches, and older files are made over without the
+/// dictionary.
+#[test]
+fn phrases_go_as_deep_as_the_reader() {
+    let text = "#NAME \"P\"\n#INDEX_LANGUAGE \"English\"\n#CONTENTS_LANGUAGE \"Russian\"\n\nThe Hot dog\n\tа\nin the big dog house\n\tб\n";
+    let files = Arc::new(Texts(vec![("p.dsl", text)]));
+    let store = Arc::new(Mem::default());
+    let start = || {
+        let e = Engine::new(files.clone(), store.clone());
+        e.call("refresh", &json!({})).unwrap();
+        e
+    };
+    let ask = |e: &Engine, deep: u64| -> Vec<String> {
+        let r = e.call("suggest", &json!({ "query": "dog", "limit": 9, "deep": deep })).unwrap();
+        r["words"].as_array().unwrap().iter().filter(|w| w["inner"] == true).map(|w| w["word"].as_str().unwrap().into()).collect()
+    };
+    let e = start();
+    let id = e.call("dicts", &json!({})).unwrap()[0]["id"].clone();
+    e.call("index", &json!({ "id": id })).unwrap();
+    let name = store.names().into_iter().find(|n| n.ends_with(".inner")).unwrap();
+    let file = || store.0.lock().unwrap()[&name].clone();
+    assert_eq!(Index::open(Arc::new(file())).unwrap().deep, Some(1));
+    assert_eq!(ask(&e, 1), Vec::<String>::new());
+    let one = file();
+    e.call("fit", &json!({ "deep": 3 })).unwrap();
+    assert_eq!(ask(&e, 3), ["The Hot dog", "in the big dog house"]);
+    let three = file();
+    // As versions up to 0.8.2 have left it. It answers as it is, and the next start makes it over.
+    let mut old = IndexBuilder::default();
+    for (word, all) in [("The Hot dog", "hot dog|dog"), ("in the big dog house", "the big dog house|big dog house|dog house|house")] {
+        all.split('|').zip(1..).for_each(|(tail, n)| old.add_as(tail, word, (n, 0)));
+    }
+    let old = old.build();
+    for (deep, wanted, found) in [(3, &three, 2), (1, &one, 0)] {
+        store.put(&name, &old).unwrap();
+        store.remove("outlines.inner");
+        let e = start();
+        assert_eq!(ask(&e, deep).len(), found);
+        e.tidy();
+        assert_eq!((&file() == wanted, ask(&e, deep).len()), (true, found), "{deep}");
+        // There is nothing more to do, and a new start reads what is there now.
+        let before = store.1.load(SeqCst);
+        e.tidy();
+        assert_eq!(store.1.load(SeqCst), before);
+        let e = Engine::new(files.clone(), store.clone());
+        e.wake();
+        assert_eq!(ask(&e, deep).len(), found);
+    }
+    // A damaged one is made anew.
+    store.put(&name, &old[..old.len() / 2]).unwrap();
+    store.remove("outlines.inner");
+    start().tidy();
+    assert!(file() == one);
 }
 
 #[test]
@@ -1275,6 +1405,9 @@ fn an_article_opens_only_what_it_needs() {
     let [m, s] = ids(&e, json!({ "again": true }));
     assert_eq!(index(&e, &s), ("ready".into(), json!(2)));
     assert_eq!(index(&e, &m).0, "ready");
+    // The main file of the second one only tells about the others.
+    let bodies: Vec<_> = e.call("dicts", &json!({})).unwrap().as_array().unwrap().iter().map(|d| (d["path"].clone(), d["body"].clone())).collect();
+    assert_eq!(bodies, [(json!("plain.mdx"), json!(mdict("plain.mdx").len())), (json!("s.ifo"), json!(4))]);
 
     for lost in ["", "s.idx"] {
         let (e, opened) = start(lost);

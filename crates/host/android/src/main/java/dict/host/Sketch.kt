@@ -43,7 +43,7 @@ private const val FORMAT = 7
  * numbers mean is in cover.ts. Whatever is not as it was then, there is no sketch: an empty screen
  * is better than one that changes a moment later. With `ask` it is the popup, as far as it is known.
  */
-internal class Sketch private constructor(private val file: JSONObject, private val ask: Ask?) {
+internal class Sketch private constructor(private val file: JSONObject, private val ask: Ask?, group: String?) {
     private val scale = file.getDouble("scale").toFloat()
     private val step = file.getDouble("step").toFloat()
     /** On electronic ink nothing fades. */
@@ -55,6 +55,8 @@ internal class Sketch private constructor(private val file: JSONObject, private 
         val some = all.sortedByDescending { it.getDouble(7) }.take(3)
         candidates(weight).first { face -> some.all { abs(widthOf(it.getString(3), paint(it, face)) / scale - it.getDouble(7)) < max(0.2, it.getDouble(7) * 0.003) } }
     }
+    /** The name of the group in use, when the app is being opened in another one: only the page knows the name of that. */
+    private val wrong = file.optString("name").takeIf { group != null && group != file.optString("group") }
     private val usual: Look
     /** Where one may type without waiting for the page. */
     val field = file.optJSONArray("field")?.let(::fieldOf)
@@ -151,7 +153,7 @@ internal class Sketch private constructor(private val file: JSONObject, private 
         val x = snap(at(1))
         val y = snap(at(2) + down)
         val kind = s.getString(0)
-        if (kind == "text") return text(s, y)
+        if (kind == "text") return if (s.getString(3) == wrong) ({}) else text(s, y)
         if (kind == "hint") return text(s, y).let { hint -> { c -> if (typed.isNullOrEmpty()) hint(c) } }
         if (kind == "word") return word(s, y)
         val right = snap(at(1) + at(3))
@@ -279,12 +281,17 @@ internal class Sketch private constructor(private val file: JSONObject, private 
         }
 
         /** Takes a few milliseconds, which the main thread does not have. */
-        fun of(activity: Activity, paper: Int, ask: Ask?) = FutureTask {
+        fun of(activity: Activity, paper: Int, ask: Ask?): FutureTask<Sketch?> {
+            val group = groupOf(activity.intent)
+            return FutureTask { read(activity, paper, ask, group) }.also { work(it::run) }
+        }
+
+        private fun read(activity: Activity, paper: Int, ask: Ask?, group: String?): Sketch? {
             val file = JSONObject(file(activity, ask != null).readText())
             // After an update it is that of the version before. Most of it is still the same, and the rest melts into the page.
             val same = file.optInt("format") == FORMAT && looksOf(file.getString("mark")) == looksOf(mark(activity))
-            if (same && Color.parseColor(file.getString("paper")) == paper) Sketch(file, ask) else null
-        }.also { work(it::run) }
+            return if (same && Color.parseColor(file.getString("paper")) == paper) Sketch(file, ask, group) else null
+        }
     }
 }
 

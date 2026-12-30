@@ -4,12 +4,15 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- A new version of the app itself, when the reader wants it, see Update.kt. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <queries>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
     </queries>
     <application>
         <service android:name="dict.host.Away" android:exported="false" android:foregroundServiceType="dataSync" />
+        <receiver android:name="dict.host.Installing" android:exported="false" />
         <!-- After an update of the app, see Start.kt. -->
         <receiver android:name="dict.host.Updated" android:exported="false">
             <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>

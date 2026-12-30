@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Open words as cards. Swiping one aside closes it.
+  // Open words as cards or as a list. Swiping one aside closes it.
   import { t } from './i18n';
   import Icon from './Icon.svelte';
   import { prefs } from './settings.svelte.ts';
@@ -45,9 +45,9 @@
   }
 </script>
 
-<div class="grid">
+<div class={['grid', { list: prefs.tabsAll === 'list' }]}>
   {#each tabs as item (item.id)}
-    <div class={['card', { on: item.id === tab, held: held === item.id }]} style:transform={held === item.id && shift ? `translateX(${shift}px) rotate(${shift / 40}deg)` : null}
+    <div class={['card', { on: item.id === tab, held: held === item.id }]} style:transform={held === item.id && shift ? `translateX(${shift}px)${prefs.tabsAll === 'list' ? '' : ` rotate(${shift / 40}deg)`}` : null}
       style:opacity={held === item.id ? Math.max(0.2, 1 - Math.abs(shift) / 260) : null} role="presentation"
       onpointerdown={(e) => down(e, item.id)} onpointermove={move} onpointerup={(e) => up(e, item)} onpointercancel={() => { held = 0; shift = 0; }}>
       <button class="open" onclick={() => !moved && onopen(item)}><b dir="auto">{item.word}</b><span>{item.gist ?? ''}</span><small dir="auto">{item.dict ?? ''}</small></button>
@@ -136,5 +136,44 @@
     justify-content: center;
     border: 2px dashed var(--off);
     color: var(--dim);
+  }
+  .list {
+    grid-template-columns: minmax(0, 1fr);
+    grid-gap: 8px;
+  }
+  .list .card {
+    height: 66px;
+  }
+  .list .new {
+    flex-direction: row;
+    height: 52px;
+  }
+  .list .new :global(svg) {
+    margin-right: 8px;
+  }
+  /* The word and its dictionary, then how the article begins. */
+  .list .open {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) fit-content(40%);
+    align-content: center;
+    align-items: baseline;
+    padding: 0 48px 0 16px;
+  }
+  .list b {
+    font-size: 17px;
+    padding-right: 10px;
+  }
+  .list .open span {
+    grid-area: 2 / 1 / 3 / 3;
+    margin: 2px 0 0;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .list small {
+    grid-area: 1 / 2 / 2 / 3;
+  }
+  .list .card .icon {
+    top: 11px;
+    right: 2px;
   }
 </style>

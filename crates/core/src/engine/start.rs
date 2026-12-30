@@ -18,7 +18,7 @@ struct Catalogue {
     spellers: Vec<(String, (u64, u64))>,
 }
 const CATALOGUE: &str = "catalogue.json";
-const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " 1");
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " 2");
 
 /// How the indexes of all dictionaries begin and end, those of a kind in one file. With hundreds of dictionaries a start
 /// would wait for a disk that goes from one to the next.
@@ -168,6 +168,7 @@ impl Engine {
             let _ = live.dict();
         }
         self.find_places();
+        self.fit();
     }
 
     /// The same as `wake` when the word is known: another app has sent it.
@@ -362,8 +363,8 @@ impl Engine {
             }
             let mut out = Vec::new();
             for live in &lives {
-                let index = if kind == "words" { Some(live.words()) } else { live.inner() };
-                let outline = index.and_then(|i| i.outline().ok()).unwrap_or_default();
+                let index = if kind == "words" { live.words().outline().ok() } else { live.inner().and_then(|i| i.outline().ok()) };
+                let outline = index.unwrap_or_default();
                 put_str(&mut out, &live.own);
                 put_var(&mut out, outline.len() as u64);
                 out.extend(outline);
@@ -374,8 +375,24 @@ impl Engine {
     }
     /// To be called before an index becomes another one under the same name.
     pub(super) fn drop_outlines(&self) {
-        KINDS.iter().for_each(|kind| self.store.remove(&Outlines::name(kind)));
+        self.drop_outlines_of(&KINDS);
+    }
+    pub(super) fn drop_outlines_of(&self, kinds: &[&str]) {
+        kinds.iter().for_each(|kind| self.store.remove(&Outlines::name(kind)));
         *self.start.outlines.lock().unwrap() = Arc::default();
+    }
+
+    /// How deep into phrases the reader searches, by the last question.
+    pub(super) fn deep(&self) -> u8 {
+        // A browser keeps no habits.
+        let asked = if cfg!(target_family = "wasm") { DEEPEST as u64 } else { self.habits().guesses.map_or(1, |g| g.1) };
+        asked.min(DEEPEST as u64) as u8
+    }
+    pub(super) fn go_deep(&self, deep: u64) {
+        self.learn(|h| {
+            let how = (h.guesses.map_or(50, |g| g.0), deep);
+            h.guesses != Some(how) && { h.guesses = Some(how); true }
+        });
     }
 
     // ---- questions that are known in advance

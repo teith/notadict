@@ -57,6 +57,9 @@ impl Store for Cache {
     fn names(&self) -> Vec<String> {
         std::fs::read_dir(&self.0).into_iter().flatten().filter_map(|e| e.ok()?.file_name().into_string().ok()).collect()
     }
+    fn size(&self, name: &str) -> u64 {
+        std::fs::metadata(self.0.join(name)).map_or(0, |m| m.len())
+    }
     /// Desktops have swap files, and they close nothing.
     #[cfg(target_os = "android")]
     fn free(&self) -> Option<u64> {
@@ -157,6 +160,11 @@ async fn picture(window: WebviewWindow, url: String) -> Answer<String> {
     }
     on_host(window, move |h, _| h.picture(&url)).await
 }
+/// A step on the way to a new version of the app.
+#[tauri::command]
+async fn update(window: WebviewWindow, step: String) -> Answer<Value> {
+    on_host(window, move |h, w| h.update(w, &step)).await
+}
 #[tauri::command]
 async fn paste(window: WebviewWindow) -> Answer<String> {
     on_host(window, |h, w| h.paste(w)).await
@@ -243,6 +251,11 @@ async fn follow(window: WebviewWindow, on: bool) -> Answer<()> {
 async fn volume_keys(window: WebviewWindow, on: bool) -> Answer<()> {
     on_host(window, move |h, _| h.volume_keys(on)).await
 }
+/// A short vibration under the finger.
+#[tauri::command]
+async fn tick(window: WebviewWindow, power: u8) -> Answer<()> {
+    on_host(window, move |h, _| h.tick(power)).await
+}
 #[tauri::command]
 async fn busy(window: WebviewWindow, work: Value) -> Answer<bool> {
     on_host(window, move |h, w| h.busy(w, work)).await
@@ -254,6 +267,14 @@ async fn ask_to_tell(window: WebviewWindow) -> Answer<()> {
 #[tauri::command]
 async fn open_main(window: WebviewWindow, word: String) -> Answer<()> {
     on_host(window, move |h, w| h.open_main(w, &word)).await
+}
+#[tauri::command]
+async fn pin(window: WebviewWindow, group: String, name: String, letters: String) -> Answer<bool> {
+    on_host(window, move |h, w| h.pin(w, &group, &name, &letters)).await
+}
+#[tauri::command]
+async fn keep_pins(window: WebviewWindow, names: Value, gone: String) -> Answer<()> {
+    on_host(window, move |h, _| h.keep_pins(names, &gone)).await
 }
 #[tauri::command]
 async fn close(window: WebviewWindow) -> Answer<()> {
@@ -399,8 +420,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            call, add_folder, folders, forget_folder, delete_files, place, open_folder, speak, open_url, picture, paste, copy, share, language_names, save, take_query, shown, cover, theme, popup_full,
-            dock, keyboard, reading, follow, volume_keys, busy, ask_to_tell, open_main, close
+            call, add_folder, folders, forget_folder, delete_files, place, open_folder, speak, open_url, picture, update, paste, copy, share, language_names, save, take_query, shown, cover, theme, popup_full,
+            dock, keyboard, reading, follow, volume_keys, tick, busy, ask_to_tell, open_main, pin, keep_pins, close
         ])
         .build(context)
         .expect("the app could not start")
