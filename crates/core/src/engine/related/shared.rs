@@ -349,6 +349,15 @@ impl Engine {
         }
         let named = [0, 1].map(|i| net::joined(n, all.iter_mut().filter(|a| a.weight >= COUNTS).flat_map(|a| std::mem::take(&mut a.named[i])).collect()));
         stated.extend(all.iter_mut().map(|a| (a.weight, std::mem::take(&mut a.stated))).filter(|a| a.0 >= COUNTS).map(|a| a.1));
+        // Trial: no more than so many of them, the largest, and rather those that lead to another language than to one that is there.
+        let most = net::knob("sources", 0.0) as usize;
+        if most > 0 && all.len() > most {
+            let mut by: Vec<(u16, f32, usize)> = all.iter().enumerate().map(|(i, a)| (a.number, a.weight * a.voice.facts.len() as f32, i)).collect();
+            by.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+            let mut worth: Vec<(f32, usize)> = by.chunk_by(|a, b| a.0 == b.0).flat_map(|r| r.iter().enumerate().map(|(n, x)| (x.1 / (n + 1) as f32, x.2))).collect();
+            worth.sort_by(|a, b| b.0.total_cmp(&a.0));
+            worth[most..].iter().for_each(|x| all[x.1].weight = 0.0);
+        }
         let told: Vec<(f32, &[u64])> = all.iter().filter(|a| a.weight >= COUNTS).map(|a| (a.weight, &a.voice.seen[..])).collect();
         t.masks = Masks::new(n, &told);
         drop(told);
