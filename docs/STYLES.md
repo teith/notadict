@@ -5,6 +5,7 @@
 Articles in MDX, MDD, Slob, ZIM and Aard are web pages with styles, pictures and scripts of their own. They are shown as they are: each dictionary in an isolated frame that sees neither the app, nor other dictionaries, nor the network.
 
 - A `.css` file next to the dictionary wins over the one with the same name inside the MDD, as in GoldenDict.
+- A `.css` file next to an MDX and named like it (`name.css` for `name.mdx`) is applied even when the articles do not mention it.
 - Addresses such as `/img/x.png` or `../x.png` and `@import` are looked up inside the dictionary. Styles from the internet are not loaded.
 - Pictures from the internet, which wikis in Slob files have, are loaded when you choose it in the menu of an article, or at once if you turn that on in Settings → Articles. The second way is for the sites of Wikimedia only and for 40 pictures of an article at most. The app loads them, not the article, and keeps up to 200 MB of them, so that none is loaded twice. They go away when the dictionary is deleted in the app.
 - Recordings from the internet, as in Wiktionary, are loaded by a tap only and kept together with the pictures. In place of an `<audio>` that has its files on sites there is a `button[data-notadict-sound]`; a link right to a recording on `upload.wikimedia.org` plays it as well.

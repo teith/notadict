@@ -1277,8 +1277,11 @@ impl Engine {
     /// With an origin, the page takes its files from there through `serve`.
     fn page(&self, id: &str, word: &str, look: render::Look, origin: Option<&str>) -> Result<String> {
         let (info, live) = self.live(id)?;
-        let articles = live.articles(word)?;
+        let mut articles = live.articles(word)?;
         let files = self.files.read().unwrap().clone();
+        if info.meta.format == "MDX" {
+            live.add_own_style(&files, &mut articles);
+        }
         let resolve = |name: &str| live.resource(&files, name);
         let from = match origin {
             // With the origin, for an article that comes together with its word is a page without an address.
@@ -1677,6 +1680,19 @@ impl Live {
             self.collect(word, false, &mut seen, &mut articles, 0)?;
         }
         Ok(articles)
+    }
+
+    /// MDict loads `name.css` next to `name.mdx` by itself, so some articles do not mention it.
+    /// It goes first: the styles that an article asks for win over it.
+    fn add_own_style(&self, files: &Files, articles: &mut [String]) {
+        let path = format!("{}.css", formats::stem(&self.path));
+        let Some(first) = articles.first_mut().filter(|_| files.real_path(&path).is_ok()) else { return };
+        let name = path.rsplit('/').next().unwrap_or(&path);
+        let href = formats::dsl::url_encode(name);
+        let html = first.to_lowercase();
+        if ![name, &href].iter().any(|n| html.contains(&n.to_lowercase())) {
+            first.insert_str(0, &format!("<link rel=\"stylesheet\" href=\"{href}\">"));
+        }
     }
 
     fn resource(&self, files: &Files, name: &str) -> Option<Vec<u8>> {
