@@ -608,8 +608,8 @@ impl Engine {
             let read_in = since.elapsed().as_secs_f32();
             let m = if texts.len() < 200 { origins::Marks::default() } else { origins::marks(&texts, t, rows, threads) };
             done(&format!(
-                "{lang}: {} to {:?}: {read} articles, {} items in {read_in:.1} s; {} marks of {} words in {:.1} s, chance {:.4}, best {:.3}",
-                d.info.id, d.to, texts.items(), m.all.len(), m.names.len(), since.elapsed().as_secs_f32() - read_in, m.chance, m.best
+                "{lang}: origins in {} | {}: {read} articles, {} items in {read_in:.1} s; {} marks of {} words in {:.1} s, chance {:.4}, best {:.3}",
+                d.info.id, d.info.meta.name, texts.items(), m.all.len(), m.names.len(), since.elapsed().as_secs_f32() - read_in, m.chance, m.best
             ));
             if let Some(p) = kept {
                 let mut text = format!("{} {}\n", m.chance, m.best);
