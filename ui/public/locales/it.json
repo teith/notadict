@@ -101,6 +101,8 @@
  "iconBad": "Impossibile usare questa immagine",
  "setSwipeTab": "Scorrendo da una parola si apre in una nuova scheda",
  "setSwipeTabAbout": "Metti il dito su una parola qualsiasi della voce, non solo su un link, e scorri a sinistra. La parola viene evidenziata e si apre quando sollevi il dito.",
+ "setSwipePhrase": "Scorrendo dal testo selezionato si apre per intero",
+ "setSwipePhraseAbout": "Seleziona alcune parole tenendo premuto, metti il dito sulla selezione e scorri a sinistra. L’espressione si apre in una nuova scheda. Lo scorrimento da una sola parola funziona come prima.",
  "setEachTab": "Ogni parola nella propria scheda",
  "setEachTabAbout": "Altrimenti la nuova parola sostituisce la precedente nella stessa scheda.",
  "setBehind": "Apri le schede in background",

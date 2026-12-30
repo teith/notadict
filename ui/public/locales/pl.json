@@ -101,6 +101,8 @@
  "iconBad": "Nie można użyć tego obrazu",
  "setSwipeTab": "Przesunięcie od słowa otwiera je w nowej karcie",
  "setSwipeTabAbout": "Połóż palec na dowolnym słowie w artykule, nie tylko na linku, i przesuń w lewo. Słowo zostanie podświetlone i otworzy się po podniesieniu palca.",
+ "setSwipePhrase": "Przesunięcie od zaznaczonego tekstu otwiera go w całości",
+ "setSwipePhraseAbout": "Zaznacz kilka słów przytrzymaniem, połóż palec na zaznaczeniu i przesuń w lewo. Fraza otworzy się w nowej karcie. Przesunięcie od jednego słowa działa jak dotąd.",
  "setEachTab": "Każde słowo w osobnej karcie",
  "setEachTabAbout": "W przeciwnym razie nowe słowo zastępuje poprzednie w tej samej karcie.",
  "setBehind": "Otwieraj karty w tle",

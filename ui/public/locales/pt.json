@@ -101,6 +101,8 @@
  "iconBad": "Não foi possível usar esta imagem",
  "setSwipeTab": "Deslizar a partir de uma palavra a abre em nova aba",
  "setSwipeTabAbout": "Coloque o dedo em qualquer palavra do artigo, não só em um link, e deslize à esquerda. A palavra é destacada e abre quando você levanta o dedo.",
+ "setSwipePhrase": "Deslizar a partir do texto selecionado o abre inteiro",
+ "setSwipePhraseAbout": "Selecione algumas palavras tocando e segurando, coloque o dedo na seleção e deslize à esquerda. A expressão abre em nova aba. Deslizar a partir de uma só palavra funciona como antes.",
  "setEachTab": "Cada palavra em sua própria aba",
  "setEachTabAbout": "Caso contrário, a palavra nova substitui a anterior na mesma aba.",
  "setBehind": "Abrir abas em segundo plano",

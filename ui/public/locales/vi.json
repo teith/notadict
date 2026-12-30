@@ -101,6 +101,8 @@
  "iconBad": "Không thể dùng hình ảnh này",
  "setSwipeTab": "Vuốt từ một từ để mở trong thẻ mới",
  "setSwipeTabAbout": "Đặt ngón tay lên bất kỳ từ nào trong bài, không chỉ liên kết, rồi vuốt sang trái. Từ được tô sáng và mở ra khi bạn nhấc ngón tay.",
+ "setSwipePhrase": "Vuốt từ văn bản đã chọn để mở toàn bộ",
+ "setSwipePhraseAbout": "Nhấn giữ để chọn vài từ, đặt ngón tay lên phần đã chọn rồi vuốt sang trái. Cụm từ mở trong thẻ mới. Vuốt từ một từ vẫn hoạt động như trước.",
  "setEachTab": "Mỗi từ trong một thẻ riêng",
  "setEachTabAbout": "Nếu không, từ mới sẽ thay từ trước trong cùng thẻ.",
  "setBehind": "Mở thẻ trong nền",

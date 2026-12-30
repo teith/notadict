@@ -101,6 +101,8 @@
  "iconBad": "No se puede usar esta imagen",
  "setSwipeTab": "Deslizar desde una palabra la abre en otra pestaña",
  "setSwipeTabAbout": "Ponga el dedo en cualquier palabra del artículo, no solo en un enlace, y deslice a la izquierda. La palabra se resalta y se abre al levantar el dedo.",
+ "setSwipePhrase": "Deslizar desde el texto seleccionado lo abre entero",
+ "setSwipePhraseAbout": "Seleccione varias palabras con una pulsación larga, ponga el dedo en la selección y deslice a la izquierda. La frase se abre en otra pestaña. Deslizar desde una sola palabra funciona como antes.",
  "setEachTab": "Cada palabra en su propia pestaña",
  "setEachTabAbout": "Si no, la palabra nueva sustituye a la anterior en la misma pestaña.",
  "setBehind": "Abrir pestañas en segundo plano",
