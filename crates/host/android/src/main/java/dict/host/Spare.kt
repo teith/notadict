@@ -268,7 +268,7 @@ fun lost(page: WebView): Boolean {
 
 /** The next page of the app goes on with the article, unless another word has come. */
 private fun goOn(activity: Activity) {
-    if (textOf(activity.intent) == null) reading[activity]?.let { (word, tab) -> activity.intent = opened(word, tab) }
+    if (textOf(activity.intent) == null && groupOf(activity.intent) == null) reading[activity]?.let { (word, tab) -> activity.intent = opened(word, tab) }
 }
 
 private fun again(activity: Activity) {

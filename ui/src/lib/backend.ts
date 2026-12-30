@@ -156,6 +156,8 @@ export interface Start {
   query?: string;
   /** That word was chosen on the first screen before the page was there: in the tab of this number, or, with 0, among recent words. */
   tab?: number;
+  /** Opened with the icon of this group of dictionaries, or of languages such as `lang:en`, see `pin`. */
+  group?: string;
   popup?: boolean;
   /** Where the popup stands; missing when it takes the whole screen. */
   side?: 'top' | 'bottom';
@@ -278,6 +280,10 @@ export interface Backend {
   askToTell?(): void;
   /** From the popup to the app itself. */
   openMain(word: string): void;
+  /** Offers an icon for the home screen that opens the app in this group; `letters` stand on it, in one line or two. False when there can be none. */
+  pin?(group: string, name: string, letters: string): Promise<boolean>;
+  /** Such icons get the name and the letters that groups have now, by id. Those of groups that are gone say so in the words of `gone`. */
+  keepPins?(names: Record<string, [string, string]>, gone: string): void;
   close(): void;
 }
 
@@ -322,6 +328,7 @@ function heard<K extends keyof Start>(what: K, f: (v: NonNullable<Start[K]>) => 
   return f;
 }
 
+const android = /Android/.test(navigator.userAgent);
 const app: Backend = {
   first: page.first,
   onFirst: (f) => {
@@ -351,7 +358,7 @@ const app: Backend = {
   forgetFolder: (id) => invoke('forget_folder', { id }),
   speak: (text, lang) => invoke('speak', { text, lang }),
   open: (url) => void invoke('open_url', { url }),
-  picture: (url) => (/Android/.test(navigator.userAgent) ? invoke('picture', { url }) : fetchPicture(url)),
+  picture: (url) => (android ? invoke('picture', { url }) : fetchPicture(url)),
   paste: () => invoke('paste'),
   copy: (text) => invoke('copy', { text }),
   share: (title, text) => invoke('share', { title, text }),
@@ -360,7 +367,7 @@ const app: Backend = {
   theme: (dark, color) => void invoke('theme', { dark, color }),
   onQuery: (f) => {
     // The command hands a word over once, so asking too often is harmless.
-    const take = () => app.start().then((s) => s.query && f(s));
+    const take = () => app.start().then((s) => (s.query || s.group) && f(s));
     addEventListener('focus', take);
     document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && take());
   },
@@ -380,6 +387,8 @@ const app: Backend = {
   busy: (work) => invoke('busy', { work }),
   askToTell: () => void invoke('ask_to_tell'),
   openMain: (word) => void invoke('open_main', { word }),
+  pin: android ? (group, name, letters) => invoke('pin', { group, name, letters }) : undefined,
+  keepPins: android ? (names, gone) => void invoke('keep_pins', { names, gone }) : undefined,
   close: () => void invoke('close'),
 };
 

@@ -10,7 +10,7 @@
   import { drop, favorites, keep, kept } from './lib/favorites.svelte.ts';
   import { fit } from './lib/fit';
   import Grip from './lib/Grip.svelte';
-  import { group, isLang, joinGroups, muted, unmute, useLang, within } from './lib/groups.svelte';
+  import { group, inLang, isLang, joinGroups, muted, unmute, useLang, within } from './lib/groups.svelte';
   import { count, problem, t } from './lib/i18n';
   import { language } from './lib/language.svelte';
   import { WordList } from './lib/headwords.svelte.ts';
@@ -1498,11 +1498,20 @@
     input.focus();
     backend.keyboard();
   }
+  /** The app was opened with the icon of this group. What is on the screen stays only if it is in use already. */
+  function use(id: string) {
+    if (id === prefs.group && !muted.ids.length) return;
+    if (isLang(id) ? !dicts.some((d) => d.enabled && inLang(d, id)) : !prefs.groups.some((g) => g.id === id)) return say(t('groupGone'));
+    unmute();
+    choose(id);
+    go({ at: 'home' });
+  }
   /** The window was opened for this word, or for typing one. */
-  function bring({ query: word, tab: chosen }: Start) {
+  function bring({ query: word, tab: chosen, group: wanted }: Start) {
+    if (wanted && !popup) use(wanted);
     if (!word) {
       if (popup) void tick().then(() => input?.focus());
-      else if (prefs.keyboard) void tick().then(ready);
+      else if (prefs.keyboard && screen.at === 'home') void tick().then(ready);
       return;
     }
     // Chosen on this very screen, only that it was not there yet.

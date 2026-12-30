@@ -6,7 +6,7 @@
   import DictIcon from './DictIcon.svelte';
   import { favorites } from './favorites.svelte.ts';
   import GroupBuild from './GroupBuild.svelte';
-  import { inLang, isLang, keepLang, langLabel, langsOf, newId, setMember, sizeOf, sortOut } from './groups.svelte';
+  import { inLang, isLang, keepLang, langLabel, langsOf, lettersOf, newId, setMember, sizeOf, sortOut } from './groups.svelte';
   import { count, date, formatName, number, problem, t } from './i18n';
   import Icon from './Icon.svelte';
   import { languageName, pairCodes, pairName } from './lang';
@@ -225,6 +225,17 @@
     if (prefs.group === g.id) prefs.group = '';
     chosen = '';
   }
+  async function pin() {
+    const name = group ? group.name.trim() || t('groupUnnamed') : langLabel(lang);
+    if (!(await backend.pin!(chosen, name, lettersOf(chosen, group)).catch(() => false))) onsay(t('groupPinNo'));
+  }
+  // Also when this screen is left right after a change. Backups bring groups too, and the next visit sees to them.
+  let wait = 0;
+  $effect(() => {
+    const names = Object.fromEntries(prefs.groups.map((g) => [g.id, [g.name.trim() || t('groupUnnamed'), lettersOf(g.id, g)] as [string, string]])), gone = t('groupGone');
+    clearTimeout(wait);
+    wait = window.setTimeout(() => backend.keepPins?.(names, gone), 700);
+  });
   function removeAll() {
     if (!confirm(t('groupsRemoveAsk', number(prefs.groups.length)))) return;
     prefs.groups = [];
@@ -346,11 +357,13 @@
           {#each favorites.folders as f (f.id)}<option value={f.id}>★ {f.name}</option>{/each}
         </select>
       {/if}
+      {#if backend.pin && !naming}<button class="do" onclick={pin}><Icon name="phone" />{t('groupPin')}</button>{/if}
       <button class="do bad" onclick={() => remove(group!)}><Icon name="trash" />{t('remove')}</button>
     </div>
   {/if}
   {#if lang && lang !== 'lang:' && lang !== 'lang:?'}
-    <div class="about"><button class={['do', { used: prefs.group === lang }]} aria-pressed={prefs.group === lang} onclick={() => onuse(prefs.group === lang ? '' : lang)}><Icon name={prefs.group === lang ? 'check' : 'search'} />{t('langUse', langLabel(lang))}</button></div>
+    <div class="about"><button class={['do', { used: prefs.group === lang }]} aria-pressed={prefs.group === lang} onclick={() => onuse(prefs.group === lang ? '' : lang)}><Icon name={prefs.group === lang ? 'check' : 'search'} />{t('langUse', langLabel(lang))}</button>
+      {#if backend.pin}<button class="do" onclick={pin}><Icon name="phone" />{t('groupPin')}</button>{/if}</div>
   {/if}
   {#if fresh}
     <div class="fresh">

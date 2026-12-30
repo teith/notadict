@@ -8,6 +8,7 @@ import { bar, type ButtonId } from './bars.svelte';
 import { edges } from './edges.svelte.ts';
 import { favorites } from './favorites.svelte.ts';
 import { group } from './groups.svelte';
+import { t } from './i18n';
 import { grips, icons } from './icons';
 import { language } from './language.svelte';
 import { ahead } from './learn.svelte';
@@ -442,7 +443,7 @@ export function cover(recent: string[], tabs: Tab[], bare: boolean, seen?: 'ligh
   }
   for (const night of [false, true]) {
     const theme = prefs.theme || (night ? 'dark' : 'light'), plan = plans[theme];
-    put(night ? 'night' : 'day', !bare && plan?.of === of(theme === 'dark') ? drawing(plan, recent, strip, { format: FORMAT, mark, paper: load<Record<string, string>>('paper', {})[theme] }) : '');
+    put(night ? 'night' : 'day', !bare && plan?.of === of(theme === 'dark') ? drawing(plan, recent, strip, { format: FORMAT, mark, paper: load<Record<string, string>>('paper', {})[theme], group: prefs.group, name: group()?.name ?? t('groupEvery') }) : '');
   }
 }
 

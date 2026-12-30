@@ -143,7 +143,8 @@ fun renew(activity: Activity) {
  * page opens with that word then, as if it had been there.
  */
 internal fun choose(activity: Activity, choice: Choice?) {
-    activity.intent = if (choice != null) opened(choice.word, choice.tab) else Intent(Intent.ACTION_MAIN)
+    val group = groupOf(activity.intent)
+    activity.intent = (if (choice != null) opened(choice.word, choice.tab) else Intent(Intent.ACTION_MAIN)).putExtra(GROUP, group)
     expect(activity)
     // The browser may have to come yet, or be on its way to the page.
     val name = pages[activity]?.name ?: return
@@ -167,7 +168,7 @@ internal fun uncover(name: String) {
         tellWord(activity)
         // Then the page draws itself once more.
         if (activity is Popup || activity.intent.hasExtra(TAB)) return
-    }
+    } else if (groupOf(activity.intent) != null) tellWord(activity)
     val page = pages[activity]?.view
     if (page != null && coverOf(activity)?.give(page) == true) return
     coming.remove(name)
@@ -232,6 +233,7 @@ internal fun startOf(activity: Activity): JSObject {
     start.put("night", mode == Configuration.UI_MODE_NIGHT_YES)
     start.put("mark", mark(activity))
     start.put("follows", Build.VERSION.SDK_INT >= 30)
+    if (activity !is Popup) groupOf(activity.intent)?.let { start.put("group", it) }
     takeText(activity.intent)?.let {
         start.put("query", it)
         if (activity.intent.hasExtra(TAB)) start.put("tab", activity.intent.getIntExtra(TAB, 0))
