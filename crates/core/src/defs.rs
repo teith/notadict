@@ -105,7 +105,7 @@ fn walk(html: &str, only_menus: bool) -> (String, Vec<(String, bool)>) {
             }
             continue;
         }
-        if is(name, &["script", "style"]) {
+        if is(name, &["script", "style", "title"]) {
             let end = format!("</{name}");
             rest = rest.as_bytes().windows(end.len()).position(|w| w.eq_ignore_ascii_case(end.as_bytes())).map_or("", |i| &rest[i..]);
             continue;
@@ -369,6 +369,8 @@ mod tests {
             ("apple /ˈæpl/ n. a round fruit with firm flesh", "apple", &["a round fruit with firm flesh"]),
             ("maison [mɛzɔ̃] n. f.<br>I<br>1 Bâtiment d'habitation. ⇒ Bâtiment, bâtisse", "maison", &["Bâtiment d'habitation."]),
             ("cat<br>noun", "cat", &[]),
+            // Some articles are whole pages with the name of the dictionary as the title.
+            ("<html><head><title>My Big Dictionary</title></head><body><p>noun</p><p>a small tame animal</p></body></html>", "cat", &["a small tame animal"]),
             ("run1 /rʌn/ verb (past tense ran)<br>1. MOVE QUICKLY<br>a) [intransitive] to move very quickly<br>2. RACE to run in a race OPP walk", "run", &["to move very quickly", "to run in a race"]),
             ("I. run1 S1 /rʌn/ verb<br>▸ (ILLNESS)<br>▸ F0<br>▸ a condition of the bowels", "run", &["a condition of the bowels"]),
             ("<b>Haus</b><br>1. <i class=p>ugs.</i> <i class=p>jmd.</i> Heim, in dem <i class=p>jmd.</i> lebt", "Haus", &["Heim, in dem jmd. lebt"]),
