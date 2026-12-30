@@ -42,8 +42,9 @@ fn names(value: &str) -> impl Iterator<Item = &str> {
     value.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
 }
 
+/// "js-toc" is what a script finds the element by: at Cambridge the whole article has it.
 fn is_menu(value: &str) -> bool {
-    names(value).any(|w| is(w, &["toc", "contents", "tableofcontents", "menu", "nav", "navbar", "navigation", "breadcrumb", "breadcrumbs"]))
+    value.split_whitespace().filter(|c| !c.starts_with("js-")).flat_map(names).any(|w| is(w, &["toc", "contents", "tableofcontents", "menu", "nav", "navbar", "navigation", "breadcrumb", "breadcrumbs"]))
 }
 
 /// Classes that dictionaries give to a definition itself, not to what is around it: "def ddef_d",
@@ -57,7 +58,8 @@ fn is_def(class: &str) -> bool {
 }
 
 /// The article without what is not wanted, and the definitions that are marked as such.
-fn walk(html: &str, only_menus: bool) -> (String, Vec<(String, bool)>) {
+/// `named`: names of classes tell menus too.
+fn walk(html: &str, only_menus: bool, named: bool) -> (String, Vec<(String, bool)>) {
     let mut out = String::with_capacity(html.len() / 2);
     let mut defs = Vec::new();
     let mut open: Vec<Open> = Vec::new();
@@ -122,7 +124,7 @@ fn walk(html: &str, only_menus: bool) -> (String, Vec<(String, bool)>) {
                 class = value;
             }
             let jumps = key.eq_ignore_ascii_case("href") && (value.starts_with('#') || value.starts_with("entry://#"));
-            if jumps && !inside || (key.eq_ignore_ascii_case("class") || key.eq_ignore_ascii_case("id")) && is_menu(value) {
+            if jumps && !inside || (key.eq_ignore_ascii_case("class") || key.eq_ignore_ascii_case("id")) && named && is_menu(value) {
                 now.part = Part::Menu;
             }
         }
@@ -167,15 +169,26 @@ fn begins(out: &str) -> bool {
 
 /// An article without the menus that lead around in it. One that would lose everything stays as it is.
 pub fn without_menus(html: &str) -> String {
-    let out = text::plain(&walk(html, true).0);
-    let mut lines: Vec<&str> = out.lines().filter(|l| !counts(l)).collect();
-    lines.dedup();
-    if lines.is_empty() { text::plain(html) } else { lines.join("\n") }
+    for named in [true, false] {
+        let out = text::plain(&walk(html, true, named).0);
+        let mut lines: Vec<&str> = out.lines().filter(|l| !counts(l)).collect();
+        lines.dedup();
+        if !lines.is_empty() {
+            return lines.join("\n");
+        }
+    }
+    text::plain(html)
 }
 
 /// What the word means, the first few meanings.
 pub fn find(html: &str, word: &str) -> Vec<String> {
-    let (rest, mut defs) = walk(html, false);
+    let found = find_in(html, word, true);
+    // What is called a menu may hold the whole article.
+    if found.is_empty() { find_in(html, word, false) } else { found }
+}
+
+fn find_in(html: &str, word: &str, named: bool) -> Vec<String> {
+    let (rest, mut defs) = walk(html, false, named);
     for d in &mut defs {
         d.0 = tidy(&d.0).to_string();
     }
@@ -357,6 +370,17 @@ mod tests {
         assert_eq!(find("<p class='dwdswb-definition'>Gebäude</p><p class=definitions>x</p>", "Haus"), ["Gebäude"]);
         assert!(!without_menus(PAGE).contains("(1)"));
         assert_eq!(without_menus("<a href='#a'>one</a>"), "one");
+    }
+    /// The MDX "Cambridge English Dictionary Online": the root itself is "js-toc".
+    #[test]
+    fn menus_around_all() {
+        let page = |root: &str| format!(r##"<div class="{root}"><div class="mod mod-toc"><div class="h3">Contents</div><ul><li><a>verb</a> <span>(1)</span><ul><li><a href="#b-1">fetch (1)</a></li></ul></li></ul></div>
+<div class="tabs__content on"><h3><span class="hw">fetch</span></h3><span class="pos">verb</span><p class="def-head"><b class="def">to go and <a href="entry://get">get</a> something: </b></p><span class="def-body"><span class="eg">Fetch it!</span></span></div></div>"##);
+        for root in ["tabs js-tabs-wrap js-toc", "toc"] {
+            assert_eq!(find(&page(root), "fetch"), ["to go and get something"], "{root}");
+            assert!(without_menus(&page(root)).contains("to go and get something"));
+        }
+        assert!(!without_menus(&page("js-toc")).contains("Contents"));
     }
     #[test]
     fn by_lines() {
