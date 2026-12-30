@@ -23,8 +23,9 @@ const RARE: u32 = 64;
 /// Items on each side of a place that are its signs.
 const SIDE: usize = 12;
 const BITS: u32 = 20;
-/// An article is read no further.
+/// An article is read no further, and less far where there are so many that all of them together would have more items than that.
 const LONG: usize = 6000;
+const ALL: usize = 60_000_000;
 /// So many words of an article are kept, and so many more that no other article of the book has.
 const KEPT: [usize; 2] = [24, 12];
 
@@ -63,11 +64,12 @@ pub struct Reader {
     raw: HashMap<Box<str>, u32>,
 }
 impl Reader {
-    /// `n`: the place among all articles, `text`: plain text.
-    pub fn read(&mut self, n: u32, head: u32, text: &str) {
+    /// `n`: the place among all articles, of which there are `all`, `text`: plain text.
+    pub fn read(&mut self, n: u32, all: usize, head: u32, text: &str) {
         let from = self.items.len();
+        let long = (ALL / all.max(1)).clamp(100, LONG);
         let mut rest = text;
-        while let Some(c) = rest.chars().next().filter(|_| self.items.len() < from + LONG) {
+        while let Some(c) = rest.chars().next().filter(|_| self.items.len() < from + long) {
             let end = if is_letter(c) { rest.find(|c| !is_letter(c)).unwrap_or(rest.len()) } else { c.len_utf8() };
             let (raw, more) = rest.split_at(end);
             rest = more;
@@ -637,7 +639,7 @@ mod tests {
         let mut book = Reader::default();
         for (n, (w, i)) in all.iter().enumerate() {
             // Every seventh article has the same rare word as another one that has nothing to do with it.
-            book.read(n as u32, id(w), &format!("{w}, noun [from x{}um] It is a thing like qu{}, or so.", two(99 - i), two(n / 7)));
+            book.read(n as u32, all.len(), id(w), &format!("{w}, noun [from x{}um] It is a thing like qu{}, or so.", two(99 - i), two(n / 7)));
         }
         let texts = Texts::new(&t, vec![book]);
         assert_eq!((texts.len(), texts.article(0).len()), (300, 17));

@@ -5,6 +5,7 @@
 #   pairs   which pairs these words have after the first look, some of each kind of them, labelled by origins
 #   first   sheets of the first state: training pairs, then all pairs of the words of the test (models: <name>/first)
 #   second  the same after another look (models: <name>/second)
+#   origins the first state with what dictionaries of one language state of origins (kept in <name>/marks)
 #   pack    the numbers of the sheets without their words, to be taught with elsewhere
 # Everything stays in $W/<name>. What is there already is not made again.
 set -u
@@ -27,12 +28,12 @@ web() {
     "$S" web "$W/own-full" "$W/cache-own/full" "$W/run/dicts-full.tsv" "$N/$1" --langs="$langs" --models="$N/$3" --asked="$N/$2" ${4:+--knobs="$4"} > "$N/$1/log" 2>&1 || { say "web $1 failed"; tail -3 "$N/$1/log"; exit 1; }
     touch "$N/$1/done"
 }
-sheets() { # <state> <models>
-    web "$1-teach" pairs.tsv "$2"
+sheets() { # <state> <models> [knobs]
+    web "$1-teach" pairs.tsv "$2" "${3:-}"
     "$G" label "$W/gold2" "$N/$1-teach" > "$N/$1-teach/labels"
     python3 "$R/deep/weights.py" "$N/pairs.tsv" "$N/$1-teach"
     say "$1: pairs to teach with"
-    web "$1-test" test.tsv "$2"
+    web "$1-test" test.tsv "$2" "${3:-}"
     "$G" label "$W/gold2" "$N/$1-test" > "$N/$1-test/labels"
     say "$1: pairs of the test"
 }
@@ -50,6 +51,7 @@ for step in "$@"; do
         ;;
     first) sheets first first ;;
     second) sheets second second ;;
+    origins) sheets origins first origins:1 ;;
     pack)
         for s in "$N"/*-teach "$N"/*-test; do
             [ -f "$s/done" ] || continue

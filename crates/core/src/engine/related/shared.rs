@@ -633,7 +633,7 @@ impl Engine {
             let Ok(Some(e)) = words.get(n) else { return };
             let Some(head) = net::letters(bare(&e.fold)).and_then(|w| t.find(&w)) else { return };
             if let Ok(Article::Html(html)) = dict.article(&e.word, loc) {
-                r.read(i as u32, head, &crate::text::plain(&html));
+                r.read(i as u32, all.len(), head, &crate::text::plain(&html));
             }
         });
         Ok((Texts::new(t, readers), all.len()))
