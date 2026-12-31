@@ -287,9 +287,11 @@ impl Engine {
             let has = |w: &str| words.some(w, 1).is_ok_and(|found| !found.is_empty());
             if !articles {
                 let some: Vec<String> = some(LOOKED[0]).map(|e| e.word).collect();
-                let told = common::of_heads(&some.iter().map(|w| &w[..]).collect::<Vec<_>>(), has);
-                if told.is_some() {
-                    return told;
+                match common::of_heads(&some.iter().map(|w| &w[..]).collect::<Vec<_>>(), has) {
+                    common::Heads::One(told) => return Some(told),
+                    // Its articles tell only who reads it.
+                    common::Heads::Many => return None,
+                    common::Heads::Nothing => (),
                 }
             }
             let dict = live.dict().ok()?;

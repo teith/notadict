@@ -4,8 +4,8 @@
 //! But a dictionary has most of the commonest words of its own language among its headwords and few of another one, and a text consists of them to a
 //! quarter. So thirty of some sixty languages are known here: from wordfreq (its data is under CC BY-SA 4.0), and put together by hand where that has none.
 
-use crate::fold;
-use std::{collections::HashMap, sync::OnceLock};
+use crate::{fold, lang::writing};
+use std::{collections::{HashMap, HashSet}, sync::OnceLock};
 
 const WORDS: &str = include_str!("common.txt");
 /// This part of the words of a language has to be there, and of the next one no more than this part of that.
@@ -43,8 +43,8 @@ fn common() -> &'static Common {
     })
 }
 /// The best of these if it is good enough.
-fn best(of: impl Iterator<Item = f32>, [least, next]: [f32; 2]) -> Option<&'static str> {
-    let mut all: Vec<(f32, usize)> = of.zip(0..).collect();
+fn best(of: &[f32], [least, next]: [f32; 2]) -> Option<&'static str> {
+    let mut all: Vec<(f32, usize)> = of.iter().copied().zip(0..).collect();
     all.sort_by(|a, b| b.0.total_cmp(&a.0));
     (all[0].0 >= least && all[1].0 <= next * all[0].0).then(|| common().codes[all[0].1])
 }
@@ -98,14 +98,30 @@ pub fn part_of(texts: &[&str], has: impl Fn(&str) -> bool) -> f32 {
     all.iter().filter(|w| has(w)).count() as f32 / all.len().max(1) as f32
 }
 
+/// What the headwords of a dictionary tell.
+#[derive(Debug, PartialEq)]
+pub enum Heads {
+    One(&'static str),
+    /// They are of many languages.
+    Many,
+    Nothing,
+}
 /// The language that the headwords of a dictionary are of. `some`: a few of them, `has`: whether a folded word is one.
-pub fn of_heads(some: &[&str], has: impl Fn(&str) -> bool) -> Option<&'static str> {
-    by_letters(some.iter().copied()).or_else(|| {
-        let all = common();
-        let mut found = vec![0usize; all.codes.len()];
-        all.of.iter().filter(|w| has(w.0)).for_each(|w| w.1.iter().for_each(|l| found[*l as usize] += 1));
-        best(found.iter().zip(&all.many).map(|(n, many)| *n as f32 / *many as f32), HEADS)
-    })
+pub fn of_heads(some: &[&str], has: impl Fn(&str) -> bool) -> Heads {
+    if let Some(l) = by_letters(some.iter().copied()) {
+        return Heads::One(l);
+    }
+    let all = common();
+    let mut found = vec![0usize; all.codes.len()];
+    all.of.iter().filter(|w| has(w.0)).for_each(|w| w.1.iter().for_each(|l| found[*l as usize] += 1));
+    let parts: Vec<f32> = found.iter().zip(&all.many).map(|(n, many)| *n as f32 / *many as f32).collect();
+    if let Some(l) = best(&parts, HEADS) {
+        return Heads::One(l);
+    }
+    // A large English dictionary has "der", "que" and "nie" too, as names and as what is cut short, but no "что" and no "και". The whole
+    // Wiktionary has them all.
+    let writings: HashSet<u8> = parts.iter().zip(&all.codes).filter(|p| *p.0 >= HEADS[0]).map(|p| writing(p.1)).collect();
+    if writings.len() > 1 { Heads::Many } else { Heads::Nothing }
 }
 /// The language that most of these texts are written in.
 pub fn of_texts(texts: &[&str]) -> Option<&'static str> {
@@ -122,7 +138,7 @@ pub fn of_texts(texts: &[&str]) -> Option<&'static str> {
         for (w, n) in met {
             all.of[w].iter().for_each(|l| found[*l as usize] += (n as f32 / many as f32).min(MOST));
         }
-        best(found.into_iter(), TEXT).filter(|_| many >= LEAST)
+        best(&found, TEXT).filter(|_| many >= LEAST)
     })
 }
 
@@ -134,10 +150,11 @@ mod tests {
     fn languages_by_their_commonest_words() {
         let de = "der die das und oder nicht ist sind ein eine auf für mit von zu im den dem des sich auch als an bei wie er sie es ich haus gehen";
         let has = |w: &str| de.split(' ').any(|x| fold(x) == w);
-        assert_eq!(of_heads(&["Haus", "gehen"], has), Some("de"));
-        assert_eq!(of_heads(&["Haus", "gehen"], |_| true), None);
-        assert_eq!(of_heads(&["전화", "학교"], |_| false), Some("ko"));
-        assert_eq!(of_heads(&["電話", "食べる", "学校"], |_| false), Some("ja"));
+        assert_eq!(of_heads(&["Haus", "gehen"], has), Heads::One("de"));
+        assert_eq!(of_heads(&["Haus", "gehen"], |_| true), Heads::Many);
+        assert_eq!(of_heads(&["Haus", "gehen"], |w| w.is_ascii()), Heads::Nothing);
+        assert_eq!(of_heads(&["전화", "학교"], |_| false), Heads::One("ko"));
+        assert_eq!(of_heads(&["電話", "食べる", "学校"], |_| false), Heads::One("ja"));
         let text = "Der Hund ist ein Haustier und wird als Heim- und Nutztier gehalten. Seine wilde Stammform ist der Wolf, dem er als Unterart zugeordnet wird. ".repeat(10);
         assert_eq!(of_texts(&[&text]), Some("de"));
         assert_eq!(of_texts(&[&text[..100]]), None);

@@ -18,7 +18,7 @@ gzip <folder>/gold/*.gold
 ./origins <folder> de,en,fr,la,ang,goh abroad
 ```
 
-`<folder>/gold` is what [`gold.cpp`](../gold.cpp), [`shown.py`](../shown.py) and [`deep/round.sh`](../deep/round.sh) ask for (`$W/gold3` there): `gold ask <folder>/gold deu` tells of
+`<folder>/gold` is what [`gold.cpp`](../gold.cpp), [`shown.py`](../shown.py) and [`deep/round.sh`](../deep/round.sh) ask for (`$W/gold4/pack` there): `gold ask <folder>/gold deu` tells of
 each line with two words whether they are akin (3 near relatives, 2 of one old root that both have inherited), of one old root in some other way (1),
 not known (0), or strangers (−2, or −1 where not everything is followed to its end).
 

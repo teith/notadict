@@ -566,19 +566,29 @@ impl Engine {
     /// Makes the webs of some languages. `dicts`: `{ id, from, to, weight }` for all that are there. Writes for each
     /// language what is known of the pairs with the words that are asked for, or their lists where there are models.
     pub(in crate::engine) fn web(&self, args: &Value) -> Result<Value> {
-        let name = |v: &Value| v.as_str().unwrap_or("").to_string();
+        // Lists may call a language "eng", and the app calls it "en" when it tells one by itself. Files get the names of the lists.
+        let mut called = HashMap::new();
+        let mut name = |v: &Value| {
+            let given = v.as_str().unwrap_or("");
+            let own = own_code(given);
+            if own != given {
+                called.entry(own.to_string()).or_insert_with(|| given.to_string());
+            }
+            own.to_string()
+        };
         let mut dicts: Vec<Of> = args["dicts"].as_array().into_iter().flatten().filter_map(|d| {
             let (info, live) = self.live(d["id"].as_str()?).ok()?;
             let complete = info.words < MOST && self.complete(&info);
-            let from = name(&d["from"]);
-            complete.then(|| Of { info, live, told: from.is_empty(), from, to: name(&d["to"]), weight: d["weight"].as_f64().unwrap_or(1.0) as f32, shift: d["shift"].as_u64().unwrap_or(0) as u32, only: None })
+            let (from, to) = (name(&d["from"]), name(&d["to"]));
+            complete.then(|| Of { info, live, told: from.is_empty(), from, to, weight: d["weight"].as_f64().unwrap_or(1.0) as f32, shift: d["shift"].as_u64().unwrap_or(0) as u32, only: None })
         }).filter(|d| d.weight > 0.0).collect();
         let threads = args["threads"].as_u64().unwrap_or(4) as usize;
-        let out = Path::new(args["out"].as_str().unwrap_or("."));
-        let wanted: Vec<&str> = args["langs"].as_array().into_iter().flatten().filter_map(|l| l.as_str()).collect();
+        let wanted: Vec<String> = args["langs"].as_array().into_iter().flatten().map(name).collect();
+        let wanted: Vec<&str> = wanted.iter().map(|l| &l[..]).collect();
+        let out = Out { dir: Path::new(args["out"].as_str().unwrap_or(".")), called: &called };
         let models = |lang: &str, n: usize| {
             let dir = Path::new(args["models"].as_str()?);
-            [lang, "all"].iter().find_map(|l| std::fs::read_to_string(dir.join(format!("{l}.{n}.txt"))).ok()).and_then(|t| Trees::read(&t))
+            [out.name(lang), "all"].iter().find_map(|l| std::fs::read_to_string(dir.join(format!("{l}.{n}.txt"))).ok()).and_then(|t| Trees::read(&t))
         };
         let words = args["asked"].as_str().map_or(Ok(String::new()), std::fs::read_to_string)?;
         self.tell_languages(&mut dicts, threads);
@@ -592,7 +602,7 @@ impl Engine {
         if args["list"] == true {
             for lang in wanted {
                 let Some(r) = self.prepare(&dicts, lang, &Akins::new(), false, threads) else { continue };
-                std::fs::write(out.join(format!("{lang}.words")), listed(&r.tongue))?;
+                std::fs::write(out.file(lang, "words"), listed(&r.tongue))?;
             }
             return Ok(Value::Null);
         }
@@ -605,9 +615,9 @@ impl Engine {
                 if some.is_empty() {
                     return Ok(None);
                 }
-                let (dir, akin) = (out.join(set), self.akins(&some, 1));
+                let (dir, akin) = (out.dir.join(set), self.akins(&some, 1));
                 std::fs::create_dir_all(&dir)?;
-                self.trial(&some, lang, &akin, &words, &|n| models(lang, n), &dir, 1).map(|told| told.map(|told| json!({ "set": set, "made": told })))
+                self.trial(&some, lang, &akin, &words, &|n| models(lang, n), &Out { dir: &dir, ..out }, 1).map(|told| told.map(|told| json!({ "set": set, "made": told })))
             });
             return Ok(json!(made.into_iter().collect::<Result<Vec<_>>>()?));
         }
@@ -628,7 +638,7 @@ impl Engine {
         }
         let mut told = Vec::new();
         for lang in wanted.into_iter().filter(|l| akin.contains_key(*l)) {
-            told.extend(self.trial(&dicts, lang, &akin, &words, &|n| models(lang, n), out, threads)?);
+            told.extend(self.trial(&dicts, lang, &akin, &words, &|n| models(lang, n), &out, threads)?);
         }
         Ok(json!(told))
     }
@@ -644,7 +654,7 @@ impl Engine {
     }
     /// The web of one language, or its sheet, for the words that are asked for in lines of a language, a word and perhaps another one.
     #[allow(clippy::too_many_arguments)]
-    fn trial(&self, dicts: &[Of], lang: &str, akin: &Akins, words: &str, models: &dyn Fn(usize) -> Option<Trees>, out: &Path, threads: usize) -> Result<Option<Value>> {
+    fn trial(&self, dicts: &[Of], lang: &str, akin: &Akins, words: &str, models: &dyn Fn(usize) -> Option<Trees>, out: &Out, threads: usize) -> Result<Option<Value>> {
         // What dictionaries state of origins is read once for all trials.
         let stated = net::knob("origins", 0.0) > 0.0;
         for d in dicts.iter().filter(|d| d.from == lang && stated && self.is_unread(d)) {
@@ -656,7 +666,7 @@ impl Engine {
             self.tell_signs(dicts, lang, &mut r.tongue, threads);
         }
         // A word behind "=" is meant as it is written.
-        let asked: BTreeSet<Wanted> = words.lines().filter_map(|l| l.split_once('\t')).filter(|l| l.0 == lang).filter_map(|l| {
+        let asked: BTreeSet<Wanted> = words.lines().filter_map(|l| l.split_once('\t')).filter(|l| own_code(l.0) == lang).filter_map(|l| {
             let word = l.1.split('\t').next()?;
             let written = word.strip_prefix('=');
             let of = net::letters(&net::headword(lang, word, &written.map_or_else(|| word.to_string(), fold_marks)))?;
@@ -667,7 +677,7 @@ impl Engine {
         // Where a second word stands beside one only this pair is written.
         let id = |w: &str| net::letters(&net::headword(lang, w, &fold_marks(w))).and_then(|w| r.tongue.find(&w));
         let (mut only, mut some) = (HashSet::new(), false);
-        for l in words.lines().map(|l| l.split('\t').collect::<Vec<_>>()).filter(|l| l[0] == lang && l.len() > 1) {
+        for l in words.lines().map(|l| l.split('\t').collect::<Vec<_>>()).filter(|l| own_code(l[0]) == lang && l.len() > 1) {
             some |= l.len() > 2;
             only.extend(id(l[1]).and_then(|a| l.get(2).map_or(Some(pair(a, a)), |b| Some(pair(a, id(b)?)))));
         }
@@ -736,7 +746,7 @@ impl Engine {
 
     /// Both looks at all words of a language. Without `to`, all dictionaries and a folder, nothing is written.
     #[allow(clippy::too_many_arguments)]
-    fn weave(&self, r: &Ready, lang: &str, akin: &Akins, [one, two, three, four, five, six]: [Option<Trees>; 6], asked: &[Wanted], to: Option<(&[Of], &Path, &HashSet<u64>)>, threads: usize) -> Result<(Value, Option<Rows>)> {
+    fn weave(&self, r: &Ready, lang: &str, akin: &Akins, [one, two, three, four, five, six]: [Option<Trees>; 6], asked: &[Wanted], to: Option<(&[Of], &Out, &HashSet<u64>)>, threads: usize) -> Result<(Value, Option<Rows>)> {
         let (t, n) = (&r.tongue, r.tongue.words.len());
         let ids: BTreeSet<u32> = asked.iter().filter_map(|w| t.find(&w.1.encode_utf16().collect::<Vec<_>>())).collect();
         // A pair with a word asked for may be found by the other one.
@@ -809,7 +819,7 @@ impl Engine {
         if let Some((_, out, _)) = to.filter(|_| net::knob("families", 0.0) > 0.0) {
             for (name, f) in ["families", "wide"].iter().zip(Families::both(t, &first, threads)) {
                 done(&format!("{lang}: {} {name} of {n} words, the largest of {}", f.len(), (0..f.len()).map(|i| f.words(i as u32).len()).max().unwrap_or(0)));
-                std::fs::write(out.join(format!("{lang}.{name}")), (0..n).fold(String::new(), |all, w| all + &t.text(w as u32) + "\t" + &f.of[w].to_string() + "\n"))?;
+                std::fs::write(out.file(lang, name), (0..n).fold(String::new(), |all, w| all + &t.text(w as u32) + "\t" + &f.of[w].to_string() + "\n"))?;
             }
         }
         if let Some((_, out, _)) = to.filter(|_| net::knob("rows", 0.0) > 0.0) {
@@ -817,7 +827,7 @@ impl Engine {
             let lines = share(threads, n, 1024, String::new, |s, w| {
                 rows_of(&first, w as u32, least).for_each(|(c, p)| _ = writeln!(s, "{}\t{}\t{p:.3}", t.text(w as u32), t.text(c)));
             });
-            std::fs::write(out.join(format!("{lang}.rows")), lines.concat())?;
+            std::fs::write(out.file(lang, "rows"), lines.concat())?;
         }
         if one.is_none() || two.is_none() {
             if let Some((_, out, only)) = to.filter(|_| parts == 1) {
@@ -834,9 +844,9 @@ impl Engine {
         let Some((dicts, out, _)) = to else { return Ok((Value::Null, Some(first))) };
         let own = Trees::own();
         let file = self.file(r, lang, akin, &first, self.told_by(books, lang, t), six.as_ref().unwrap_or(&own[5]), threads).unwrap_or_default();
-        std::fs::write(out.join(format!("{lang}.web")), &file)?;
+        std::fs::write(out.file(lang, "web"), &file)?;
         // To see what the lists lack.
-        std::fs::write(out.join(format!("{lang}.words")), listed(t))?;
+        std::fs::write(out.file(lang, "words"), listed(t))?;
         let web = Web::open(Arc::new(file))?;
         let (mut lines, mut apart, mut took, mut folded) = (String::new(), String::new(), Vec::new(), 0);
         let written = |word: &str, ways: &[Marks]| ways.iter().map(|m| twins::written(word, *m)).collect::<Vec<_>>().join("|");
@@ -861,7 +871,7 @@ impl Engine {
                 lines.push('\n');
             }
         }
-        std::fs::write(out.join(format!("{lang}.top.tsv")), lines)?;
+        std::fs::write(out.file(lang, "top.tsv"), lines)?;
         let [rows, texts] = *web.read.lock().unwrap();
         let times = |mut took: Vec<f32>| {
             took.sort_by(f32::total_cmp);
@@ -885,12 +895,12 @@ impl Engine {
                 };
             }
         }
-        std::fs::write(out.join(format!("{lang}.same.tsv")), lines)?;
-        std::fs::write(out.join(format!("{lang}.twins.tsv")), apart)?;
+        std::fs::write(out.file(lang, "same.tsv"), lines)?;
+        std::fs::write(out.file(lang, "twins.tsv"), apart)?;
         done(&format!("{lang}: {} for words of the same meaning", times(took)));
         if why {
             let pairs = once(pairs);
-            std::fs::write(out.join(format!("{lang}.why.tsv")), self.reasons(r, lang, akin, dicts, &pairs, threads))?;
+            std::fs::write(out.file(lang, "why.tsv"), self.reasons(r, lang, akin, dicts, &pairs, threads))?;
             done(&format!("{lang}: {} pairs are explained", pairs.len()));
         }
         Ok((json!({ "first": first.len() }), Some(first)))
@@ -898,6 +908,24 @@ impl Engine {
 }
 
 /// All words, one in a line.
+/// Where a trial writes its files, and what these call a language.
+#[derive(Clone, Copy)]
+struct Out<'a> {
+    dir: &'a Path,
+    called: &'a HashMap<String, String>,
+}
+impl Out<'_> {
+    fn name<'l>(&'l self, lang: &'l str) -> &'l str {
+        self.called.get(lang).map_or(lang, |l| l)
+    }
+    fn file(&self, lang: &str, what: &str) -> std::path::PathBuf {
+        self.dir.join(format!("{}.{what}", self.name(lang)))
+    }
+}
+/// What the app calls a language: "en" for "eng".
+fn own_code(lang: &str) -> &str {
+    Some(crate::lang::code(lang)).filter(|c| !c.is_empty()).unwrap_or(lang)
+}
 fn listed(t: &Tongue) -> String {
     (0..t.words.len() as u32).fold(String::new(), |all, w| all + &t.text(w) + "\n")
 }
@@ -1015,7 +1043,7 @@ fn sources<'a>(r: &'a Ready, lang: &str, akin: &'a Akins) -> Vec<deep::Source<'a
 /// What the trees learn from: a line for each pair of a word asked for, with numbers beside it. `only`: these pairs alone, if there are any, and
 /// all of a word that stands there as a pair with itself.
 #[allow(clippy::too_many_arguments)]
-fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, rows: &Rows, mut learned: Option<Learned>, sheet: HashMap<u64, Item>, asked: &[u32], only: &HashSet<u64>, out: &Path, threads: usize) -> Result<()> {
+fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, rows: &Rows, mut learned: Option<Learned>, sheet: HashMap<u64, Item>, asked: &[u32], only: &HashSet<u64>, out: &Out, threads: usize) -> Result<()> {
     // Only which pairs there are.
     let bare = net::knob("bare", 0.0) > 0.0;
     let mut by: HashMap<u32, Vec<u32>> = HashMap::new();
@@ -1076,11 +1104,11 @@ fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, rows: &Rows, mut lear
     let parts: Vec<Vec<_>> = parts.into_iter().map(|p| p.0).collect();
     let mut parts: Vec<(usize, String, Vec<u8>)> = parts.into_iter().flatten().collect();
     parts.sort_by_key(|p| p.0);
-    std::fs::write(out.join(format!("{lang}.tsv")), parts.iter().map(|p| &p.1[..]).collect::<String>())?;
+    std::fs::write(out.file(lang, "tsv"), parts.iter().map(|p| &p.1[..]).collect::<String>())?;
     if bare {
         return Ok(());
     }
-    std::fs::write(out.join(format!("{lang}.x")), parts.iter().map(|p| &p.2[..]).collect::<Vec<_>>().concat())?;
+    std::fs::write(out.file(lang, "x"), parts.iter().map(|p| &p.2[..]).collect::<Vec<_>>().concat())?;
     let names = if deep.is_some() { deep::names() } else { net::NAMES.iter().map(|n| n.to_string()).collect() };
-    Ok(std::fs::write(out.join("names"), names.join("\n") + "\n")?)
+    Ok(std::fs::write(out.dir.join("names"), names.join("\n") + "\n")?)
 }

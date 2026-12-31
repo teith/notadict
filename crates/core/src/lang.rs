@@ -353,6 +353,13 @@ fn pair(name: &str) -> Option<(&'static str, &'static str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_code_is_the_name_of_its_language() {
+        codes().for_each(|c| assert!(["", c].contains(&code(c)), "{c} is taken for {}", code(c)));
+        let long = "afr ara deu ell eng est eus fas fra gle hin hye isl jpn kat kor lat mkd nld nob nno pol ron rus sqi srp swe swh vie zho";
+        assert!(long.split(' ').all(|c| code(c).len() == 2), "{:?}", long.split(' ').map(code).collect::<Vec<_>>());
+    }
     #[test]
     fn names_in_texts() {
         let last = |text: &str| in_text(&text.split(' ').collect::<Vec<_>>());

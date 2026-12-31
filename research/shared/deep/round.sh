@@ -21,6 +21,8 @@ R=$W/src/research/shared
 S=$W/target/release/examples/shared
 N=$W/$1
 G=$N/bin/gold
+# What the judge knows of origins, made by research/shared/origins.
+GOLD=${GOLD:-$W/gold4/pack}
 export PATH=$HOME/.cargo/bin:$PATH CARGO_TARGET_DIR=$W/target
 shift
 mkdir -p "$N/bin"
@@ -46,7 +48,7 @@ sheets() { # <state> <models>
         web "$to" few.$i.tsv "$2" "$knobs" "$sets"
         say "$1: a few dictionaries, $i"
     done
-    "$G" label "$W/gold3" "$N/$to" "$N/$to"/*/ > "$N/$to/labels" || { say "no labels"; exit 1; }
+    "$G" label "$GOLD" "$N/$to" "$N/$to"/*/ > "$N/$to/labels" || { say "no labels"; exit 1; }
     python3 "$R/deep/weights.py" "$N/pairs.tsv" "$N/test.tsv" "$N/$to" "$N/$to"/*/ || exit 1
 }
 for step in "$@"; do
@@ -65,11 +67,11 @@ for step in "$@"; do
         : > "$N/none"
         mkdir -p "$N/lists"
         "$S" web "$W/own-full" "$W/cache-own/full" "$W/run/dicts-full.tsv" "$N/lists" --langs="$(cut -f2 "$W/run/dicts-full.tsv" | sort -u | paste -sd, -)" --asked="$N/none" --list=1 > "$N/lists/log" 2>&1 || { say "no lists of words"; exit 1; }
-        python3 "$R/deep/words.py" "$W/gold3" "$N/lists" "$W/run/full-r4.asked.tsv" "$N/usual.tsv.gz" "${WORDS:-1200}" "$N/words.tsv" "$N/test.tsv" "${TEST:-200}"
+        python3 "$R/deep/words.py" "$GOLD" "$N/lists" "$W/run/full-r4.asked.tsv" "$N/usual.tsv.gz" "${WORDS:-1200}" "$N/words.tsv" "$N/test.tsv" "${TEST:-200}"
         ;;
     pairs)
         web bare words.tsv first bare:1
-        python3 "$R/deep/sample.py" "$G" "$W/gold3" "$N/bare" "$N/pairs.tsv"
+        python3 "$R/deep/sample.py" "$G" "$GOLD" "$N/bare" "$N/pairs.tsv"
         cat "$N/pairs.tsv" "$N/test.tsv" > "$N/asked.tsv"
         # The words are in their order, so every fifth of a language is as good as any.
         for i in 0 1 2; do
@@ -94,7 +96,7 @@ for step in "$@"; do
         web shown test.tsv unseen origins:1
         cp "$N/test.tsv" "$N/again.tsv"
         web shown again.tsv unseen origins:1 "${NEW:-1y,1z,3y,3z,10y,10z,30y,30z,my,mz}"
-        python3 "$R/deep/few.py" "$G" "$W/gold3" "$N/shown" > "$N/shown.txt" && head -9 "$N/shown.txt"
+        python3 "$R/deep/few.py" "$G" "$GOLD" "$N/shown" > "$N/shown.txt" && head -9 "$N/shown.txt"
         ;;
     app)
         python3 - "$W/src/crates/core/src/related/trees" "2=$N/last" "6=$N/last" "4=$N/second" "5=$N/second" ${ORDER:+"3=$ORDER"} <<'P' || exit 1
