@@ -1,6 +1,6 @@
 # One web of related words for all dictionaries
 
-This is about an experiment on the branch `claude/project-thread-edcffq`. Nothing of it is in the app. The code: [the web of a language](../crates/core/src/related/shared.rs), [its file](../crates/core/src/related/web.rs), [what tells forms from words](../crates/core/src/related/forms.rs), [out of which files it is made](../crates/core/src/engine/related/shared.rs), [files that keep the texts](../crates/core/src/related/says.rs), [the program for trials](../crates/core/examples/shared.rs), [its scripts](../research/shared).
+This is about the common web of related words. It is in the app behind a switch that is off (“Shared word network (trial)”). The code: [the web of a language](../crates/core/src/related/shared.rs), [what is known of two words beside that](../crates/core/src/related/deep.rs) with [pieces](../crates/core/src/related/pieces.rs), [changes of roots](../crates/core/src/related/laws.rs), [roots of consonants](../crates/core/src/related/radicals.rs), [families](../crates/core/src/related/families.rs), [stretches of letters](../crates/core/src/related/stretch.rs), [origins](../crates/core/src/related/origins.rs) and [Chinese roots](../crates/core/src/related/signs.rs), [its file](../crates/core/src/related/web.rs), [what tells forms from words](../crates/core/src/related/forms.rs), [out of which files it is made](../crates/core/src/engine/related/shared.rs), [words of one origin in other languages](../crates/core/src/engine/related/shared/abroad.rs), [the program for trials](../crates/core/examples/shared.rs), [its scripts](../research/shared).
 
 ## Why
 
@@ -8,28 +8,124 @@ In 0.8.2 each dictionary finds the family of a word by itself, and the lists are
 
 ## What it is made of
 
-For one language, out of the files that each dictionary has already (`.words`, `.kin`, `.ties`) or out of the new ones (`.says`). No article is read.
+For one language, out of the files that each dictionary has already (`.words`, `.kin`, `.ties`). No article is read for it, but those of dictionaries of one language once, for the [origins](#origins) that they state.
 
 0. **Whose words they are** (`tongues.rs`, `parted.rs`). Every tenth dictionary of a reader does not say its language, and many say half of the truth: the file "German-Finnish" of dict.cc has the words of both languages in one list. Taken as German it gave the German web a million Finnish, Hungarian and Russian words, spoiled its usual beginnings, and Finnish got nothing.
    - A word is of one language alone if three times more dictionaries of that have it than of any other, or three times a greater part of them (each language with three empty ones more), and if neither speaks for another. `ban` is a word of Vietnamese and of English, though fifty times more English dictionaries have it.
    - A dictionary may go both ways if a fifth of its headwords stand as translations in its own articles, or if others show that a seventh of its words are of the other language alone and hardly any of a third one. In 248 of 252 free dictionaries of one direction less than 15 % of the headwords do; the other four have words of both languages in their articles.
    - Its words are parted by what others know, by what stands in its article, by the other words of the dictionary (a translation is on the other side), and by letters: which pieces of two and three letters are whose is learned from the words that are told already, six times over. Words that nothing speaks for are left out. On FreeDict dictionaries put together 87 to 99 % of the words came to their side and 0 to 4 % were no word of the language that they were taken for.
    - It stays whole if the sides are no two languages: each must have a seventh of the words, others must not know them in the other language, and letters learned from one half of the words have to put three quarters of the other half on the right side (87 to 100 % with two languages, 0 to 40 % for one side of two Latin dictionaries that go one way). Of some languages others know hardly anything; there the letters alone decide, with 97 %.
-   - One that does not say its language gets the one that three times more of its words are of alone than of the next, if that knows three tenths of them, or the one that knows half of them. Encyclopedias stay out: they have names, mostly of several words.
+   - One that does not say its language gets the one that three times more of its words are of alone than of the next, if that knows three tenths of them, or the one that knows half of them. Encyclopedias stay out: they have names, mostly of several words. Where no dictionary of that language is there, its words are those that others translate to.
+   - One without any company is told by the commonest words of 66 languages (`common.rs`): a dictionary has most of *der, die, und* among its headwords, and its texts consist of such words to a quarter. That only tells which language it is, it is no rule of any. Out of 287 free dictionaries the languages of 179 lists of headwords are told like that, none of them wrongly. Of the 1,353 of one reader 276 do not say their language; 85 are left without one.
+   - What nobody can name (invented languages, dialects) gets a web of its own if it has a thousand words.
+   - What a dictionary says of itself is a title in any language: “Dictionnaire français ancien”, “汉英词典”, “Древнегреческо-русский словарь Дворецкого”. `languages.txt` has the names of some 360 languages as twenty others call them, with their old stages apart (`grc` is not `el`, nor `ang` English), and `lang.rs` tells from them which pair a title names.
+   - A dictionary that names its language may have many words of another one as guests: the Digital Pali Dictionary also lists 34,419 English words that lead to Pali ones. If others know enough of its words as words of another language alone, letters are learned from one half of both sides and tried on the other: they have to put 97 of a hundred guests and 80 of its own words where they belong. Then the guests speak for their own language. Nobody else has to know the language of the dictionary for that. Of 71 free dictionaries, each as the only one of its language, exactly the three with such an index were found.
    - Wiktionaries and the like have words of dozens of languages. They speak in the web of each language of whose usual words they have a tenth, or that a tenth of their words are of, with those words that other dictionaries of it have too.
 
-1. **One list of words.** Headwords of all dictionaries of the language, folded. Dictionaries whose lists are nearly the same (four fifths of their words) count as one. If there are more than four million words, those that only one dictionary has are left out, then those of two, and so on. A dictionary that does not say its language gets it from the words that it shares with the others (`tell_languages`): the one that has at least half of its words.
+1. **One list of words.** Headwords of all dictionaries of the language, folded. Dictionaries whose lists are nearly the same (four fifths of their words) count as one. If there are more than four million words, those that only one dictionary has are left out, then those of two, and so on.
 2. **Facts.** A fact is a word and a text that goes with it: a translation, or a word that the article names. Dictionaries that lead *to* the language are turned around: there the word is the translation, and the headword is the text.
 3. **Copies** (`weigh`). Of the facts of each dictionary a sixteenth is kept as a sketch. If a share *s* of a sketch is in that of a larger dictionary that leads to the same language, the dictionary counts for `1 − (s − 0.55) / 0.3`, at least 0.05 and at most 1. Those below 0.3 are not asked at all.
 4. **Links.** Two words that have a rare text in common in one dictionary (`ln(words / words with that text) ≥ 4.5`).
 5. **What takes turns** (`Turns`). Each linked pair with a common beginning shows two remainders of at most eight letters: `ießen` and `uss`. For each such pair of remainders all words are looked through: how many pairs differ like that and are in one dictionary, and how many of these are linked. The same for usual beginnings before one root. German has some 22,000 such rules, all learned. What a usual beginning is, is learned before that, see [below](#beginnings).
 6. **Letters** (`Letters`). From linked pairs a table is learned of how much oftener two letters stand side by side than by chance, in turns with laying the words side by side (EM), as the tables of amino acids are learned from related proteins. Words are laid side by side from the beginnings of their roots. What random pairs reach gives the *surprise* of a score.
 7. **The mirror** (`Akin`). Words of other languages that are already known to be akin (`fly` and `flight`) are looked up in the dictionaries between the two languages: `fliegen` has the one and `Flug` has the other. Words inside of translations of several words count too. At first the relatives of the other language are guessed from 5 and 6 alone; once its web is there, they come from the web.
-8. **The first look.** For each word its candidates: neighbours in the list, words that it begins or ends with, the same root behind another beginning, whatever takes turns with a part of it, and words with a common text or a mirror text whose letters are not too far apart. 51 numbers are known of each pair, and boosted trees (150 of them, 77 KB) turn them into a belief. Up to 300 relatives of each word are kept, those with a belief of 0.2 and more; with 80 the file is a tenth smaller, but words with hundreds of compounds lose a third of what editors name.
-9. **The second look** (`further`). Up to 16 relatives are asked for theirs. Thirteen numbers: the first belief, the best way through a third word, the next best, the sum of all ways, how many there are, whether the third word is inside of both, and how many letters of the third word both have in the same place. The last one keeps `Haus` and `Tür` apart, which are both in `Haustür`: biologists do the same when they join two proteins through a third one. Then what the two words show by themselves: whether the longer one begins or ends with the other, how long that is and which part of it both begin with. And why the first look believed in the pair, in two steps of four: how many languages and dictionaries speak for it, and how often words that differ in the same way are linked. Without these it trusted a chain of three compounds as much as `erziehen` at `ziehen`. Another 200 small trees.
-10. **The order.** 200 trees with fifteen numbers learned from three questions: which words the editors of Wiktionary name beside a word; with twice the weight, which word it is made of (`decide` at `decision`, `vendre` at `vendeur`), as etymologies and Universal Derivations have it; and which of its relatives are common words, for a reader has more of `beziehen` at `ziehen` than of `Ziehklinge`. The numbers are the beliefs, how long the words are and how they begin, whether an article has the one among the relatives of the other, the two hints of the second look, and how common the word is. The last one is told as the part of the dictionaries that have it, against that of the word asked for, and as its rank among the others of the list, because collections are of all sizes. The word that a word is made of is the first one in 68 % of the lists and among the first three in 86 % (0.8.2: 50 and 70 %). With the third question 50 % instead of 47 % of the common relatives are among the first ten (0.8.2: 32 %), and hard ones like `Zug` at `ziehen` gain as much, since they are common words. The belief of the trees is taken times that of the second look to the power of four: a stranger among the first words does more harm than a relative further down. Then relatives are of four kinds: the word is in them (`abfliegen`), its beginning is (`flieger`), they are in the word, or they have another form of the root (`Flug`). Each further one of a kind counts for 0.85 of what it would, so that dozens of verbs with a beginning do not keep `Flug` from the front of the list. For 75 % of the words one with another form of the root is among the first 12 (74 % with the trees alone, 70 % with the power alone), and 1.2 of these 12 are strangers instead of 1.7.
+8. **The first look.** For each word its candidates: neighbours in the list, words that it begins or ends with, the same root behind another beginning, whatever takes turns with a part of it, and words with a common text or a mirror text whose letters are not too far apart. 51 numbers are known of each pair, and boosted trees (150 of them) turn them into a belief. Up to 300 relatives of each word are kept, those with a belief of 0.2 and more; with 80 the file is a tenth smaller, but words with hundreds of compounds lose a third of what editors name.
+9. **What the rows teach.** Once all words of a language have such rows, these say more than any two words can: which changes inside of roots are regular, which words make a family, what whole families have in common, and whose letters these are. That is the part that keeps strangers out, see [below](#how-strangers-are-told-from-relatives).
+10. **Another look.** Each pair of the rows, and each one that a third word leads to, is judged once more by 163 numbers: those of the first look, 21 of the ways through third words, 62 of the close and the wide families of the two, 16 of what the sure relatives of either say of the other one, 2 of silence, 9 of the letters that both have, and 2 of how many dictionaries there are. If the dictionaries state origins, 18 numbers of these are laid beside the belief. The new rows take the place of the old ones.
+11. **The question.** Relatives of relatives are looked for when a word is asked for, so the file has no more than the rows. Up to 16 relatives are asked for theirs. Twenty-three numbers: the first belief, the best way through a third word, the next best, the sum of all ways, how many there are, whether the third word is inside of both, and how many letters of the third word both have in the same place. The last one keeps `Haus` and `Tür` apart, which are both in `Haustür`: biologists do the same when they join two proteins through a third one. Then what the two words show by themselves, what speaks for the first belief, how regular the change is, how much of either word is left over, and how large the collection is. At the very end the origins of the two families speak once more.
+12. **The order.** 200 trees with fifteen numbers learned from three questions: which words the editors of Wiktionary name beside a word; with twice the weight, which word it is made of (`decide` at `decision`, `vendre` at `vendeur`), as etymologies and Universal Derivations have it; and which of its relatives are common words, for a reader has more of `beziehen` at `ziehen` than of `Ziehklinge`. The numbers are the beliefs, how long the words are and how they begin, whether an article has the one among the relatives of the other, and how common the word is. The last one is told as the part of the dictionaries that have it, against that of the word asked for, and as its rank among the others of the list, because collections are of all sizes. The belief of the trees is taken times that of the look before to the power of four: a stranger among the first words does more harm than a relative further down. Then relatives are of four kinds: the word is in them (`abfliegen`), its beginning is (`flieger`), they are in the word, or they have another form of the root (`Flug`). Each further one of a kind counts for 0.85 of what it would, so that dozens of verbs with a beginning do not keep `Flug` from the front of the list.
 
-Nothing in it is about any language. The trees of the two looks have been taught on German, French, Polish, Finnish, English, Spanish and Dutch, those of the order on Czech, Hungarian, Latin and Turkish too, and they are used for all languages. They are in [`trees`](../research/shared/trees): thresholds and values, no words.
+Nothing in it is about any language. The trees are thresholds and values, no words. Those of the first look have been taught on seven languages, those of the later ones on 61, out of the dictionaries of one reader (1,353 of them, bought by him; they never left his computer, only numbers did). They are used for all languages.
+
+What each step is worth, on those dictionaries. The pairs are sorted by belief, and as many are taken from the front as hold half of the relatives, or 70, 85, 95 %. So many in a hundred of them are strangers (mean of 49 languages, each judged by trees that have seen neither it nor a near one):
+
+| strangers in % where the web finds … of the relatives | 50 % | 70 % | 85 % | 95 % |
+| --- | --- | --- | --- | --- |
+| the first look | 23.3 | 39.9 | 48.7 | 53.6 |
+| another look, at what the rows teach (10) | 3.6 | 8.1 | 15.8 | 28.2 |
+| and at the origins that dictionaries state | 3.3 | 7.8 | 15.2 | 27.4 |
+| *with the pairs that only a third word brings:* | | | | |
+| the look before by itself | 16.4 | 34.4 | 44.9 | 48.3 |
+| through a third word (11) | 3.6 | 8.1 | 15.4 | 26.5 |
+| and the origins of both families | 3.5 | 8.0 | 15.1 | 25.9 |
+
+Most of it comes from one step: families are compared with families. What became of the words in other languages takes another tenth to sixth of the strangers away, see [there](#what-became-of-them-elsewhere).
+
+**A reader with one dictionary** has the same trees. Taught on the whole collection alone they were too sure of what one to three dictionaries say: of the pairs that they believed in by 0.95 and more only 92 % were right then. So a third of the pairs of each language is also asked of one, three, ten and thirty of its dictionaries, picked by chance, and of single ones that explain the words in their own language, and the trees learn from all of that. Main lists of words of the test, by trees that saw neither the language nor a near one:
+
+| dictionaries of the language | right in the main list | right words in it |
+| --- | --- | --- |
+| one | 96.7 % | 1.8 |
+| one that explains the words in their own language | 98.0 % | 4.1 |
+| three | 97.9 % | 1.9 |
+| ten | 97.7 % | 3.8 |
+| thirty | 97.4 % | 7.8 |
+
+## How strangers are told from relatives
+
+A reader found that the web had plenty of relatives, but no hard guard against words that only look alike. He asked how linguists throw these out. They do not measure how much two words look alike and then draw a line. They ask questions, and each of them has a counterpart here:
+
+| Linguists | The web | Code |
+| --- | --- | --- |
+| compare roots, not words | words are taken apart into the pieces that the whole list of words is made of; what stands before and after the common part has to be something known | `pieces.rs` |
+| want every difference to be regular: a sound change counts if other roots have it too | what changes inside a root is counted by the other roots alone: `ie ~ u` in `ziehen ~ Zug` as in `fließen ~ Fluss` | `laws.rs` |
+| know languages in which the consonants alone are the root | such languages show themselves in their lists of words, and so do their roots and patterns: كتب, كاتب, مكتبة | `radicals.rs` |
+| do not lay a word beside a word but a family beside a family | families are gathered from the surest pairs, and all that is known of one member speaks for or against the others | `families.rs` |
+| ask how easily chance could have done it | how many other families have the same stretch of letters, and how seldom these mean anything alike | `stretch.rs` |
+| wonder about silence | if both words are translated by many dictionaries and nothing is ever common, that speaks against them, the more the oftener words that differ like these have something in common | `deep.rs` |
+| look up where the words come from | the dictionaries of the reader that state origins are read, and the origins of whole families are laid side by side | `origins.rs` |
+| compare languages: what became of both words in the next one? | the relatives that the two have in other languages are looked up in the webs of those: `hombre` and `hombro` have `homme` and `humérus` in French, and there nothing joins them | `elsewhere.rs` |
+
+Nothing of this is a rule of a language: everything is learned from the dictionaries that the reader has. All of it goes as numbers into trees that were taught with [origins](#what-is-a-relative), so that no single mark decides alone. What each of the parts looks like:
+
+**Pieces.** The pieces of a language are those with which its whole list of words can be written down shortest (minimum description length, [Creutz and Lagus 2002](https://aclanthology.org/W02-0603/)). `antykomunista` is `anty` and `komunista`; to cut it after `antyk` would leave `omunista`, which nothing else needs.
+
+**Laws.** Each word is taken apart into a beginning, the consonants before the vowel of the root, the vowel, the consonants after it, and an ending. A change between two words with the same consonants before the vowel counts by the roots that have both forms, without the root that is judged. The changes of a language are also what the app shows as a reason: “ie ~ u, as in fließen ~ Fluss, fliegen ~ Flug”.
+
+**Roots that stand apart.** Each word may be a root of three letters in a pattern. Both lists explain each other: roots are as usual as the words that they explain best, and so are patterns (expectation and maximization, after an idea of [Khaliq and Carroll 2013](https://aclanthology.org/I13-1137/)). Whether a language has such roots shows as well: in Arabic, Hebrew, Persian and Urdu 16 to 29 % of the words have a usual pattern and a root that others have with other letters inside, in the languages of Europe 5 % or less.
+
+**Families.** The surest pairs are put together so that what speaks for a family has to outweigh all the pairs in it that nothing speaks for; one wrong link does not join two families. Two well-known words that dictionaries of the weight of two or more tell of, and never with anything in common, count twice as much against a family that would hold both: otherwise rare spellings (`fatest`, which some list gives for `fat`, and which looks as much like `fate`) sew two families together. There are close families and wide ones, and every word is in one of each. Then two families are compared: which texts, which languages, which relatives in other languages both have, how large both are, and how often families of that size have that much in common by chance. `relieve`, `reliever`, `relief` have hundreds of translations and `believe`, `believer`, `belief` too, and not one in common: that says more than two words can.
+
+**Stretches.** `interdire` and `interactif` share five letters, `connaissance` and `méconnaître` six. The first five stand before the roots of hundreds of families that mean nothing alike, the latter six belong to one. What has a different company each time is no root ([Harris 1955](https://www.jstor.org/stable/411036)); here the company are families.
+
+**Signs.** In Chinese, Japanese and Korean one sign says as much as three letters elsewhere, and is counted so. Vietnamese writes the syllables of a word apart, “sinh viên”; each of them is a sign here too (`syllables.rs`), and “sinh” has nothing to do with “sính”.
+
+**Chinese roots.** Most words of Korean and Vietnamese come from Chinese and are written with letters today, so roots that have nothing to do with each other look the same: `전화` (a telephone), `전용` (for one's own use) and `전시` (an exhibition) begin with 電, 專 and 展. Many dictionaries give the signs beside the headword, each in a way of its own, and those that lead to Chinese or Japanese have them as translations. So nothing is asked of how that looks (`signs.rs`): all signs at the beginning of an article are taken that belong to the syllables of its headword, and a sign belongs to a syllable when the book has the two together again and again. Two words whose common syllable stands for two different signs are two roots, however much else speaks for them. That is the one hard bar in the web. Of 400 Korean words out of free dictionaries the main lists had 1.3 right words each before (92 % right). With the signs as origins like all others they had 6.3, but only 79 % were right, and with the bar 5.9 and 94 %.
+
+These numbers (163 with those of the first look and of the ways through third words) are taken for each pair that the first look believes in, and for each pair that a third word leads to; trees of their own judge them, and what they believe takes the place of the first look. Then families are gathered once more, out of the cleaner web.
+
+## Origins
+
+Many dictionaries state where words come from, each in a way of its own: “étymologie”, “[L. …]”, “Herkunft:”, “from”. No list of such signs would be complete, so they are learned from each book by itself, without a word about any language:
+
+1. A rare word that stands in the articles of two headwords is worth as much there as the headwords mostly look like relatives where the signs around it are the same. In a dictionary the rare words behind “[lat.” go with look-alikes, those in the examples do not.
+2. A small model of the twelve signs before and behind is taught with nothing but the letters of the headwords. Then it says of each word of each article how likely another article with that word is one of a relative.
+3. Up to 16 such words of each article are kept, and six more that no other article has: two words with different origins are told apart by these. That is one small file for each dictionary, made once (`.from`), so no dictionary is ever prepared anew for it.
+4. Words that begin like their headword and stand in no other article of the book are its forms rather than its origin and do not count. A book in which the words that two articles share go with look-alikes wherever they stand lists forms: the paradigm by Zaliznyak has `лечу` for both `лететь` and `лечить`.
+
+Derived words mostly have no origin stated, their families do. So words are compared with words, words with families, and families with families: whether they name the same origin, whether one names a word of the other, and how much is stated of both at all.
+
+Origins speak twice. First among the numbers for each pair, and then once more at the very end, when a word is asked for: relatives that only a third word leads to (`leave` → `leaves` → `leaf`) were never laid side by side before. For that the file keeps for each family how much is stated of it, and for those pairs of families that have something in common what this changes. If both have a lot to say and nothing in common, that alone speaks against them.
+
+## What became of them elsewhere
+
+The oldest way to tell an accident from a relation is the comparative method: whoever wants to know whether two words are of one root looks at what became of them in the next language. Spanish `hombre` and `hombro` differ in one letter. French has `homme` and `humérus` for them, Portuguese `homem` and `ombro`, and an accident hardly ever happens twice. When the webs of all languages are there, they are laid beside each other ([`elsewhere.rs`](../crates/core/src/related/elsewhere.rs)):
+
+1. **Which words are the same in two languages.** Those that a dictionary translates by one another, if their [letters](../research/shared/abroad) go together, and those that only have translations in a third language in common, if their letters go together better than that.
+2. **Families elsewhere.** Each of the two words brings its surest relatives, those that are not the other's as well, and what all of these are in the other languages.
+3. **The part in question.** `Flächenstaat` has relatives elsewhere through `Fläche` (*flat*), but beside `Staat` they say nothing. So of each family only those speak that have in common with their word elsewhere what the two words have in common here.
+4. **The question** to the web of each other language: how likely are the two families one there? In how many languages they are and in how many not, how surely, how the best and the mean of them stand, and the same once more for the two words alone: 15 numbers, and trees that add to the belief that is there already.
+
+Dictionaries read once keep what several articles say, but `absorber` is `абсорбер` in one article only. So words that a single article has are kept in a small file of their own (`.lone`). For dictionaries that were prepared before it is made in the background, and only if they have enough to tell that no other one does.
+
+So many strangers fewer among as many right words, in languages that the trees have not seen ([numbers by language](../research/shared/elsewhere)):
+
+| words with a belief from … on | 0.95 | 0.9 | 0.8 | 0.65 | 0.5 |
+| --- | --- | --- | --- | --- | --- |
+| 1,353 dictionaries of one reader, 10,279 lists of 48 languages | −12 % | −12 % | −15 % | −18 % | −18 % |
+| 287 free ones, 4,832 lists of 18 languages | −23 % | −25 % | −23 % | −25 % | −26 % |
+
+With all those dictionaries Portuguese (−62 to −28 %), Polish (−59 to −20) and Ukrainian (−53 to −21) win the most. English (+12 to −9 %) and Greek stay as they are.
 
 ## Together with the lists of 0.8.2
 
@@ -43,24 +139,18 @@ The web and 0.8.2 err in different places, so both have a say in the order: a wo
 
 (In this table 0.8.2 counts as much as the web; with half of it hard families lose less.) It needs the `kin` files of 0.8.2. Without them the first ten hold a point and a half less, in English five to seven.
 
-**What is shown.** The list has the words with a belief of 0.8 and more; where ten words and more are that sure, 0.65 is enough for one among the first ten of the order. Those from 0.5 on, ten at most, stand folded under “possible”, and open if the list has fewer than ten words.
+**What is shown.** A list is only worth something to a linguist if he can trust it. So the main list has the words that the web believes in by 0.95, and those by 0.8 that the dictionaries have in their own lists too (those of 0.8.2). What is left from 0.65 on, or from 0.8 where the main list has ten words already, is called possible, ten words at most.
 
-At first the limits were 0.65 for the list and 0.2 for up to 100 possible ones, and a reader saw at once that most of the latter were strangers. So 460 pairs were judged by eye as five languages show them for usual words, without looking at the belief:
+At first the limits were 0.65 for the list and 0.2 for up to 100 possible ones, and a reader saw at once that most of the latter were strangers. A belief of 0.8 meant 85 % right ones then, and below that it hardly told right from wrong any more. With families and origins it does. Out of the 1,353 dictionaries, 2,311 words asked for, so many of a hundred shown are right:
 
-| Belief | right |
-|---|---|
-| 0.2 to 0.3 | 21 % |
-| 0.3 to 0.5 | 54 % |
-| 0.5 to 0.65 | 56 % |
-| 0.65 to 0.8 | 60 % |
-| 0.8 to 0.94 | 85 % |
+| belief | 0.95 and more | 0.9 | 0.85 | 0.8 | 0.65 |
+| --- | --- | --- | --- | --- | --- |
+| main list | 98.1 | 96.7 | 87.4 | 86.2 | |
+| possible ones | 97.1 | 92.1 | 84.0 | 78.6 | 71.1 |
 
-Below 0.8 the belief hardly tells right from wrong any more (AUC 0.55), and neither does any other number of the web. Two things do, and make a word as sure as one with 0.8:
+With a limit of 0.97 instead of 0.95 the main list had 98.6 % right and 3.75 right words for each asked, with 0.9 97.2 % and 4.79, with 0.95 98.0 % and 4.37.
 
-- **A sure relative is in it**, from its beginning or to its end, and the first look believes in these two by 0.9: `Abschluss` has `Schluss`, which belongs to `schließen`. Of these and 240 older pairs 25 below 0.8 were like that, 24 of them right.
-- **The dictionaries have it in their own lists** (those of 0.8.2), and the web believes in it by 0.5: 28 of 34 right.
-
-In a new sample with the new limits alone 93 % of the words in the first twenty of the list were right and 65 % of the possible ones (before: 51 %). The price, with the two rules: of the hard families the list holds 0.51 instead of 0.54, and with the possible ones 0.60 instead of 0.68.
+Each word has its belief in the app, in per cent, with the reasons for it.
 
 ## Beginnings
 
@@ -112,6 +202,10 @@ The app finds words without their marks, and so does the web: `fordern` and `fö
 
 Both have one row in the file. A small table beside the rows tells for each relative of such a word with which of the two it goes. Who asks for `fordern` without saying how it is written gets both.
 
+**Marks that are letters.** In the scripts of India, Thailand, Laos, Burma, Cambodia and Tibet most vowels are written as marks, and in Japanese the voice of a consonant is. Without them काम (*work*) and कम (*less*) are one word, and so are चलना, चलाना and चालान. The words of the web keep such marks. The files of the dictionaries do not, and nobody has to prepare a dictionary anew for it: what a file says of words that only these marks tell apart is not used, for nobody knows of which one it is said; all else is read as before. What Unicode calls one character that falls apart into a mark and a letter (the Thai `ำ`) keeps both. A consonant without any vowel sign has an “a” there that is not written. The [laws](#how-strangers-are-told-from-relatives) know that, and so they find by themselves what the Indian grammarians called guṇa and vṛddhi: `बोध ~ बुध्` as in `द्रोह ~ द्रुह्`, `मरण ~ मारण` as in `जङ्गल ~ जाङ्गल`.
+
+500 words of each of 14 such languages (Hindi, Sanskrit, Bengali, Marathi, Tamil, Telugu, Malayalam, Thai, Lao, Burmese, Khmer, Tibetan, Japanese, Korean) out of free dictionaries: 88 % of the main lists were right before, with 0.7 right words for each asked; now 98 % with 2.5, or 98.6 % with 1.6 from a belief of 0.95 on.
+
 ## Words of the same meaning
 
 0.8.2 shows words with the same translation in one dictionary. Where most dictionaries of a language lead to English, English decides: `Umzug` gets `Schachzug`, `Schritt` and `Spielzug`, as all are *move*. No other language makes that mistake with them. So the web (`same.rs`) asks in how many *languages* two words are one, and only then how rare the translations are that they share. That is simpler than all else that was tried, and as good or better: than the number of dictionaries, than the cosine of the translations, and than trees that were taught on the synonyms of other languages.
@@ -143,20 +237,24 @@ A collection whose dictionaries all lead to one language gains nothing by the la
 
 ## The file
 
-`<language>.web` (`related/web.rs`) keeps what the first look has found, not the finished lists. The second look needs no more than the rows of sixteen relatives, so it is taken when a word is asked for. Done beforehand for all words it took 4.5 GB for English and gave a file of 308 MB.
+`web-<language>.web` (`related/web.rs`) keeps what the looks have found, not the finished lists. The ways through third words need no more than the rows of sixteen relatives, so they are taken when a word is asked for. Done beforehand for all words that took 4.5 GB for English and gave a file of 308 MB.
 
-- the scores of the letters;
-- the rules of forms, to find the word of a form that has no article;
+- the scores of the letters, the rules of forms (to find the word of a form that has no article), and the changes of roots;
 - all words in blocks of 32 without what they share with the one before; beside each word how many dictionaries have it, which part of the sources tell something of it, and whose form it is;
 - the rows in packed blocks of 32 words: the relatives by their numbers in the list, a step of belief for each (64 of them, even in the logarithm of the odds), which piece of the word it has too, and why it is there (four bits);
-- up to 40 words of the same meaning for each, with the number of languages that say so, whether a dictionary calls them synonyms, and the number of the meaning.
+- up to 40 words of the same meaning for each, with the number of languages that say so, whether a dictionary calls them synonyms, and the number of the meaning;
+- the two families of each word, how much is stated of the origins of each, and for those pairs of families that have some origin in common what comes of it. For all other pairs a table of 32 × 32 says it: how much less likely two words are akin if so much is stated of both and nothing is the same. Only pairs that are not as the table says are written down, each once.
 
-A question reads the row of the word, those of its sixteen nearest relatives, and the texts of the words it finds (`Web::near`).
+Out of the 287 free dictionaries French has 19 MB with the origins and 14 without them, Spanish 7.7 and 7.2.
+
+Beside it stands one small file for each dictionary of one language that states origins (`.from`): up to 22 marks for each headword, how likely each is an origin, and how the book behaves as a whole. It is made once and lasts as long as the dictionary.
+
+A question reads the row of the word, those of its sixteen nearest relatives, what is known of their families, and the texts of the words it finds (`Web::near`). Out of the free dictionaries that takes 1.2 ms in French (95 of 100 within 4.1), 1.9 ms in English and 0.6 in Spanish.
 
 ## When dictionaries come and go
 
 - **Switched off, deleted, or in another group:** a word is shown only if one of the dictionaries that are asked has it. So nothing has to be made anew, the list only gets shorter. The app checks this with the word lists it has open anyway.
-- **Added:** a dictionary from X to Y touches the webs of X and Y. They are made in the background after its own preparation. Until then the old webs answer, and words that only the new dictionary has get the list of 0.8.2.
+- **Added:** a dictionary from X to Y touches the webs of X and Y. They are made in the background after its own preparation. A dictionary of one language is read for origins before that, once. Until then the old webs answer, and words that only the new dictionary has get the list of 0.8.2.
 - **Several at once:** the webs are made once, after the last one.
 - **No web yet:** the app answers as 0.8.2 does.
 - **Better over time:** when the web of a language is made, those of the other languages are its mirror. So each new web is a little better than the one before, without any work of its own.
@@ -165,64 +263,118 @@ A question reads the row of the word, those of its sixteen nearest relatives, an
 
 Behind a switch that is off, on the Dictionaries screen and in Settings → Side panel. Only the list of all dictionaries together takes from it. The list of one dictionary and the popup are as before.
 
-- **Steps** (`engine/related/shared/steps.rs`, method `weave`). First the languages of all dictionaries are told, then each language gives what others can learn from it, then one web after another is made: its files are gathered, its words looked through some 60,000 at a time (20,000 where memory is short), its file written. The queue can stop between any of these. If the app is closed, only the language being made is lost, and what others can learn is gathered again.
+- **Steps** (`engine/related/shared/steps.rs`, method `weave`). First the languages of all dictionaries are told. Those of one language are read for origins, one after another, if they were not before. Then each language gives what others can learn from it, and then one web after another is made: its files are gathered, its words looked through some 60,000 at a time (20,000 where memory is short), the rows teach, all pairs are looked at again, its file is written. The queue can stop between any of these. If the app is closed, only the language being made is lost, and what others can learn is gathered again.
 - **What is up to date.** `webs.json` keeps for each web which dictionaries it was made of. Only a dictionary that a web does not have makes it anew. Turning one off or deleting it needs no work, and neither does turning it on again.
 - **Queue** (`prepare.svelte.ts`). A third kind of work, when no dictionary waits for its own files any more. Ten dictionaries added at once need one round.
-- **Answer** (`engine/related/shared/answer.rs`). The webs of the languages of the dictionaries that have the word are asked, up to three. Only words with an article in one of these dictionaries are shown, written as most of them write them. The order is the one of [above](#together-with-the-lists-of-082). `family` has the sure ones, `near` a part for each meaning, named by the translation that its words share in one dictionary. The others are "possible": below the sure ones if there are fewer than ten of these, else in a group of their own. What the web cannot judge (phrases, words of a dictionary that it lacks) stays. If no web knows the word the list is that of 0.8.2.
-- **Trees.** `related/trees/*.z` are `research/shared/trees` packed, 49 KB.
-- **Memory.** 280 dictionaries of 43 languages took up to 1.3 GB and three minutes on a busy Mac with four threads, 10 dictionaries less than 200 MB in the whole app on an emulator. With less than 400 MB free nothing is begun, and what was begun is given up until the next time. A piece of work with which the app went away five times in a row is left out until a dictionary is added or the switch is turned off and on.
-- **Not done yet:** webs of languages without any dictionary left are not deleted, phrases, "why is this word here", the popup. Never measured on a phone.
+- **Answer** (`engine/related/shared/answer.rs`). The webs of the languages of the dictionaries that have the word are asked, up to three. `gift` is a word of English and of German: each language has a list of its own then, under its name. Only words with an article in one of these dictionaries are shown, written as most of them write them. The order is the one of [above](#together-with-the-lists-of-082). `family` has the sure ones, `near` a part for each meaning. The others are “possible”: below the sure ones if there are fewer than ten of these, else in a group of their own. What the web cannot judge (phrases, words of a dictionary that it lacks) stays. If no web knows the word the list is that of 0.8.2.
+- **Names of meanings.** A meaning is called by a translation that its words share in some dictionary. All names in a list are of one language as far as that goes: the one that the app speaks to the reader, or else the one that has names for most of them. Two meanings never have the same name.
+- **Why is this word here** (`reasons.rs`). A button beside the name of a group opens it for all words of the list: how likely the two are akin, in per cent; then pairs of words in other languages that say so (*write ~ writer*: писать ~ писатель, schreiben ~ Schreiber); the change of the root with other words that have it (*ie ~ u: fließen ~ Fluss, fliegen ~ Flug*); the word that leads from one to the other; the origin that dictionaries state for both; and how many dictionaries tell of both without anything in common, if that speaks against them. Nothing is kept for it, it is looked up when somebody asks.
+- **Two words compared** (`compare.rs`). A field at the list takes any other word, and the answer is how likely the two are akin, what speaks for it, and what against: no translation in common in so and so many dictionaries, relatives that are all others, another origin. Of words of different languages it tells which books name the one in the article about the other.
+- **Cognates in other languages** have a section of their own below, see [there](#words-of-one-origin-in-other-languages).
+- **All webs beside each other** (`shared/elsewhere.rs`). When every web is there, their beliefs are gone over once more with what other languages say, one language after another, in the files themselves. A mark in each file keeps that from happening twice. If there is no memory for it, it waits.
+- **Trees.** `related/trees/*.z`, eight sets, 206 KB packed.
+- **Time and memory.** The webs of 1,353 dictionaries (83 languages, 711 MB) take 23 minutes on a Mac with ten cores and up to 1.6 GB, and four minutes more to be laid beside each other, with 0.9 GB. For the largest one of the free dictionaries (English, 125 MB) that last step needs 342 MB. An emulator with Android 10 and 2 GB made those of ten dictionaries, one of them with twelve million words, in two minutes, with 359 MB at most.
+- **A phone has less memory than a language may need.** A web takes some 510 bytes for each word and 45 for each fact while it is made. What there is room for is asked before: the dictionaries that count most come first, and those that no longer fit stay out of the web until there is more. A language for which there is not even room for the first ones is named in the settings, and the others are made all the same. With 700 MB free all 32 languages of 69 dictionaries were made with 346 MB at most, with 1.5 GB free English out of 65 with 383. With less than 400 MB free nothing is begun, and what was begun is given up until the next time. A piece of work with which the app went away five times in a row is left out until a dictionary is added or the switch is turned off and on.
+- **Not done yet:** phrases and the popup. Not measured on a real phone yet.
+
+## What is a relative
+
+Editors name some relatives of a word, never all, and hardly ever say that two words are *not* akin. For teaching and for judging, strangers have to be known as well. So a list of origins was made ([`research/shared/origins`](../research/shared/origins)) out of the etymologies of the English Wiktionary ([wiktextract](https://aclanthology.org/2022.lrec-1.140/)): of what each word is made, from what it is borrowed or inherited, for 84 languages. Two words are
+
+- **relatives** if they share a word of their own language or an origin that is not too far back;
+- **one old root** if their origins only meet in a language that nobody has written down; these are neither right nor wrong here;
+- **strangers** if the origins of both are known and never meet.
+
+At first two words also counted as relatives if they shared nothing but an affix: Wiktionary writes `curieusement` as `curieux + -ment`, and so it was akin to `passivement`. In French and Spanish every fourth relative was one of these, and the trees learned from it to believe in endings. Now affixes are no origins, wherever they stand and in whatever language they are written. A sign of Chinese is an origin of a Korean or Vietnamese word, but not one that stands in more than one of 125 such words (人, 的).
+
+And for some time `cut` and `woodcutter` were strangers: a part that is written in a way that the program did not know counted as an origin of its own. A part that nobody can follow now leaves the word open instead.
+
+Of 61 languages 243,497 pairs out of the reader's 1,353 dictionaries were labelled that way to teach with, and 11,487 other words to judge by. A language is always judged by trees that have seen neither it nor a near one (Spanish without Portuguese, Italian and Catalan).
 
 ## How it was measured
 
-- **Dictionaries:** 287 free ones of 43 languages (FreeDict, Wiktionaries of reader.dict, WordNet, GCIDE, DPD and others), all prepared by the app itself. A small collection of 69 of them (`small.tsv`) stands for a reader with two to six dictionaries a language.
-- **Words:** 8,099 of 16 languages: hard families that linguists list, common words, rare words.
-- **Who is right:** the families of [Universal Derivations 1.1](https://ufal.mff.cuni.cz/universal-derivations) (DErivBase, CatVar, Démonette, DeriNet and others), etymologies and derived terms of the English Wiktionary, and 645 families of hard cases written down by hand (“ziehen: Zug Bezug …”). They say of some pairs that they are right, but are not complete. So what they do not have was judged by eye: some 6,050 pairs, picked at random by belief, by kind and from the front of the lists, with weights that make up for how they were picked.
-- **Apart:** the numbers for a language come from trees that have not seen it. Russian, Italian, Swedish, Greek and Portuguese were not looked at before everything was fixed.
-- **As in the app:** there the trees will know the languages that somebody has lists for, but not every word. So the words were also put into two halves, never two of a family into different ones (`linguists.py halves`), and each half was asked for with trees that only the other half has taught (`known.sh`). Whether two words are akin the trees tell as well without knowing the language (mean precision 0.789 and 0.793). The order gains, since editors name other words in each language: of what they name the first ten hold in English 0.61 instead of 0.44, in Spanish 0.61 instead of 0.57, in French 0.60 instead of 0.59, in German as before.
-- **Lists:** how many of the words that the editors of the English Wiktionary name as derived or related stand among the first 10, 20, 40 and 80, and nDCG of the first 20. Then the lists of 0.8.2 and of the web mixed, shuffled and judged by eye without knowing whose they are.
+- **Dictionaries:** the 1,353 of one reader in 52 languages, all prepared by the app itself. For trials that anybody can repeat 287 free ones of 43 languages (FreeDict, Wiktionaries of reader.dict, WordNet, GCIDE, DPD and others), and a small collection of 69 of them (`small.tsv`), which stands for a reader with two to six dictionaries a language.
+- **Pairs of words** to teach with, of 61 languages, labelled by [origins](#what-is-a-relative). A language is judged by trees that have seen neither it nor a near one (Spanish without Portuguese, Italian and Catalan). What counts is how many strangers come with half of the relatives, with 70, 85 and 95 % of them.
+- **Lists as a reader sees them** (`shown.py`): 40 words of each language that origins are known of and that nothing was taught with, asked of the app itself (its trees have seen other words of the same language); every word of the main list, of its first ten and of the possible ones is looked up in the origins, and those that they know nothing of are left out. The same for the lists of 0.8.2.
+- **By eye:** lists of 158 words of 13 languages, read from the first to the last word.
+- **The order and the first look** were taught and judged before that with what editors name as relatives: the families of [Universal Derivations 1.1](https://ufal.mff.cuni.cz/universal-derivations) (DErivBase, CatVar, Démonette, DeriNet and others), derived terms of the English Wiktionary, and 645 families of hard cases written down by hand (“ziehen: Zug Bezug …”). What they do not have was judged by eye, some 6,050 pairs.
 
 ## Results
 
-Out of the files that readers have already, with the order of both. The first five languages were looked at once, when everything was fixed.
+**As a reader sees it.** The 1,353 dictionaries, prepared and asked by the app itself, without the two English Wiktionaries among them, since the origins that judge come from there. 40 words of each language, 2,311 in all; right are those that the origins call relatives, out of those that they know:
 
-| first ten, editors' words | 0.8.2 | web |
-| --- | --- | --- |
-| Russian | 0.42 | 0.53 |
-| Greek | 0.38 | 0.48 |
-| Swedish | 0.32 | 0.42 |
-| Italian | 0.30 | 0.38 |
-| Portuguese (four dictionaries) | 0.28 | 0.28 |
-| *mean of these* | *0.34* | *0.42* |
-| French | 0.52 | 0.55 |
-| Spanish | 0.39 | 0.54 |
-| English | 0.45 | 0.54 |
-| German | 0.43 | 0.51 |
-| Dutch | 0.35 | 0.46 |
-| Polish | 0.31 | 0.45 |
-| Hungarian | 0.29 | 0.39 |
-| Latin | 0.14 | 0.30 |
-| Czech | 0.19 | 0.24 |
-| Finnish | 0.19 | 0.22 |
-| Turkish | 0.03 | 0.06 |
+| | right in the main list | right words in it for each asked | right among the first ten | right among the possible ones |
+| --- | --- | --- | --- | --- |
+| **all 52 languages** | **97.9 %** | **4.2** | **98.3 %** | **85 %** |
+| 0.8.2 | 97.5 % | 2.0 | | |
+| German | 97.7 | 42.9 | 99.6 | 81 |
+| English | 98.6 | 36.0 | 99.3 | 93 |
+| Italian | 98.3 | 27.8 | 99.3 | 83 |
+| Russian | 99.6 | 19.4 | 100 | 96 |
+| Spanish | 96.0 | 14.9 | 96.4 | 79 |
+| French | 94.9 | 13.6 | 94.8 | 66 |
+| Polish | 99.3 | 10.8 | 98.7 | 95 |
+| Ukrainian | 98.5 | 10.2 | 96.6 | 84 |
+| Latin | 99.5 | 9.9 | 99.4 | 84 |
+| Dutch | 90.5 | 9.8 | 94.8 | 81 |
+| Finnish | 99.1 | 8.7 | 98.1 | 84 |
+| Czech | 98.5 | 6.5 | 96.7 | 85 |
+| Portuguese | 100 | 5.1 | 100 | 93 |
+| Norwegian | 100 | 5.1 | 100 | 93 |
+| Greek | 99.4 | 3.9 | 100 | 85 |
+| Hungarian | 100 | 2.3 | 100 | |
+| Swedish | 98.7 | 1.9 | 98.6 | 93 |
+| Arabic | 100 | 1.7 | 100 | |
+| Japanese | 100 | 1.4 | 100 | |
+| Danish | 98.1 | 1.3 | 97.9 | 91 |
+| Turkish | 98.0 | 1.2 | 97.8 | 63 |
 
-The list is taken as a reader sees it, first the sure words and then the possible ones. The sure ones alone hold 0.37 in the five languages (Russian 0.52, Swedish 0.41, Greek 0.44, Italian 0.30, Portuguese 0.20): where dictionaries are few, the web finds words that it is not sure of.
+40 words are few for one language: one long list with strangers in it is a point or two.
 
-In the five languages the word that a word is made of comes first in 67 % instead of 45 % of the lists, and the first twenty hold 58 % instead of 33 % of the hard families. With the new files (`says`) the mean is 0.44, not enough to ask readers to prepare everything again. Synonyms of the thesauri among the first five, mean of eleven languages: 0.29 and 0.39.
+**The judge errs too.** 160 strangers out of these main lists, read by eye one after another: 106 are errors, 34 are akin after all (the judge does not follow their origins far enough), and 20 share nothing but a piece that begins hundreds of words, as *auto-* and *télé-* do. So some 1.4 of a hundred words in a main list are plainly wrong rather than 2.1. More than half of the strangers from 0.95 on are only brought by a third word.
 
-By eye, without knowing whose list it is, nine words in each of the five: right words among the first ten 4.0 and 5.7, strangers 0.7 and 0.5.
+**A small collection** (69 free dictionaries, 30 languages, 1,199 words): 99.2 % of the main lists are right with 2.7 right words for each asked, 93.9 % and 1.3 in 0.8.2. Of the possible ones 81 % are right.
 
-Seven large dictionaries put in five times: 99.7 % of the first ten stay the same (86 % if each copy had a vote). Copies of them with each article moved by one word: 92 % stay, and as many are right.
+**Order.** Of the words that editors name as relatives the first ten held 0.42 in five languages that had not been looked at before (Russian, Greek, Swedish, Italian, Portuguese), 0.34 in 0.8.2. The word that a word is made of comes first in 67 % instead of 45 % of the lists. Synonyms of the thesauri among the first five, mean of eleven languages: 0.29 and 0.39. All this out of the free dictionaries, with the first version of the web.
 
-**Where it is weak.** Out of 1,297 dictionaries `Zug` is not at `ziehen` at all, nor `Gesang` at `singen`, though out of 287 free ones `Zug` is the tenth and `Gesang` among what is possible. `Flug` at `fliegen` is the sixth out of the free ones, and only possible (0.32) out of all. `Schluss`, `Sprung`, `Bruch` and `Sprache` stay among the first five. English out of 1,297 dictionaries is behind 0.8.2 (0.376 and 0.424) until both orders are joined.
+**Copies.** Seven large dictionaries put in five times: 99.7 % of the first ten stay the same (86 % if each copy had a vote). Copies of them with each article moved by one word: 92 % stay, and as many are right.
+
+**Where it is weak.**
+
+- Words with two lives: `leaves` belongs to `leave` and to `leaf`, and what is said of a word that is written like another one is said of both.
+- Borrowed words of one old root that Latin or Greek had taken far apart before, or of two that look alike: `inhiber` and `prohiber`, `policía` and `póliza`, `préface` and `face`. Even linguists would not all sort them in the same way. French has the most of them.
+- Small languages where two dictionaries know the words and none states an origin.
+
+Vietnamese and Korean depend on dictionaries that give the signs. Out of the free ones 71 of 100 Vietnamese words asked for have a list, with 3.5 right words each, but only 19 of these words have their signs told by any of the dictionaries.
+
+## Words of one origin in other languages
+
+`house`: Haus, huis, hus. Below the related words stand those of other languages that have the same origin, loans among them. The [table of letters](../crates/core/src/related/abroad.rs) behind it, what else was tried and how it is judged are described in [`research/shared/abroad`](../research/shared/abroad). In short:
+
+- **What dictionaries translate a word by** means the same, so it is enough that the letters go together. Which ones do (t ~ z, т ~ ト, ρ ~ r) was learned from pairs of translations: either both words come from one or they do not, and which of the two it is comes out of the pairs themselves. One table of 18 KB does for all languages and scripts.
+- **What the word's own articles name** with the name of a language in front, “akin to Dutch *dier*, German *Tier*”, needs hardly any letters to speak for it. That also gives words of languages that nobody has a dictionary of: `night` has the Old English `niht` and the Latin `nox`. A list of translations into many languages is told from what is said of origins by how much the words in it are alike.
+- **What dictionaries know** of those languages has a say. A word that they have only as a form gives way to its word (*таблица* for *таблице*). One that none of them has is not shown if they have half a million headwords of the language together; if they have less that says nothing, for a Wiktionary with a thousand Bulgarian words may well lack *авантюрист*.
+- Out of 287 free dictionaries 2,086 words of 29 languages have 11,969 such relatives, and 96.2 % of the 5,775 that origins are known of are right.
+
+## Families as trees
+
+`machen` → Macht → mächtig → bemächtigen. A dictionary of word formation, Tikhonov's for Russian or DeriNet for Czech, puts each word below the one that it is made of. With “As a tree” the main list of a family is shown that way, with the word itself in its place. The [code](../crates/core/src/related/nest.rs) and how it was taught: [`research/shared/nest`](../research/shared/nest).
+
+- **Every word may be made of every other one of the list.** How likely that is, [trees](../crates/core/src/related/trees) say by forty numbers: how likely the two are akin, what they have in common, what is left over, how many dictionaries have the one and the other, and which one the articles of the other name where they tell of origins: “Bruch: zu *brechen*”. In 13 to 46 of a hundred cases some dictionary names the right one there, and hardly ever a wrong one.
+- **What makes words in the language** comes out of its web: “-ung” stands where “-en” was in thousands of pairs that are surely akin, and the words with “-ung” are the rarer ones. The 2,000 changes that most pairs show are kept in the file of the web. No list of endings is needed.
+- **The whole tree is chosen at once**: of all trees of the family the one that is the most likely as a whole, by the algorithm of Chu and Liu and of [Edmonds](https://nvlpubs.nist.gov/nistpubs/jres/71B/jresv71Bn4p233_A1b.pdf). [Universal Derivations](https://aclanthology.org/W19-8512.pdf) made trees of the families of its sources in the same way.
+- **A word may be made of none.** “Produce” and “reduce” are of one root, and neither comes from the other: both were made of *ducere*, in Latin. So a list may show several trees one after another.
+- **How often it is right.** Judged by what Wiktionary states of the words in the lists of 29 languages out of the 1,353 dictionaries, each by trees that saw neither it nor a near one: 79 of a hundred words stand below the right one, 3 more below one farther up. Best are Hungarian (93), Dutch, Finnish and Afrikaans (91), Norwegian (89), Swedish and Danish (88) and German (87); French has 81, English 78, Russian 77. Worst are Arabic (59), where a word goes back to a root rather than to another word, and Czech (65), where one verb has ten others beside it with other beginnings and endings. Of the words that are made of no other one of the list 61 in a hundred stand by themselves.
 
 ## How to repeat it
 
 All scripts are in [`research/shared`](../research/shared). `anew.sh` prepares the dictionaries. `linguists.py` turns the English Wiktionary and Universal Derivations into families; those out of Wiktionary alone are in [`lists`](../research/shared/lists), and teach as well as all together. `eye` has the pairs judged by eye, `hard` the hard families.
 
-`teach.cpp` teaches the three sets of trees, each out of what the program writes with the ones before, and needs nothing but a compiler: `teach first`, `teach second`, `teach order`. It is right as often as LightGBM and scikit-learn with the same numbers, and faster (16 instead of 40 seconds for the second step). `round.sh` does all of it in an hour on a Mac with ten cores: the sheets of all dictionaries and of smaller collections, the three steps, the lists, and the measures (`measure.py`).
+[`deep/round.sh`](../research/shared/deep/round.sh) teaches the later looks out of the dictionaries of a reader, on his own computer: the languages of the dictionaries (`dicts`), which pairs to ask of (`words`, `pairs`), what is known of each of them, by all dictionaries and by a few (`origins`), the trees of the other look (`teach`), the same once more after it (`second`), the trees for the question (`last`), lists by trees that saw no such language (`shown`), and all of them into the source (`app`). For 61 languages that takes an hour and a half on a Mac with ten cores. The lists of origins that it asks for are made by [`origins`](../research/shared/origins) out of the English Wiktionary. `deep/final.sh` then makes all webs as the app does and judges the lists as a reader sees them (`shown.py`), `deep/limits.py` tries other limits on these lists.
 
-`harm.sh` and `cost.sh` are the trials with copies, with a dictionary out of step, and for time and memory, `why.sh` looks for what sets two collections apart, `orders.py` compares other orders of the same lists. `night.sh` does everything in one go. With `--why` the program also writes for the first relatives and synonyms of each word what other languages say for them. No list of linguists goes into the app, only the trees.
+`teach.cpp` teaches the first look and the order, `deep/teach.cpp` the others; both need nothing but a compiler ([`trees.hpp`](../research/shared/trees.hpp): boosting by histograms with constraints, right as often as LightGBM and scikit-learn with the same numbers). `gold.cpp` says of pairs whether they are akin, and judges webs and lists.
+
+`harm.sh` and `cost.sh` are the trials with copies, with a dictionary out of step, and for time and memory, `why.sh` looks for what sets two collections apart, `orders.py` compares other orders of the same lists. With `--why` the program also writes for the first relatives and synonyms of each word what other languages say for them. No list of linguists goes into the app, only the trees.
 
 ## What did not help
 
@@ -239,10 +391,16 @@ All scripts are in [`research/shared`](../research/shared). `anew.sh` prepares t
 - How common a word is by the size of the dictionaries that have it, small ones first: the order of words by their use in texts (wordfreq) is met no better than by the number of dictionaries (rank correlation .54), and hardly better (.56) with the number of articles that translate by it.
 - Fewer voices where many dictionaries have a pair. The more there are, the oftener strangers have a common translation somewhere: `ziehen` and `zeichnen` are both *draw*. So a pair was judged by what a dozen dictionaries would have said of it, as ecologists compare how many species live in places that were not searched equally long (rarefaction, [Gotelli and Colwell 2001](https://www.uvm.edu/%7Engotelli/manuscriptpdfs/EcologyLetters4p379.pdf)). Out of 1,297 dictionaries the first ten held 0.452 of what editors name, without it 0.454, and the first forty 0.630 and 0.658 of the hard families; out of the free ones 0.474 and 0.475, 0.687 and 0.698.
 - An order that does not know how many dictionaries there are: as good on other collections, and not better.
+- A third look, at what the rows of the second one teach: 15.6 % strangers instead of 16.8 with 85 % of the relatives (40 languages), and the question comes nearly as far by itself through third words, for half as much time again.
+- Larger or smaller trees for the other look: 240 with 31, 24 or 15 leaves, or 120 with 24, all within 0.8 points of each other.
 - The order with more numbers of the first look (.467 → .475), and which article names a relative, and how many do: that one of them does is all that counts.
 
 - At most so many dictionaries for a language, those of the greatest worth (weight times facts, each further one of the same other language counting for less; knob `sources`). Out of 1,297 dictionaries, six languages, without a limit and with 150, 80 and 40: first ten 0.503, 0.502, 0.501, 0.501; hard families among the first forty 0.648, 0.647, 0.650, 0.635. With 40 `Zug` comes to place 19 at `ziehen`, `Gesang` does not come at all. Times could not be compared, the Mac was busy.
 - Trees taught on two halves, both asked: not better than one set.
+- Words as bridges. “Leaves” is a form of “leaf” and of “leave”, so whichever family it is in has much in common with the other one, and all of it hangs on this one word. Which part of what two families share a single word has, for the dictionaries and for the rows, told the trees nothing new (12 languages, 14.6 and 14.4 % strangers among as many as hold 85 % of the relatives). What helps against such words is that known ones with nothing in common hold families apart, and origins.
+- The whole chain of origins. Dictionaries state where a word comes from and where that comes from, so chains were followed through all books to their ends, and two that end in different roots spoke against a pair (six languages, strangers among as many as hold 85 % of the relatives: 15.8 % instead of 16.0, among as many as hold 70 % the same). Akin words are often given different forms of one root (`completere` and `competitum`), and synonyms are taken for origins: of the pairs that the web believes in by 0.8 to 0.95 and whose chains contradict each other 64 % are akin after all in English and 85 % in German.
+- A list “alike, but not akin” beside the relatives, of 900 words of German, English and French. With a belief below 0.05 there are only 54 such pairs, 90 % of them strangers in truth; without a limit 68 to 84 %. A linguist would trust neither.
+- Known words with nothing in common that hold wide families apart too, not only close ones: 15.3 % strangers instead of 14.7 among as many as hold 85 % of the relatives. The wide ones are there for what no dictionary connects any more, as `fahren` and `Gefahr`.
 
 ## Phrases
 
@@ -251,7 +409,14 @@ Readers ask for `put up with` at `tolerate`. The web takes single headwords only
 ## What else the web is good for
 
 - **Senses.** Relatives share different translations with the word: “Strauß” with those of “ostrich” or those of “bouquet”. With a large bilingual dictionary about 40 % of the relatives get a sense.
-- **Why is this word here:** `Flug` stands at `fliegen` because English has *fly* and *flight* for them, French *voler* and *vol*, Polish *latać* and *lot*. The files that are there already hold only numbers for these texts, but the words of the other languages are in their webs, and where two of them are akin there both can be named (`engine/related/shared/why.rs`).
-- **Language of a dictionary:** its words tell it. Right for 263 of 267 dictionaries; the app does not know the language of 34 of the 287. And it tells when one dictionary has two (see 0).
+- **Language of a dictionary:** its words tell it. Right for 263 of 267 dictionaries. And it tells when one dictionary has two (see 0).
 - **Copies:** which dictionaries are editions of one another.
 - **Search by translation** in all dictionaries at once, and synonyms by common translations, with the files that keep the texts.
+
+## What others have done
+
+What came of the literature is named where it is used. Beside that, those who asked the same questions, and what they say to them:
+
+- **Which words of several languages are cognates.** [List 2012](https://aclanthology.org/W12-0216/) (LexStat) scores sounds for each two languages by how regularly they meet, against what shuffled lists would give; [List 2019](https://aclanthology.org/J19-1004/) looks for the patterns of whole groups of languages. [St Arnaud, Beck and Kondrak 2017](https://aclanthology.org/D17-1267/) do it with dictionaries of related languages, by letters, meanings and regular correspondences together, and then sort the words into sets. [CogNet](https://aclanthology.org/P19-1302/) follows stated etymologies. [Mackay and Kondrak 2005](https://aclanthology.org/W05-0606/) and [Jäger 2025](https://arxiv.org/abs/2507.03005) lay words side by side with the model that is used here for letters.
+- **Whether it could be chance.** That two languages are akin at all is tested on lists of basic words, lately by [Akavarapu and Bhattacharya 2024](https://arxiv.org/abs/2404.00284) with what biologists use for genes. Here the question is asked for families of words inside a language: how often families of that size have so much in common by chance.
+- **Families of words inside a language.** [Luo, Narasimhan and Barzilay 2017](https://aclanthology.org/Q17-1025/) learn them as trees out of lists of words and vectors of meaning, with a prize for few affixes and tight families. [Lango, Ševčíková and Žabokrtský 2018](https://aclanthology.org/L18-1291/) find patterns of affixes and let a model that was taught on some judged pairs choose the word that each comes from. Both see one list of words; that dozens of dictionaries translate the words is used by neither.

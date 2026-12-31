@@ -13,7 +13,7 @@ use std::{collections::{BTreeMap, VecDeque}, sync::atomic::AtomicBool};
 /// What is known of the webs, as JSON.
 const NOTES: &str = "webs.json";
 /// Webs of another version are made anew. Nothing has to be read again for that.
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 /// When the app has gone away so many times at the same piece of work, that is left out until something new comes.
 const TRIES: u32 = 5;
 /// So many words are looked at in one step, and so many where memory is short.

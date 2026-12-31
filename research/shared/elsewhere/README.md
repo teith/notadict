@@ -64,6 +64,35 @@ counted when the lists have as many right words as before:
 
 Greek gains nothing. Why was not looked into.
 
+On the 1,353 dictionaries of one reader the webs are better to begin with, and what the look adds is less, but goes the same way. 400 words of each language, 10,279
+lists of 48 languages:
+
+| with a belief of | 0.95 | 0.9 | 0.8 | 0.65 | 0.5 |
+|---|---|---|---|---|---|
+| right before → now, % | 98.2 → 98.2 | 96.9 → 97.1 | 94.7 → 95.3 | 91.9 → 93.1 | 89.0 → 90.7 |
+| right words for each asked | 5.31 → 5.53 | 6.51 → 6.60 | 7.49 → 7.53 | 8.18 → 8.22 | 8.63 → 8.65 |
+| strangers at as many right ones | −12 % | −12 % | −15 % | −18 % | −18 % |
+| each language alike | +12 | −9 | −16 | −10 | −6 |
+| German | −8 | −18 | −20 | −17 | −23 |
+| English | +12 | +8 | +8 | −3 | −9 |
+| Spanish | +6 | −5 | −19 | −25 | −21 |
+| French | −18 | −18 | −13 | −15 | −13 |
+| Italian | −13 | −18 | −30 | −35 | −37 |
+| Portuguese | −62 | −59 | −44 | −28 | −30 |
+| Polish | −59 | −31 | −24 | −20 | −24 |
+| Ukrainian | −53 | −35 | −32 | −21 | −22 |
+| Russian | −8 | −15 | −8 | −15 | −21 |
+| Dutch | −15 | −4 | −13 | −27 | −25 |
+| Swedish | −10 | +8 | −31 | −15 | +8 |
+| Latin | −48 | −17 | −20 | −15 | −16 |
+| Czech | −17 | −20 | −19 | −16 | −8 |
+| Greek | −9 | +8 | −5 | +3 | +1 |
+
+The languages alike have a plus at 0.95 because of small ones with one stranger or two in all their lists. English has one because of a single word of 318:
+*transmogrification*, that nobody knows the origin of, brings 38 of the 83 strangers that are new there (*transformational*, *transmute*); without it there are 265 instead of 272 at as many right words. As the app shows them, 2,311 words: main lists 97.8 →
+97.9 % right with 4.06 → 4.17 right words each, possible ones 83.8 → 85.1 %. It took 9 minutes to gather the numbers (20 million pairs of akin words, 13 million
+relatives in other languages, 886 MB at most), 7 seconds to teach and 4 minutes for the webs. The trees in the app are these.
+
 Of the pairs in the webs 25, 25, 21, 19 and 12 % fewer are strangers from these beliefs on. Something is known about two thirds of the pairs: 3.1 million pairs of
 translations give 3.7 million relatives in other languages. It takes a minute and a half on four cores. The largest web, English with 125 MB, needs 340 MB
 while it is looked at.

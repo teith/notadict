@@ -73,6 +73,8 @@ asked for. Before that rule 9,473 relatives were found, as many of a hundred rig
   Italian t (vida and vita), Polish c for Russian т, y for ы and h for г. This could be told as a reason.
 - **What the other translations of a word look like**: if ten languages have a word like it, an eleventh is hardly surer. Trees with nine such
   numbers found as many relatives as the letters alone.
+- **A table taught out of a reader's 1,353 dictionaries** (5.5 million pairs) instead of the 287 free ones: at 99, 98, 97, 95 and 90 % right it finds 17.8, 37.9,
+  47.7, 60.3 and 75.1 % of the near relatives, the one in the app 29.1, 48.0, 57.7, 68.9 and 80.1 %. Why was not looked into.
 - **How long the words are** as a part of the model: 12 points fewer of the near relatives at 97 %.
 - **Names of languages farther from the word**: what follows “German” directly is a German word in 94 to 100 of a hundred cases, what stands two to five
   words behind it in 45 to 80. So only a name directly before a word counts, or a list of names: “Swedish and Danish hus”.
