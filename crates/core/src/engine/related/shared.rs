@@ -583,6 +583,14 @@ impl Engine {
         }
         let langs: BTreeSet<&str> = dicts.iter().map(|d| &d.from[..]).filter(|l| !l.is_empty()).collect();
         done(&format!("{} dictionaries of {} languages", dicts.len(), langs.len()));
+        // Which words there are to ask for.
+        if args["list"] == true {
+            for lang in wanted {
+                let Some(r) = self.prepare(&dicts, lang, &Akins::new(), false, threads) else { continue };
+                std::fs::write(out.join(format!("{lang}.words")), listed(&r.tongue))?;
+            }
+            return Ok(Value::Null);
+        }
         // What readers with a few dictionaries get, each such set in a folder of its own.
         if let Some(sets) = args["few"].as_str() {
             let all: Vec<(&str, &str)> = wanted.iter().flat_map(|l| sets.split(',').map(move |s| (*l, s))).collect();
@@ -651,17 +659,16 @@ impl Engine {
             Some((written.unwrap_or(&bare).to_string(), bare.clone(), written.map(|w| twins::marks(w, &of).unwrap_or(0))))
         }).collect();
         let asked: Vec<Wanted> = asked.into_iter().collect();
-        // Where a second word stands beside it only this pair is written.
+        // Where a second word stands beside one only this pair is written.
         let id = |w: &str| net::letters(&net::headword(lang, w, &fold_marks(w))).and_then(|w| r.tongue.find(&w));
-        let mut pairs = false;
-        let only: HashSet<u64> = words.lines().filter_map(|l| {
-            let mut l = l.split('\t');
-            let (of, a, b) = (l.next()?, l.next()?, l.next()?);
-            if of != lang { return None }
-            pairs = true;
-            Some(pair(id(a)?, id(b)?))
-        }).collect();
-        if pairs && only.is_empty() {
+        let (mut only, mut some) = (HashSet::new(), false);
+        for l in words.lines().map(|l| l.split('\t').collect::<Vec<_>>()).filter(|l| l[0] == lang && l.len() > 1) {
+            some |= l.len() > 2;
+            only.extend(id(l[1]).and_then(|a| l.get(2).map_or(Some(pair(a, a)), |b| Some(pair(a, id(b)?)))));
+        }
+        if !some {
+            only.clear();
+        } else if only.is_empty() {
             return Ok(None);
         }
         let made = self.weave(&r, lang, akin, [1, 2, 3, 4, 5, 6].map(models), &asked, Some((dicts, out, &only)), threads)?.0;
@@ -822,7 +829,7 @@ impl Engine {
         let file = self.file(r, lang, akin, &first, self.told_by(books, lang, t), six.as_ref().unwrap_or(&own[5]), threads).unwrap_or_default();
         std::fs::write(out.join(format!("{lang}.web")), &file)?;
         // To see what the lists lack.
-        std::fs::write(out.join(format!("{lang}.words")), (0..n).fold(String::new(), |all, w| all + &t.text(w as u32) + "\n"))?;
+        std::fs::write(out.join(format!("{lang}.words")), listed(t))?;
         let web = Web::open(Arc::new(file))?;
         let (mut lines, mut apart, mut took, mut folded) = (String::new(), String::new(), Vec::new(), 0);
         let written = |word: &str, ways: &[Marks]| ways.iter().map(|m| twins::written(word, *m)).collect::<Vec<_>>().join("|");
@@ -883,6 +890,10 @@ impl Engine {
     }
 }
 
+/// All words, one in a line.
+fn listed(t: &Tongue) -> String {
+    (0..t.words.len() as u32).fold(String::new(), |all, w| all + &t.text(w) + "\n")
+}
 /// Some dictionaries that have words of a language or lead to it. `set`: how many, and a letter by which others are picked, "10b"; "m" for one that
 /// explains the words in their own language. None if there are not more than that.
 fn few(dicts: &[Of], lang: &str, set: &str) -> Vec<Of> {
@@ -994,7 +1005,8 @@ fn sources<'a>(r: &'a Ready, lang: &str, akin: &'a Akins) -> Vec<deep::Source<'a
         (&a.voice, a.weight, names.binary_search(&&a.to[..]).unwrap(), of)
     }).collect()
 }
-/// What the trees learn from: a line for each pair of a word asked for, with numbers beside it. `only`: these pairs alone, if there are any.
+/// What the trees learn from: a line for each pair of a word asked for, with numbers beside it. `only`: these pairs alone, if there are any, and
+/// all of a word that stands there as a pair with itself.
 #[allow(clippy::too_many_arguments)]
 fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, rows: &Rows, mut learned: Option<Learned>, sheet: HashMap<u64, Item>, asked: &[u32], only: &HashSet<u64>, out: &Path, threads: usize) -> Result<()> {
     // Only which pairs there are.
@@ -1005,7 +1017,7 @@ fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, rows: &Rows, mut lear
         by.entry(a).or_default().push(b);
         by.entry(b).or_default().push(a);
     }
-    let wanted = |w: u32, c: u32| only.is_empty() || only.contains(&pair(w, c));
+    let wanted = |w: u32, c: u32| only.is_empty() || only.contains(&pair(w, w)) || only.contains(&pair(w, c));
     let deep = learned.as_ref().map(|l| Deep::new(t, rows, l));
     // The pairs come first, for what they share has to be known.
     let mut found = share(threads, asked.len(), 1, || (vec![], deep.as_ref().map(Deep::sides)), |(parts, sides), i| {

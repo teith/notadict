@@ -14,7 +14,8 @@
 //! of its translations, two more columns and a weight, and for trials how many entries away its articles stand. Without models
 //! it writes what these are learned from, with `why` what other languages say for the words in the lists, with `--who=<word>,…` only which
 //! dictionaries have these words, and what languages all are taken for, with `--few=1a,1b,30a,…` a web for each language and each number of its
-//! dictionaries, picked by the letter, in folders of these names (`m`: one dictionary that explains the words in their own language);
+//! dictionaries, picked by the letter, in folders of these names (`m`: one dictionary that explains the words in their own language), and with
+//! `--list=1` nothing but the words of each language;
 //! `shared shown <folder> <cache> <words> <out>`: the words of one root that the app shows for lines of a language and a word, with the webs
 //! of the cache: where each stands, `old` for the list without webs, at which place, and how likely the web calls it;
 //! `shared pieces <words> <pairs> <out>`: what the pieces that a list of words is made of say of pairs;
@@ -440,7 +441,7 @@ fn web(dir: &str, cache: &str, dicts: &str, out: &str, flag: &dyn Fn(&str) -> Op
     let of: Vec<Value> = lines.iter().filter_map(|l| Some(json!({ "id": ids.get(l[0])?, "from": l[1], "to": l[2], "weight": l[5].parse::<f64>().unwrap(), "shift": l.get(6).and_then(|s| s.parse::<u64>().ok()) }))).collect();
     let langs: Vec<String> = flag("--langs").iter().flat_map(|l| l.split(',')).map(String::from).collect();
     let threads: usize = flag("--threads").map_or(std::thread::available_parallelism().map_or(4, |n| n.get()), |n| n.parse().unwrap());
-    let told = call(&e, "web", json!({ "dicts": of, "langs": langs, "asked": flag("--asked"), "models": flag("--models"), "rounds": flag("--rounds").map_or(1, |n| n.parse::<u64>().unwrap()), "threads": threads, "out": out, "who": flag("--who"), "few": flag("--few") }));
+    let told = call(&e, "web", json!({ "dicts": of, "langs": langs, "asked": flag("--asked"), "models": flag("--models"), "rounds": flag("--rounds").map_or(1, |n| n.parse::<u64>().unwrap()), "threads": threads, "out": out, "who": flag("--who"), "few": flag("--few"), "list": flag("--list").is_some() }));
     println!("{told}");
 }
 fn dicts(dir: &str, cache: &str, out: &Path) {

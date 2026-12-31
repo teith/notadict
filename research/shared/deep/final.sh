@@ -39,13 +39,13 @@ P
         for l in akin editors made common halves; do gzip -dc "$R/lists/$l.tsv.gz" > "$W/in/lists/$l.tsv"; done
         ;;
     webs) web "$N" "$W/run/dicts-full.tsv" "$(cat "$W/run/full-r4.langs")" "$W/run/full-r4.asked.tsv" ;;
-    judge) "$W/bin/gold" judge "$W/gold2" "$N" > "$W/run/$name.judge.txt" ;;
+    judge) "$W/bin/gold" judge "$W/gold3" "$N" > "$W/run/$name.judge.txt" ;;
     app)
         [ -f "$W/run/$name.weave.log" ] || "$S" weave "$W/own-full" "$W/cache-own/full" ziehen > "$W/run/$name.weave.log" 2>&1 || { say "weave failed"; tail -3 "$W/run/$name.weave.log"; exit 1; }
         python3 "$R/shown.py" words "$W/run/full-r4.asked.tsv" 40 "$W/cache-own/full" "$W/run/$name.shown.words.tsv"
         "$S" shown "$W/own-full" "$W/cache-own/full" "$W/run/$name.shown.words.tsv" "$W/run/$name.shown.tsv"
-        python3 "$R/shown.py" "$W/bin/gold" "$W/gold2" "$W/run/$name.shown.tsv" > "$W/run/$name.shown.judge.txt"
-        python3 "$R/shown.py" "$W/bin/gold" "$W/gold2" "$W/run/$name.shown.tsv" own > "$W/run/$name.shown.own.txt"
+        python3 "$R/shown.py" "$W/bin/gold" "$W/gold3" "$W/run/$name.shown.tsv" > "$W/run/$name.shown.judge.txt"
+        python3 "$R/shown.py" "$W/bin/gold" "$W/gold3" "$W/run/$name.shown.tsv" own > "$W/run/$name.shown.own.txt"
         ;;
     ask) for a in "$W"/in/*.asked.tsv; do "$S" lists "$N" "$a" "$M" "$N/$(basename "$a" .asked.tsv)"; done ;;
     order)
@@ -61,7 +61,7 @@ P
         # Each language in the order that the others teach.
         "$S" lists "$N" "$W/run/full-r4.asked.tsv" "$M/order" "$N-ordered"
         ln -sf "$N"/*.words "$N-ordered/"
-        "$W/bin/gold" judge "$W/gold2" "$N-ordered" > "$W/run/$name.ordered.judge.txt"
+        "$W/bin/gold" judge "$W/gold3" "$N-ordered" > "$W/run/$name.ordered.judge.txt"
         ;;
     *) echo "what is $step"; exit 1 ;;
     esac

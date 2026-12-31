@@ -259,7 +259,8 @@ inline std::string short_code(const std::string& l) {
         {"slk", "sk"}, {"slv", "sl"}, {"epo", "eo"}, {"ara", "ar"}, {"heb", "he"}, {"fas", "fa"}, {"hin", "hi"}, {"kor", "ko"}, {"jpn", "ja"}, {"zho", "zh"}, {"vie", "vi"}, {"ind", "id"}, {"msa", "ms"}, {"tgl", "tl"},
         {"gle", "ga"}, {"cym", "cy"}, {"gla", "gd"}, {"isl", "is"}, {"lit", "lt"}, {"lav", "lv"}, {"est", "et"}, {"hye", "hy"}, {"kat", "ka"}, {"aze", "az"}, {"kaz", "kk"}, {"sqi", "sq"}, {"mkd", "mk"}, {"bel", "be"},
         {"afr", "af"}, {"grc", "grc"}, {"san", "sa"}, {"swa", "sw"}, {"swh", "sw"}, {"eus", "eu"}, {"glg", "gl"}, {"mlt", "mt"}, {"tam", "ta"}, {"tel", "te"}, {"ben", "bn"}, {"urd", "ur"}, {"mon", "mn"}, {"uzb", "uz"}, {"bre", "br"},
-        {"yid", "yi"}, {"oci", "oc"}, {"gsw", "gsw"}, {"bod", "bo"}, {"tuk", "tk"}, {"wln", "wa"}};
+        {"yid", "yi"}, {"oci", "oc"}, {"gsw", "gsw"}, {"bod", "bo"}, {"tuk", "tk"}, {"wln", "wa"},
+        {"tha", "th"}, {"lao", "lo"}, {"khm", "km"}, {"mya", "my"}, {"mal", "ml"}, {"kan", "kn"}, {"mar", "mr"}, {"guj", "gu"}, {"pan", "pa"}, {"nep", "ne"}, {"sin", "si"}};
     auto i = all.find(l);
     return i == all.end() ? l : i->second;
 }
