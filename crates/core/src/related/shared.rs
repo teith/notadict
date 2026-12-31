@@ -156,7 +156,13 @@ pub fn letters(fold: &str) -> Option<Vec<u16>> {
         return family::letters(fold);
     }
     let all: Vec<u16> = coded(fold).collect();
-    ((SHORT..=LONG).contains(&all.len()) && fold.chars().all(|c| c.is_alphabetic() && c as u32 <= 0xffff)).then_some(all)
+    ((SHORT..=LONG).contains(&all.len()) && fold.chars().all(|c| c.is_alphabetic() && c as u32 <= 0xffff) && !is_torn(&all)).then_some(all)
+}
+/// A sign of Chinese or Korean between letters of an alphabet: "gro괞ziehen" is "großziehen" in a file that was taken for a Korean one.
+pub fn is_torn(word: &[u16]) -> bool {
+    let is_letter = |c: &u16| !is_sign(*c) && !is_jamo(*c) && *c < 0x2e80;
+    let ends = word.iter().position(is_letter).zip(word.iter().rposition(is_letter));
+    ends.is_some_and(|(from, to)| word[from..to].iter().any(|c| is_sign(*c)))
 }
 /// A sign of Chinese says as much as some letters do together, and so does a syllable of Korean, where most words are made of such signs:
 /// "역사", history, and "역시", also, have four letters of five in common and nothing else. It takes as many places in the lists of
@@ -1791,11 +1797,12 @@ impl Trees {
         (trees <= TREES).then(|| Trees { base, trees, numbers, limits: all.into_iter().map(|x| x.1).collect(), leaves })
     }
     /// Those of the app: for the first look, for words that only a third one leads to, for the order, for another look with all that
-    /// families have in common, and for what dictionaries state of origins. Made by `research/shared/teach.cpp`.
-    pub fn own() -> &'static [Trees; 5] {
-        static OWN: OnceLock<[Trees; 5]> = OnceLock::new();
+    /// families have in common, and two for what dictionaries state of origins: after that other look, and after the ways through third
+    /// words. Made by `research/shared/teach.cpp`.
+    pub fn own() -> &'static [Trees; 6] {
+        static OWN: OnceLock<[Trees; 6]> = OnceLock::new();
         OWN.get_or_init(|| {
-            [&include_bytes!("trees/1.z")[..], include_bytes!("trees/2.z"), include_bytes!("trees/3.z"), include_bytes!("trees/4.z"), include_bytes!("trees/5.z")].map(|file| {
+            [&include_bytes!("trees/1.z")[..], include_bytes!("trees/2.z"), include_bytes!("trees/3.z"), include_bytes!("trees/4.z"), include_bytes!("trees/5.z"), include_bytes!("trees/6.z")].map(|file| {
                 let mut text = String::new();
                 flate2::read::DeflateDecoder::new(file).read_to_string(&mut text).unwrap();
                 Trees::read(&text).unwrap()
@@ -2191,6 +2198,9 @@ mod tests {
         let fits = |lang: &str, w: &str| super::fits(lang, &coded(&crate::fold(w)).collect::<Vec<_>>());
         assert!(["食べる", "学生", "テレビ", "cd"].iter().all(|w| fits("ja", w)) && !["슬朋", "학생", "жизнь"].iter().any(|w| fits("jpn", w) || fits("zh", w)));
         assert!(["학생", "學生"].iter().all(|w| fits("ko", w)) && !fits("ko", "始벧") && !fits("zh", "食べる") && !fits("en", "学生") && fits("en", "flügel"));
+        // Letters of two scripts stand beside one another, but one is not inside the other.
+        assert_eq!(["gro괞ziehen", "tv방송", "卡拉ok", "tシャツ", "großziehen"].map(|w| is_torn(&coded(&crate::fold(w)).collect::<Vec<_>>())), [true, false, false, false, false]);
+        assert_eq!((letters(&crate::fold("gro괞ziehen")), letters("卡拉ok").map(|l| l.len())), (None, Some(8)));
     }
 
     /// The teaching finds its columns by these names.

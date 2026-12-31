@@ -88,8 +88,8 @@ fn first(mut all: Texts) -> Texts {
 }
 
 impl Asked {
-    /// The translations that the articles of a word give, each once.
-    fn says(&self, word: &str) -> Option<Vec<rel::Meaning>> {
+    /// The translations that the articles of a word give, each once. `rare`: without those that too many others have.
+    fn says(&self, word: &str, rare: bool) -> Option<Vec<rel::Meaning>> {
         let open = self.open.as_deref().filter(|o| !o.roots.habits.own)?;
         let near = Near::new(&self.live, Some(open), fold(word));
         let mut own = near.own(word).ok()?;
@@ -102,6 +102,7 @@ impl Asked {
                 all.push(m);
             }
         }
+        all.retain(|m| !rare || !near.usual(&m.key).unwrap_or(false));
         Some(all)
     }
     /// How the articles of a word write these words of its origin.
@@ -165,7 +166,7 @@ impl Engine {
         let own = each(asked.iter().zip(&to).collect(), |(a, to)| {
             let word = a.shown.as_deref().unwrap_or_default();
             let (entries, named) = a.entries(word);
-            (Book { asked: a, to, entries, named: named.into_iter().collect() }, a.says(word).unwrap_or_default())
+            (Book { asked: a, to, entries, named: named.into_iter().collect() }, a.says(word, true).unwrap_or_default())
         });
         let mut said: BTreeMap<&str, Texts> = BTreeMap::new();
         let mut books = Vec::new();
@@ -224,7 +225,7 @@ impl Engine {
                     break;
                 }
                 let mut two = Texts::new();
-                texts.get(&lang[..]).into_iter().flatten().filter_map(|b| b.says(other).filter(|n| !n.is_empty())).take(BOOKS).for_each(|new| add(&mut two, new));
+                texts.get(&lang[..]).into_iter().flatten().filter_map(|b| b.says(other, false).filter(|n| !n.is_empty())).take(BOOKS).for_each(|new| add(&mut two, new));
                 let two = first(two);
                 let speak = |much: f32, x: &Stands, y: &Stands| {
                     let down = 1.0 + (x.place + y.place) as f32 / 2.0 / DOWN;

@@ -663,6 +663,9 @@ pub struct Told {
     tidy: usize,
 }
 impl Told {
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
     pub fn add(&mut self, t: &Tongue, s: &Stated) {
         let mut last = (String::new(), None);
         s.each(|head, name, rate| {
@@ -690,11 +693,19 @@ impl Told {
     }
 }
 
-pub const NAMES: [&str; 16] = [
-    "owner", "obest", "ocos", "oown", "owfmax", "owfmin", "offcos", "offbest", "offmany", "offown", "owidecos", "owidebest", "owideown", "osmin", "ofsmin", "owsmin",
+/// What trees get that weigh origins: the logarithm of the odds that two words had before, and [`NAMES`].
+pub fn beside(odds: f32, x: &[f32]) -> [f32; 1 + NAMES.len()] {
+    let mut out = [odds; 1 + NAMES.len()];
+    out[1..].copy_from_slice(x);
+    out
+}
+pub const NAMES: [&str; 17] = [
+    "owner", "obest", "ocos", "oown", "owfmax", "owfmin", "offcos", "offbest", "offmany", "offown", "owidecos", "owidebest", "owideown", "osmin", "ofsmin", "owsmin", "offlike",
 ];
+/// Those of them that say something of two families.
+pub const FAMILIES: [&str; 10] = ["offcos", "offbest", "offmany", "offown", "owidecos", "owidebest", "owideown", "ofsmin", "owsmin", "offlike"];
 /// Members of a family that are asked, at most.
-const ASKED: usize = 400;
+pub const ASKED: usize = 400;
 
 /// What all dictionaries of a language state about its words and their families.
 pub struct Origins {
@@ -702,6 +713,8 @@ pub struct Origins {
     /// Close families and wide ones.
     of: [Vec<u32>; 2],
     families: [Bags; 2],
+    /// Of close families also how the words of their origins begin and end.
+    ends: Bags,
     /// How rare each item is among families, and its word in the language.
     rare: Vec<f32>,
     word: Vec<u32>,
@@ -714,12 +727,66 @@ struct Common {
     best: f32,
     many: f32,
 }
+/// How the best words of the origins of each family begin and end, as far as hardly any other word does: "inhibere" and "prohibere" are two
+/// words, but most likely of one root.
+fn ends(names: &Names, rare: &[f32], of: &Bags, threads: usize) -> Bags {
+    /// So many words of each.
+    const BEST: usize = 8;
+    /// How many bits a beginning tells at least, and how much it is worth.
+    const TELL: [(f32, f32); 2] = [(8.0, 0.6), (11.0, 1.0)];
+    let alike = Alike::new(names);
+    // The shortest beginning that says enough is the same for all words that have more in common.
+    let keys: Vec<[u32; 4]> = fill(threads, names.len(), |i| {
+        let mut out = [NONE; 4];
+        for (side, many) in [&alike.starts, &alike.ends].into_iter().enumerate() {
+            let bytes = names.get(i as u32).as_bytes();
+            let (mut h, mut level) = (0u64, 0);
+            for n in 0..bytes.len().min(Alike::LONG) {
+                h = Alike::step(h, bytes[if side == 0 { n } else { bytes.len() - 1 - n }]);
+                let bits = (alike.all / (many[Alike::slot(h, many.len())] as f32).max(1.0)).log2();
+                while level < 2 && bits >= TELL[level].0 {
+                    out[2 * side + level] = (h >> 34) as u32 * 2 + side as u32;
+                    level += 1;
+                }
+            }
+        }
+        out
+    });
+    let (at, all) = lists(threads, of.len(), Default::default, |(best, own): &mut (Vec<(f32, u32)>, Vec<(u32, f32)>), i, out| {
+        best.clear();
+        best.extend(of.of(i as u32).iter().map(|(x, l)| (value(*l) * rare[*x as usize], *x)));
+        best.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        for (v, x) in best.iter().take(BEST) {
+            own.extend(keys[*x as usize].iter().enumerate().filter(|(_, k)| **k != NONE).map(|(j, k)| (*k, v * TELL[j % 2].1)));
+        }
+        own.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+        own.dedup_by_key(|x| x.0);
+        out.append(own);
+    });
+    Bags { at, all, norms: vec![] }
+}
+/// How much alike the best words of two such lists are.
+fn alike(a: &[(u32, f32)], b: &[(u32, f32)]) -> f32 {
+    let (mut i, mut j, mut best) = (0, 0, 0f32);
+    while i < a.len() && j < b.len() {
+        match a[i].0.cmp(&b[j].0) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            _ => {
+                best = best.max(a[i].1 * b[j].1);
+                (i, j) = (i + 1, j + 1);
+            }
+        }
+    }
+    best.sqrt()
+}
 /// The word that others are laid beside.
 #[derive(Default)]
 pub struct Side {
     w: u32,
-    /// By the family of the other word: what the two families have in common, and how much each names words of the other.
-    met: [Map<(Common, f32)>; 2],
+    /// By the family of the other word: what the two families have in common, how much each names words of the other, and how much alike the
+    /// words of their origins are.
+    met: [Map<(Common, f32, f32)>; 2],
     /// How much the families of the word name words of others.
     named: [Map<f32>; 2],
 }
@@ -753,11 +820,16 @@ impl Origins {
         }
         let word = fill(threads, names.len(), |i| t.find(&coded(names.get(i as u32)).collect::<Vec<_>>()).unwrap_or(NONE));
         let [a, b] = pools;
-        Origins { words, of: families.map(|f| f.of.clone()), families: [a, b], rare, word, names }
+        let ends = ends(&names, &rare, &a, threads);
+        Origins { words, of: families.map(|f| f.of.clone()), families: [a, b], ends, rare, word, names }
     }
     /// Whether anything is stated at all.
     pub fn is_empty(&self) -> bool {
         self.names.is_empty()
+    }
+    /// Whether something is stated of the family of a word.
+    pub fn knows(&self, w: u32) -> bool {
+        self.families[0].norms[self.of[0][w as usize] as usize] > 0.0
     }
     fn common(&self, a: &[(u32, f32)], b: &[(u32, f32)], norms: f32) -> Common {
         let (a, b) = if a.len() <= b.len() { (a, b) } else { (b, a) };
@@ -836,30 +908,39 @@ impl Origins {
         let ((x, nb), (y, na)) = (self.beside(a, fb, same.then_some(a)), self.beside(b, fa, same.then_some(b)));
         out[4] = x.max(y);
         out[5] = if x < 0.0 { y } else if y < 0.0 { x } else { x.min(y) };
+        let of = self.of_families(s, b);
+        out[6..13].copy_from_slice(&of[..7]);
+        if same {
+            out[9] = self.names_one(0, mine, fa).max(self.names_one(0, theirs, fb));
+        }
+        out[13..].copy_from_slice(&[norms[0].min(norms[1]), na.min(nb), of[8], of[9]]);
+        out
+    }
+    /// What the families of two words have in common, and how much is stated of them at least, by [`FAMILIES`].
+    pub fn of_families(&self, s: &mut Side, b: u32) -> [f32; FAMILIES.len()] {
+        let mut out = [-1f32; FAMILIES.len()];
         for k in 0..2 {
-            let (fa, fb) = (self.of[k][a as usize], self.of[k][b as usize]);
+            let (fa, fb) = (self.of[k][s.w as usize], self.of[k][b as usize]);
+            let f = &self.families[k];
+            out[7 + k] = f.norms[fa as usize].min(f.norms[fb as usize]);
             if fa == fb {
                 continue;
             }
             let known = s.met[k].get(&(fb as u64)).copied();
-            let (c, own) = known.unwrap_or_else(|| {
-                let f = &self.families[k];
+            let (c, own, like) = known.unwrap_or_else(|| {
                 let c = self.common(f.of(fa), f.of(fb), f.norms[fa as usize] * f.norms[fb as usize]);
                 let own = s.named[k].get(&(fb as u64)).map_or(0.0, |l| value(*l)).max(self.names_one(k, f.of(fb), fa));
-                s.met[k].insert(fb as u64, (c, own));
-                (c, own)
+                let like = if k == 0 { alike(self.ends.of(fa), self.ends.of(fb)) } else { 0.0 };
+                s.met[k].insert(fb as u64, (c, own, like));
+                (c, own, like)
             });
             if k == 0 {
-                out[6..10].copy_from_slice(&[c.cos, c.best, c.many, own]);
+                out[..4].copy_from_slice(&[c.cos, c.best, c.many, own]);
+                out[9] = like;
             } else {
-                out[10..13].copy_from_slice(&[c.cos, c.best, own]);
+                out[4..7].copy_from_slice(&[c.cos, c.best, own]);
             }
         }
-        if same {
-            out[9] = self.names_one(0, mine, fa).max(self.names_one(0, theirs, fb));
-        }
-        let wide = &self.families[1].norms;
-        out[13..].copy_from_slice(&[norms[0].min(norms[1]), na.min(nb), wide[self.of[1][a as usize] as usize].min(wide[self.of[1][b as usize] as usize])]);
         out
     }
     /// The words of origins that two words, or their families, have in common, the most telling ones first.
@@ -884,6 +965,35 @@ impl Origins {
 mod tests {
     use super::*;
     use crate::related::{family::Words, shared::{joined, Hints, Masks, Rows}};
+
+    /// Two words with one beginning or end that hardly any other has are of one root, whatever stands before or behind it.
+    #[test]
+    fn origins_that_are_alike() {
+        let mut names = Names::default();
+        for a in 0..26u8 {
+            for b in 0..26u8 {
+                for c in ["ab", "in", "ex", "pro", "re", "con", "de", "per"] {
+                    names.id(&format!("{c}{}{}{}", (b'a' + a) as char, (b'a' + b) as char, ["mare", "dere"][a as usize % 2]));
+                }
+            }
+        }
+        let own = ["inhibere", "prohibere", "includere", "tractatus", "tractare", "inaamare"].map(|w| names.id(w));
+        let rare = vec![1.0; names.len()];
+        // Each family has one of them that is stated often, the last one another that is not.
+        let mut of = Bags { at: vec![0], all: vec![], norms: vec![] };
+        for x in own {
+            of.all.push((x, 0.1f32.ln()));
+            of.at.push(of.all.len() as u32);
+        }
+        of.all.push((own[0], 0.9f32.ln()));
+        of.at[6] += 1;
+        let ends = ends(&names, &rare, &of, 1);
+        let like = |a: u32, b: u32| (alike(ends.of(a), ends.of(b)) * 10.0).round() / 10.0;
+        assert_eq!([like(0, 1), like(1, 0), like(3, 4), like(0, 0)], [0.9; 4]);
+        // "In…" and "…mare" say nothing.
+        assert_eq!([like(0, 2), like(1, 3), like(2, 5)], [0.0; 3]);
+        assert!(like(0, 5) > 0.2 && like(0, 5) < 0.4);
+    }
 
     /// A book of 100 roots with three words each that says "[from …]" and also has rare words that say nothing.
     #[test]

@@ -1760,6 +1760,15 @@ impl Near<'_> {
         Ok(found)
     }
 
+    /// Whether so many articles have a translation that it says little about any of them. It may be a mark then: "v irr".
+    fn usual(&self, translation: &str) -> Result<bool> {
+        let mut many = 0;
+        for part in self.ties() {
+            many += part.find(ties::key(Space::Said, translation), COMMON)?.len();
+        }
+        Ok(many > COMMON)
+    }
+
     /// The entries of a folded word. A dictionary may have it only with numbers, or "bank" may
     /// do nothing but lead to "bank 1" and "bank 2".
     fn entries_of(&self, key: &str) -> Result<Vec<(u32, Entry)>> {

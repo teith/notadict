@@ -7,7 +7,7 @@
 
 use super::{
     deep::Source,
-    shared::{fill, gather, knob, lists, share, text_of, word_of, Hints, Kins, Masks, Pairs, Rows, Short, Tongue, Voice, CROWD},
+    shared::{done, fill, gather, knob, lists, share, text_of, word_of, Hints, Kins, Masks, Pairs, Rows, Short, Tongue, Voice, CROWD},
 };
 use std::{
     cmp::{Ordering, Reverse},
@@ -151,6 +151,14 @@ fn close(of: &mut [u32]) -> usize {
 }
 
 impl Families {
+    /// Close families, and those that hold together by what is believed alone.
+    pub fn both(t: &Tongue, rows: &Rows, threads: usize) -> [Families; 2] {
+        [("tested", 1.0), ("wide", 1000.0)].map(|(name, tested)| {
+            let f = Families::find(t, rows, knob("fleast", 0.35), knob("dear", 0.45), knob(name, tested), threads);
+            done(&format!("{} families", f.len()));
+            f
+        })
+    }
     /// `least`: how likely relatives are that count, `dear`: see [`Net::settle`]. Two that so many dictionaries (`tested`) tell of
     /// and have nothing in common for do not hold a family together, however much they look alike.
     pub fn find(t: &Tongue, rows: &Rows, least: f32, dear: f32, tested: f32, threads: usize) -> Families {

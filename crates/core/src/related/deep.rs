@@ -19,11 +19,9 @@ pub fn names() -> Vec<String> {
     names.extend(families::MATED.iter().chain(&["silent", "fsilent"]).chain(&stretch::NAMES).chain(&origins::NAMES).map(|n| n.to_string()));
     names
 }
-/// What the trees for origins get: what the others think of two words, as the logarithm of the odds, and [`origins::NAMES`].
-pub fn with_origins(odds: f32, x: &[f32; NUMBERS]) -> [f32; 1 + origins::NAMES.len()] {
-    let mut out = [odds; 1 + origins::NAMES.len()];
-    out[1..].copy_from_slice(&x[NUMBERS - origins::NAMES.len()..]);
-    out
+/// Those that say something of origins.
+pub fn stated(x: &[f32; NUMBERS]) -> &[f32] {
+    &x[NUMBERS - origins::NAMES.len()..]
 }
 fn place(name: &str, of: &[&str]) -> usize {
     of.iter().position(|n| *n == name).unwrap()
@@ -44,11 +42,7 @@ impl Learned {
     /// `rows` have to be marked.
     pub fn new(t: &Tongue, rows: &Rows, all: &[Source], told: Told, threads: usize) -> Learned {
         let laws = Laws::learn(t, rows, threads);
-        let kindred = [("tested", 1.0), ("wide", 1000.0)].map(|(name, tested)| {
-            let f = Families::find(t, rows, net::knob("fleast", 0.35), net::knob("dear", 0.45), net::knob(name, tested), threads);
-            done(&format!("{} families", f.len()));
-            Kindred::new(t, rows, f, all, threads)
-        });
+        let kindred = Families::both(t, rows, threads).map(|f| Kindred::new(t, rows, f, all, threads));
         done("it is known what families have in common");
         let origins = Origins::new(t, told, [&kindred[0].families, &kindred[1].families], threads);
         Learned { laws, kindred, stretches: None, origins }

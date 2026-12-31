@@ -4,8 +4,8 @@
 #   words   words to teach with and words of the test
 #   pairs   which pairs these words have after the first look, some of each kind of them, labelled by origins
 #   first   sheets of the first state: training pairs, then all pairs of the words of the test (models: <name>/first)
-#   second  the same after another look (models: <name>/second)
-#   origins the first state with what dictionaries of one language state of origins (kept in <name>/marks)
+#   origins the first state with what dictionaries of one language state of origins: each is read once, and the cache keeps what it states
+#   second  the same after another look, and what comes of origins there (models: <name>/second)
 #   pack    the numbers of the sheets without their words, to be taught with elsewhere
 # Everything stays in $W/<name>. What is there already is not made again.
 set -u
@@ -50,7 +50,7 @@ for step in "$@"; do
         python3 "$R/deep/sample.py" "$G" "$W/gold2" "$N/bare" "$N/pairs.tsv"
         ;;
     first) sheets first first ;;
-    second) sheets second second ;;
+    second) sheets second second origins:1 ;;
     origins) sheets origins first origins:1 ;;
     pack)
         for s in "$N"/*-teach "$N"/*-test; do

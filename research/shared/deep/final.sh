@@ -21,7 +21,7 @@ web() {
     [ -f "$1/done" ] && return
     rm -rf "${1:?}"
     mkdir -p "$1"
-    "$S" web "$W/own-full" "$W/cache-own/full" "$2" "$1" --langs="$3" --models="$M" --asked="$4" > "$1/log" 2>&1 || { say "web $1 failed"; tail -3 "$1/log"; exit 1; }
+    "$S" web "$W/own-full" "$W/cache-own/full" "$2" "$1" --langs="$3" --models="$M" --asked="$4" --knobs=origins:1 > "$1/log" 2>&1 || { say "web $1 failed"; tail -3 "$1/log"; exit 1; }
     touch "$1/done"
 }
 eleven=deu,fra,pol,fin,eng,spa,nld,ces,hun,lat,tur
@@ -34,7 +34,7 @@ for step in "$@"; do
         c++ -O3 -std=c++17 -pthread "$R/gold.cpp" -o "$W/bin/gold" && c++ -O3 -std=c++17 -pthread "$R/teach.cpp" -o "$W/bin/teach" || exit 1
         python3 - "$W/src/crates/core/src/related/trees" "$M" <<'P'
 import sys, zlib
-for i in "1234": open(f"{sys.argv[2]}/all.{i}.txt", "wb").write(zlib.decompress(open(f"{sys.argv[1]}/{i}.z", "rb").read(), -15))
+for i in "123456": open(f"{sys.argv[2]}/all.{i}.txt", "wb").write(zlib.decompress(open(f"{sys.argv[1]}/{i}.z", "rb").read(), -15))
 P
         for l in akin editors made common halves; do gzip -dc "$R/lists/$l.tsv.gz" > "$W/in/lists/$l.tsv"; done
         ;;
@@ -57,7 +57,7 @@ P
         "$S" lists "$N" "$W/in/words-fold.tsv" "$M" "$N/order"
         mkdir -p "$M/order"
         "$W/bin/teach" order "$W/in/lists" "$R/eye" "$M/order" "$N/order" "$N-0.3-1" "$N-0.12-1"
-        cp "$M"/all.[124].txt "$M/order/"
+        cp "$M"/all.[12456].txt "$M/order/"
         # Each language in the order that the others teach.
         "$S" lists "$N" "$W/run/full-r4.asked.tsv" "$M/order" "$N-ordered"
         ln -sf "$N"/*.words "$N-ordered/"

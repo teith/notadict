@@ -13,7 +13,7 @@ use crate::related::{
     says::Says,
     shared::{self as net, done, fact, fill, gather, share, text_of, Hint, Item, Keys, Kins, Masks, Pairs, Rows, Tongue, Trees, Voice},
     twins::{self, Goes, Marks, Spelled, Twins},
-    web::{self, Web},
+    web::{self, Turned, Web},
 };
 use std::{
     collections::{BTreeSet, HashSet},
@@ -139,6 +139,14 @@ fn once<T: Ord>(mut all: Vec<T>) -> Vec<T> {
     all.sort_unstable();
     all.dedup();
     all
+}
+
+/// A folded headword without the number that tells it from another one: "bank 2" as for the rest of the engine, and "umziehen (1)" too,
+/// which has a name of its own there.
+fn bare(fold: &str) -> &str {
+    let number = |n: &str| (1..=2).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit());
+    let word = fold.strip_suffix(')').and_then(|f| f.rsplit_once('(')).filter(|(_, n)| number(n)).map(|(word, _)| word.trim_end());
+    word.filter(|w| !w.is_empty()).unwrap_or_else(|| super::bare(fold))
 }
 
 impl Engine {
@@ -566,7 +574,7 @@ impl Engine {
             let mut next = Akins::new();
             for lang in langs.iter().filter(|l| akin.contains_key(**l)) {
                 let Some(r) = self.prepare(&dicts, lang, &akin, false, threads) else { continue };
-                if let (_, Some(rows)) = self.weave(&r, lang, &akin, [1, 2, 3, 4, 5].map(|n| models(*lang, n)), &[], None, threads)? {
+                if let (_, Some(rows)) = self.weave(&r, lang, &akin, [1, 2, 3, 4, 5, 6].map(|n| models(*lang, n)), &[], None, threads)? {
                     next.insert(lang.to_string(), self.akin_of(&r.tongue, &rows, threads));
                 }
             }
@@ -593,7 +601,7 @@ impl Engine {
                 if of != lang { return None }
                 Some(pair(id(a)?, id(b)?))
             }).collect();
-            let made = self.weave(&r, lang, &akin, [1, 2, 3, 4, 5].map(|n| models(lang, n)), &asked, Some((&dicts[..], out, &only)), threads)?.0;
+            let made = self.weave(&r, lang, &akin, [1, 2, 3, 4, 5, 6].map(|n| models(lang, n)), &asked, Some((&dicts[..], out, &only)), threads)?.0;
             told.push(json!({ "lang": lang, "words": r.tongue.words.len(), "sources": r.all.len(), "made": made }));
         }
         Ok(json!(told))
@@ -619,8 +627,10 @@ impl Engine {
         done(&format!("{lang}: {} pairs told of", told.len()));
         told
     }
-    /// The file with the web of a language: what the first look has found, with everything that is not looked for in pairs.
-    fn file(&self, r: &Ready, lang: &str, akin: &Akins, dicts: &[Of], first: &Rows, threads: usize) -> Vec<u8> {
+    /// The file with the web of a language: what the last look has found, with everything that is not looked for in pairs. `last`: the
+    /// trees that weigh what is `told` of origins when a list is asked for.
+    #[allow(clippy::too_many_arguments)]
+    fn file(&self, r: &Ready, lang: &str, akin: &Akins, dicts: &[Of], first: &Rows, told: Told, last: &Trees, threads: usize) -> Vec<u8> {
         let (t, names) = (&r.tongue, names_of(r));
         let says = |a: &&Voiced| a.weight >= COUNTS && a.to != lang && !a.to.is_empty();
         let voices: Vec<same::Source> = r.all.iter().filter(says).map(|a| same::Source { facts: &a.voice.facts, weight: a.weight, to: names.binary_search(&&a.to[..]).unwrap() }).collect();
@@ -631,14 +641,16 @@ impl Engine {
         done(&format!("{lang}: it is known with which of them their relatives go"));
         let laws = Laws::learn(t, first, threads);
         done(&format!("{lang}: how its roots change is learned"));
-        let file = web::save(t, first, &same, (&forms, &rules), &laws, &goes);
+        let turned = Turned::find(t, first, told, last, threads);
+        done(&format!("{lang}: origins speak for or against {:?} families and pairs of them", turned.len()));
+        let file = web::save(t, first, &same, (&forms, &rules), &laws, &goes, &turned);
         done(&format!("{lang}: a file of {} bytes", file.len()));
         file
     }
 
     /// Both looks at all words of a language. Without `to`, all dictionaries and a folder, nothing is written.
     #[allow(clippy::too_many_arguments)]
-    fn weave(&self, r: &Ready, lang: &str, akin: &Akins, [one, two, three, four, five]: [Option<Trees>; 5], asked: &[Wanted], to: Option<(&[Of], &Path, &HashSet<u64>)>, threads: usize) -> Result<(Value, Option<Rows>)> {
+    fn weave(&self, r: &Ready, lang: &str, akin: &Akins, [one, two, three, four, five, six]: [Option<Trees>; 6], asked: &[Wanted], to: Option<(&[Of], &Path, &HashSet<u64>)>, threads: usize) -> Result<(Value, Option<Rows>)> {
         let (t, n) = (&r.tongue, r.tongue.words.len());
         let ids: BTreeSet<u32> = asked.iter().filter_map(|w| t.find(&w.1.encode_utf16().collect::<Vec<_>>())).collect();
         // A pair with a word asked for may be found by the other one.
@@ -740,7 +752,8 @@ impl Engine {
         // The second one, through a third word, is taken when a word is asked for.
         let two = two.unwrap();
         let Some((dicts, out, _)) = to else { return Ok((Value::Null, Some(first))) };
-        let file = self.file(r, lang, akin, dicts, &first, threads);
+        let own = Trees::own();
+        let file = self.file(r, lang, akin, dicts, &first, self.told_by(books, lang, t), six.as_ref().unwrap_or(&own[5]), threads);
         std::fs::write(out.join(format!("{lang}.web")), &file)?;
         // To see what the lists lack.
         std::fs::write(out.join(format!("{lang}.words")), (0..n).fold(String::new(), |all, w| all + &t.text(w as u32) + "\n"))?;
@@ -875,7 +888,7 @@ fn again(t: &Tongue, rows: &Rows, learned: &Learned, told: &Pairs<net::Told>, [f
             let x = deep.numbers(sides, w, &item);
             let mut odds = four.odds(&x);
             if stated {
-                odds = five.odds(&deep::with_origins(odds, &x));
+                odds = five.odds(&origins::beside(odds, deep::stated(&x)));
             }
             // That one root stands apart in both the trees do not know.
             let p = 1.0 - (1.0 - 1.0 / (1.0 + (-odds).exp())) * (1.0 - t.rooted(w, item.word));

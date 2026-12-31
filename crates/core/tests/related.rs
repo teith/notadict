@@ -1242,6 +1242,37 @@ fn one_web_of_all_dictionaries() {
     assert_eq!(left, 5);
 }
 
+/// "Beblachten (1)" and "beblachten (2)" are one word for the web, and it stands in the list once, as a dictionary has it.
+#[test]
+fn numbers_behind_words() {
+    let roots: Vec<String> = "bl br fl gr kl kr pf schl schn schr st str tr w z".split(' ').flat_map(|a| ["acht", "eld", "ing", "ock", "und", "ehr"].map(|b| format!("{a}{b}"))).collect();
+    let files = Mem::default();
+    for name in ["a.dsl", "b.dsl"] {
+        let mut all = String::new();
+        for (i, root) in roots.iter().enumerate() {
+            for (j, start) in ["", "be", "ver", "aus"].iter().enumerate() {
+                let numbers: &[&str] = if (i, j) == (0, 1) { &[r" \(1\)", r" \(2\)"] } else { &[""] };
+                let more = if (i, j) == (0, 0) { "\t[m1]Derived words: <<beblachten (1)>>, <<beblachten (2)>>, <<verblachten>>[/m]\n" } else { "" };
+                numbers.iter().for_each(|n| all += &format!("{start}{root}en{n}\n\t[m1]1) [trn]meaning{i}x{j}[/trn][/m]\n\t[m1]2) [trn]other{i}[/trn][/m]\n{more}"));
+            }
+        }
+        files.put(name, dsl("German", "English", &all).as_bytes()).unwrap();
+    }
+    let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+    let call = |method: &str, args: Value| engine.call(method, &args).unwrap();
+    let ids: Vec<Value> = call("refresh", Value::Null).as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+    for id in &ids {
+        call("index", json!({ "id": id }));
+        while call("relate", json!({ "id": id }))["stage"] != "ready" {}
+    }
+    while call("weave", json!({}))["stage"] != "ready" {}
+    let ask = |web: bool| {
+        let all = call("related_all", json!({ "of": ids.iter().map(|id| json!({ "id": id, "word": "blachten" })).collect::<Vec<_>>(), "web": web }));
+        all["groups"].as_array().unwrap().iter().flat_map(|g| g["parts"].as_array().unwrap()).flat_map(|p| p["words"].as_array().unwrap()).filter_map(|w| w.as_str().unwrap().strip_prefix("beblachten")).map(String::from).collect::<Vec<_>>()
+    };
+    assert_eq!((ask(false), ask(true)), (vec![" (1)".to_string(), " (2)".into()], vec![" (1)".to_string()]));
+}
+
 /// A dictionary of one language that says where words come from is read for the web of it, once, and tells it to whoever asks.
 #[test]
 fn origins_are_read_once() {

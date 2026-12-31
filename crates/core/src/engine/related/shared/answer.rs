@@ -38,7 +38,9 @@ struct Word {
 }
 /// What two words are compared by: how the webs have them.
 pub(super) fn key(word: &str) -> String {
-    net::letters(&fold(word)).map_or_else(|| fold(word), |l| String::from_utf16_lossy(&l))
+    let word = fold(word);
+    let word = bare(&word);
+    net::letters(word).map_or_else(|| word.to_string(), |l| String::from_utf16_lossy(&l))
 }
 
 impl Asked {
@@ -145,6 +147,11 @@ impl Engine {
         let large = answers.iter().find_map(|a| a.shown.as_ref()).is_some_and(|w| w.starts_with(char::is_uppercase));
         let there: Vec<&Asked> = answers.iter().filter(|a| a.open.is_some()).collect();
         let unknown = |word: &str| !webs.iter().any(|w| w.knows(word));
+        // A phrase is of the language of its words.
+        let foreign = |key: &str| {
+            let parts: Vec<String> = key.split(' ').filter_map(|w| net::letters(w)).map(|l| String::from_utf16_lossy(&l)).collect();
+            parts.is_empty() || parts.iter().any(|w| unknown(w))
+        };
         let mut out = list;
         let mut take = |kinds: &[&str]| -> Vec<(String, Vec<String>)> {
             let (mine, rest) = std::mem::take(&mut out).into_iter().partition::<Vec<Group>, _>(|g| kinds.contains(&g.kind));
@@ -156,6 +163,8 @@ impl Engine {
         // Words of one root.
         let mut all: Vec<Word> = Vec::new();
         let mut at: HashMap<String, usize> = HashMap::new();
+        // What the webs think of words that no dictionary has under just this name: it may be "umziehen (1)" there.
+        let mut unwritten: HashMap<&str, f32> = HashMap::new();
         for r in near.iter().take(SHOWN + MORE) {
             if own.contains(&r.word) || at.contains_key(&r.word) {
                 continue;
@@ -165,21 +174,31 @@ impl Engine {
                 at.insert(r.word.clone(), i);
                 // The first one stays there: that is the word it is made of, more often than not.
                 all.push(Word { shown, likely: r.likely, score: if i == 0 { 1.0 } else { score(0, i) }, sense: 0, judged: true });
+            } else {
+                unwritten.insert(&r.word, r.likely);
             }
         }
         let alone = all.is_empty();
         for (j, w) in family.into_iter().flat_map(|p| p.1).enumerate() {
             let k = key(&w);
-            match at.get(&k) {
-                Some(i) => {
-                    let w = &mut all[*i];
-                    w.score += score(1, j);
-                    if w.likely >= AGREED {
-                        w.likely = w.likely.max(SURE);
-                    }
+            let i = match at.get(&k) {
+                Some(i) => *i,
+                None => {
+                    let (likely, judged) = match unwritten.get(&k[..]) {
+                        Some(likely) => (*likely, true),
+                        None if alone => (LAST, false),
+                        None if unknown(&k) && !net::is_torn(&k.encode_utf16().collect::<Vec<_>>()) => (UNKNOWN, false),
+                        None => continue,
+                    };
+                    at.insert(k, all.len());
+                    all.push(Word { shown: w, likely, score: 0.0, sense: 0, judged });
+                    all.len() - 1
                 }
-                None if alone || unknown(&k) => all.push(Word { shown: w, likely: if alone { LAST } else { UNKNOWN }, score: score(1, j), sense: 0, judged: false }),
-                None => {}
+            };
+            let w = &mut all[i];
+            w.score += score(1, j);
+            if w.judged && w.likely >= AGREED {
+                w.likely = w.likely.max(SURE);
             }
         }
         let family = parted(all, POSSIBLE, FAMILY);
@@ -209,6 +228,8 @@ impl Engine {
                         None => names.push((by, 1)),
                     }
                 }
+                // Dictionaries that go both ways have words of the other language there.
+                None if !same.is_empty() && foreign(&key(&w)) => {}
                 None => all.push(Word { shown: w, likely: LAST, score: score(1, j), sense: usize::MAX, judged: true }),
             }
         }

@@ -245,7 +245,7 @@ impl Engine {
     /// Does the next piece and answers whether there was one.
     fn weave_on(&self, w: &mut Work, short: bool) -> Result<bool> {
         let threads = threads();
-        let [one, _, _, four, five] = Trees::own();
+        let [one, _, _, four, five, six] = Trees::own();
         if let Some(now) = &mut w.now {
             let (t, n) = (&now.ready.tongue, now.ready.tongue.words.len());
             if now.at < now.parts {
@@ -276,7 +276,8 @@ impl Engine {
                 return Ok(true);
             }
             let Some(now) = w.now.take() else { return Ok(true) };
-            let file = self.file(&now.ready, &now.lang, &w.akin, &w.dicts, &rows, threads);
+            let told = self.told_by(&w.dicts, &now.lang, &now.ready.tongue);
+            let file = self.file(&now.ready, &now.lang, &w.akin, &w.dicts, &rows, told, six, threads);
             self.store.put(&name_of(&now.lang), &file)?;
             self.woven(w, &now.lang, true)?;
             w.done += 2.0;
