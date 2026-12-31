@@ -25,6 +25,7 @@ use std::{
 };
 
 mod answer;
+mod compare;
 mod reasons;
 mod stated;
 mod steps;

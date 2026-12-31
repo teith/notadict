@@ -1496,7 +1496,7 @@ fn origins_are_read_once() {
     let roots: Vec<String> = "bl br fl gr kl kr pf schl schn schr st str tr w z".split(' ').flat_map(|a| ["acht", "eld", "ing", "ock", "und", "ehr"].map(|b| format!("{a}{b}"))).collect();
     let words = |make: &dyn Fn(usize, String) -> String| roots.iter().enumerate().flat_map(|(i, root)| ["", "be", "ver", "aus"].map(|start| (i, format!("{start}{root}en")))).map(|(i, w)| make(i, w)).collect::<String>();
     let files = Mem::default();
-    files.put("a.dsl", dsl("German", "English", &words(&|i, w| format!("{w}\n\t[m1][trn]meaning{i}[/trn][/m]\n"))).as_bytes()).unwrap();
+    files.put("a.dsl", dsl("German", "English", &words(&|i, w| format!("{w}\n\t[m1][trn]meaning{i}[/trn], [trn]over{w}[/trn][/m]\n"))).as_bytes()).unwrap();
     // Of the roots that end alike each has an origin of its own. The names of places stand in articles that have nothing to do with one another.
     let stated = |i: usize, w: String| {
         let [a, b] = [30, 29].map(|n| w.bytes().fold(7, |h, b| (h * 31 + b as usize) % 10_007) % n).map(|n| format!("{}{}", (b'a' + n as u8 % 5) as char, (b'a' + n as u8 / 5) as char));
@@ -1527,6 +1527,18 @@ fn origins_are_read_once() {
     let own = ids.iter().find(|id| file.starts_with(id.as_str().unwrap())).unwrap();
     assert_eq!(why["beblachten"]["from"], json!({ "in": own, "same": ["Gorthcalbum"], "one": [], "other": [] }), "{why}");
     assert_eq!(why["brachten"]["from"], json!({ "in": own, "same": [], "one": ["Gorthcalbum"], "other": ["Gorthcarbum"] }), "{why}");
+    // Two words that somebody asks about: what has nothing to do with the other one has relatives of its own, and no translation in common.
+    let two = |word: &str| call("related_two", json!({ "of": of("blachten"), "with": of(word) }));
+    let apart = two("brachten");
+    assert_eq!([&apart["lang"], &apart["langs"], &apart["same"], &apart["apart"], &apart["from"]], [&json!("de"), &json!(["de", "de"]), &json!(false), &json!(1), &why["brachten"]["from"]], "{apart}");
+    for (own, root) in apart["kin"].as_array().unwrap().iter().zip(["blachten", "brachten"]) {
+        let own = own.as_array().unwrap();
+        assert!(!own.is_empty() && own.iter().all(|w| w.as_str().is_some_and(|w| w != root && w.ends_with(root))), "{apart}");
+    }
+    let akin = two("beblachten");
+    assert!(akin["likely"].as_f64().is_some_and(|p| p >= 0.95) && akin["kin"].is_null() && akin["same"] == false, "{akin}");
+    assert_eq!(two("blachten")["same"], true);
+    assert_eq!(call("related_two", json!({ "of": of("blachten"), "with": [] })), Value::Null);
     // What has the same meaning need not have the same origin.
     assert_eq!(call("related_why", json!({ "of": of("blachten"), "words": ["brachten"], "meaning": true }))["brachten"]["from"], Value::Null);
     // Another dictionary needs a new web, and the old one is not read again.

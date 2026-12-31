@@ -3,12 +3,12 @@
   // where the groups are folded and a word stands once. See `related_all` in the core, and
   // RelatedWords.svelte for the list of one dictionary.
   import { tick, untrack, type Snippet } from 'svelte';
-  import { backend, type Book, type Related, type Why } from './backend';
+  import { backend, type Book, type Related, type Two, type Why } from './backend';
   import { number, percent, reads, t } from './i18n';
   import Icon from './Icon.svelte';
   import { languageName } from './lang';
   import { grown, met } from './prepare.svelte.ts';
-  import { groupNames, MAYBE, reasons, TOLD } from './related.svelte.ts';
+  import { compared, groupNames, MAYBE, reasons, SURE, TOLD, variants, verdict } from './related.svelte.ts';
   import { prefs, webOn } from './settings.svelte.ts';
   import Variants from './Variants.svelte';
 
@@ -87,9 +87,8 @@
   /** A word may be in two groups, and for each there are other reasons. */
   const whyOf = (kind: string, word: string): Why | undefined => whys[`${kind === 'near'} ${word}`];
   const NONE: Why = { likely: null, said: [], named: [], like: [], by: null, from: null };
-  /** In the main list are words that are this likely, and less likely ones that the lists of the dictionaries have too: as many of those are right. */
-  const SURE = 0.95;
-  const likely = (why: Why, sure: boolean) => percent(Math.min(sure ? Math.max(why.likely!, SURE) : why.likely!, 0.99));
+  /** Nobody can be entirely sure of either. */
+  const likely = (p: number, least = 0.01) => percent(Math.min(Math.max(p, least), 0.99));
   let untold = $derived.by(() => {
     if (!prefs.relatedWhy) return;
     for (const g of groups.filter((g) => TOLD.includes(g.kind))) for (const p of g.parts) {
@@ -104,6 +103,31 @@
       if (list === got) whys = { ...whys, ...Object.fromEntries(ask.words.map((w) => [`${ask.meaning} ${w}`, r[w] ?? NONE])) };
     }).catch(onfail);
   });
+  /** Words that the reader compares with this one, the last one first, and the field for them. */
+  let pairs = $state.raw<{ word: string; two: Two | null }[]>([]);
+  let comparing = $state(false);
+  let typed = $state('');
+  const focus = (el: HTMLInputElement) => el.focus();
+  async function compare(e: SubmitEvent) {
+    e.preventDefault();
+    const [list, query] = [got, typed.trim()], field = (e.currentTarget as HTMLFormElement).querySelector('input')!;
+    if (!query || !list) return;
+    try {
+      const all = variants((await backend.call('lookup', { word: query })).dicts);
+      // "Leaves" are "leaf" for whoever reads of "leave".
+      const other = all.find((v) => v.name.toLowerCase() !== (list.word ?? chosen).toLowerCase()) ?? all[0], word = other?.name ?? query;
+      const two = other ? await backend.call('related_two', { of, with: other.books }) : null;
+      if (list !== got) return;
+      pairs = [{ word, two }, ...pairs.filter((p) => p.word !== word)];
+      typed = '';
+      // The keyboard would cover it.
+      field.blur();
+    } catch (e) {
+      onfail(e);
+    }
+  }
+  /** Whether a word is in the main list of the family. */
+  const listed = (word: string) => !!got?.groups.some((g) => g.kind === 'family' && g.parts.some((p) => p.by !== MAYBE && p.words.includes(word)));
   /** Nothing but some room tells that another meaning begins. */
   const isNext = (parts: Part[], i: number) => i > 0 && !parts[i].by && parts[i].lang === parts[i - 1].lang;
   /** Languages that nobody could name begin like this. */
@@ -122,7 +146,7 @@
     if (r) put(r);
   }
   function put(r: All) {
-    [got, fresh, more, others, whys] = [r, undefined, {}, names, {}];
+    [got, fresh, more, others, whys, pairs, comparing] = [r, undefined, {}, names, {}, [], false];
     turn++;
     void tick().then(() => box && (box.scrollTop = 0));
   }
@@ -168,6 +192,23 @@
   });
 </script>
 
+{#snippet asks()}
+  {#if webOn()}<button class="why" aria-expanded={comparing} onclick={() => (comparing = !comparing)}>{t('relTwo')}</button>{/if}
+{/snippet}
+{#snippet field()}
+  {#if comparing}
+    <form onsubmit={compare}><input bind:value={typed} {@attach focus} type="text" dir="auto" enterkeyhint="search" placeholder={t('relTwoWith')} aria-label={t('relTwoWith')} autocomplete="off" autocapitalize="off" spellcheck="false" /></form>
+    <div class="words told" aria-live="polite">
+      {#each pairs as { word, two } (word)}
+        {const { is, likely: p } = $derived(verdict(two, listed(word)))}
+        {#snippet reason()}
+          <small class="is">{t(is)}{#if two?.lang && two.langs[0] !== two.langs[1]}{` (${languageName(two.lang)})`}{/if}{#if p !== undefined}{' '}<em>{likely(p)}</em>{/if}</small>{#each two && !two.same ? compared(two, got?.word ?? chosen, word, nameOf) : [] as line (line)}<small dir="auto">{line}</small>{/each}
+        {/snippet}
+        {@render button(word, reason)}
+      {/each}
+    </div>
+  {/if}
+{/snippet}
 {#snippet button(w: string, more?: Snippet)}
   <button data-word={w} class={{ on: same(w) }} aria-current={same(w) || undefined} dir="auto" onclick={() => onopen(w)} oncontextmenu={(e) => onapart(w, e)}>{w}{@render more?.()}{#if goes && same(w)}<Icon name="forward" />{/if}</button>
 {/snippet}
@@ -178,7 +219,10 @@
       {#each groups as g (g.kind)}
         <section data-kind={g.kind}>
           <h2><button aria-expanded={g.open} onclick={() => flip(g.kind)}><span>{t(groupNames[g.kind])}</span> <small>{number(g.count)}<i class={{ open: g.open }}><Icon name="down" /></i></small></button></h2>
-          {#if g.open && TOLD.includes(g.kind)}<button class="why" aria-pressed={prefs.relatedWhy} onclick={() => (prefs.relatedWhy = !prefs.relatedWhy)}>{t('relWhy')}</button>{/if}
+          {#if g.open && TOLD.includes(g.kind)}
+            <div class="asks"><button class="why" aria-pressed={prefs.relatedWhy} onclick={() => (prefs.relatedWhy = !prefs.relatedWhy)}>{t('relWhy')}</button>{#if g.kind === 'family'}{@render asks()}{/if}</div>
+            {#if g.kind === 'family'}{@render field()}{/if}
+          {/if}
           {#each g.parts as p, i (i)}
             {const kind = $derived(kindOf(g.kind, p.by))}
             <!-- From the first word on, so that nothing moves but what stands below. -->
@@ -190,7 +234,7 @@
                 {#each p.words.slice(0, told) as w (w)}
                   {const why = $derived(whyOf(kind, w)!)}
                   {#snippet reason()}
-                    {#if why.likely !== null && kind !== 'near'}{' '}<em>{likely(why, g.kind === 'family' && p.by !== MAYBE)}</em>{/if}{#each reasons(why, got?.word ?? chosen, w, kind, nameOf) as line (line)}<small dir="auto">{line}</small>{/each}
+                    {#if why.likely !== null && kind !== 'near'}{' '}<em>{likely(why.likely, g.kind === 'family' && p.by !== MAYBE ? SURE : 0)}</em>{/if}{#each reasons(why, got?.word ?? chosen, w, kind, nameOf) as line (line)}<small dir="auto">{line}</small>{/each}
                   {/snippet}
                   {@render button(w, reason)}
                 {/each}
@@ -207,6 +251,7 @@
       {:else}
         {#if got}<p>{!got.word ? t('notIn') : got.groups.length ? t('relHidden') : t('relNothingAll')}</p>{/if}
       {/each}
+      {#if got?.word && !groups.some((g) => g.kind === 'family')}<div class="asks">{@render asks()}</div>{@render field()}{/if}
       {#if got?.left}<p class="left">{t('relLeft', number(got.left))}</p>{/if}
     </div>
   {/key}
@@ -370,9 +415,33 @@
   .told .on small {
     color: inherit;
   }
+  .told .is {
+    color: inherit;
+    font-weight: 500;
+  }
+  .told .is em {
+    margin: 0;
+    font-weight: 400;
+  }
+  input {
+    width: calc(100% - 8px);
+    height: 40px;
+    margin: 4px 4px 6px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 20px;
+    background: var(--soft);
+    color: var(--fg);
+    font: inherit;
+    font-size: 15px;
+  }
+  .asks {
+    display: flex;
+    flex-wrap: wrap;
+    margin: 0 0 2px 3px;
+  }
   .why {
     min-height: 32px;
-    margin: 0 0 2px 3px;
     padding: 4px 9px;
     border-radius: 10px;
     color: var(--dim);
@@ -380,7 +449,8 @@
     line-height: 1.25;
     text-align: left;
   }
-  .why[aria-pressed='true'] {
+  .why[aria-pressed='true'],
+  .why[aria-expanded='true'] {
     background: var(--m3-secondary-container);
     color: var(--m3-on-secondary-container);
   }

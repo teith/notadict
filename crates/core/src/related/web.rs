@@ -599,6 +599,18 @@ impl Web {
     pub fn number(&self, word: &str) -> Option<u32> {
         self.find(word).or_else(|| self.main_of(word))
     }
+    fn text_of(&self, w: u32) -> Option<Text> {
+        self.texts(w as usize / BLOCK)?.into_iter().nth(w as usize % BLOCK)
+    }
+    /// The same for the word that this one is a form of, if it is one.
+    pub fn main(&self, word: &str) -> Option<u32> {
+        let w = self.number(word)?;
+        Some(self.text_of(w)?.main.unwrap_or(w))
+    }
+    /// Whether the dictionaries have a word as a form of another one.
+    pub fn is_form(&self, word: &str) -> bool {
+        self.find(word).and_then(|w| self.text_of(w)?.main).is_some()
+    }
     /// The relatives that a word has by itself, by their numbers, and how likely each is.
     pub fn kin(&self, w: u32) -> Option<Vec<(u32, f32)>> {
         Some(self.row(&self.rows(w as usize / BLOCK)?, w)?.into_iter().map(|r| (r.word, r.likely)).collect())
@@ -613,7 +625,7 @@ impl Web {
         let mut all: Vec<(u32, f32)> = x.iter().filter_map(|(c, p)| Some((*c, p * theirs.get(c)?))).collect();
         all.sort_by(|a, b| b.1.total_cmp(&a.1));
         let best = all.first()?.1;
-        let texts = all.into_iter().take(FEW).take_while(|c| c.1 >= AS_GOOD * best).filter_map(|(c, _)| self.texts(c as usize / BLOCK)?.get(c as usize % BLOCK).cloned());
+        let texts = all.into_iter().take(FEW).take_while(|c| c.1 >= AS_GOOD * best).filter_map(|(c, _)| self.text_of(c));
         Some(texts.max_by(|a, b| a.heard[0].total_cmp(&b.heard[0]))?.word)
     }
     /// What changes between the roots of two words, where other roots show it too.

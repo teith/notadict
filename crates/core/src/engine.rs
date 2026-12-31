@@ -601,6 +601,7 @@ impl Engine {
             "leaf" => self.leaf(args),
             "related_all" => self.related_all(&args["of"], args["web"] == true, args["reads"].as_str().unwrap_or("")),
             "related_why" => self.related_why(&args["of"], &args["words"], args["meaning"] == true),
+            "related_two" => self.related_two(&args["of"], &args["with"]),
             "related" => self.related(s("id"), s("word")),
             "related_ready" => Ok(self.related_ready()),
             // For experiments.

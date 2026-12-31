@@ -108,6 +108,18 @@ export interface Why {
   /** What a dictionary, by its id, states of where they come from: words that both articles have, or else some of each. */
   from: { in: string; same: string[]; one: string[]; other: string[] } | null;
 }
+/** The same of two words that the reader compares, and what speaks against it. */
+export interface Two extends Why {
+  /** The language of either, and the one that they are compared in, if there is one that both are of. */
+  langs: [string | null, string | null];
+  lang: string | null;
+  /** They are forms of one word. */
+  same: boolean;
+  /** So many dictionaries translate both, and no translation of the one is among those of the other. */
+  apart: number;
+  /** Words that surely belong to the one, and to the other, where none belongs to both. */
+  kin: [string[], string[]] | null;
+}
 interface Methods {
   /** Looks for dictionaries; `quick` trusts the last look at the folders. */
   /** `quick`: as they were the last time. `again`: also those that could not be read. */
@@ -155,6 +167,8 @@ interface Methods {
   /** What speaks for some words of that list, by each of them. It is read out of the articles then. `meaning`: they are
       there for what they mean, not for their root. */
   related_why: [{ of: Book[]; words: string[]; meaning: boolean }, Record<string, Why>];
+  /** The dictionaries that have the one word, and those that have the other. */
+  related_two: [{ of: Book[]; with: Book[] }, Two | null];
   /** Words that belong together with a word, as one dictionary has them. */
   related: [{ id: string; word: string }, Related];
   /** One step of the work that `related` needs to know what other articles say. `done` is of the stage, 1 when all.

@@ -1,6 +1,6 @@
 // How the list of related words is shown and grows. What it is made from: prepare.svelte.ts.
-import type { Book, Found, Related, Why } from './backend';
-import { t, type Key } from './i18n';
+import type { Book, Found, Related, Two, Why } from './backend';
+import { count, t, type Key } from './i18n';
 
 /** Groups by the names that the core gives them, in the order they are shown in. */
 export const groupNames: Record<string, Key> = {
@@ -59,8 +59,19 @@ function shared(a: string, b: string) {
   }
   return best;
 }
+/** In the main list are words that are this likely, and less likely ones that the lists of the dictionaries have too: as many of those are right. */
+export const SURE = 0.95;
 /** That in a few lines. `word`: the one that the list belongs to, `other`: one of its group `kind`, `nameOf`: how a dictionary is called. */
 export function reasons(why: Why, word: string, other: string, kind: string, nameOf: (id: string) => string): string[] {
+  const out = spoken(why, word, other, kind, nameOf);
+  if (out.length || kind === 'near') return out;
+  const [a, b] = [word.toLowerCase(), other.toLowerCase()], part = shared(a, b);
+  return [contains(a, b) ? t('relWhyIn', word) : part.length > 1 ? t('relWhyShare', part) : t('relWhyLetters')];
+}
+/** A short word is in many others. */
+const contains = (word: string, other: string) => word.length > 2 && other.toLowerCase().includes(word.toLowerCase());
+/** What the articles and the webs say. */
+function spoken(why: Why, word: string, other: string, kind: string, nameOf: (id: string) => string): string[] {
   const LONG = 24;
   const two = ([a, b]: string[]) => (a === b ? a : `${a} ~ ${b}`);
   const cut = (name: string) => (name.length > LONG ? `${name.slice(0, LONG).trimEnd()}…` : name);
@@ -74,9 +85,28 @@ export function reasons(why: Why, word: string, other: string, kind: string, nam
     const { same, one, other: theirs } = why.from, name = cut(nameOf(why.from.in));
     out.push((same.length ? t('relWhyBoth', same.join(', ')) : `${word} ← ${one.join(', ')}; ${other} ← ${theirs.join(', ')}`) + ` (${name})`);
   }
-  const [a, b] = [word.toLowerCase(), other.toLowerCase()], part = shared(a, b), whole = part === a && a.length > 2;
-  if (why.by && !whole) out.push(t('relWhyBy', why.by));
-  return out.length ? out : [whole ? t('relWhyIn', word) : part.length > 1 ? t('relWhyShare', part) : t('relWhyLetters')];
+  if (why.by && !contains(word, other)) out.push(t('relWhyBy', why.by));
+  return out;
+}
+
+/** How likely it is that two words are akin, as far as anybody can say. `sure`: the other one is in the main list of the first. */
+export function verdict(two: Two | null, sure: boolean): { is: Key; likely?: number } {
+  const likely = two?.likely ?? undefined;
+  if (!two) return { is: 'notIn' };
+  if (two.same) return { is: 'relTwoSame' };
+  if (sure) return { is: 'relTwoAkin', likely: Math.max(likely ?? 0, SURE) };
+  if (likely !== undefined) return { is: likely >= SURE ? 'relTwoAkin' : likely >= 0.5 ? 'relTwoMaybe' : 'relTwoHardly', likely };
+  const [one, other] = two.langs;
+  return { is: two.lang ? 'relTwoNone' : one && other && one !== other ? 'relTwoLangs' : 'relTwoFew' };
+}
+/** What speaks for it and what against it, in a few lines. */
+export function compared(two: Two, word: string, other: string, nameOf: (id: string) => string): string[] {
+  // A way from one to the other that leads to nothing is no reason.
+  const by = (two.likely ?? 0) >= 0.5 ? two.by : null;
+  const out = spoken({ ...two, by }, word, other, 'family', nameOf);
+  if (two.apart && !two.said.length) out.push(count('relTwoApart', two.apart));
+  two.kin?.forEach((all, i) => all.length && out.push(`${t('relTwoKin', i ? other : word)}: ${all.join(', ')}`));
+  return out;
 }
 
 /** So many words of a part are seen at first, and one or two more rather than a button for them. */

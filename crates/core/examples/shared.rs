@@ -151,6 +151,7 @@ fn main() {
         ["weave", dir, cache, ..] => weave(dir, cache, &rest[3..], true),
         ["asked", dir, cache, ..] => weave(dir, cache, &rest[3..], false),
         ["shown", dir, cache, words, out] => shown(dir, cache, words, Path::new(out)),
+        ["two", dir, cache, ..] => two(dir, cache, &rest[3..]),
         ["pieces", words, pairs, out] => pieces(words, pairs, out),
         ["dicts", dir, cache] => {
             let e = engine(dir, cache);
@@ -158,7 +159,7 @@ fn main() {
                 println!("{}\t{}\t{}\t{}\t{}", d["from"].as_str().unwrap_or(""), d["to"].as_str().unwrap_or(""), d["words"], d["name"].as_str().unwrap_or(""), d["path"].as_str().unwrap_or(""));
             }
         }
-        _ => panic!("shared dump|ask|prepare|letters|texts|web|near|lists|weave|asked|shown|pieces|dicts …"),
+        _ => panic!("shared dump|ask|prepare|letters|texts|web|near|lists|weave|asked|shown|two|pieces|dicts …"),
     }
 }
 
@@ -472,6 +473,22 @@ fn texts(dir: &str, cache: &str, out: &Path, wanted: &[&str]) {
             });
         }
     });
+}
+/// What the app says of two words, for each word but the first with this one.
+fn two(dir: &str, cache: &str, words: &[&str]) {
+    let e = engine(dir, cache);
+    call(&e, "refresh", Value::Null);
+    let of = |word: &str| -> Vec<Value> {
+        let found = call(&e, "lookup", json!({ "word": word }));
+        found["dicts"].as_array().unwrap().iter().map(|d| json!({ "id": d["id"], "word": d["names"].get(0).unwrap_or(&d["word"]) })).collect()
+    };
+    let one = of(words[0]);
+    for w in &words[1..] {
+        let other = of(w);
+        let t = Instant::now();
+        let all = call(&e, "related_two", json!({ "of": one, "with": other }));
+        println!("{} {w}: {} and {} dictionaries, {:.0} ms\n  {all}", words[0], one.len(), other.len(), t.elapsed().as_secs_f64() * 1e3);
+    }
 }
 /// Makes the webs as the app does, and shows its lists of some words before and after.
 fn weave(dir: &str, cache: &str, words: &[&str], make: bool) {
