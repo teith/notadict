@@ -159,7 +159,7 @@ impl Engine {
         let stated: Vec<Option<Stated>> = of.iter().map(|d| self.stated(&d.0 .0).filter(|s| !meaning && !s.lists_forms())).collect();
         let asked: Vec<Asked> = each(of, |((info, live), word)| {
             let open = self.open_related(&info, &live);
-            Asked { id: info.id, keys: [fold(word), fold(word)], shown: Some(word.to_string()), live, open, groups: vec![] }
+            Asked { id: info.id, to: info.meta.to, keys: [fold(word), fold(word)], shown: Some(word.to_string()), live, open, groups: vec![] }
         });
 
         // What is said of the word itself.

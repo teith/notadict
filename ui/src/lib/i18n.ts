@@ -1519,6 +1519,8 @@ const latin = (s: string) => /^[^\u0590-\u08ff\ufb1d-\ufeff]*$/.test(s) && /[a-z
 const put = (text: string, arg: string) => text.replace('{0}', () => (language.rtl && latin(arg) ? `\u200e${arg}\u200e` : arg));
 
 export const t = (key: Key, arg = '') => put(text(key), arg);
+/** The language of the app as dictionaries have it. */
+export const reads = () => language.code.split('-')[0];
 /** What the engine and the system say in English, and the texts for it. The first that fits counts. */
 const PROBLEMS: [RegExp, Key][] = [
   [/(\S+) is missing next to the \.ifo file/, 'badMissing'],

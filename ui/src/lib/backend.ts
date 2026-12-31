@@ -148,8 +148,9 @@ interface Methods {
   leaf: [{ ids: string[]; word?: string; middle?: number; from?: number; to?: number; limit: number }, Methods['neighbours'][1]];
   /** Words that belong together with a word, as several dictionaries have them. `left` of them are not read yet. With `web`
       also what all dictionaries of its language know together: a part named "?", or the group "maybe" with the names of
-      groups for its parts, has words that are only possible. */
-  related_all: [{ of: Book[]; web?: boolean }, Pick<Related, 'word' | 'groups'> & { left: number }];
+      groups for its parts, has words that are only possible. `reads`: the language for the names of meanings, if there
+      are some in it. */
+  related_all: [{ of: Book[]; web?: boolean; reads?: string }, Pick<Related, 'word' | 'groups'> & { left: number }];
   /** What speaks for some words of that list, by each of them. It is read out of the articles then. `meaning`: they are
       there for what they mean, not for their root. */
   related_why: [{ of: Book[]; words: string[]; meaning: boolean }, Record<string, Why>];

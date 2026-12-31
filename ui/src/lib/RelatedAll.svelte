@@ -4,7 +4,7 @@
   // RelatedWords.svelte for the list of one dictionary.
   import { tick, untrack, type Snippet } from 'svelte';
   import { backend, type Book, type Related, type Why } from './backend';
-  import { number, percent, t } from './i18n';
+  import { number, percent, reads, t } from './i18n';
   import Icon from './Icon.svelte';
   import { grown, met } from './prepare.svelte.ts';
   import { groupNames, MAYBE, reasons, TOLD } from './related.svelte.ts';
@@ -95,7 +95,7 @@
   /** What stands above the words of a part. */
   const title = (kind: string, by: string) => (by === MAYBE ? t('relMaybe') : kind === 'maybe' && groupNames[by] ? t(groupNames[by]) : by);
 
-  const ask = () => backend.call('related_all', { of, web: webOn() }).catch(onfail);
+  const ask = () => backend.call('related_all', { of, web: webOn(), reads: reads() }).catch(onfail);
   async function show() {
     const mine = ++asked;
     fresh = undefined;

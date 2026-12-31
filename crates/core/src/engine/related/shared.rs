@@ -30,6 +30,7 @@ mod steps;
 mod tongues;
 mod why;
 
+pub(super) use answer::names_of_meanings;
 pub(super) use steps::State;
 
 /// Dictionaries that say what others say count for less, and from here on not at all.

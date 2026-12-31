@@ -106,9 +106,54 @@ fn words(all: Vec<Word>) -> Vec<String> {
     all.into_iter().map(|w| w.shown).collect()
 }
 
+/// What a dictionary has words of the same meaning under: a translation that they share, its language, and one of them.
+pub(in crate::engine::related) struct Name {
+    by: String,
+    lang: String,
+    key: String,
+}
+pub(in crate::engine::related) fn names_of_meanings(answers: &[Asked]) -> Vec<Name> {
+    let mut out = Vec::new();
+    for a in answers {
+        for (by, words) in a.groups.iter().filter(|g| ["near", "same"].contains(&g.kind)).flat_map(|g| &g.parts).filter(|p| !p.0.is_empty()) {
+            out.extend(words.iter().map(|w| Name { by: by.clone(), lang: a.to.clone(), key: key(w) }));
+        }
+    }
+    out
+}
+/// How meanings are called: `of` has names with the number of the meaning that their word has. All in one language as far as that goes, the one
+/// that the reader has, or else the one that has names for most of them.
+fn called<'a>(meanings: &[usize], of: impl Iterator<Item = (usize, &'a Name)>, reads: &str) -> Vec<String> {
+    let mut all: HashMap<(usize, &str), Vec<(&str, usize)>> = HashMap::new();
+    for (meaning, n) in of.filter(|n| meanings.contains(&n.0)) {
+        let own = all.entry((meaning, &n.lang)).or_default();
+        match own.iter_mut().find(|x| x.0 == n.by) {
+            Some(x) => x.1 += 1,
+            None => own.push((&n.by, 1)),
+        }
+    }
+    let mut langs: Vec<(&str, usize)> = Vec::new();
+    for (_, lang) in all.keys() {
+        match langs.iter_mut().find(|l| l.0 == *lang) {
+            Some(l) => l.1 += 1,
+            None => langs.push((lang, 1)),
+        }
+    }
+    langs.sort_unstable_by_key(|l| (l.0 != reads, std::cmp::Reverse(l.1), l.0));
+    let mut used = HashSet::new();
+    meanings.iter().map(|m| {
+        // The first one that most of its words have.
+        let best = langs.iter().filter_map(|l| all.get(&(*m, l.0))).find_map(|own| own.iter().rev().filter(|n| !used.contains(n.0)).max_by_key(|n| n.1));
+        let by = best.map_or("", |n| n.0);
+        used.insert(by);
+        by.to_string()
+    }).collect()
+}
+
 impl Engine {
-    /// The lists of the dictionaries with what the webs know. As they are where no web has the word.
-    pub(in crate::engine::related) fn with_webs(&self, answers: &[Asked], list: Vec<Group>) -> Vec<Group> {
+    /// The lists of the dictionaries with what the webs know. As they are where no web has the word. `names`: what the dictionaries call
+    /// the meanings, `reads`: the language that the reader likes best for that.
+    pub(in crate::engine::related) fn with_webs(&self, answers: &[Asked], list: Vec<Group>, names: &[Name], reads: &str) -> Vec<Group> {
         let notes = self.notes();
         let ids: Vec<&str> = answers.iter().filter(|a| a.shown.is_some()).map(|a| &a.id[..]).collect();
         let langs = notes.langs_of(&ids);
@@ -216,23 +261,15 @@ impl Engine {
                 all.push(Word { shown, likely: if o.named || o.languages > 1 { 1.0 } else { LAST }, score: score(0, i), sense: o.sense as usize, judged: true });
             }
         }
-        // What the words of a meaning are together in a dictionary: a translation that they share.
-        let mut names: HashMap<usize, Vec<(String, usize)>> = HashMap::new();
-        for (j, (by, w)) in close.into_iter().flat_map(|(by, words)| words.into_iter().map(move |w| (by.clone(), w))).enumerate() {
+        for (j, w) in close.into_iter().flat_map(|p| p.1).enumerate() {
             match at.get(&key(&w)) {
-                Some(i) => {
-                    all[*i].score += score(1, j);
-                    let names = names.entry(all[*i].sense).or_default();
-                    match names.iter_mut().find(|n| n.0 == by) {
-                        Some(n) => n.1 += 1,
-                        None => names.push((by, 1)),
-                    }
-                }
+                Some(i) => all[*i].score += score(1, j),
                 // Dictionaries that go both ways have words of the other language there.
                 None if !same.is_empty() && foreign(&key(&w)) => {}
                 None => all.push(Word { shown: w, likely: LAST, score: score(1, j), sense: usize::MAX, judged: true }),
             }
         }
+        let meanings: HashMap<String, usize> = at.into_iter().map(|(k, i)| (k, all[i].sense)).collect();
         let [sure, near] = parted(all, 0.0, NEAR);
         let mut senses: Vec<(usize, Vec<String>)> = Vec::new();
         for w in sure {
@@ -242,15 +279,12 @@ impl Engine {
             }
         }
         // With one meaning there is nothing to tell apart.
-        let many = senses.len() > 1;
-        let mut used = HashSet::new();
-        let mut parts: Vec<(String, Vec<String>)> = Vec::new();
-        for (sense, words) in senses {
-            let best = names.get(&sense).filter(|_| many).and_then(|n| n.iter().rev().filter(|n| !n.0.is_empty() && !used.contains(&n.0)).max_by_key(|n| n.1));
-            let by = best.map_or(String::new(), |n| n.0.clone());
-            used.insert(by.clone());
-            parts.push((by, words));
-        }
+        let parts: Vec<(String, Vec<String>)> = if senses.len() > 1 {
+            let of = names.iter().filter_map(|n| Some((*meanings.get(&n.key)?, n)));
+            called(&senses.iter().map(|s| s.0).collect::<Vec<_>>(), of, reads).into_iter().zip(senses).map(|(by, s)| (by, s.1)).collect()
+        } else {
+            senses.into_iter().map(|s| (String::new(), s.1)).collect()
+        };
 
         // What is only possible stands below the others, or apart where there is enough without it.
         let [sure, maybe] = family;
@@ -270,5 +304,21 @@ impl Engine {
         }
         out.sort_by_key(|g| ORDER.iter().position(|k| *k == g.kind));
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn meanings_have_names_in_one_language() {
+        let name = |by: &str, lang: &str| Name { by: by.into(), lang: lang.into(), key: String::new() };
+        let all = [(1, name("pull", "en")), (1, name("move", "en")), (1, name("move", "en")), (1, name("ход", "ru")), (2, name("train", "en")), (2, name("поезд", "ru")), (3, name("drag", "en")), (3, name("move", "en")), (3, name("move", "en")), (5, name("coup", "fr"))];
+        let of = |reads: &str| called(&[2, 1, 3, 4], all.iter().map(|(meaning, n)| (*meaning, n)), reads);
+        assert_eq!(of("ru"), ["поезд", "ход", "move", ""]);
+        // Two meanings never have the same name.
+        assert_eq!(of("de"), ["train", "move", "drag", ""]);
+        assert_eq!(of("fr"), of(""));
     }
 }
