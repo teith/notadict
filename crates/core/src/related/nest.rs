@@ -6,8 +6,12 @@
 //! what is left over, and how many dictionaries have each. Then the tree is taken that is the most likely as a whole (Chu and Liu 1965,
 //! Edmonds 1967).
 
-use super::shared::{put_var, share, var, Trees};
-use std::collections::HashMap;
+use super::{
+    family::{mix, Map, BASE},
+    shared::{put_var, share, var, Rows, Tongue, Trees},
+    web::SURE,
+};
+use crate::crew::each;
 
 /// A word of a family.
 #[derive(Default)]
@@ -38,14 +42,10 @@ pub const NONE: f32 = -1.0;
 fn common(a: &[u16], b: &[u16]) -> usize {
     let (mut best, mut last) = (0, vec![0; b.len() + 1]);
     for x in a {
-        let mut row = vec![0; b.len() + 1];
-        for (j, y) in b.iter().enumerate() {
-            if x == y {
-                row[j + 1] = last[j] + 1;
-                best = best.max(row[j + 1]);
-            }
+        for j in (0..b.len()).rev() {
+            last[j + 1] = if *x == b[j] { last[j] + 1 } else { 0 };
+            best = best.max(last[j + 1]);
         }
-        last = row;
     }
     best
 }
@@ -56,19 +56,36 @@ fn ends(a: &[u16], b: &[u16]) -> usize {
     a.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| x == y).count()
 }
 /// What is there instead of what: "en" and "ung", at the end or at the beginning.
-type Change = (bool, Vec<u16>, Vec<u16>);
-fn change(a: &[u16], b: &[u16]) -> Change {
+pub type Change<'a> = (bool, &'a [u16], &'a [u16]);
+fn change<'a>(a: &'a [u16], b: &'a [u16]) -> Change<'a> {
     let (n, m) = (begins(a, b), ends(a, b));
-    if n >= m { (true, a[n..].to_vec(), b[n..].to_vec()) } else { (false, a[..a.len() - m].to_vec(), b[..b.len() - m].to_vec()) }
+    if n >= m { (true, &a[n..], &b[n..]) } else { (false, &a[..a.len() - m], &b[..b.len() - m]) }
+}
+fn code((at, from, to): Change) -> u64 {
+    from.iter().chain(to).fold(mix(BASE ^ (from.len() as u64) << 1 ^ at as u64), |h, c| mix(h ^ *c as u64))
+}
+/// With the lesser one of its two parts first, and whether that is the other way round.
+fn once((at, from, to): Change) -> (Change, bool) {
+    if from <= to { ((at, from, to), false) } else { ((at, to, from), true) }
 }
 
 /// How often each change stands between two words of a language that are surely akin, and how much more the second one is spoken of, as a logarithm.
 /// "Ung" for "en" is there thousands of times, and those with "ung" are the rarer ones.
 #[derive(Default, Debug, PartialEq)]
 pub struct Changes {
-    /// Each is there once, with the lesser one of its two parts first.
-    all: HashMap<Change, [f32; 2]>,
+    /// By what stands for each, see [`once`].
+    all: Map<Often>,
 }
+#[derive(Debug, PartialEq)]
+struct Often {
+    at: bool,
+    parts: [Vec<u16>; 2],
+    n: f32,
+    more: f32,
+}
+/// A change while they are counted: how often it is there, how much more the second word is spoken of in all of them, and the first two words that
+/// show it.
+type Seen = (u32, i64, (u32, u32));
 impl Changes {
     /// The longest ones, how many are kept, and what is too rare to say anything.
     const LONG: usize = 8;
@@ -79,34 +96,46 @@ impl Changes {
     /// Steps of the logarithm.
     const STEPS: f32 = 16.0;
 
+    /// `rows`: the relatives of the words.
+    pub fn learn(t: &Tongue, rows: &Rows, threads: usize) -> Changes {
+        // A word is spoken of as the file has it.
+        let heard = |w: u32| (t.heard_of(w)[1] * 255.0).round() / 255.0;
+        Self::find(t.words.len(), |w| (t.words.get(w as usize), heard(w)), |w, f| rows.of(w).filter(|x| x.0 > w && x.1 >= SURE).for_each(|x| f(x.0)), threads)
+    }
     /// `word`: the letters of each of so many words and which part of the sources speaks of it, `near`: those behind it that are surely akin to it.
-    pub fn find<'a>(words: usize, word: impl Fn(u32) -> (&'a [u16], f32) + Sync, near: impl Fn(u32, &mut dyn FnMut(u32)) + Sync, threads: usize) -> Changes {
+    fn find<'a>(words: usize, word: impl Fn(u32) -> (&'a [u16], f32) + Sync, near: impl Fn(u32, &mut dyn FnMut(u32)) + Sync, threads: usize) -> Changes {
         let pairs: usize = share(threads, words, 256, || 0, |n, i| near(i as u32, &mut |_| *n += 1)).into_iter().sum();
         let step = pairs.div_ceil(Self::PAIRS).max(1);
-        let parts = share(threads, words.div_ceil(step), 64, HashMap::<Change, (u32, i64)>::new, |all, i| {
-            let (x, a) = word((i * step) as u32);
-            near((i * step) as u32, &mut |c| {
-                let (y, b) = word(c);
-                let (at, from, to) = change(x, y);
-                if from.len().max(to.len()) <= Self::LONG {
+        let add = |all: &mut Map<Seen>, key: u64, (n, more, by): Seen| {
+            let e = all.entry(key).or_insert((0, 0, by));
+            *e = (e.0 + n, e.1 + more, e.2.min(by));
+        };
+        let mut parts = share(threads, words.div_ceil(step), 64, Map::<Seen>::default, |all, i| {
+            let one = (i * step) as u32;
+            let (x, a) = word(one);
+            near(one, &mut |other| {
+                let (y, b) = word(other);
+                let by = change(x, y);
+                if by.1.len().max(by.2.len()) <= Self::LONG {
                     let more = (((b + 0.005) / (a + 0.005)).ln() * 256.0).round() as i64;
-                    let (key, more) = if from <= to { ((at, from, to), more) } else { ((at, to, from), -more) };
-                    let e = all.entry(key).or_default();
-                    *e = (e.0 + 1, e.1 + more);
+                    let (by, turned) = once(by);
+                    add(all, code(by), (1, if turned { -more } else { more }, (one, other)));
                 }
             });
-        });
-        let mut parts = parts.into_iter();
+        }).into_iter();
         let mut all = parts.next().unwrap_or_default();
-        for (k, v) in parts.flatten() {
-            let e = all.entry(k).or_default();
-            *e = (e.0 + v.0, e.1 + v.1);
-        }
-        let mut all: Vec<(Change, (u32, i64))> = all.into_iter().filter(|x| x.1.0 >= Self::RARE).collect();
-        all.sort_unstable_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.0.cmp(&b.0)));
+        parts.flatten().for_each(|(k, v)| add(&mut all, k, v));
+        let by = |of: (u32, u32)| once(change(word(of.0).0, word(of.1).0)).0;
+        let mut all: Vec<(u64, Seen)> = all.into_iter().filter(|x| x.1 .0 >= Self::RARE).collect();
+        all.sort_unstable_by(|(_, a), (_, b)| b.0.cmp(&a.0).then_with(|| by(a.2).cmp(&by(b.2))));
         all.truncate(Self::KEPT);
-        let mean = |(n, more): (u32, i64)| (more as f32 / 256.0 / n as f32 * Self::STEPS).round().clamp(-127.0, 127.0) / Self::STEPS;
-        Changes { all: all.into_iter().map(|(k, v)| (k, [(v.0 as usize * step) as f32, mean(v)])).collect() }
+        let mean = |n: u32, more: i64| (more as f32 / 256.0 / n as f32 * Self::STEPS).round().clamp(-127.0, 127.0) / Self::STEPS;
+        Changes {
+            all: all.into_iter().map(|(k, (n, more, of))| {
+                let (at, from, to) = by(of);
+                (k, Often { at, parts: [from.to_vec(), to.to_vec()], n: (n as usize * step) as f32, more: mean(n, more) })
+            }).collect(),
+        }
     }
     pub fn len(&self) -> usize {
         self.all.len()
@@ -115,34 +144,34 @@ impl Changes {
         self.all.is_empty()
     }
     /// How often it is there, and how much more the second word is spoken of.
-    fn get(&self, (at, from, to): &Change) -> [f32; 2] {
-        let turned = from > to;
-        let key = if turned { (*at, to.clone(), from.clone()) } else { (*at, from.clone(), to.clone()) };
-        self.all.get(&key).map_or([0.0; 2], |x| [x[0], if turned { -x[1] } else { x[1] }])
+    fn get(&self, by: Change) -> [f32; 2] {
+        let (by, turned) = once(by);
+        self.all.get(&code(by)).map_or([0.0; 2], |x| [x.n, if turned { -x.more } else { x.more }])
     }
     /// For the file: how many, then for each how often it is there, by how much, how long both parts are and where they stand, and their letters.
     pub fn write(&self) -> Vec<u8> {
-        let mut all: Vec<(&Change, &[f32; 2])> = self.all.iter().collect();
-        all.sort_unstable_by(|a, b| b.1[0].total_cmp(&a.1[0]).then_with(|| a.0.cmp(b.0)));
+        let mut all: Vec<&Often> = self.all.values().collect();
+        all.sort_unstable_by(|a, b| b.n.total_cmp(&a.n).then_with(|| (a.at, &a.parts).cmp(&(b.at, &b.parts))));
         let mut out = Vec::new();
         put_var(&mut out, all.len() as u32);
-        for ((at, from, to), x) in all {
-            put_var(&mut out, x[0] as u32);
-            out.extend([(x[1] * Self::STEPS) as i8 as u8, (*at as u8) << 7 | from.len() as u8, to.len() as u8]);
+        for x in all {
+            let [from, to] = &x.parts;
+            put_var(&mut out, x.n as u32);
+            out.extend([(x.more * Self::STEPS) as i8 as u8, (x.at as u8) << 7 | from.len() as u8, to.len() as u8]);
             from.iter().chain(to).for_each(|c| put_var(&mut out, *c as u32));
         }
         out
     }
     pub fn read(mut data: &[u8]) -> Option<Changes> {
         let rest = &mut data;
-        let mut all = HashMap::new();
+        let mut all = Map::default();
         for _ in 0..var(rest)? {
             let n = var(rest)? as f32;
             let [more, one, other, tail @ ..] = *rest else { return None };
             *rest = tail;
             let mut letters = |n: u8| (0..n).map(|_| var(rest).map(|c| c as u16)).collect::<Option<Vec<u16>>>();
-            let (from, to) = (letters(one & 127)?, letters(*other)?);
-            all.insert((one & 128 != 0, from, to), [n, *more as i8 as f32 / Self::STEPS]);
+            let (at, from, to) = (one & 128 != 0, letters(one & 127)?, letters(*other)?);
+            all.insert(code((at, &from, &to)), Often { at, parts: [from, to], n, more: *more as i8 as f32 / Self::STEPS });
         }
         Some(Changes { all })
     }
@@ -157,21 +186,27 @@ fn inside(a: &[u16], b: &[u16]) -> bool {
 
 pub struct Nest<'a> {
     all: &'a [Member],
+    /// How likely each word is akin to each other one, by their rows.
+    akin: Vec<f32>,
     /// How many words of the family have each word inside, and how often each change is there.
     held: Vec<f32>,
-    own: HashMap<Change, f32>,
+    own: Map<f32>,
+    /// How much is stated of the origin of each.
+    stated: Vec<f32>,
     changes: &'a Changes,
 }
 impl<'a> Nest<'a> {
     pub fn new(all: &'a [Member], changes: &'a Changes) -> Self {
         let held = all.iter().map(|a| all.iter().filter(|b| b.word.len() > a.word.len() && inside(&a.word, &b.word)).count() as f32).collect();
-        let mut own: HashMap<Change, f32> = HashMap::new();
+        let mut akin = vec![0.0; all.len() * all.len()];
+        let mut own: Map<f32> = Map::default();
         for (i, a) in all.iter().enumerate() {
+            a.row.iter().for_each(|(j, p)| akin[i * all.len() + j] = *p);
             for (_, b) in all.iter().enumerate().filter(|(j, _)| *j != i) {
-                *own.entry(change(&a.word, &b.word)).or_default() += 1.0;
+                *own.entry(code(change(&a.word, &b.word))).or_default() += 1.0;
             }
         }
-        Nest { all, held, own, changes }
+        Nest { all, akin, held, own, stated: all.iter().map(|a| a.origin.iter().map(|o| o.1).sum()).collect(), changes }
     }
     /// The numbers of each other word that a word may come from, see [`NAMES`].
     pub fn numbers(&self, b: usize) -> Vec<(usize, [f32; NAMES.len()])> {
@@ -182,22 +217,22 @@ impl<'a> Nest<'a> {
         let mut out: Vec<(usize, [f32; NAMES.len()])> = Vec::with_capacity(self.all.len());
         for (i, a) in self.all.iter().enumerate().filter(|(i, _)| *i != b) {
             let x = &a.word;
-            let p = own.row.iter().find(|r| r.0 == i).or_else(|| a.row.iter().find(|r| r.0 == b)).map_or(0.0, |r| r.1);
+            let p = [(b, i), (i, b)].map(|(x, y)| self.akin[x * self.all.len() + y]);
+            let p = if p[0] > 0.0 { p[0] } else { p[1] };
             let (both, n, m) = (common(x, y), x.len() as f32, y.len() as f32);
             let both = both as f32;
             let (forth, back) = (change(x, y), change(y, x));
-            let r = self.changes.get(&forth);
-            let [forth, back] = [forth, back].map(|c| (self.own.get(&c).copied().unwrap_or(0.0) - 1.0).max(0.0).ln_1p());
+            let r = self.changes.get(forth);
+            let [forth, back] = [forth, back].map(|c| (self.own.get(&code(c)).copied().unwrap_or(0.0) - 1.0).max(0.0).ln_1p());
             let names = |x: &Member, y: usize| x.names.iter().find(|n| n.0 == y).map_or([0.0; 2], |n| [n.1, n.2 / x.books]);
             let (n1, n2) = (names(own, i), names(a, b));
-            let sum = |x: &Member| x.origin.iter().map(|o| o.1).sum::<f32>();
             let both_have = shared(&a.origin, &own.origin);
             #[rustfmt::skip]
             out.push((i, [
                 p, 0.0, n, m, m - n, both / n, both / m, 0.0, begins(x, y) as f32 / n, ends(x, y) as f32 / n, if !inside(x, y) { 0.0 } else if y.starts_with(x) { 1.0 } else if y.ends_with(x) { 2.0 } else { 3.0 }, inside(y, x) as u8 as f32,
                 m - both, 0.0, n - both, a.heard[0], own.heard[0], ratio(a.heard[0], own.heard[0]), a.heard[1], own.heard[1], ratio(a.heard[1], own.heard[1]), self.held[i], self.held[b], forth, back, 0.0, size, 0.0,
                 r[0].ln_1p(), 0.0, r[1] * r[0] / (r[0] + 3.0),
-                n1[0], n2[0], n1[1], n2[1], both_have, both_have / sum(a).max(0.01), both_have / sum(own).max(0.01), a.books, own.books,
+                n1[0], n2[0], n1[1], n2[1], both_have, both_have / self.stated[i].max(0.01), both_have / self.stated[b].max(0.01), a.books, own.books,
             ]));
         }
         // Beside the best of the others.
@@ -219,16 +254,19 @@ impl<'a> Nest<'a> {
         }
         out
     }
+    /// What the second one has instead of what the first one has, and how often that is so in the language.
+    pub fn change(&self, a: usize, b: usize) -> (Change<'_>, f32) {
+        let by = change(&self.all[a].word, &self.all[b].word);
+        (by, self.changes.get(by)[0])
+    }
     /// The word that each word comes from, if any. `none`: see [`NONE`].
     pub fn grow(&self, trees: &Trees, none: f32) -> Vec<Option<usize>> {
         let n = self.all.len();
         // The first ones begin with something that is no word.
         let mut odds = vec![vec![f32::NEG_INFINITY; n + 1]; n + 1];
-        for b in 0..n {
+        for (b, all) in each((0..n).collect(), |b| self.numbers(b).into_iter().map(|(a, x)| (a, trees.odds(&x))).collect::<Vec<_>>()).into_iter().enumerate() {
             odds[n][b] = none;
-            for (a, x) in self.numbers(b) {
-                odds[a][b] = trees.odds(&x);
-            }
+            all.into_iter().for_each(|(a, p)| odds[a][b] = p);
         }
         let mut from = tree(&odds, n).0;
         from.truncate(n);
@@ -312,10 +350,10 @@ mod tests {
             assert_eq!(all.len(), 1);
             let [en, ung] = ["en", "ung"].map(letters);
             // Twice it is less, and once more.
-            let [n, more] = all.get(&(true, en.clone(), ung.clone()));
+            let [n, more] = all.get((true, &en, &ung));
             assert!(n == 3.0 && (more + (0.405f32 / 0.105).ln() / 3.0).abs() < 0.04, "{more}");
-            assert_eq!(all.get(&(true, ung, en.clone())), [3.0, -more]);
-            assert_eq!(all.get(&(false, en.clone(), en)), [0.0; 2]);
+            assert_eq!(all.get((true, &ung, &en)), [3.0, -more]);
+            assert_eq!(all.get((false, &en, &en)), [0.0; 2]);
             let file = all.write();
             assert_eq!(Changes::read(&file), Some(all));
             assert_eq!(Changes::read(&file[..file.len() - 1]), None);

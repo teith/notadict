@@ -3,12 +3,13 @@
   // where the groups are folded and a word stands once. See `related_all` in the core, and
   // RelatedWords.svelte for the list of one dictionary.
   import { tick, untrack, type Snippet } from 'svelte';
-  import { backend, type Abroad, type Book, type Related, type Two, type Why } from './backend';
+  import { backend, type Abroad, type All, type Book, type Nested, type Related, type Two, type Why } from './backend';
   import { number, percent, reads, t } from './i18n';
   import Icon from './Icon.svelte';
   import { languageName, languageNames } from './lang';
+  import { language } from './language.svelte.ts';
   import { grown, met } from './prepare.svelte.ts';
-  import { ABROAD, abroadBy, compared, groupNames, MAYBE, reasons, SURE, TOLD, variants, verdict } from './related.svelte.ts';
+  import { ABROAD, abroadBy, compared, groupNames, made, MAYBE, reasons, SURE, TOLD, variants, verdict } from './related.svelte.ts';
   import { prefs, webOn } from './settings.svelte.ts';
   import Variants from './Variants.svelte';
 
@@ -40,7 +41,6 @@
 
   met();
 
-  type All = Pick<Related, 'word' | 'groups'> & { left: number };
   let box = $state<HTMLElement>()!;
   let got = $state.raw<All>();
   /** They come and go with the list. */
@@ -59,11 +59,37 @@
   const TOGETHER = 10;
 
   const isOpen = (kind: string) => prefs.panelOpened.includes(kind);
-  type Part = Related['groups'][number]['parts'][number];
+  type Part = Related['groups'][number]['parts'][number] & { nest?: Nested[] };
+  /** The main lists of the family as nests, by their languages. The word that they belong to is one of them there. */
+  let nests = $state.raw<Record<string, Nested[]>>({});
+  /** The word that the list is for: "Gift" and "gift" where it belongs to two languages. */
+  const isOwn = (w: string) => w === got?.word || !!got?.langs.some((l) => l.word === w);
+  /** Steps to the right that a narrow panel has room for. */
+  const DEEP = 7;
+  const langOf = (p: Part) => p.lang ?? got?.langs[0]?.lang ?? '';
+  const grows = (kind: string, p: Part) => prefs.relatedTree && kind === 'family' && !p.by;
+  function nested(kind: string, p: Part): Part {
+    const nest = grows(kind, p) ? nests[langOf(p)] : undefined;
+    return nest?.length ? { ...p, words: nest.map((n) => n.word), nest } : p;
+  }
+  $effect(() => {
+    const list = got;
+    if (!list?.word || !webOn() || !isOpen('family')) return;
+    for (const p of list.groups.find((g) => g.kind === 'family')?.parts.filter((p) => grows('family', p)) ?? []) {
+      const lang = langOf(p), own = list.langs.find((l) => l.lang === lang)?.word ?? list.word;
+      if (untrack(() => nests[lang])) continue;
+      void backend.call('related_nest', { lang, words: [...new Set([own, ...p.words])] }).then((r) => {
+        if (list === got) nests = { ...nests, [lang]: r };
+      }).catch(onfail);
+    }
+  });
+  /** A line of ours goes our way, also below a word that goes the other one. */
+  let way = $derived<'ltr' | 'rtl'>(language.rtl ? 'rtl' : 'ltr');
   const size = (parts: Part[]) => parts.reduce((n, p) => n + p.words.length, 0);
   const total = (all?: All) => (all ? all.groups.reduce((n, g) => n + size(g.parts), 0) : 0);
   let groups = $derived((got?.groups ?? []).filter((g) => !prefs.relatedOff.includes(g.kind)).map(({ kind, parts: all }) => {
-    const parts = all.filter((p) => p.by !== MAYBE || !prefs.relatedOff.includes('maybe'));
+    const known = all.filter((p) => p.by !== MAYBE || !prefs.relatedOff.includes('maybe'));
+    const parts = known.map((p) => nested(kind, p));
     const count = size(parts), open = isOpen(kind);
     let room = open ? (more[kind] ?? SOME) : 0;
     // One or two more rather than a button for them.
@@ -76,17 +102,17 @@
       for (const p of parts) {
         if (p.lang !== lang || some <= 0) continue;
         const words = p.words.slice(0, some);
-        seen.push({ ...p, words });
+        seen.push({ ...p, words, nest: p.nest?.slice(0, some) });
         some -= words.length;
         room -= words.length;
       }
     });
-    return { kind, count, open, parts: seen, rest: open ? count - size(seen) : 0 };
+    return { kind, count: size(known), open, parts: seen, rest: open ? count - size(seen) : 0 };
   }).filter((g) => g.count));
   const kindOf = (kind: string, by: string) => (kind === 'maybe' && by && by !== MAYBE ? by : kind);
   /** A word may be in two groups, and for each there are other reasons. */
-  const whyOf = (kind: string, word: string): Why | undefined => whys[`${kind === 'near'} ${word}`];
   const NONE: Why = { likely: null, said: [], named: [], like: [], by: null, from: null };
+  const whyOf = (kind: string, word: string): Why | undefined => (isOwn(word) ? NONE : whys[`${kind === 'near'} ${word}`]);
   /** Nobody can be entirely sure of either. */
   const likely = (p: number, least = 0.01) => percent(Math.min(Math.max(p, least), 0.99));
   let untold = $derived.by(() => {
@@ -151,13 +177,13 @@
     const mine = ++asked;
     fresh = undefined;
     busy = true;
-    const r = of.length ? await ask() : { word: null, groups: [], left: 0 };
+    const r = of.length ? await ask() : { word: null, groups: [], langs: [], left: 0 };
     if (mine !== asked) return;
     busy = false;
     if (r) put(r);
   }
   function put(r: All) {
-    [got, fresh, more, others, whys, pairs, comparing, abroad] = [r, undefined, {}, names, {}, [], false, []];
+    [got, fresh, more, others, whys, pairs, comparing, abroad, nests] = [r, undefined, {}, names, {}, [], false, [], {}];
     turn++;
     void tick().then(() => box && (box.scrollTop = 0));
   }
@@ -209,6 +235,9 @@
 {#snippet why()}
   <button class="why" aria-pressed={prefs.relatedWhy} onclick={() => (prefs.relatedWhy = !prefs.relatedWhy)}>{t('relWhy')}</button>
 {/snippet}
+{#snippet tree()}
+  {#if webOn()}<button class="why" aria-pressed={prefs.relatedTree} onclick={() => (prefs.relatedTree = !prefs.relatedTree)}>{t('relTree')}</button>{/if}
+{/snippet}
 {#snippet asks()}
   {#if webOn()}<button class="why" aria-expanded={comparing} onclick={() => (comparing = !comparing)}>{t('relTwo')}</button>{/if}
 {/snippet}
@@ -219,7 +248,7 @@
       {#each pairs as { word, two } (word)}
         {const { is, likely: p } = $derived(verdict(two, listed(word)))}
         {#snippet reason()}
-          <small class="is">{t(is)}{#if two?.lang && two.langs[0] !== two.langs[1]}{` (${languageName(two.lang)})`}{/if}{#if p !== undefined}{' '}<em>{likely(p)}</em>{/if}</small>{#each two && !two.same ? compared(two, got?.word ?? chosen, word, nameOf) : [] as line (line)}<small dir="auto">{line}</small>{/each}
+          <small class="is">{t(is)}{#if two?.lang && two.langs[0] !== two.langs[1]}{` (${languageName(two.lang)})`}{/if}{#if p !== undefined}{' '}<em>{likely(p)}</em>{/if}</small>{#each two && !two.same ? compared(two, got?.word ?? chosen, word, nameOf) : [] as line (line)}<small dir={way}>{line}</small>{/each}
         {/snippet}
         {@render button(word, reason)}
       {/each}
@@ -237,7 +266,7 @@
         <section data-kind={g.kind}>
           {@render head(g.kind, g.count, g.open)}
           {#if g.open && TOLD.includes(g.kind)}
-            <div class="asks">{@render why()}{#if g.kind === 'family'}{@render asks()}{/if}</div>
+            <div class="asks">{@render why()}{#if g.kind === 'family'}{@render tree()}{@render asks()}{/if}</div>
             {#if g.kind === 'family'}{@render field()}{/if}
           {/if}
           {#each g.parts as p, i (i)}
@@ -246,18 +275,26 @@
             {const told = $derived(prefs.relatedWhy && TOLD.includes(g.kind) ? (p.words.findIndex((w) => !whyOf(kind, w)) + 1 || p.words.length + 1) - 1 : 0)}
             {#if p.lang && p.lang !== g.parts[i - 1]?.lang}<h3 class="lang">{nameIn(p.lang)}</h3>{/if}
             {#if p.by}<h3 dir="auto">{title(g.kind, p.by)}</h3>{/if}
-            {#if told}
+            {#snippet reason(w: string, by?: Nested['by'])}
+              {const why = $derived(whyOf(kind, w) ?? NONE)}
+              {#if why.likely !== null && kind !== 'near'}{' '}<em>{likely(why.likely, g.kind === 'family' && p.by !== MAYBE ? SURE : 0)}</em>{/if}{#if by}<small dir={way}>{made(by)}</small>{/if}{#if !isOwn(w)}{#each reasons(why, got?.word ?? chosen, w, kind, nameOf) as line (line)}<small dir={way}>{line}</small>{/each}{/if}
+            {/snippet}
+            {#if p.nest}
+              <div class="words told">
+                {#each p.nest as { word, deep, by }, i (word)}
+                  {#snippet more()}{#if i < told}{@render reason(word, by)}{/if}{/snippet}
+                  <div class={['step', { own: isOwn(word) }]} style:--deep={Math.min(deep, DEEP)}>{@render button(word, more)}</div>
+                {/each}
+              </div>
+            {:else if told}
               <div class={['words', 'told', { next: isNext(g.parts, i) }]}>
                 {#each p.words.slice(0, told) as w (w)}
-                  {const why = $derived(whyOf(kind, w)!)}
-                  {#snippet reason()}
-                    {#if why.likely !== null && kind !== 'near'}{' '}<em>{likely(why.likely, g.kind === 'family' && p.by !== MAYBE ? SURE : 0)}</em>{/if}{#each reasons(why, got?.word ?? chosen, w, kind, nameOf) as line (line)}<small dir="auto">{line}</small>{/each}
-                  {/snippet}
-                  {@render button(w, reason)}
+                  {#snippet more()}{@render reason(w)}{/snippet}
+                  {@render button(w, more)}
                 {/each}
               </div>
             {/if}
-            {#if told < p.words.length}
+            {#if !p.nest && told < p.words.length}
               <div class={['words', { next: isNext(g.parts, i) && !told }]}>
                 {#each p.words.slice(told) as w (w)}{@render button(w)}{/each}
               </div>
@@ -279,7 +316,7 @@
               <div class="words told">
                 {#each words as w (w.word)}
                   {#snippet reason()}
-                    {#if prefs.relatedWhy}{' '}<em>{likely(w.likely)}</em>{/if}<small>{languageNames(w.langs)}</small>{#if prefs.relatedWhy}{#each abroadBy(w, nameOf) as line (line)}<small dir="auto">{line}</small>{/each}{/if}
+                    {#if prefs.relatedWhy}{' '}<em>{likely(w.likely)}</em>{/if}<small>{languageNames(w.langs)}</small>{#if prefs.relatedWhy}{#each abroadBy(w, nameOf) as line (line)}<small dir={way}>{line}</small>{/each}{/if}
                   {/snippet}
                   {#if w.open}{@render button(w.word, reason)}{:else}<div class="lone" dir="auto">{w.word}{@render reason()}</div>{/if}
                 {/each}
@@ -435,6 +472,20 @@
   .told .lone {
     display: block;
     padding: 6px 9px;
+  }
+  /* Below the word that it is made of, with a line for each of those above it. */
+  .step {
+    --step: 12px;
+    max-width: 100%;
+    padding-left: calc(var(--deep) * var(--step));
+    background: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px var(--step)) left 13px top 0 / calc(var(--deep) * var(--step)) 100% no-repeat;
+  }
+  .own button {
+    font-weight: 600;
+  }
+  .own small,
+  .own em {
+    font-weight: 400;
   }
   .told em {
     margin-left: 6px;

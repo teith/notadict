@@ -603,6 +603,7 @@ impl Engine {
             "related_why" => self.related_why(&args["of"], &args["words"], args["meaning"] == true),
             "related_two" => self.related_two(&args["of"], &args["with"]),
             "related_abroad" => self.related_abroad(&args["of"]),
+            "related_nest" => self.related_nest(s("lang"), &args["words"]),
             "related" => self.related(s("id"), s("word")),
             "related_ready" => Ok(self.related_ready()),
             // For experiments.

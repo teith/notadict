@@ -127,6 +127,15 @@ export interface Abroad {
       article states it. `open`: some dictionary has the word. */
   words: { word: string; langs: string[]; likely: number; by: string[]; named: string[]; open: boolean }[];
 }
+/** A word of a nest, and how deep it stands below those that it is made of. `by`: what it has instead of what the one above it has, at the end or at
+    the beginning, and how many pairs of words of the language show the same. */
+export interface Nested {
+  word: string;
+  deep: number;
+  by: { gone: string; put: string; end: boolean; often: number } | null;
+}
+/** Words that belong together with a word, as several dictionaries have them. `langs`: how each language writes that word. */
+export type All = Pick<Related, 'word' | 'groups'> & { langs: { lang: string; word: string | null }[]; left: number };
 interface Methods {
   /** Looks for dictionaries; `quick` trusts the last look at the folders. */
   /** `quick`: as they were the last time. `again`: also those that could not be read. */
@@ -170,7 +179,7 @@ interface Methods {
       also what all dictionaries of its language know together: a part named "?", or the group "maybe" with the names of
       groups for its parts, has words that are only possible. A word of several languages has parts for each of them,
       with its `lang`. `reads`: the language for the names of meanings, if there are some in it. */
-  related_all: [{ of: Book[]; web?: boolean; reads?: string }, Pick<Related, 'word' | 'groups'> & { left: number }];
+  related_all: [{ of: Book[]; web?: boolean; reads?: string }, All];
   /** What speaks for some words of that list, by each of them. It is read out of the articles then. `meaning`: they are
       there for what they mean, not for their root. */
   related_why: [{ of: Book[]; words: string[]; meaning: boolean }, Record<string, Why>];
@@ -178,6 +187,8 @@ interface Methods {
   related_two: [{ of: Book[]; with: Book[] }, Two | null];
   /** For each language of a word, its relatives in other languages. */
   related_abroad: [{ of: Book[] }, Abroad[]];
+  /** A word and the main list of its family, each word behind the one that it is made of. None where nothing is known of the word. */
+  related_nest: [{ lang: string; words: string[] }, Nested[]];
   /** Words that belong together with a word, as one dictionary has them. */
   related: [{ id: string; word: string }, Related];
   /** One step of the work that `related` needs to know what other articles say. `done` is of the stage, 1 when all.

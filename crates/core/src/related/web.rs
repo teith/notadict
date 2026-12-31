@@ -8,10 +8,11 @@
 //! ```text
 //! magic | u32 of the head: words, dictionaries, bytes of the letters, of the rules, of the first words, of the texts, of
 //!         the rows, of the words of the same meaning, of the laws, of what origins change; families that these know, bytes of these;
-//!         whether words have signs of Chinese; how many dictionaries say something of the words
+//!         whether words have signs of Chinese; how many dictionaries say something of the words; bytes of the changes
 //! letters: their number | u32 (letter, code) | f32 scores of two letters | f32 of gaps
 //! rules of forms: lines of what goes and what comes instead
 //! how roots change, packed, see [`Laws::write`]
+//! what stands between words that are surely akin, packed, see [`Changes::write`]
 //! table of the texts: u32 (place of the first word, place of the block) | first words
 //! texts: 32 words each without what they have in common with the one before; for each two bytes: how many dictionaries
 //!        have it, which part of the sources say something of it; then for each the word that it is a form of, its family, and, where
@@ -48,8 +49,8 @@ use std::{
     sync::Mutex,
 };
 
-const MAGIC: &[u8; 8] = b"DICTWEBC";
-const HEAD: u64 = 64;
+const MAGIC: &[u8; 8] = b"DICTWEBD";
+const HEAD: u64 = 68;
 /// Words in a block.
 const BLOCK: usize = 32;
 /// Set beside the number of languages if a dictionary calls two words synonyms, and beside how likely a relative is if an article has
@@ -217,8 +218,13 @@ fn then(x: &[f32; FAMILIES.len()], alone: f32, books: f32) -> [f32; FAMILIES.len
     out
 }
 
+fn packed(data: &[u8]) -> Vec<u8> {
+    let mut z = DeflateEncoder::new(Vec::new(), Compression::new(6));
+    z.write_all(data).unwrap();
+    z.finish().unwrap()
+}
 /// `rows` have to be marked. `forms`: for each word the one that it is a form of, or [`NONE`], and how forms are made.
-pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), laws: &Laws, goes: &Goes, turned: &Turned) -> Vec<u8> {
+pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), (laws, changes): (&Laws, &Changes), goes: &Goes, turned: &Turned) -> Vec<u8> {
     let words = &t.words;
     let l = &t.letters;
     let mut letters = (l.size as u32).to_le_bytes().to_vec();
@@ -306,20 +312,14 @@ pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), laws
     }
     let mut out = MAGIC.to_vec();
     let rules: String = forms.1.iter().map(|r| format!("{}\t{}\n", String::from_utf16_lossy(&r.from), String::from_utf16_lossy(&r.to))).collect();
-    let mut z = DeflateEncoder::new(Vec::new(), Compression::new(6));
-    z.write_all(laws.write().as_bytes()).unwrap();
-    let laws = z.finish().unwrap();
-    let mut z = DeflateEncoder::new(Vec::new(), Compression::new(6));
-    for i in 0..2 {
-        z.write_all(&turned.apart.iter().map(|x| x[i] as u8).collect::<Vec<_>>()).unwrap();
-        z.write_all(&turned.sums.iter().map(|x| x[i]).collect::<Vec<_>>()).unwrap();
-    }
-    let sums = z.finish().unwrap();
+    let [laws, changes] = [laws.write().into_bytes(), changes.write()].map(|x| packed(&x));
+    let sums = packed(&(0..2).flat_map(|i| turned.apart.iter().map(move |x| x[i] as u8).chain(turned.sums.iter().map(move |x| x[i]))).collect::<Vec<_>>());
     let [dicts, voices] = t.size().map(|n| n as usize);
-    [words.len(), dicts, letters.len(), rules.len(), firsts.len(), texts.len(), kin.len(), alike.len(), laws.len(), turns.len(), families, sums.len(), !t.roots.is_empty() as usize, voices].iter().for_each(|n| out.extend((*n as u32).to_le_bytes()));
+    [words.len(), dicts, letters.len(), rules.len(), firsts.len(), texts.len(), kin.len(), alike.len(), laws.len(), turns.len(), families, sums.len(), !t.roots.is_empty() as usize, voices, changes.len()].iter().for_each(|n| out.extend((*n as u32).to_le_bytes()));
     out.extend(letters);
     out.extend(rules.as_bytes());
     out.extend(laws);
+    out.extend(changes);
     table.iter().for_each(|x| out.extend(x.to_le_bytes()));
     out.extend(firsts);
     out.extend(texts);
@@ -432,6 +432,8 @@ pub struct Web {
     /// What goes and what comes instead in forms.
     rules: Vec<(String, String)>,
     laws: Laws,
+    /// Where they are.
+    changes: (u64, u64),
     table: Vec<(u32, u32)>,
     firsts: Vec<u8>,
     texts: (u64, u64),
@@ -453,7 +455,7 @@ impl Web {
         if &head[..8] != MAGIC {
             return bad("the web has another version");
         }
-        let [words, dicts, letters, rules, firsts, texts, rows, same, laws_len, turns, families, sums_len, signed, voices] = std::array::from_fn(|i| num(&head[8 + 4 * i..]));
+        let [words, dicts, letters, rules, firsts, texts, rows, same, laws_len, turns, families, sums_len, signed, voices, changes_len] = std::array::from_fn(|i| num(&head[8 + 4 * i..]));
         let l = read_vec(&*src, HEAD, letters as u64)?;
         let l: Vec<&[u8]> = l.chunks_exact(4).collect();
         let (size, codes) = (num(l[0]) as usize, num(l[1]) as usize);
@@ -472,6 +474,8 @@ impl Web {
         DeflateDecoder::new(&read_vec(&*src, at, laws_len as u64)?[..]).read_to_string(&mut told)?;
         let Some(laws) = Laws::read(&told) else { return bad("the web has no laws") };
         at += laws_len as u64;
+        let changes = (at, changes_len as u64);
+        at += changes.1;
         let table = read_vec(&*src, at, blocks * 8)?.chunks_exact(8).map(|c| (num(c), num(&c[4..]))).collect();
         at += blocks * 8;
         let firsts = read_vec(&*src, at, firsts as u64)?;
@@ -493,7 +497,7 @@ impl Web {
         let mut data = Vec::new();
         DeflateDecoder::new(&read_vec(&*src, turns.to, src.len() - turns.to)?[..]).read_to_end(&mut data)?;
         let Some(twins) = Goes::read(&data) else { return bad("the web is cut") };
-        Ok(Web { src, words: words as usize, size: [dicts, voices].map(|n| n as f32), letters: kept, rules, laws, table, firsts, texts, kin, alike, turns, sums, apart, signed: signed != 0, twins, read: Mutex::default() })
+        Ok(Web { src, words: words as usize, size: [dicts, voices].map(|n| n as f32), letters: kept, rules, laws, changes, table, firsts, texts, kin, alike, turns, sums, apart, signed: signed != 0, twins, read: Mutex::default() })
     }
     fn first(&self, block: usize) -> &[u8] {
         let to = self.table.get(block + 1).map_or(self.firsts.len(), |t| t.0 as usize);
@@ -623,15 +627,10 @@ impl Web {
         all.iter().map(|w| Some((self.text_of((*w)?)?.heard, self.kin((*w)?)?.into_iter().filter_map(|(c, p)| Some((*at.get(&c)?, p))).collect()))).collect()
     }
     /// What stands between words that are surely akin.
-    pub fn changes(&self, threads: usize) -> Changes {
-        let blocks = self.words.div_ceil(BLOCK);
-        let words: Vec<(Vec<u16>, f32)> = (0..blocks).flat_map(|b| self.texts(b).unwrap_or_default()).map(|t| (t.word.encode_utf16().collect(), t.heard[1])).collect();
-        let near: Vec<Vec<u32>> = (0..blocks).flat_map(|b| {
-            let data = self.rows(b).unwrap_or_default();
-            let row = move |w: usize| self.row(&data, w as u32).unwrap_or_default().into_iter().filter(|r| r.likely >= SURE && r.word as usize > w).map(|r| r.word).collect();
-            (b * BLOCK..b * BLOCK + self.count(b)).map(row).collect::<Vec<Vec<u32>>>()
-        }).collect();
-        Changes::find(words.len(), |w| (&words[w as usize].0, words[w as usize].1), |w, f| near[w as usize].iter().for_each(|c| f(*c)), threads)
+    pub fn changes(&self) -> Option<Changes> {
+        let mut data = Vec::new();
+        DeflateDecoder::new(&read_vec(&*self.src, self.changes.0, self.changes.1).ok()?[..]).read_to_end(&mut data).ok()?;
+        Changes::read(&data)
     }
     /// The best third word, of a few, that both words are akin to.
     pub fn between(&self, one: u32, other: u32) -> Option<String> {
@@ -856,7 +855,7 @@ mod tests {
         let mut forms = vec![NONE; names.len()];
         forms[id("fliege") as usize] = id("flug");
         let of_none = vec![NONE; names.len()];
-        let web = Web::open(Arc::new(save(&t, &rows, &same, (&of_none, &rules), &Laws::default(), &Goes::default(), &Turned::default()))).unwrap();
+        let web = Web::open(Arc::new(save(&t, &rows, &same, (&of_none, &rules), (&Laws::default(), &Changes::default()), &Goes::default(), &Turned::default()))).unwrap();
         let before = Web::open(web.src.clone()).unwrap();
         for (i, w) in names.iter().enumerate() {
             assert_eq!(web.find(w), Some(i as u32), "{w}");
@@ -881,7 +880,7 @@ mod tests {
         assert_eq!(web.same("flug", None).unwrap(), [Alike { word: "fliege".into(), languages: 1, named: false, sense: 0, ways: vec![] }]);
         assert!(web.same("bung", None).unwrap_or_default().is_empty());
         // Those that have words of their own stand under these.
-        let web = Web::open(Arc::new(save(&t, &rows, &same, (&forms, &rules), &Laws::default(), &Goes::default(), &Turned::default()))).unwrap();
+        let web = Web::open(Arc::new(save(&t, &rows, &same, (&forms, &rules), (&Laws::default(), &Changes::default()), &Goes::default(), &Turned::default()))).unwrap();
         let row = web.near("fliegen", None, &two, None, 0.5).unwrap();
         assert_eq!(row.iter().map(|r| (&r.word[..], r.forms.len())).collect::<Vec<_>>(), [("flug", 1), ("abflug", 0)]);
         assert!(web.same("flug", None).unwrap().is_empty());
@@ -891,7 +890,7 @@ mod tests {
         // The first and the second one have nothing in common, and that is worth the more the more is stated of both.
         let apart = (0..SUMS * SUMS).map(|i| [-((i / SUMS + i % SUMS) as i8), -120]).collect();
         let turned = Turned { of, sums: vec![[9, 31], [20, 7], [1, 1]], apart, at: vec![0, 1, 1, 1], all: vec![(3, [4, 120])] };
-        let web = Web::open(Arc::new(save(&t, &rows, &same, (&of_none, &rules), &Laws::default(), &Goes::default(), &turned))).unwrap();
+        let web = Web::open(Arc::new(save(&t, &rows, &same, (&of_none, &rules), (&Laws::default(), &Changes::default()), &Goes::default(), &turned))).unwrap();
         let of_two = |a: u32, b: u32| web.turned(a, b, &mut HashMap::new()).unwrap();
         assert_eq!([(1, 3), (3, 1), (1, 2), (3, 2)].map(|(a, b)| of_two(a, b)), [[0.5, 15.0], [0.5, 15.0], [-2.0, -15.0], [-0.25, -15.0]]);
         assert_eq!([(2, 2), (0, 1), (1, 0), (0, 0)].map(|(a, b)| of_two(a, b)), [[0.0; 2]; 4]);
@@ -937,7 +936,7 @@ mod tests {
         assert_eq!((turned.len(), family("leaf"), family("leave")), ((2, 0), family("leafy"), family("leaver")));
         assert!(names.iter().filter(|w| w.ends_with("ock")).all(|w| family(w) == 0));
         let same = same::find(names.len(), &[], &joined(names.len(), vec![]), &joined(names.len(), vec![]), 1);
-        let web = |turned: &Turned| Web::open(Arc::new(save(&t, &rows, &same, (&vec![NONE; names.len()], &[]), &Laws::default(), &Goes::default(), turned))).unwrap();
+        let web = |turned: &Turned| Web::open(Arc::new(save(&t, &rows, &same, (&vec![NONE; names.len()], &[]), (&Laws::default(), &Changes::default()), &Goes::default(), turned))).unwrap();
         let has = |w: &Web, a: &str| w.near(a, None, &two, None, 0.5).unwrap().into_iter().map(|r| r.word).collect::<Vec<_>>();
         assert!(has(&web(&Turned::default()), "leave").contains(&"leaf".to_string()));
         assert!(!has(&web(&turned), "leave").contains(&"leaf".to_string()));

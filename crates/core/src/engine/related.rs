@@ -949,8 +949,8 @@ impl Engine {
         }))
     }
 
-    /// The same for several dictionaries: how the first of them writes the word, all groups as one list, and
-    /// how many dictionaries have files that are still to be made. `of` has pairs of an id and the word as that
+    /// The same for several dictionaries: how the first of them writes the word, and the first one of each language, all groups as
+    /// one list, and how many dictionaries have files that are still to be made. `of` has pairs of an id and the word as that
     /// dictionary writes it.
     /// With `web` they are asked together too, see [`shared`], and meanings are named in the language `reads`, if they can be.
     pub(super) fn related_all(&self, of: &Value, web: bool, reads: &str) -> Result<Value> {
@@ -969,6 +969,8 @@ impl Engine {
         let langs = if web { self.by_language(answers) } else { vec![(String::new(), answers)] };
         let several = langs.len() > 1;
         let there: Vec<String> = langs.iter().map(|l| l.0.clone()).collect();
+        // "Gift" of a German dictionary beside "gift" of an English one.
+        let ways: Vec<Value> = langs.iter().map(|(lang, all)| json!({ "lang": lang, "word": all.iter().find_map(|a| a.shown.as_ref()) })).collect();
         let mut parts: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
         for (lang, mut answers) in langs {
             alike::without_forms(&mut answers);
@@ -982,7 +984,7 @@ impl Engine {
             }
         }
         let groups: Vec<_> = parts.into_iter().map(|(kind, parts)| json!({ "kind": ORDER[kind], "parts": parts })).collect();
-        Ok(json!({ "word": word, "groups": groups, "left": left }))
+        Ok(json!({ "word": word, "langs": ways, "groups": groups, "left": left }))
     }
 
     /// How the dictionary writes a word, if it has it, the folded word that its article is about, and groups of

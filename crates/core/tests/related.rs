@@ -1410,10 +1410,13 @@ fn a_word_of_several_languages() {
     let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
     prepared(&engine);
     woven(&engine);
-    let ask = |word: &str| {
+    let all = |word: &str| {
         let found = engine.call("lookup", &json!({ "word": word })).unwrap();
         let of: Vec<Value> = found["dicts"].as_array().unwrap().iter().map(|d| json!({ "id": d["id"], "word": word })).collect();
-        let all = engine.call("related_all", &json!({ "of": of, "web": true })).unwrap();
+        engine.call("related_all", &json!({ "of": of, "web": true })).unwrap()
+    };
+    let ask = |word: &str| {
+        let all = all(word);
         let family = all["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "family").unwrap();
         family["parts"].as_array().unwrap().iter().filter(|p| p["by"] == "").map(|p| {
             let words: BTreeSet<String> = p["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).filter(|w| w.ends_with("blachten")).collect();
@@ -1421,6 +1424,7 @@ fn a_word_of_several_languages() {
         }).collect::<Vec<_>>()
     };
     let of = |lang: &str, words: &str| (lang.to_string(), words.to_string());
+    assert_eq!(all("blachten")["langs"], json!([{ "lang": "de", "word": "blachten" }, { "lang": "da", "word": "blachten" }]));
     assert_eq!(ask("blachten"), [of("de", "ausblachten beblachten verblachten"), of("da", "beblachten forblachten udblachten")]);
     assert_eq!(ask("verblachten"), [of("-", "ausblachten beblachten blachten")]);
 }
@@ -1527,6 +1531,15 @@ fn origins_are_read_once() {
     let own = ids.iter().find(|id| file.starts_with(id.as_str().unwrap())).unwrap();
     assert_eq!(why["beblachten"]["from"], json!({ "in": own, "same": ["Gorthcalbum"], "one": [], "other": [] }), "{why}");
     assert_eq!(why["brachten"]["from"], json!({ "in": own, "same": [], "one": ["Gorthcalbum"], "other": ["Gorthcarbum"] }), "{why}");
+    // The same words as a nest: each stands below the one that it is made of, and every other root of the language is made longer in that way too.
+    let nest = call("related_nest", json!({ "lang": "de", "words": ["beblachten", "verblachten", "blachten", "ausblachten"] }));
+    let made = |put: &str| json!({ "gone": "", "put": put, "end": false, "often": roots.len() });
+    assert_eq!(nest, json!([
+        { "word": "blachten", "deep": 0, "by": null }, { "word": "beblachten", "deep": 1, "by": made("be") },
+        { "word": "verblachten", "deep": 1, "by": made("ver") }, { "word": "ausblachten", "deep": 1, "by": made("aus") },
+    ]), "{nest}");
+    assert_eq!(call("related_nest", json!({ "lang": "de", "words": ["quux", "blachten"] })), json!([]));
+    assert_eq!(call("related_nest", json!({ "lang": "xx", "words": ["blachten"] })), json!([]));
     // Two words that somebody asks about: what has nothing to do with the other one has relatives of its own, and no translation in common.
     let two = |word: &str| call("related_two", json!({ "of": of("blachten"), "with": of(word) }));
     let apart = two("brachten");

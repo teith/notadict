@@ -9,6 +9,7 @@ use crate::related::{
     families::Families,
     forms::{self, NONE},
     laws::Laws,
+    nest::Changes,
     origins::{self, Reader, Texts, Told},
     same::{self, Same},
     says::Says,
@@ -726,7 +727,9 @@ impl Engine {
         if self.tight() {
             return None;
         }
-        let file = web::save(t, first, &same, (&forms, &rules), &laws, &goes, &turned);
+        let changes = Changes::learn(t, first, threads);
+        done(&format!("{lang}: {} changes stand between words that are surely akin", changes.len()));
+        let file = web::save(t, first, &same, (&forms, &rules), (&laws, &changes), &goes, &turned);
         done(&format!("{lang}: a file of {} bytes", file.len()));
         Some(file)
     }

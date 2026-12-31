@@ -1,5 +1,5 @@
 // How the list of related words is shown and grows. What it is made from: prepare.svelte.ts.
-import type { Abroad, Book, Found, Related, Two, Why } from './backend';
+import type { Abroad, Book, Found, Nested, Related, Two, Why } from './backend';
 import { count, t, type Key } from './i18n';
 
 /** Groups by the names that the core gives them, in the order they are shown in. */
@@ -78,21 +78,30 @@ function book(ids: string[], nameOf: (id: string) => string) {
   const LONG = 24, name = nameOf(ids[0]);
   return (name.length > LONG ? `${name.slice(0, LONG).trimEnd()}…` : name) + (ids.length > 1 ? ` +${ids.length - 1}` : '');
 }
+/** Words of a line, each written in its own direction, whatever stands around it. */
+const alone = (text: string) => `\u2068${text}\u2069`;
 /** What the articles and the webs say. */
 function spoken(why: Why, word: string, other: string, kind: string, nameOf: (id: string) => string): string[] {
-  const two = ([a, b]: string[]) => (a === b ? a : `${a} ~ ${b}`);
+  const two = ([a, b]: string[]) => (a === b ? alone(a) : `${alone(a)} ~ ${alone(b)}`);
   const out: string[] = [];
   if (why.said.length) out.push(why.said.map(([, ...texts]) => two(texts)).join(' · '));
   // Words of one meaning need not have anything else in common.
-  if (kind !== 'near') for (const { turn, pairs } of why.like) out.push(`${turn.join(' → ')}: ${pairs.map(two).join(', ')}`);
+  if (kind !== 'near') for (const { turn, pairs } of why.like) out.push(`${turn.map(alone).join(' → ')}: ${pairs.map(two).join(', ')}`);
   if (why.named.length) out.push(t('relWhyNamed', book(why.named, nameOf)));
   if (kind === 'near') return out;
   if (why.from) {
     const { same, one, other: theirs } = why.from, name = book([why.from.in], nameOf);
-    out.push((same.length ? t('relWhyBoth', same.join(', ')) : `${word} ← ${one.join(', ')}; ${other} ← ${theirs.join(', ')}`) + ` (${name})`);
+    const all = (words: string[]) => words.map(alone).join(', ');
+    out.push((same.length ? t('relWhyBoth', all(same)) : `${alone(word)} ← ${all(one)}; ${alone(other)} ← ${all(theirs)}`) + ` (${name})`);
   }
   if (why.by && !contains(word, other)) out.push(t('relWhyBy', why.by));
   return out;
+}
+
+/** How a word is made of the one above it: "-en → -ung", "er-". How often that is there is counted on a part of the words. */
+export function made({ gone, put, end, often }: NonNullable<Nested['by']>): string {
+  const [from, to] = [gone, put].map((x) => x && alone(end ? `-${x}` : `${x}-`)), many = often >= 100;
+  return `${from && to ? `${from} → ${to}` : to || `${from} → ∅`}: ${many ? '≈ ' : ''}${count('relTreeLike', many ? Number(often.toPrecision(2)) : often)}`;
 }
 
 /** Who says that a word of another language is of the same origin. */
@@ -115,7 +124,7 @@ export function compared(two: Two, word: string, other: string, nameOf: (id: str
   const by = (two.likely ?? 0) >= 0.5 ? two.by : null;
   const out = spoken({ ...two, by }, word, other, 'family', nameOf);
   if (two.apart && !two.said.length) out.push(count('relTwoApart', two.apart));
-  two.kin?.forEach((all, i) => all.length && out.push(`${t('relTwoKin', i ? other : word)}: ${all.join(', ')}`));
+  two.kin?.forEach((all, i) => all.length && out.push(`${t('relTwoKin', i ? other : word)}: ${all.map(alone).join(', ')}`));
   return out;
 }
 

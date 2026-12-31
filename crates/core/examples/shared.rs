@@ -585,7 +585,7 @@ fn nest(dir: &str, cache: &str, shown: &str, made: &str, out: &Path, flag: &dyn 
         let (rules, known) = webs.entry(lang.clone()).or_insert_with(|| {
             let w = web::Web::open(Arc::new(File::open(format!("{cache}/web-{lang}.web")).unwrap())).unwrap();
             let t = Instant::now();
-            let rules = w.changes(4);
+            let rules = w.changes().unwrap();
             eprintln!("{lang}: {} changes, {:.1} s", rules.len(), t.elapsed().as_secs_f64());
             let mut known: HashMap<String, Vec<Made>> = HashMap::new();
             let number = |s: &str| u32::from_str_radix(s, 36).unwrap();

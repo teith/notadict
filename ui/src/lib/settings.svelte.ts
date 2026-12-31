@@ -134,6 +134,8 @@ const defaults = {
   relatedOff: [] as string[],
   /** That list tells of each word why it is there. */
   relatedWhy: false,
+  /** Words of one root stand there below those that they are made of. */
+  relatedTree: false,
   /** There is a side panel, and it has a list of related words. */
   panel: true,
   panelTied: true,
