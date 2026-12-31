@@ -1549,3 +1549,41 @@ fn origins_are_read_once() {
     call("clear", json!({ "kind": "web" }));
     assert_eq!((kept().len(), call("room", Value::Null)["web"].as_u64()), (0, Some(0)));
 }
+
+/// Words of other languages that are of the origin of a word: what dictionaries translate it by, if the letters go together, and what its own
+/// articles name, with the name of the language before it.
+#[test]
+fn words_of_other_languages() {
+    let filler: String = "bl br fl gr kl cr pf sl sm sn st str tr w".split(' ').flat_map(|a| ["ack", "eld", "ing", "ock", "und", "ear"].map(|b| format!("{a}{b}"))).flat_map(|root| ["", "be", "out", "over"].map(|s| format!("{s}{root}\n\t[m1][trn]thing of {root}[/trn], [trn]a {s}{root}[/trn][/m]\n"))).collect();
+    let files = Mem::default();
+    let own = "deer\n\t[m1]a wild animal with antlers (C. dama)[/m]\n\t[m1]akin to Dutch dier and Sw. & Dan. djur, German Tier, from Old English deor; the French say cerf, and a German word for it is Hirsch[/m]\n\
+        tide\n\t[m1]the sea, twice a day; German Gezeiten[/m]\n\
+        house\n\t[m1]a building[/m]\n\
+        dog\n\t[m1]an animal. Dutch: hond. German: Hund. Swedish: hund, dogg. Danish: hund[/m]\n";
+    files.put("en.dsl", dsl("English", "English", &format!("{filler}{own}")).as_bytes()).unwrap();
+    files.put("en-de.dsl", dsl("English", "German", &("house\n\t[m1][trn]Haus, Gebäude[/trn][/m]\ndeer\n\t[m1][trn]Hirsch[/trn][/m]\nthing\n\t[m1][trn]Ding, things[/trn][/m]\n".to_string() + &filler)).as_bytes()).unwrap();
+    for (file, lang, words) in [("de.dsl", "German", "Haus Tier Hirsch Gebäude Raum Ding Hund Gezeiten"), ("nl.dsl", "Dutch", "dier huis hond ding"), ("sv.dsl", "Swedish", "djur hus hund dogg ting"), ("da.dsl", "Danish", "dyr hus hund ting")] {
+        let all: String = words.split(' ').map(|w| format!("{w}\n\t[m1][trn]{}[/trn][/m]\n", if w.starts_with("hus") || w == "huis" { "house" } else { "some thing" })).collect();
+        files.put(file, dsl(lang, "English", &format!("{all}{}", filler.replace("thing of", &format!("{lang} for")).replace("\nbe", "\nge"))).as_bytes()).unwrap();
+    }
+    let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+    let call = |method: &str, args: Value| engine.call(method, &args).unwrap();
+    let dicts = call("refresh", Value::Null);
+    for d in dicts.as_array().unwrap() {
+        call("index", json!({ "id": d["id"] }));
+        while call("relate", json!({ "id": d["id"] }))["stage"] != "ready" {}
+    }
+    while call("weave", json!({}))["stage"] != "ready" {}
+    let ask = |word: &str| {
+        let of: Vec<Value> = dicts.as_array().unwrap().iter().filter(|d| d["from"] == "en").map(|d| json!({ "id": d["id"], "word": word })).collect();
+        let all = call("related_abroad", json!({ "of": of }));
+        let en = all.as_array().unwrap().iter().find(|l| l["lang"] == "en").unwrap_or(&Value::Null)["words"].clone();
+        en.as_array().into_iter().flatten().map(|w| format!("{} {} {} {}", w["word"].as_str().unwrap(), w["langs"], w["named"].as_array().unwrap().len(), w["open"])).collect::<BTreeSet<_>>()
+    };
+    let has = |all: &[&str]| all.iter().map(|w| w.to_string()).collect::<BTreeSet<_>>();
+    // "djur" is no word of the Danish dictionary, and "C." is no language. Nobody has a dictionary of Old English, but the article knows it.
+    assert_eq!(ask("deer"), has(&[r#"Tier ["de"] 1 true"#, r#"deor ["ang"] 1 false"#, r#"dier ["nl"] 1 true"#, r#"djur ["sv"] 1 true"#]));
+    assert_eq!(ask("house"), has(&[r#"Haus ["de"] 0 true"#]));
+    // These only mean the same, and a list of translations does not tell of origins.
+    assert_eq!([ask("tide"), ask("dog")], [has(&[]), has(&[])]);
+}

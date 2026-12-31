@@ -1,15 +1,18 @@
 // How the list of related words is shown and grows. What it is made from: prepare.svelte.ts.
-import type { Book, Found, Related, Two, Why } from './backend';
+import type { Abroad, Book, Found, Related, Two, Why } from './backend';
 import { count, t, type Key } from './i18n';
 
 /** Groups by the names that the core gives them, in the order they are shown in. */
 export const groupNames: Record<string, Key> = {
   syn: 'relSyn', ant: 'relAnt', near: 'relNear', same: 'relSame', broader: 'relBroader', narrower: 'relNarrower', part: 'relPart', whole: 'relWhole',
   family: 'relFamily', maybe: 'relMaybe', phrase: 'relPhrase', topic: 'relTopic', card: 'relCard', see: 'relSee', link: 'relLink',
+  abroad: 'relAbroad',
 };
 
 /** The name of a part with words that are only possible. */
 export const MAYBE = '?';
+/** Words of other languages. They are asked for by themselves. */
+export const ABROAD = 'abroad';
 
 type Part = Related['groups'][number]['parts'][number];
 /** A group as it stands on the screen. */
@@ -70,24 +73,31 @@ export function reasons(why: Why, word: string, other: string, kind: string, nam
 }
 /** A short word is in many others. */
 const contains = (word: string, other: string) => word.length > 2 && other.toLowerCase().includes(word.toLowerCase());
+/** One of some dictionaries, and how many more there are. */
+function book(ids: string[], nameOf: (id: string) => string) {
+  const LONG = 24, name = nameOf(ids[0]);
+  return (name.length > LONG ? `${name.slice(0, LONG).trimEnd()}…` : name) + (ids.length > 1 ? ` +${ids.length - 1}` : '');
+}
 /** What the articles and the webs say. */
 function spoken(why: Why, word: string, other: string, kind: string, nameOf: (id: string) => string): string[] {
-  const LONG = 24;
   const two = ([a, b]: string[]) => (a === b ? a : `${a} ~ ${b}`);
-  const cut = (name: string) => (name.length > LONG ? `${name.slice(0, LONG).trimEnd()}…` : name);
   const out: string[] = [];
   if (why.said.length) out.push(why.said.map(([, ...texts]) => two(texts)).join(' · '));
   // Words of one meaning need not have anything else in common.
   if (kind !== 'near') for (const { turn, pairs } of why.like) out.push(`${turn.join(' → ')}: ${pairs.map(two).join(', ')}`);
-  if (why.named.length) out.push(t('relWhyNamed', cut(nameOf(why.named[0])) + (why.named.length > 1 ? ` +${why.named.length - 1}` : '')));
+  if (why.named.length) out.push(t('relWhyNamed', book(why.named, nameOf)));
   if (kind === 'near') return out;
   if (why.from) {
-    const { same, one, other: theirs } = why.from, name = cut(nameOf(why.from.in));
+    const { same, one, other: theirs } = why.from, name = book([why.from.in], nameOf);
     out.push((same.length ? t('relWhyBoth', same.join(', ')) : `${word} ← ${one.join(', ')}; ${other} ← ${theirs.join(', ')}`) + ` (${name})`);
   }
   if (why.by && !contains(word, other)) out.push(t('relWhyBy', why.by));
   return out;
 }
+
+/** Who says that a word of another language is of the same origin. */
+export const abroadBy = (w: Abroad['words'][number], nameOf: (id: string) => string): string[] =>
+  [w.named.length && t('relAbroadNamed', book(w.named, nameOf)), w.by.length && t('relAbroadBy', book(w.by, nameOf))].filter((x) => x !== 0);
 
 /** How likely it is that two words are akin, as far as anybody can say. `sure`: the other one is in the main list of the first. */
 export function verdict(two: Two | null, sure: boolean): { is: Key; likely?: number } {

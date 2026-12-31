@@ -9,6 +9,7 @@
 //! [`read`] goes through the page of an article once and finds all of them. It never
 //! guesses words: whatever it takes for one has to be `known`, a headword.
 
+pub mod abroad;
 pub mod deep;
 pub mod origins;
 pub mod families;

@@ -2,7 +2,7 @@
   // Groups of related words that the side panel shows.
   import { t } from '../i18n';
   import Icon from '../Icon.svelte';
-  import { groupNames } from '../related.svelte.ts';
+  import { ABROAD, groupNames } from '../related.svelte.ts';
   import { prefs, webOn } from '../settings.svelte.ts';
 
   const flip = (kind: string, on: boolean) => (prefs.relatedOff = on ? [...prefs.relatedOff, kind] : prefs.relatedOff.filter((k) => k !== kind));
@@ -10,7 +10,7 @@
 
 <p>{t('setRelatedAbout')}</p>
 <div role="group" aria-label={t('setRelated')}>
-  {#each Object.entries(groupNames).filter(([kind]) => kind !== 'maybe' || webOn()) as [kind, name] (kind)}
+  {#each Object.entries(groupNames).filter(([kind]) => !['maybe', ABROAD].includes(kind) || webOn()) as [kind, name] (kind)}
     {const on = $derived(!prefs.relatedOff.includes(kind))}
     <button type="button" class={{ on }} aria-pressed={on} onclick={() => flip(kind, on)}><Icon name={on ? 'check' : 'plus'} />{t(name)}</button>
   {/each}

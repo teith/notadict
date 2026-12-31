@@ -3,12 +3,12 @@
   // where the groups are folded and a word stands once. See `related_all` in the core, and
   // RelatedWords.svelte for the list of one dictionary.
   import { tick, untrack, type Snippet } from 'svelte';
-  import { backend, type Book, type Related, type Two, type Why } from './backend';
+  import { backend, type Abroad, type Book, type Related, type Two, type Why } from './backend';
   import { number, percent, reads, t } from './i18n';
   import Icon from './Icon.svelte';
-  import { languageName } from './lang';
+  import { languageName, languageNames } from './lang';
   import { grown, met } from './prepare.svelte.ts';
-  import { compared, groupNames, MAYBE, reasons, SURE, TOLD, variants, verdict } from './related.svelte.ts';
+  import { ABROAD, abroadBy, compared, groupNames, MAYBE, reasons, SURE, TOLD, variants, verdict } from './related.svelte.ts';
   import { prefs, webOn } from './settings.svelte.ts';
   import Variants from './Variants.svelte';
 
@@ -126,12 +126,23 @@
       onfail(e);
     }
   }
+  /** Words of other languages. They come after the list and stand at its end, so that nothing moves. */
+  let abroad = $state.raw<Abroad[]>([]);
+  let far = $derived(abroad.reduce((n, a) => n + a.words.length, 0));
+  $effect(() => {
+    const list = got;
+    if (!list?.word || !webOn() || prefs.relatedOff.includes(ABROAD)) return;
+    void backend.call('related_abroad', { of: untrack(() => of) }).then((r) => {
+      if (list === got) abroad = r;
+    }).catch(onfail);
+  });
   /** Whether a word is in the main list of the family. */
   const listed = (word: string) => !!got?.groups.some((g) => g.kind === 'family' && g.parts.some((p) => p.by !== MAYBE && p.words.includes(word)));
   /** Nothing but some room tells that another meaning begins. */
   const isNext = (parts: Part[], i: number) => i > 0 && !parts[i].by && parts[i].lang === parts[i - 1].lang;
   /** Languages that nobody could name begin like this. */
   const OWN = 'x-';
+  const nameIn = (lang: string) => languageName(lang.startsWith(OWN) ? '' : lang);
   /** What stands above the words of a part. */
   const title = (kind: string, by: string) => (by === MAYBE ? t('relMaybe') : kind === 'maybe' && groupNames[by] ? t(groupNames[by]) : by);
 
@@ -146,7 +157,7 @@
     if (r) put(r);
   }
   function put(r: All) {
-    [got, fresh, more, others, whys, pairs, comparing] = [r, undefined, {}, names, {}, [], false];
+    [got, fresh, more, others, whys, pairs, comparing, abroad] = [r, undefined, {}, names, {}, [], false, []];
     turn++;
     void tick().then(() => box && (box.scrollTop = 0));
   }
@@ -192,6 +203,12 @@
   });
 </script>
 
+{#snippet head(kind: string, count: number, open: boolean)}
+  <h2><button aria-expanded={open} onclick={() => flip(kind)}><span>{t(groupNames[kind])}</span> <small>{number(count)}<i class={{ open }}><Icon name="down" /></i></small></button></h2>
+{/snippet}
+{#snippet why()}
+  <button class="why" aria-pressed={prefs.relatedWhy} onclick={() => (prefs.relatedWhy = !prefs.relatedWhy)}>{t('relWhy')}</button>
+{/snippet}
 {#snippet asks()}
   {#if webOn()}<button class="why" aria-expanded={comparing} onclick={() => (comparing = !comparing)}>{t('relTwo')}</button>{/if}
 {/snippet}
@@ -218,16 +235,16 @@
     <div class={['all', { still: prefs.reader }]}>
       {#each groups as g (g.kind)}
         <section data-kind={g.kind}>
-          <h2><button aria-expanded={g.open} onclick={() => flip(g.kind)}><span>{t(groupNames[g.kind])}</span> <small>{number(g.count)}<i class={{ open: g.open }}><Icon name="down" /></i></small></button></h2>
+          {@render head(g.kind, g.count, g.open)}
           {#if g.open && TOLD.includes(g.kind)}
-            <div class="asks"><button class="why" aria-pressed={prefs.relatedWhy} onclick={() => (prefs.relatedWhy = !prefs.relatedWhy)}>{t('relWhy')}</button>{#if g.kind === 'family'}{@render asks()}{/if}</div>
+            <div class="asks">{@render why()}{#if g.kind === 'family'}{@render asks()}{/if}</div>
             {#if g.kind === 'family'}{@render field()}{/if}
           {/if}
           {#each g.parts as p, i (i)}
             {const kind = $derived(kindOf(g.kind, p.by))}
             <!-- From the first word on, so that nothing moves but what stands below. -->
             {const told = $derived(prefs.relatedWhy && TOLD.includes(g.kind) ? (p.words.findIndex((w) => !whyOf(kind, w)) + 1 || p.words.length + 1) - 1 : 0)}
-            {#if p.lang && p.lang !== g.parts[i - 1]?.lang}<h3 class="lang">{languageName(p.lang.startsWith(OWN) ? '' : p.lang)}</h3>{/if}
+            {#if p.lang && p.lang !== g.parts[i - 1]?.lang}<h3 class="lang">{nameIn(p.lang)}</h3>{/if}
             {#if p.by}<h3 dir="auto">{title(g.kind, p.by)}</h3>{/if}
             {#if told}
               <div class={['words', 'told', { next: isNext(g.parts, i) }]}>
@@ -252,6 +269,25 @@
         {#if got}<p>{!got.word ? t('notIn') : got.groups.length ? t('relHidden') : t('relNothingAll')}</p>{/if}
       {/each}
       {#if got?.word && !groups.some((g) => g.kind === 'family')}<div class="asks">{@render asks()}</div>{@render field()}{/if}
+      {#if far}
+        <section data-kind={ABROAD}>
+          {@render head(ABROAD, far, isOpen(ABROAD))}
+          {#if isOpen(ABROAD)}
+            <div class="asks">{@render why()}</div>
+            {#each abroad.filter((a) => a.words.length) as { lang, words } (lang)}
+              {#if abroad.length > 1}<h3 class="lang">{nameIn(lang)}</h3>{/if}
+              <div class="words told">
+                {#each words as w (w.word)}
+                  {#snippet reason()}
+                    {#if prefs.relatedWhy}{' '}<em>{likely(w.likely)}</em>{/if}<small>{languageNames(w.langs)}</small>{#if prefs.relatedWhy}{#each abroadBy(w, nameOf) as line (line)}<small dir="auto">{line}</small>{/each}{/if}
+                  {/snippet}
+                  {#if w.open}{@render button(w.word, reason)}{:else}<div class="lone" dir="auto">{w.word}{@render reason()}</div>{/if}
+                {/each}
+              </div>
+            {/each}
+          {/if}
+        </section>
+      {/if}
       {#if got?.left}<p class="left">{t('relLeft', number(got.left))}</p>{/if}
     </div>
   {/key}
@@ -371,6 +407,7 @@
     padding-top: 8px;
   }
   .words button,
+  .words .lone,
   .more {
     position: relative;
     display: flex;
@@ -394,7 +431,8 @@
   .told {
     flex-direction: column;
   }
-  .told button {
+  .told button,
+  .told .lone {
     display: block;
     padding: 6px 9px;
   }

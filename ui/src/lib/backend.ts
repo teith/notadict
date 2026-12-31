@@ -120,6 +120,13 @@ export interface Two extends Why {
   /** Words that surely belong to the one, and to the other, where none belongs to both. */
   kin: [string[], string[]] | null;
 }
+/** Words of other languages that are most likely of the same origin, for a word of `lang`. */
+export interface Abroad {
+  lang: string;
+  /** Written the same in all of `langs`. `by`: ids of dictionaries that translate one by the other, `named`: of those whose
+      article states it. `open`: some dictionary has the word. */
+  words: { word: string; langs: string[]; likely: number; by: string[]; named: string[]; open: boolean }[];
+}
 interface Methods {
   /** Looks for dictionaries; `quick` trusts the last look at the folders. */
   /** `quick`: as they were the last time. `again`: also those that could not be read. */
@@ -169,6 +176,8 @@ interface Methods {
   related_why: [{ of: Book[]; words: string[]; meaning: boolean }, Record<string, Why>];
   /** The dictionaries that have the one word, and those that have the other. */
   related_two: [{ of: Book[]; with: Book[] }, Two | null];
+  /** For each language of a word, its relatives in other languages. */
+  related_abroad: [{ of: Book[] }, Abroad[]];
   /** Words that belong together with a word, as one dictionary has them. */
   related: [{ id: string; word: string }, Related];
   /** One step of the work that `related` needs to know what other articles say. `done` is of the stage, 1 when all.

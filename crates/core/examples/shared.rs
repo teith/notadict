@@ -18,6 +18,11 @@
 //! `--list=1` nothing but the words of each language;
 //! `shared shown <folder> <cache> <words> <out>`: the words of one root that the app shows for lines of a language and a word, with the webs
 //! of the cache: where each stands, `old` for the list without webs, at which place, and how likely the web calls it;
+//! `shared abroad <folder> <cache> <words> <out>`: the words of one origin in other languages that the app shows for lines of a language and a
+//! word, with the language of each, how likely it is, and how many dictionaries translate the one by the other and how many name it;
+//! `shared translations <folder> <cache> <out> [--most=<n>]`: words of different languages that dictionaries translate by one another, so many of
+//! each two languages at most;
+//! `shared two <folder> <cache> <word> <word>…`: what the app says of the first word beside each of the others;
 //! `shared pieces <words> <pairs> <out>`: what the pieces that a list of words is made of say of pairs;
 //! `shared near <file of a web> <folder of models> <word>…`: the relatives of a word;
 //! `shared lists <folder with webs> <words> <folder of models> <out>`: the lists of `web` once more, by other trees for the second step and the order.
@@ -152,6 +157,13 @@ fn main() {
         ["asked", dir, cache, ..] => weave(dir, cache, &rest[3..], false),
         ["shown", dir, cache, words, out] => shown(dir, cache, words, Path::new(out)),
         ["two", dir, cache, ..] => two(dir, cache, &rest[3..]),
+        ["abroad", dir, cache, words, out] => abroad(dir, cache, words, Path::new(out), &flag),
+        ["translations", dir, cache, out] => {
+            *shared::DONE.lock().unwrap() = Some(done);
+            let e = engine(dir, cache);
+            call(&e, "refresh", Value::Null);
+            println!("{}", call(&e, "translations", json!({ "path": out, "most": flag("--most").map(|n| n.parse::<u64>().unwrap()) })));
+        }
         ["pieces", words, pairs, out] => pieces(words, pairs, out),
         ["dicts", dir, cache] => {
             let e = engine(dir, cache);
@@ -159,7 +171,7 @@ fn main() {
                 println!("{}\t{}\t{}\t{}\t{}", d["from"].as_str().unwrap_or(""), d["to"].as_str().unwrap_or(""), d["words"], d["name"].as_str().unwrap_or(""), d["path"].as_str().unwrap_or(""));
             }
         }
-        _ => panic!("shared dump|ask|prepare|letters|texts|web|near|lists|weave|asked|shown|two|pieces|dicts …"),
+        _ => panic!("shared dump|ask|prepare|letters|texts|web|near|lists|weave|asked|shown|two|abroad|translations|pieces|dicts …"),
     }
 }
 
@@ -426,10 +438,14 @@ fn done(what: &str) {
     MOST.store(NOW.load(Ordering::Relaxed), Ordering::Relaxed);
     since.1 = Instant::now();
 }
+/// `--knobs=<name>:<number>,…`
+fn knobs(flag: &dyn Fn(&str) -> Option<String>) {
+    let all = flag("--knobs").unwrap_or_default();
+    *shared::KNOBS.lock().unwrap() = all.split(',').filter_map(|k| k.split_once(':')).map(|(k, v)| (k.to_string(), v.parse().unwrap())).chain(flag("--why").map(|_| ("why".to_string(), 1.0))).collect();
+}
 fn web(dir: &str, cache: &str, dicts: &str, out: &str, flag: &dyn Fn(&str) -> Option<String>) {
     *shared::DONE.lock().unwrap() = Some(done);
-    let knobs = flag("--knobs").unwrap_or_default();
-    *shared::KNOBS.lock().unwrap() = knobs.split(',').filter_map(|k| k.split_once(':')).map(|(k, v)| (k.to_string(), v.parse().unwrap())).chain(flag("--why").map(|_| ("why".to_string(), 1.0))).collect();
+    knobs(flag);
     done("begins");
     std::fs::create_dir_all(out).unwrap();
     let e = engine(dir, cache);
@@ -473,6 +489,29 @@ fn texts(dir: &str, cache: &str, out: &Path, wanted: &[&str]) {
             });
         }
     });
+}
+/// Words of other languages that are of one origin with those of a file: lines of a language and a word.
+fn abroad(dir: &str, cache: &str, words: &str, out: &Path, flag: &dyn Fn(&str) -> Option<String>) {
+    knobs(flag);
+    let e = engine(dir, cache);
+    call(&e, "refresh", Value::Null);
+    let (mut out, t, mut asked) = (BufWriter::new(File::create(out).unwrap()), Instant::now(), 0);
+    for line in std::fs::read_to_string(words).unwrap().lines() {
+        let Some((lang, word)) = line.split_once('\t') else { continue };
+        let found = call(&e, "lookup", json!({ "word": word }));
+        let of: Vec<Value> = found["dicts"].as_array().unwrap().iter().map(|d| json!({ "id": d["id"], "word": d["names"].get(0).unwrap_or(&d["word"]) })).collect();
+        let all = call(&e, "related_abroad", json!({ "of": of }));
+        for l in all.as_array().into_iter().flatten().filter(|l| l["lang"] == lang) {
+            for w in l["words"].as_array().unwrap() {
+                let (n, way) = (|k: &str| w[k].as_array().map_or(0, |a| a.len()), w["word"].as_str().unwrap());
+                for to in w["langs"].as_array().unwrap() {
+                    writeln!(out, "{lang}\t{word}\t{}\t{}\t{way}\t{:.3}\t{}\t{}\t{}", to.as_str().unwrap(), dict_core::fold(way), w["likely"].as_f64().unwrap(), n("by"), n("named"), w["open"]).unwrap();
+                }
+            }
+        }
+        asked += 1;
+    }
+    println!("{asked} words, {:.0} ms each", t.elapsed().as_secs_f64() * 1e3 / asked.max(1) as f64);
 }
 /// What the app says of two words, for each word but the first with this one.
 fn two(dir: &str, cache: &str, words: &[&str]) {

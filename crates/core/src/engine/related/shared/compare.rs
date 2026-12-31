@@ -34,7 +34,7 @@ fn apart(one: &[Asked], other: &[Asked]) -> usize {
 
 impl Engine {
     /// The languages that a word is of, by the webs that know it, each with the part of the dictionaries that its first one has.
-    fn languages_of(&self, notes: &steps::Notes, all: &[Asked], word: &str) -> Vec<(String, f32)> {
+    pub(super) fn languages_of(&self, notes: &steps::Notes, all: &[Asked], word: &str) -> Vec<(String, f32)> {
         let ids: Vec<&str> = all.iter().map(|a| &a.id[..]).collect();
         let known: Vec<(&str, usize)> = notes.langs_of(&ids).into_iter().filter(|l| self.web_of(l.0).is_some_and(|w| w.knows(&key(l.0, word)))).collect();
         let most = known.first().map_or(1, |l| l.1) as f32;

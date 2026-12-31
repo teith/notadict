@@ -111,6 +111,28 @@ pub fn code(name: &str) -> &'static str {
     named(name).first().map_or("", |n| n.code)
 }
 
+/// The language that the last of some words of a text names, "Old High German".
+pub fn in_text(words: &[&str]) -> Option<&'static str> {
+    // "is" and "la" are codes, and in a text words like any other.
+    let last = named(&words.last().filter(|w| w.chars().count() > 3).map(|_| words.join(" "))?).pop()?;
+    Some(last.code).filter(|c| !c.is_empty())
+}
+/// Languages that a name cut short may stand for: "Engl.", "нем.", "G.".
+pub fn short(name: &str) -> Vec<&'static str> {
+    let (name, all) = (fold(name).replace(' ', ""), names());
+    if name.is_empty() {
+        return vec![];
+    }
+    let like = |list: &'static [(u32, u16)], is: fn(&str, &str) -> bool| {
+        let name = name.clone();
+        list[list.partition_point(|e| entry(e.0) < &name[..])..].iter().take_while(move |e| is(entry(e.0), &name)).map(|e| all.codes[e.1 as usize])
+    };
+    let mut codes: Vec<&str> = like(&all.starts, |name, short| name.starts_with(short)).chain(like(&all.whole, |name, short| name == short)).filter(|c| known(c)).collect();
+    codes.sort_unstable();
+    codes.dedup();
+    codes
+}
+
 /// Languages with the same number are written with the same letters. Codes that nobody knows are
 /// taken for Latin ones.
 pub fn writing(code: &str) -> u8 {
@@ -331,6 +353,15 @@ fn pair(name: &str) -> Option<(&'static str, &'static str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn names_in_texts() {
+        let last = |text: &str| in_text(&text.split(' ').collect::<Vec<_>>());
+        assert_eq!([last("akin to Dutch"), last("Old High German"), last("aus dem Lateinischen"), last("из греческого")], [Some("nl"), Some("goh"), Some("la"), Some("el")]);
+        // "is" is Icelandic only where codes stand, and "house" is no language, whatever stands before it.
+        assert_eq!([last("this is"), last("German house"), last("")], [None; 3]);
+        assert_eq!([short("Engl"), short("нем"), short("schwed")], [["en"], ["de"], ["sv"]]);
+        assert!(short("D").contains(&"nl") && short("D").contains(&"de") && short("").is_empty() && short("Webster").is_empty());
+    }
     #[test]
     fn names() {
         for (n, c) in [("EnglishUnitedStates", "en"), ("Russian", "ru"), ("GermanNewSpelling", "de"), ("ukr", "uk"), ("Dothraki", ""), ("Latvian", "lv"), ("Latin", "la")]

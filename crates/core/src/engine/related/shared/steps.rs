@@ -54,6 +54,19 @@ impl Notes {
         all.sort_by_key(|l| std::cmp::Reverse(l.1));
         all
     }
+    /// How many dictionaries have words of a language.
+    pub(super) fn many(&self, lang: &str) -> usize {
+        self.langs.get(lang).map_or(0, |l| l.own.len())
+    }
+    /// Which part of them these are.
+    pub(super) fn share(&self, lang: &str, ids: &[&str]) -> f32 {
+        self.langs.get(lang).map_or(0.0, |l| ids.iter().filter(|id| l.own.contains(**id)).count() as f32 / l.own.len().max(1) as f32)
+    }
+    /// The language that most of these dictionaries have words of.
+    pub(super) fn main(&self, ids: &[&str]) -> Option<&str> {
+        let many = |l: &Lang| ids.iter().filter(|id| l.own.contains(**id)).count();
+        self.langs.iter().map(|(name, l)| (many(l), &name[..])).filter(|l| l.0 > 0).rev().max_by_key(|l| l.0).map(|l| l.1)
+    }
     pub(super) fn has(&self, lang: &str, id: &str) -> bool {
         self.langs.get(lang).is_some_and(|l| l.own.contains(id))
     }

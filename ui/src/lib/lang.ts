@@ -12,14 +12,22 @@ function browserNames() {
 }
 
 let started = false;
-/** WebViews of some systems come without names of languages. It takes long to see, so once is enough. */
+let asked = '';
+/** The system has names that the browser lacks. It takes long to see, so once is enough. */
+async function ask() {
+  const code = language.code, own = browserNames();
+  if (asked === code) return;
+  asked = code;
+  const known = await backend.languageNames((await backend.call('codes', {})).filter((c) => !own || own.of(c) === c), code);
+  if (code === language.code) language.names = known;
+}
+/** WebViews of some systems come without names of languages. */
 export async function learnNames() {
   started = true;
-  const code = language.code, here = `${code} ${navigator.userAgent}`;
+  const here = `${language.code} ${navigator.userAgent}`;
   if (load('named', '') === here) return;
   if (browserNames() && browserNames()!.of('en') !== 'en') return cache('named', here);
-  const known = await backend.languageNames(await backend.call('codes', {}), code);
-  if (code === language.code) language.names = known;
+  await ask();
 }
 follow(() => {
   if (language.code && started) void learnNames().catch(() => {});
@@ -43,14 +51,20 @@ const RARE =
 let rare: Record<string, string[]> | undefined;
 function rareName(code: string) {
   rare ??= Object.fromEntries(RARE.split('; ').map((r) => [r.slice(0, r.indexOf(' ')), r.slice(r.indexOf(' ') + 1).split('/')]));
-  return rare[code]?.[language.code === 'ru' ? 1 : 0];
+  const [en, ru] = rare[code] ?? [];
+  return language.code === 'ru' ? ru?.toLowerCase() : en;
 }
+/** As it stands within a sentence. */
+function inText(code: string) {
+  const name = rareName(code) ?? language.names[code] ?? browserNames()?.of(code) ?? code;
+  // No browser has "Old High German".
+  if (name === code) void ask().catch(() => {});
+  return name;
+}
+const upper = (s: string) => s[0].toUpperCase() + s.slice(1);
 
-export function languageName(code: string) {
-  if (!code) return t('langUnknown');
-  const n = rareName(code) ?? language.names[code] ?? browserNames()?.of(code) ?? code;
-  return n[0].toUpperCase() + n.slice(1);
-}
+export const languageName = (code: string) => (code ? upper(inText(code)) : t('langUnknown'));
+export const languageNames = (codes: string[]) => upper(codes.map(inText).join(', '));
 export const pairName = (from: string, to: string, any = t('langAny')) =>
   from || to ? `${from.toUpperCase() || any}\u202f\u2192\u202f${to.toUpperCase() || any}` : any;
 /** For searching: "ru-en". Where only one language is known, it stands for both, as in the groups by languages. */
