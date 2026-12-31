@@ -754,12 +754,18 @@ fn weave(dir: &str, cache: &str, words: &[&str], make: bool) {
         show(word, true);
     }
 }
+/// Dictionaries that have words of all languages, each under its name.
+fn wholes(cache: &str) -> HashSet<String> {
+    let files = std::fs::read_dir(cache).unwrap().flatten().filter(|f| f.metadata().is_ok_and(|m| m.len() > 0));
+    files.filter_map(|f| Some(f.file_name().to_str()?.strip_suffix(".langs")?.split('-').next()?.to_string())).collect()
+}
 /// What a reader sees, line by line.
 fn shown(dir: &str, cache: &str, words: &str, out: &Path) {
     let e = engine(dir, cache);
     call(&e, "refresh", Value::Null);
     let all = call(&e, "dicts", Value::Null);
     let from: HashMap<&str, &str> = all.as_array().unwrap().iter().map(|d| (d["id"].as_str().unwrap(), d["from"].as_str().unwrap_or(""))).collect();
+    let whole = wholes(cache);
     let text = std::fs::read_to_string(words).unwrap();
     let asked: Vec<(&str, &str)> = text.lines().filter_map(|l| l.split_once('\t')).map(|(l, w)| (l, w.split('\t').next().unwrap())).collect();
     let (next, to) = (AtomicUsize::new(0), Mutex::new(BufWriter::new(File::create(out).unwrap())));
@@ -769,13 +775,17 @@ fn shown(dir: &str, cache: &str, words: &str, out: &Path) {
             s.spawn(|| {
                 while let Some((lang, word)) = asked.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let found = call(&e, "lookup", json!({ "word": word }));
-                    let of: Vec<Value> = found["dicts"].as_array().into_iter().flatten().filter(|d| from.get(d["id"].as_str().unwrap()) == Some(lang)).map(|d| json!({ "id": d["id"], "word": d["word"] })).collect();
+                    let of: Vec<Value> = found["dicts"].as_array().into_iter().flatten().filter(|d| from.get(d["id"].as_str().unwrap()) == Some(lang) || whole.contains(d["id"].as_str().unwrap())).map(|d| json!({ "id": d["id"], "word": d["word"] })).collect();
                     let mut lines = String::new();
                     let mut likely = Value::Null;
                     for web in [true, false] {
                         let all = call(&e, "related_all", json!({ "of": of, "web": web }));
+                        if web && !all["langs"].as_array().unwrap().iter().any(|l| l["lang"] == **lang) {
+                            continue;
+                        }
                         for g in all["groups"].as_array().into_iter().flatten() {
-                            for p in g["parts"].as_array().unwrap() {
+                            // A dictionary of all languages may have the word in others too.
+                            for p in g["parts"].as_array().unwrap().iter().filter(|p| p["lang"].as_str().is_none_or(|l| l == *lang)) {
                                 let place = match (g["kind"].as_str().unwrap(), p["by"].as_str().unwrap()) {
                                     ("family", _) if !web => "old",
                                     ("family", "?") | ("maybe", "family") => "maybe",

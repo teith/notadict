@@ -2,6 +2,7 @@
 //! dictionaries that have the word tell which of these can be opened and how they are written.
 
 use super::*;
+use super::whole::{Page, Told};
 use crate::{fold_marks, has_letter_marks, related::{syllables, web::{Alike, Near, SURE}}};
 
 /// Words that are [`SURE`] stand in the list. With so many of them there is enough to read.
@@ -44,14 +45,19 @@ pub(super) fn key(lang: &str, word: &str) -> String {
 }
 
 impl Asked {
-    /// The same as a dictionary of this language, which may be that of its translations.
-    fn of_language(&self, lang: &str) -> Asked {
+    /// The same as a dictionary of this language, which may be that of its translations. `page`: what one of all languages has for the word.
+    fn of_language(&self, lang: &str, page: Option<&Page>) -> Asked {
         let mut own = self.clone();
         if own.from != lang {
             let from = std::mem::replace(&mut own.from, lang.to_string());
             if own.to == lang {
                 own.to = from;
             }
+        }
+        if let Some(page) = page {
+            own.to = page.to().into();
+            page.about.iter().for_each(|about| own.keys[1] = about.clone());
+            page.only(&mut own.groups, lang);
         }
         own
     }
@@ -173,12 +179,13 @@ impl Engine {
     /// "gift" and "Gift" of both.
     pub(in crate::engine::related) fn by_language(&self, answers: Vec<Asked>) -> Vec<(String, Vec<Asked>)> {
         let notes = self.notes();
-        let ids: Vec<&str> = answers.iter().map(|a| &a.id[..]).collect();
-        let langs: Vec<&str> = notes.langs_of(&ids).into_iter().map(|l| l.0).collect();
+        let told = self.tongues_of(&notes, &answers);
+        let langs: Vec<&str> = told.langs.iter().map(|l| l.0).collect();
         let mut asked: HashMap<(usize, &str), bool> = HashMap::new();
-        let of: Vec<Vec<usize>> = answers.iter().map(|a| {
-            let all: Vec<usize> = (0..langs.len()).filter(|l| notes.has(langs[*l], &a.id)).collect();
-            let Some(word) = a.shown.as_deref().filter(|_| all.len() > 1) else { return all };
+        let of: Vec<Vec<usize>> = answers.iter().zip(&told.of).map(|(a, own)| {
+            let all: Vec<usize> = (0..langs.len()).filter(|l| own.0.contains(&langs[*l])).collect();
+            // One of all languages has said that itself.
+            let Some(word) = a.shown.as_deref().filter(|_| all.len() > 1 && own.1.is_none()) else { return all };
             let knows = |l: &usize| *asked.entry((*l, word)).or_insert_with(|| self.web_of(langs[*l]).is_some_and(|w| w.number(&key(langs[*l], word)).is_some()));
             let own: Vec<usize> = all.iter().copied().filter(knows).collect();
             if own.is_empty() { all[..1].to_vec() } else { own }
@@ -188,13 +195,35 @@ impl Engine {
         most.sort_by_key(|l| std::cmp::Reverse(l.0));
         let Some(&(first, _)) = most.first() else { return vec![(String::new(), answers)] };
         most.retain(|l| l.0 as f32 >= first as f32 * OTHERS);
+        self.with_most_relatives(&mut most, &told, &answers);
         most.truncate(LANGUAGES);
         // One that no web has yet may say its language itself.
         let new = |a: &Asked| most.iter().position(|l| langs[l.1] == a.from).unwrap_or(0);
         most.iter().enumerate().map(|(i, (_, l))| {
-            let there = answers.iter().zip(&of).filter(|(a, of)| of.contains(l) || of.is_empty() && new(a) == i);
-            (langs[*l].to_string(), there.map(|(a, _)| a.of_language(langs[*l])).collect())
+            let there = answers.iter().zip(&of).zip(&told.of).filter(|((a, of), _)| of.contains(l) || of.is_empty() && new(a) == i);
+            (langs[*l].to_string(), there.map(|((a, _), (_, page))| a.of_language(langs[*l], page.as_ref())).collect())
         }).collect()
+    }
+    /// A whole Wiktionary has "amor" in ten languages. Where nothing else tells which of them matter to a reader, those come first whose webs
+    /// have the most relatives for it. `most`: how many dictionaries have the word in a language, and its place among all.
+    fn with_most_relatives(&self, most: &mut [(usize, usize)], told: &Told, answers: &[Asked]) {
+        /// So many are looked at.
+        const LOOKED: usize = 8;
+        let rank = |l: &(usize, usize)| (l.0, told.langs[l.1].1);
+        if most.len() <= LANGUAGES {
+            return;
+        }
+        let Some(word) = told.of.iter().zip(answers).find_map(|(o, a)| o.1.as_ref().map(|p| p.about.clone().unwrap_or_else(|| a.about()))) else { return };
+        let last = rank(&most[LANGUAGES - 1]);
+        let (from, to) = (most.partition_point(|l| rank(l) > last), most.partition_point(|l| rank(l) >= last));
+        let some = &mut most[from..to.min(from + LOOKED)];
+        let mut all: Vec<(f32, (usize, usize))> = some.iter().map(|l| {
+            let lang = told.langs[l.1].0;
+            let kin = self.web_of(lang).and_then(|w| w.kin(w.main(&key(lang, &word))?)).unwrap_or_default();
+            (kin.iter().map(|r| r.1).filter(|p| *p >= 0.5).sum(), *l)
+        }).collect();
+        all.sort_by(|a, b| b.0.total_cmp(&a.0));
+        some.iter_mut().zip(all).for_each(|(l, x)| *l = x.1);
     }
     /// The lists of the dictionaries of one language with what the web of it knows. As they are where that does not have the word. `langs`: all that
     /// have it, those first that most dictionaries are of, `names`: what these call the meanings, `reads`: the language that the reader likes best

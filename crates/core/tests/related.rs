@@ -3,7 +3,7 @@
 use dict_core::{Engine, Error, Look, ReadAt, Result, Source, Store, Vfs};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::{atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, Arc, Mutex},
 };
 
@@ -1427,6 +1427,53 @@ fn a_word_of_several_languages() {
     assert_eq!(all("blachten")["langs"], json!([{ "lang": "de", "word": "blachten" }, { "lang": "da", "word": "blachten" }]));
     assert_eq!(ask("blachten"), [of("de", "ausblachten beblachten verblachten"), of("da", "beblachten forblachten udblachten")]);
     assert_eq!(ask("verblachten"), [of("-", "ausblachten beblachten blachten")]);
+}
+
+/// A whole Wiktionary: words of all languages in one dictionary, and their articles say of which. Each language gets a web of its own out of it.
+#[test]
+fn one_dictionary_of_all_languages() {
+    let roots: Vec<String> = "bl br d f fl g gr h k kl kr l m n p pf r s schl schn schr st str t tr w z".split(' ').flat_map(|a| "acht eld ing ock und ehr irb olf ust att".split(' ').map(move |b| format!("{a}{b}"))).collect();
+    let mut pages: BTreeMap<String, String> = BTreeMap::new();
+    let mut page = |word: String, lang: &str, text: String| *pages.entry(word.clone()).or_default() += &format!("<h2>{word} ({lang})</h2><h3>Verb</h3>{text}");
+    let syns = |i: usize, j: usize, words: &str| if (i, j) == (0, 0) { format!("<p><b>Synonyme:</b> {}</p>", words.split(' ').map(|w| format!("<a href=\"{w}\">{w}</a>")).collect::<Vec<_>>().join(", ")) } else { String::new() };
+    for (i, root) in roots.iter().enumerate() {
+        for (j, start) in ["", "be", "ver", "aus"].iter().enumerate() {
+            page(format!("{start}{root}en"), "Deutsch", format!("<ol><li>Bedeutung{i}x{j} und das ist es</li><li>Sinn{i}</li></ol>{}", syns(i, j, "vergrehren")));
+        }
+        for (j, start) in ["", "be", "for", "ud"].iter().enumerate() {
+            page(format!("{start}{root}en"), "Dänisch", format!("<ol><li>etwas{i}x{j} und nicht mehr</li><li>Ding{i}</li></ol>{}", syns(i, j, "forgrehren udgrehren")));
+        }
+    }
+    // Most words are of a language that has nothing of all this.
+    let letters = |n: usize| (0..4).map(|k| char::from_u32('α' as u32 + (n / 24usize.pow(k) % 24) as u32).unwrap().to_string() + "ο").collect::<String>();
+    (0..19_000).for_each(|n| page(letters(n), "Neugriechisch", format!("<ol><li>Nummer{n}</li></ol>")));
+    let link = |word: &str| format!("<a href=\"{word}\">{word}</a>");
+    pages.insert("blachtens".into(), link("blachten"));
+    pages.insert("udblachtens".into(), link("udblachten"));
+    let words: Vec<(String, String, Vec<&str>)> = pages.into_iter().map(|(word, html)| (word, html, vec![])).collect();
+    let book = stardict("Little Wiktionary", &words).ready();
+    woven(&book.engine);
+    let made: BTreeSet<String> = book.store.names().into_iter().filter(|n| n.ends_with(".web")).collect();
+    assert_eq!(made.into_iter().collect::<Vec<_>>(), ["web-da.web", "web-de.web", "web-el.web"]);
+    let all = |word: &str| book.engine.call("related_all", &json!({ "of": [{ "id": book.id, "word": word }], "web": true })).unwrap();
+    // Words with the same root, by languages.
+    let ask = |word: &str| {
+        let all = all(word);
+        let parts = all["groups"].as_array().unwrap().iter().filter(|g| g["kind"] == "family").flat_map(|g| g["parts"].as_array().unwrap());
+        let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for p in parts {
+            let words = p["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).filter(|w| w.contains("blacht"));
+            out.entry(p["lang"].as_str().unwrap_or("-").to_string()).or_default().extend(words);
+        }
+        out.into_iter().map(|(lang, words)| format!("{lang}: {}", words.into_iter().collect::<Vec<_>>().join(" "))).collect::<Vec<_>>()
+    };
+    assert_eq!(ask("blachten"), ["da: beblachten forblachten udblachten", "de: ausblachten beblachten verblachten"]);
+    assert_eq!((ask("verblachten"), ask("udblachten")), (vec!["-: ausblachten beblachten blachten".to_string()], vec!["-: beblachten blachten forblachten".to_string()]));
+    // Pages that only lead to a word have what that has.
+    assert_eq!(ask("udblachtens"), ["-: beblachten blachten forblachten"]);
+    // The article has synonyms of both languages.
+    let syn = |word: &str| all(word)["groups"].as_array().unwrap().iter().filter(|g| g["kind"] == "syn").flat_map(|g| g["parts"].as_array().unwrap()).map(|p| format!("{} {}", p["lang"].as_str().unwrap_or("-"), p["words"])).collect::<Vec<_>>();
+    assert_eq!(syn("blachten"), [r#"da ["forgrehren","udgrehren"]"#, r#"de ["vergrehren"]"#]);
 }
 
 /// "Beblachten (1)" and "beblachten (2)" are one word for the web, and it stands in the list once, as a dictionary has it.

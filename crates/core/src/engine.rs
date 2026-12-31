@@ -504,7 +504,7 @@ fn purpose(kind: &str) -> Option<&'static str> {
         "words" | "inner" | "files" => Some("words"),
         "kin" | "ties" | "tiesat" | "tries" => Some("related"),
         "texts" | "text" | "list" => Some("texts"),
-        "from" | "signs" => Some("web"),
+        "from" | "signs" | "langs" => Some("web"),
         _ => None,
     }
 }

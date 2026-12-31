@@ -15,6 +15,7 @@
 #include "../trees.hpp"
 #include <array>
 #include <atomic>
+#include <cstdlib>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
@@ -59,8 +60,8 @@ const map<string, float> LARGE = {{"lists", 30}, {"voices", 30}, {BOOKS, 10}};
 /// Pairs of a language that teach, those of the test apart, and what all of them count for at most.
 const size_t PAIRS = 9000;
 const double WEIGHT = 8000;
-/// So many times as much all sheets of a few dictionaries teach together.
-const size_t SMALL = 2;
+/// So many times as much all sheets of a few dictionaries teach together. 0: they teach nothing.
+const double SMALL = getenv("SMALL") ? atof(getenv("SMALL")) : 2;
 const size_t FOLDS = 8;
 
 template <class T> static vector<T> file(const string& path) {
@@ -250,6 +251,9 @@ struct Step {
         array<double, 4> sum{};
         const array<double, 7> bands = {.95, .9, .85, .8, .65, .5, .2};
         array<array<double, 2>, 7> right{};
+        // What a reader would see: how many are right from a belief on, and how many of the relatives are there.
+        const array<double, 3> limits = {.95, .8, .65};
+        array<array<double, 3>, 3> seen_right{};
         size_t n = 0;
         printf("%s, %s dictionaries: strangers in %% among as many pairs as hold 50/70/85/95 %% of the relatives\n  ", what,
                size.empty()  ? "all"
@@ -285,9 +289,17 @@ struct Step {
             }
             for (size_t b = 0; b < bands.size(); b++)
                 if (own[b][0] >= 10) right[b][0]++, right[b][1] += own[b][1] / own[b][0];
+            for (size_t l = 0; l < limits.size(); l++) {
+                double all = 0, good = 0;
+                for (size_t b = 0; b < bands.size() && bands[b] >= limits[l]; b++) all += own[b][0], good += own[b][1];
+                if (all) seen_right[l][0]++, seen_right[l][1] += good / all;
+                seen_right[l][2] += good / akin;
+            }
         }
         printf("%smean of %zu sheets %.2f/%.2f/%.2f/%.2f; right by belief", size.empty() ? "\n  " : "", n, sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n);
         for (size_t b = 0; b < bands.size(); b++) printf(" %g: %.1f", bands[b], 100 * right[b][1] / right[b][0]);
+        printf("; from");
+        for (size_t l = 0; l < limits.size(); l++) printf(" %g on %.1f right with %.1f of the relatives", limits[l], 100 * seen_right[l][1] / seen_right[l][0], 100 * seen_right[l][2] / n);
         printf("\n");
         fflush(stdout);
     }

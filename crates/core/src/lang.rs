@@ -117,6 +117,12 @@ pub fn in_text(words: &[&str]) -> Option<&'static str> {
     let last = named(&words.last().filter(|w| w.chars().count() > 3).map(|_| words.join(" "))?).pop()?;
     Some(last.code).filter(|c| !c.is_empty())
 }
+/// The language that a text names and nothing else: "Old English", "Norwegian Bokmål", but not "English literature".
+pub fn exactly(text: &str) -> Option<&'static str> {
+    let all = named(text);
+    let code = all.first()?.code;
+    (!code.is_empty() && all.len() <= 2 && all.iter().all(|n| n.code == code)).then_some(code)
+}
 /// Languages that a name cut short may stand for: "Engl.", "нем.", "G.".
 pub fn short(name: &str) -> Vec<&'static str> {
     let (name, all) = (fold(name).replace(' ', ""), names());

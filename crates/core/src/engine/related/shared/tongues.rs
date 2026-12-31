@@ -164,7 +164,7 @@ fn side(one: &mut Along, two: &mut Along, key: u64) -> f32 {
     (((a - ALONE * b).max(0.0) - (b - ALONE * a).max(0.0)) * 10.0).clamp(-1.0, 1.0)
 }
 /// The key of a headword as others know it.
-fn key(fold: &str) -> Option<u64> {
+pub(super) fn key(fold: &str) -> Option<u64> {
     letters(bare(fold)).map(|_| text(Space::Said, bare(fold)))
 }
 fn mask(n: usize, of: impl Iterator<Item = usize>) -> Option<Arc<Vec<u64>>> {
@@ -173,13 +173,26 @@ fn mask(n: usize, of: impl Iterator<Item = usize>) -> Option<Arc<Vec<u64>>> {
     Some(Arc::new(bits))
 }
 impl Of {
+    /// A dictionary with the languages that it names itself.
+    pub(super) fn new(info: Info, live: Arc<Live>) -> Of {
+        let (from, to) = (info.meta.from.clone(), info.meta.to.clone());
+        Of { told: from.is_empty(), info, live, from, to, weight: 1.0, shift: 0, only: None, level: 0, links: Default::default() }
+    }
     /// Whether an entry is of the language that this one is taken for.
     pub(super) fn has(&self, entry: u32) -> bool {
         self.only.as_ref().is_none_or(|o| forms::has(o, entry))
     }
+    /// Whether an entry has nothing but a link to another one.
+    pub(super) fn leads(&self, entry: u32) -> bool {
+        !self.links.is_empty() && self.links.binary_search_by_key(&entry, |l| l.0).is_ok()
+    }
+    /// How much of the dictionary that is.
+    pub(super) fn part_of(&self) -> f64 {
+        self.only.as_ref().map_or(1.0, |o| o.iter().map(|b| b.count_ones() as f64).sum::<f64>() / self.live.words().count.max(1) as f64)
+    }
     /// The same dictionary, or the entries of it that are of one language.
-    fn part(&self, from: &str, to: &str, only: Option<Arc<Vec<u64>>>) -> Of {
-        Of { info: self.info.clone(), live: self.live.clone(), from: from.into(), to: to.into(), weight: self.weight, shift: self.shift, told: false, only }
+    pub(super) fn part(&self, from: &str, to: &str, only: Option<Arc<Vec<u64>>>) -> Of {
+        Of { info: self.info.clone(), live: self.live.clone(), from: from.into(), to: to.into(), weight: self.weight, shift: self.shift, told: false, only, level: 0, links: Default::default() }
     }
 }
 
@@ -198,9 +211,14 @@ impl Engine {
     /// knob `languages` all are looked at, to see how often it is right.
     pub(super) fn tell_languages(&self, dicts: &mut Vec<Of>, threads: usize) {
         let all = net::knob("languages", 0.0) > 0.0;
+        // Those that say of each word what language it is of know the most.
+        let sure = self.by_sections(dicts, PART);
         self.by_common_words(dicts, false, all, threads);
         let words: Vec<Vec<u64>> = each(threads, dicts.len(), |i| {
             let mut keys = Vec::new();
+            if dicts[i].only.is_some() {
+                return keys;
+            }
             let read = dicts[i].live.words().walk(0, |_, e| {
                 keys.extend(key(e.fold).filter(|k| k % PART == 0));
                 true
@@ -210,7 +228,7 @@ impl Engine {
         // What their articles say, but not of those that explain a language in itself.
         let said: Vec<Vec<u64>> = each(threads, dicts.len(), |i| {
             let mut keys = Vec::new();
-            if all || dicts[i].from.is_empty() || dicts[i].from != dicts[i].to {
+            if dicts[i].only.is_none() && (all || dicts[i].from.is_empty() || dicts[i].from != dicts[i].to) {
                 let _ = self.heard(&dicts[i], &[], &mut |text, _, note| keys.extend(note.filter(|_| text % PART == 0).map(|_| text)));
             }
             once(keys)
@@ -221,12 +239,12 @@ impl Engine {
             differ && words[i].len() >= 20 && shared(&words[i], &said[i]) as f32 >= least * words[i].len() as f32
         }).collect();
         done(&format!("{} dictionaries have their own headwords among their translations", both.iter().filter(|b| **b).count()));
-        self.names_of(dicts, &words, &said, &mut both, &[], all, threads);
+        self.names_of(dicts, &words, &said, &mut both, &sure, all, threads);
         // Others may know that too, where the articles do not show it. `guessed`: nothing but that tells what it translates to.
         let mut guessed = vec![false; dicts.len()];
         if least < 1.0 {
             let names = names(dicts);
-            let known = known_of(&names, dicts, &words, &both, &[]);
+            let known = known_of(&names, dicts, &words, &both, &sure);
             let second = each(threads, dicts.len(), |i| {
                 let own = names.iter().position(|n| *n == dicts[i].from).filter(|_| !both[i] && words[i].len() >= 20)?;
                 let votes = known.votes(&words[i], Some(own));
@@ -252,7 +270,7 @@ impl Engine {
         let some = threads.clamp(1, 3);
         let parted = each(some, two.len(), |j| self.parted(&dicts[two[j]], guessed[two[j]], &known, (threads / some).max(1)));
         drop(known);
-        let mut more = Vec::new();
+        let mut more = sure;
         for (i, parts) in two.into_iter().zip(parted) {
             both[i] = false;
             let mut parts = parts.into_iter().flatten();

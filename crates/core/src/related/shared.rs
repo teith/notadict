@@ -231,6 +231,16 @@ pub fn plain(letters: &[u16]) -> String {
     }
     String::from_utf16_lossy(&out)
 }
+/// "Flexion:ziehen" and "Template:happy" are pages of a wiki, but no words.
+pub fn is_page(word: &str) -> bool {
+    word.split_once(':').is_some_and(|(kind, name)| kind.chars().count() > 3 && kind.chars().all(char::is_alphabetic) && name.starts_with(|c: char| c.is_alphanumeric() || c == '-'))
+}
+/// "Забытьtransitive": a note of the dictionary that was glued to its word. Single letters of another alphabet are there on purpose.
+fn is_glued(word: &[u16]) -> bool {
+    const NOTE: usize = 4;
+    let latin = |c: &u16| matches!(c, 0x61..=0x7a);
+    word.iter().any(|c| matches!(c, 0x370..=0x10ff)) && word.chunk_by(|a, b| latin(a) == latin(b)).any(|run| run.len() >= NOTE && latin(&run[0]))
+}
 /// Whether a word may be one of a language by its signs. In files that were read with a wrong encoding once, Japanese and Chinese words
 /// consist of Korean syllables, or of these and other signs together.
 pub fn fits(lang: &str, word: &[u16]) -> bool {
@@ -245,7 +255,7 @@ pub fn fits(lang: &str, word: &[u16]) -> bool {
         "ja" | "jpn" => !korean && !other,
         "zh" | "zho" => !korean && !other && !kana,
         "ko" | "kor" => !other && !kana && !(han && korean),
-        _ => !han && !korean && !kana,
+        _ => !han && !korean && !kana && !(other && is_glued(word)),
     }
 }
 /// Whether a word is another one in the files of the dictionaries, which know neither the marks that are letters nor those of Vietnamese.

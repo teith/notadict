@@ -38,10 +38,7 @@ impl Engine {
     /// Writes lines of a language, a word, another language, a word, and how many dictionaries translate the one by the other: `most` for each
     /// two languages at most. A translation counts if some dictionary has it as a word of its language.
     pub(in crate::engine) fn translations(&self, out: &str, most: usize, threads: usize) -> Result<Value> {
-        let mut dicts: Vec<Of> = self.active().into_iter().filter(|(info, _)| info.words < MOST && self.complete(info)).map(|(info, live)| {
-            let (from, to) = (info.meta.from.clone(), info.meta.to.clone());
-            Of { told: from.is_empty(), info, live, from, to, weight: 1.0, shift: 0, only: None }
-        }).collect();
+        let mut dicts: Vec<Of> = self.active().into_iter().filter(|(info, _)| info.words < MOST && self.complete(info)).map(|(info, live)| Of::new(info, live)).collect();
         self.tell_languages(&mut dicts, threads);
         let mut all: BTreeMap<[&str; 2], Sample> = BTreeMap::new();
         for to in dicts.iter().filter(|d| !d.from.is_empty() && d.from != d.to).map(|d| &d.to[..]).collect::<BTreeSet<_>>() {

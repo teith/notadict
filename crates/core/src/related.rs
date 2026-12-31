@@ -24,6 +24,7 @@ pub mod radicals;
 pub mod roots;
 pub mod same;
 pub mod says;
+pub mod sections;
 pub mod shared;
 pub mod signs;
 pub mod stretch;

@@ -591,7 +591,7 @@ impl Engine {
 
     fn remove_related(&self, info: &Info) {
         self.close_related(info);
-        ["kin", "ties", "tiesat", "from", "signs"].iter().for_each(|k| self.store.remove(&Self::cache_name(info, k)));
+        ["kin", "ties", "tiesat", "from", "signs", "langs"].iter().for_each(|k| self.store.remove(&Self::cache_name(info, k)));
         for name in (0..).map(|i| Self::cache_name(info, &format!("ties{i}"))) {
             if self.store.get(&name).is_none() {
                 break;
@@ -1332,8 +1332,7 @@ impl Forms {
 
 /// The text of the first bytes of an article, and whether that is all of it.
 fn beginning(html: &str, most: usize) -> (String, bool) {
-    // Formats that know the headwords put them above the text.
-    let html = html.strip_prefix("<div class=\"heads\">").and_then(|h| h.split_once("</div>")).map_or(html, |h| h.1);
+    let html = rel::sections::body(html);
     let mut end = html.len().min(most);
     while !html.is_char_boundary(end) {
         end -= 1;
@@ -2679,9 +2678,7 @@ impl Near<'_> {
                 looked < 5000 && found.len() < 600
             })?;
         }
-        // "Template:happy" is a page of a wiki, but no word.
-        let page = |w: &str| w.split_once(':').is_some_and(|(kind, name)| kind.chars().count() > 3 && kind.chars().all(char::is_alphabetic) && name.starts_with(char::is_alphanumeric));
-        found.retain(|f| !page(&f.1));
+        found.retain(|f| !rel::shared::is_page(&f.1));
         // "Voilé, ée" and "Bank, die" are words with their grammar.
         found.retain(|f| f.1.split_once(", ").is_none_or(|(_, end)| end.chars().filter(|c| c.is_alphabetic()).count() > 4 || end.contains(' ')));
         found.sort_by_cached_key(|f| (f.0.split(' ').count(), f.0.chars().count(), f.0.clone()));

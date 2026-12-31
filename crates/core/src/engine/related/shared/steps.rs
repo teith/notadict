@@ -4,6 +4,7 @@
 
 use super::*;
 use super::stated::{self, Book};
+use super::whole::{self, Pages};
 use crate::crew::cores;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -47,12 +48,9 @@ pub(super) struct Notes {
     short: BTreeMap<String, u64>,
 }
 impl Notes {
-    /// Languages with a web that some of these dictionaries have words of, with the most of them first, and how many.
-    pub(super) fn langs_of(&self, ids: &[&str]) -> Vec<(&str, usize)> {
-        let count = |l: &Lang| ids.iter().filter(|id| l.own.contains(**id)).count();
-        let mut all: Vec<(&str, usize)> = self.langs.iter().filter(|l| l.1.made).map(|(name, l)| (&name[..], count(l))).filter(|l| l.1 > 0).collect();
-        all.sort_by_key(|l| std::cmp::Reverse(l.1));
-        all
+    /// The languages with a web that a dictionary has words of.
+    pub(super) fn of(&self, id: &str) -> Vec<&str> {
+        self.langs.iter().filter(|l| l.1.made && l.1.own.contains(id)).map(|l| &l.0[..]).collect()
     }
     /// How many dictionaries have words of a language.
     pub(super) fn many(&self, lang: &str) -> usize {
@@ -91,6 +89,11 @@ struct Work {
     langs: VecDeque<String>,
     akin: Akins,
     now: Option<Now>,
+    /// Dictionaries that may have words of all languages, by their places in the list, and the one whose headings are being read. When all of
+    /// them are, the languages are told.
+    heads: VecDeque<usize>,
+    pages: Option<(usize, Pages)>,
+    told: bool,
     /// Dictionaries that may state origins and are not read yet, by their places in the list, and the one that is being read.
     books: Vec<usize>,
     book: Option<(usize, Book)>,
@@ -104,11 +107,14 @@ pub(in crate::engine) struct State {
     open: Mutex<Option<Arc<Notes>>>,
     /// The ones asked last at the end.
     webs: Mutex<Vec<(String, Arc<Web>)>>,
+    pub(super) whole: whole::Open,
 }
 /// Webs that stay open.
 const OPEN: usize = 4;
 /// How much work it is to read a dictionary, where a web is 2.
 const BOOK: f64 = 0.3;
+/// Dictionaries are looked at one after another for so long in one step.
+const STEP: std::time::Duration = std::time::Duration::from_secs(1);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -172,6 +178,7 @@ impl Engine {
         let mut work = lock(&self.related.web.work);
         *work = None;
         lock(&self.related.web.webs).clear();
+        self.related.web.whole.clear();
         *lock(&self.related.web.open) = None;
         self.store.remove(NOTES);
         self.web_files().iter().for_each(|name| self.store.remove(name));
@@ -202,7 +209,8 @@ impl Engine {
         }
         let answer = |w: &Work| {
             let part = w.now.as_ref().map_or(0.0, |n| (n.at + 1 + (n.parts + 1) * n.first.is_some() as usize) as f64 / (2 * n.parts + 3) as f64)
-                + w.book.as_ref().map_or(0.0, |(_, b)| BOOK * b.part());
+                + w.book.as_ref().map_or(0.0, |(_, b)| BOOK * b.part())
+                + w.pages.as_ref().map_or(0.0, |(_, p)| BOOK * p.part());
             let lang = w.now.as_ref().map(|n| &n.lang).or(w.first.front()).or(w.langs.front()).filter(|l| !l.starts_with(OWN));
             json!({ "stage": "web", "done": ((w.done + part) / w.all).min(0.99), "lang": lang })
         };
@@ -273,6 +281,9 @@ impl Engine {
             let size = |kind: &str| self.store.size(&Self::cache_name(&d.info, kind));
             let texts = Some(size("says")).filter(|s| *s > 0).unwrap_or_else(|| (0..).map(|i| size(&format!("ties{i}"))).take_while(|s| *s > 0).sum());
             let words = if d.from == lang { self.open_files(&d.info, &d.live).map_or(0, |o| o.count as u64) } else { 0 };
+            // Of a dictionary of all languages only this part is of the language.
+            let part = |n: u64| (n as f64 * d.part_of()) as u64;
+            let (texts, words) = (part(texts), part(words));
             let [word, byte] = GUESS[!whole as usize];
             (texts, words * word + texts * byte, d)
         }).collect();
@@ -325,14 +336,22 @@ impl Engine {
     }
 
     fn weave_begin(&self, active: Vec<(Info, Arc<Live>)>, names: BTreeSet<String>, room: Option<u64>) -> Result<Work> {
-        let of = |(info, live): (Info, Arc<Live>)| {
-            let (from, to) = (info.meta.from.clone(), info.meta.to.clone());
-            Of { told: from.is_empty(), info, live, from, to, weight: 1.0, shift: 0, only: None }
-        };
-        let mut dicts: Vec<Of> = active.into_iter().map(of).collect();
-        let mut work = Work { names, dicts: vec![], first: Default::default(), langs: Default::default(), akin: Akins::new(), now: None, books: vec![], book: None, done: 0.0, all: 1.0 };
+        let dicts: Vec<Of> = active.into_iter().map(|(info, live)| Of::new(info, live)).collect();
+        let heads: VecDeque<usize> = (0..dicts.len()).filter(|i| self.is_unseen(&dicts[*i])).collect();
+        // Nobody knows yet how many webs it will be.
+        let all = 1.0 + dicts.len() as f64 + heads.len() as f64;
+        let mut work = Work { names, dicts, first: Default::default(), langs: Default::default(), akin: Akins::new(), now: None, heads, pages: None, told: false, books: vec![], book: None, done: 0.0, all };
+        if work.heads.is_empty() {
+            self.weave_told(&mut work, room)?;
+        }
+        Ok(work)
+    }
+    /// Tells of which languages the dictionaries are and what there is to do.
+    fn weave_told(&self, w: &mut Work, room: Option<u64>) -> Result<()> {
+        w.told = true;
+        let mut dicts = std::mem::take(&mut w.dicts);
         if !self.begins("languages")? {
-            return Ok(work);
+            return Ok(());
         }
         self.tell_languages(&mut dicts, threads());
         let notes = self.notes();
@@ -350,17 +369,57 @@ impl Engine {
         let langs: VecDeque<String> = need.into_iter().map(|n| n.1).collect();
         let near = |d: &Of| [(&d.from, &d.to), (&d.to, &d.from)].iter().any(|p| langs.contains(p.0) && !p.1.is_empty());
         let first: BTreeSet<&String> = dicts.iter().filter(|d| near(d)).flat_map(|d| [&d.from, &d.to]).filter(|l| dicts.iter().any(|d| d.from == **l)).collect();
-        work.first = first.into_iter().filter(|l| !l.is_empty()).cloned().collect();
-        work.books = (0..dicts.len()).filter(|i| langs.contains(&dicts[*i].from) && self.is_unread(&dicts[*i])).collect();
-        work.all = 1.0 + work.first.len() as f64 + 2.0 * langs.len() as f64 + BOOK * work.books.len() as f64;
-        work.done = 1.0;
-        (work.langs, work.dicts) = (langs, dicts);
-        Ok(work)
+        w.first = first.into_iter().filter(|l| !l.is_empty()).cloned().collect();
+        w.books = (0..dicts.len()).filter(|i| langs.contains(&dicts[*i].from) && self.is_unread(&dicts[*i])).collect();
+        w.done += 1.0;
+        w.all = w.done + w.first.len() as f64 + 2.0 * langs.len() as f64 + BOOK * w.books.len() as f64;
+        (w.langs, w.dicts) = (langs, dicts);
+        Ok(())
+    }
+    /// Looks for dictionaries of all languages and reads their headings, as long as there are some.
+    fn weave_heads(&self, w: &mut Work, threads: usize) -> Result<()> {
+        if let Some((i, pages)) = &mut w.pages {
+            let more = self.read_pages(&w.dicts[*i], pages, threads);
+            if !matches!(more, Ok(true)) {
+                if more.is_err() {
+                    self.is_ordinary(&w.dicts[*i])?;
+                }
+                (w.pages, w.done) = (None, w.done + BOOK);
+            }
+            return Ok(());
+        }
+        // Most are ordinary ones, and that is soon found.
+        let since = Instant::now();
+        while let Some(i) = w.heads.pop_front() {
+            let d = &w.dicts[i];
+            let pages = if self.begins(&whole::file_of(d))? { self.begin_pages(d).ok().flatten() } else { None };
+            w.done += 1.0;
+            match pages {
+                Some(pages) => {
+                    w.all += BOOK;
+                    w.pages = Some((i, pages));
+                    break;
+                }
+                None => self.is_ordinary(d)?,
+            }
+            if since.elapsed() >= STEP {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// Does the next piece and answers whether there was one.
     fn weave_on(&self, w: &mut Work, short: bool) -> Result<bool> {
         let threads = threads();
+        if !w.told {
+            if w.pages.is_none() && w.heads.is_empty() {
+                self.weave_told(w, self.spare())?;
+            } else {
+                self.weave_heads(w, threads)?;
+            }
+            return Ok(true);
+        }
         let [one, _, _, four, five, six, _] = Trees::own();
         if let Some(now) = &mut w.now {
             let (t, n) = (&now.ready.tongue, now.ready.tongue.words.len());

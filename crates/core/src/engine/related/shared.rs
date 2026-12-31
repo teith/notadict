@@ -34,6 +34,7 @@ mod stated;
 mod steps;
 mod tongues;
 mod translated;
+mod whole;
 mod why;
 
 pub(super) use answer::names_of_meanings;
@@ -74,6 +75,10 @@ struct Of {
     told: bool,
     /// The entries that are of that language, if not all are.
     only: Option<Arc<Vec<u64>>>,
+    /// Which headings of its articles name languages, where these have told of which entries that is so. 0 for all others.
+    level: u8,
+    /// Entries of it that have nothing but a link to another one, and that.
+    links: Arc<Vec<(u32, u32)>>,
 }
 /// What a dictionary says of the words of a language; `own`: it is one of that language, not one that leads there.
 struct Voiced {
@@ -160,6 +165,10 @@ fn bare(fold: &str) -> &str {
     let word = fold.strip_suffix(')').and_then(|f| f.rsplit_once('(')).filter(|(_, n)| number(n)).map(|(word, _)| word.trim_end());
     word.filter(|w| !w.is_empty()).unwrap_or_else(|| super::bare(fold))
 }
+/// The letters of a headword as the web of a language has them, if it may be a word of that. `fold`: the same word folded.
+fn headword(lang: &str, word: &str, fold: &str) -> Option<Vec<u16>> {
+    net::letters(bare(&net::headword(lang, word, fold))).filter(|w| net::fits(lang, w) && !net::is_page(word))
+}
 
 impl Engine {
     /// The words of a dictionary in order. `every`: those too whose entries only lead to others.
@@ -170,15 +179,13 @@ impl Engine {
         // Those that have another place in the order: "ß" is "ss", and the syllables of Korean come behind the signs of Chinese.
         let mut late: Vec<Vec<u16>> = Vec::new();
         index.walk(0, |n, e| {
-            if !(d.has(n) && (every || open.roots.mains.has(n))) {
+            if !(d.has(n) && (every || open.roots.mains.has(n) && !d.leads(n))) {
                 return true;
             }
-            let fold = &net::headword(&d.from, e.word, e.fold);
-            let fold = bare(fold);
-            if let Some(w) = net::letters(fold).filter(|w| net::fits(&d.from, w)) {
-                if fold.contains('ß') {
+            if let Some(w) = headword(&d.from, e.word, e.fold) {
+                if e.fold.contains('ß') {
                     late.push(w.clone());
-                    out.sharp.push((w, fold.to_string()));
+                    out.sharp.push((w, bare(e.fold).to_string()));
                 } else if out.words.is_empty() || out.words.get(out.words.len() - 1) < &w[..] {
                     out.words.push(&w);
                 } else if out.words.get(out.words.len() - 1) > &w[..] {
@@ -201,8 +208,7 @@ impl Engine {
         // What a file that cannot be read further has told so far is right.
         let _ = d.live.words().walk(0, |n, e| {
             if of(n) && d.has(n) {
-                let word = net::letters(bare(&net::headword(&d.from, e.word, e.fold))).filter(|w| net::fits(&d.from, w));
-                word.and_then(|w| t.by_hash(net::hashed(&w))).into_iter().for_each(|w| f(n, &e, w));
+                headword(&d.from, e.word, e.fold).and_then(|w| t.by_hash(net::hashed(&w))).into_iter().for_each(|w| f(n, &e, w));
             }
             true
         });
@@ -431,7 +437,19 @@ impl Engine {
     /// "resold" are there for the sake of "resell".
     fn led(&self, d: &Of, t: &Tongue) -> Option<Vec<(u32, u32)>> {
         let open = self.open_files(&d.info, &d.live)?;
-        let id = |e: &crate::index::Seen| net::letters(bare(&net::headword(&d.from, e.word, e.fold))).and_then(|w| t.by_hash(net::hashed(&w)));
+        let id = |e: &crate::index::Seen| headword(&d.from, e.word, e.fold).and_then(|w| t.by_hash(net::hashed(&w)));
+        let mut out = Vec::new();
+        // Pages of wikis that are nothing but a link.
+        let ends = once(d.links.iter().filter(|l| d.has(l.0)).flat_map(|l| [l.0, l.1]).collect());
+        if !ends.is_empty() {
+            let mut ids = vec![NONE; ends.len()];
+            d.live.words().walk(0, |n, e| {
+                ends.binary_search(&n).into_iter().for_each(|i| ids[i] = id(&e).unwrap_or(NONE));
+                true
+            }).ok()?;
+            let id = |n: u32| ends.binary_search(&n).map_or(NONE, |i| ids[i]);
+            out.extend(d.links.iter().map(|l| (id(l.0), id(l.1))).filter(|l| l.0 != NONE && l.1 != NONE && l.0 != l.1));
+        }
         let (mut others, mut mains) = (Vec::new(), Vec::new());
         d.live.words().walk(0, |n, e| {
             if d.has(n) && !open.roots.mains.has(n) {
@@ -439,19 +457,17 @@ impl Engine {
             }
             true
         }).ok()?;
-        if others.is_empty() {
-            return None;
-        }
         others.sort_unstable();
-        d.live.words().walk(0, |n, e| {
-            if d.has(n) && open.roots.mains.has(n) && others.binary_search_by_key(&e.loc, |o| o.0).is_ok() {
-                mains.push((e.loc, id(&e).unwrap_or(NONE)));
-            }
-            true
-        }).ok()?;
+        if !others.is_empty() {
+            d.live.words().walk(0, |n, e| {
+                if d.has(n) && open.roots.mains.has(n) && others.binary_search_by_key(&e.loc, |o| o.0).is_ok() {
+                    mains.push((e.loc, id(&e).unwrap_or(NONE)));
+                }
+                true
+            }).ok()?;
+        }
         mains.sort_unstable();
         mains.dedup();
-        let mut out = Vec::new();
         for run in others.chunk_by(|a, b| a.0 == b.0) {
             let mut of = mains[mains.partition_point(|m| m.0 < run[0].0)..].iter().take_while(|m| m.0 == run[0].0);
             if let (Some((_, main)), None) = (of.next(), of.next()) {
@@ -580,7 +596,7 @@ impl Engine {
             let (info, live) = self.live(d["id"].as_str()?).ok()?;
             let complete = info.words < MOST && self.complete(&info);
             let (from, to) = (name(&d["from"]), name(&d["to"]));
-            complete.then(|| Of { info, live, told: from.is_empty(), from, to, weight: d["weight"].as_f64().unwrap_or(1.0) as f32, shift: d["shift"].as_u64().unwrap_or(0) as u32, only: None })
+            complete.then(|| Of { info, live, told: from.is_empty(), from, to, weight: d["weight"].as_f64().unwrap_or(1.0) as f32, shift: d["shift"].as_u64().unwrap_or(0) as u32, only: None, level: 0, links: Default::default() })
         }).filter(|d| d.weight > 0.0).collect();
         let threads = args["threads"].as_u64().unwrap_or(4) as usize;
         let wanted: Vec<String> = args["langs"].as_array().into_iter().flatten().map(name).collect();
@@ -591,6 +607,7 @@ impl Engine {
             [out.name(lang), "all"].iter().find_map(|l| std::fs::read_to_string(dir.join(format!("{l}.{n}.txt"))).ok()).and_then(|t| Trees::read(&t))
         };
         let words = args["asked"].as_str().map_or(Ok(String::new()), std::fs::read_to_string)?;
+        self.look_for_languages(&dicts, threads);
         self.tell_languages(&mut dicts, threads);
         if let Some(asked) = args["who"].as_str() {
             who(&dicts, asked, threads);

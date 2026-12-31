@@ -2,7 +2,7 @@
 //! webs is made of files that are there already. See [`origins`].
 
 use super::*;
-use crate::related::{origins::{Stated, Told}, signs::{self, Roots}};
+use crate::related::{origins::{Stated, Told}, sections, signs::{self, Roots}};
 
 /// The ends of the names of such files. Where words may have signs of Chinese they hold these too, so a dictionary that was read before anybody
 /// looked for them is read once more.
@@ -37,7 +37,7 @@ impl Engine {
     }
     pub(super) fn begin_book(&self, d: &Of) -> Result<Book> {
         let mut places = Vec::new();
-        d.live.words().places(|n, loc| places.push((loc, n)))?;
+        d.live.words().places(|n, loc| if d.has(n) { places.push((loc, n)) })?;
         places.sort_unstable();
         places.dedup_by_key(|x| x.0);
         Ok(Book { places, at: 0, readers: vec![], signs: vec![] })
@@ -54,8 +54,9 @@ impl Engine {
         let read = share(threads, places.len(), 32, || (lock(&left).pop().unwrap_or_default(), vec![]), |(r, near), i| {
             let (loc, n) = places[i];
             let Ok(Some(e)) = words.get(n) else { return };
-            let Some(word) = net::letters(bare(&net::headword(&d.from, &e.word, &e.fold))) else { return };
+            let Some(word) = headword(&d.from, &e.word, &e.fold) else { return };
             if let Ok(Article::Html(html)) = dict.article(&e.word, loc) {
+                let html = if d.level > 0 { sections::only(&html, d.level, &d.from) } else { html };
                 let (head, text) = (net::plain(&word), crate::text::plain(&html));
                 near.extend(signed.then(|| signs::Near::new(&word, &head, &e.word, &text)).flatten());
                 if own {
@@ -122,9 +123,10 @@ fn of_web(lang: &str, head: &str) -> Vec<u16> {
 pub(super) fn file_of(d: &Of) -> String {
     Engine::cache_name(&d.info, KINDS[!signs::speaks(&d.from) as usize])
 }
-/// Dictionaries of one language state origins, and of some languages others too.
+/// Dictionaries of one language state origins, and of some languages others too. Whole Wiktionaries do that for the language that explains
+/// their words: for all others that gave no better lists.
 fn states(d: &Of) -> bool {
-    !d.from.is_empty() && d.only.is_none() && (d.from == d.to || signs::speaks(&d.from))
+    !d.from.is_empty() && (d.from == d.to && (d.only.is_none() || d.level > 0) || d.only.is_none() && signs::speaks(&d.from))
 }
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())

@@ -205,9 +205,8 @@ impl Engine {
         // Languages that say the most come first, and the rest is not asked where they are enough.
         known.sort_by_key(|(_, k)| std::cmp::Reverse((k.web.is_some(), k.texts.iter().map(|t| t.many).sum::<usize>())));
 
-        let ids: Vec<&str> = asked.iter().map(|a| &a.id[..]).collect();
         let notes = self.notes();
-        let langs = notes.langs_of(&ids);
+        let langs = self.tongues_of(&notes, &asked).langs;
         // And how likely each of them is there.
         let webs: Vec<(&str, String, Arc<Web>, HashMap<String, f32>)> = langs.iter().take(answer::LANGUAGES).filter_map(|l| {
             let (web, x) = (self.web_of(l.0)?, answer::key(l.0, &word));
