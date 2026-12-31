@@ -1280,8 +1280,11 @@ fn origins_are_read_once() {
     let words = |make: &dyn Fn(usize, String) -> String| roots.iter().enumerate().flat_map(|(i, root)| ["", "be", "ver", "aus"].map(|start| (i, format!("{start}{root}en")))).map(|(i, w)| make(i, w)).collect::<String>();
     let files = Mem::default();
     files.put("a.dsl", dsl("German", "English", &words(&|i, w| format!("{w}\n\t[m1][trn]meaning{i}[/trn][/m]\n"))).as_bytes()).unwrap();
-    // Of the roots that end alike each has an origin of its own.
-    let stated = |i: usize, w: String| format!("{w}\n\t[m1]ein Wort, das {} mit sich bringt [aus Gor{}um]. Es steht hier und da.[/m]\n", ["Haus", "Baum", "Tisch"][i % 3], roots[i].chars().rev().collect::<String>());
+    // Of the roots that end alike each has an origin of its own. The names of places stand in articles that have nothing to do with one another.
+    let stated = |i: usize, w: String| {
+        let [a, b] = [30, 29].map(|n| w.bytes().fold(7, |h, b| (h * 31 + b as usize) % 10_007) % n).map(|n| format!("{}{}", (b'a' + n as u8 % 5) as char, (b'a' + n as u8 / 5) as char));
+        format!("{w}\n\t[m1]ein Wort, das {} mit sich bringt [aus Gor{}um]. Es steht hier und da, bei Qu{a}hausen und in Wy{b}dorf.[/m]\n", ["Haus", "Baum", "Tisch"][i % 3], roots[i].chars().rev().collect::<String>())
+    };
     files.put("own.dsl", dsl("German", "German", &words(&stated)).as_bytes()).unwrap();
     let (files, store) = (Arc::new(files), Arc::new(Mem::default()));
     let engine = Engine::new(files.clone(), store.clone());

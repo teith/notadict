@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! magic | u32 of the head: words, dictionaries, bytes of the letters, of the rules, of the first words, of the texts, of
-//!         the rows, of the words of the same meaning, of the laws, of what origins change; families that these know
+//!         the rows, of the words of the same meaning, of the laws, of what origins change; families that these know, bytes of these
 //! letters: their number | u32 (letter, code) | f32 scores of two letters | f32 of gaps
 //! rules of forms: lines of what goes and what comes instead
 //! how roots change, packed, see [`Laws::write`]
@@ -19,8 +19,10 @@
 //!        why it is there, see [`Hints`]
 //! table and blocks of the words of the same meaning: how many each word has | how far they are from it | in how many
 //!        languages the two are one word, and whether a dictionary calls them synonyms | the number of the meaning
-//! table and blocks of what origins say of families, see [`Turned`]: with how many others of each | how far these are from one
-//!        another | how much more or less likely, from 128 on | what is to be added where only third words lead there
+//! what is stated of the origins of families, packed, see [`Turned`]: what comes of it if two have nothing in common, by how much is stated
+//!        of them | how much is of each close family, then of each wide one
+//! table and blocks of families with which it is not so: how many others each has | how far these are from one another | how much more or less
+//!        likely, from 128 on | what is to be added where only third words lead there
 //! words that only marks tell apart, packed, see [`Goes::write`]
 //! ```
 
@@ -31,19 +33,19 @@ use super::{
     laws::{Laws, Like},
     origins::{self, Origins, Side, Told, FAMILIES},
     same::Same,
-    shared::{has, likely, lists, put_var, shape, step, sure, var, Hints, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, FAMILY, LIKELY, NEW, UNSEEN},
+    shared::{fill, has, likely, lists, put_var, shape, step, sure, var, Hints, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, FAMILY, LIKELY, NEW, UNSEEN},
     twins::{Goes, Marks},
 };
 use crate::{bad, io::read_vec, Result, Source};
 use flate2::{read::DeflateDecoder, write::DeflateEncoder, Compression};
 use std::{
-    collections::HashMap,
+    collections::{hash_map::Entry, HashMap},
     io::{Read, Write},
     sync::Mutex,
 };
 
-const MAGIC: &[u8; 8] = b"DICTWEBA";
-const HEAD: u64 = 52;
+const MAGIC: &[u8; 8] = b"DICTWEBB";
+const HEAD: u64 = 56;
 /// Words in a block.
 const BLOCK: usize = 32;
 /// Set beside the number of languages if a dictionary calls two words synonyms, and beside how likely a relative is if an article has
@@ -83,18 +85,41 @@ impl Blocks {
 /// "leaves", and only their origins know better.
 #[derive(Default)]
 pub struct Turned {
-    /// The family of each word, from 1 on. Those of which nothing is known have none.
+    /// The family of each word, from 1 on. Those of which nothing is stated have none.
     of: Vec<u32>,
+    /// How much is stated of each close family, and of the wide one that its words are in.
+    sums: Vec<[u8; 2]>,
+    /// How much more or less likely two words are akin if their families have nothing in common, by the lesser ones of these: where they were
+    /// found by themselves, and where only third words lead from one to the other. In steps of the logarithm of the odds.
+    apart: Vec<[i8; 2]>,
     at: Vec<u32>,
-    /// For each family others, and how much more or less likely it is that their words are akin, as the logarithm of the odds in steps:
-    /// where they were found by themselves, and where only third words lead from one to the other.
+    /// For each family those behind it that have something in common with it, and what comes of that.
     all: Vec<(u32, [i8; 2])>,
 }
-/// Steps for a change by e, and what is no change.
-const TURN: f32 = 4.0;
+/// Steps for a change by e, and what makes no difference.
+const TURN: f32 = 8.0;
 const LITTLE: f32 = 0.35;
-/// Words that no way as good as this leads to are not in the list, so nothing has to speak against them.
+/// Words that no way as good as this leads to are hardly ever in the list, so nothing has to be known of them but what speaks for them.
 const SHOWN: f32 = 0.45;
+/// Steps for how much is stated of a family.
+const SUMS: usize = 32;
+const ROOT: f32 = 6.0;
+fn sum(stated: f32) -> u8 {
+    (stated.max(0.0).sqrt() * ROOT).round().clamp(1.0, SUMS as f32 - 1.0) as u8
+}
+fn stated(sum: usize) -> f32 {
+    (sum as f32 / ROOT).powi(2)
+}
+fn steps(by: [f32; 2]) -> [i8; 2] {
+    by.map(|x| (x * TURN).round().clamp(-120.0, 120.0) as i8)
+}
+fn odds(steps: [i8; 2]) -> [f32; 2] {
+    steps.map(|x| x as f32 / TURN)
+}
+/// Where it is said what comes of it if two families have nothing in common.
+fn apart(a: [u8; 2], b: [u8; 2]) -> usize {
+    a[0].min(b[0]) as usize * SUMS + a[1].min(b[1]) as usize
+}
 impl Turned {
     /// `rows` have to be marked. `trees`: those that weigh the origins of two families.
     pub fn find(t: &Tongue, rows: &Rows, told: Told, trees: &Trees, threads: usize) -> Turned {
@@ -105,6 +130,13 @@ impl Turned {
         let origins = Origins::new(t, told, [&families[0], &families[1]], threads);
         let close = &families[0];
         let first = |f: u32| close.words(f)[0];
+        let weigh = |x: &[f32; FAMILIES.len()]| [0.0, 1.0].map(|alone| trees.odds(&then(x, alone)));
+        let nothing: Vec<[i8; 2]> = fill(threads, SUMS * SUMS, |i| {
+            let mut x = [0.0; FAMILIES.len()];
+            (x[STATED], x[STATED + 1]) = (stated(i / SUMS), stated(i % SUMS));
+            steps(weigh(&x))
+        });
+        let sums = |f: u32| origins.stated(first(f)).map(sum);
         let new = || (Side::default(), Map::<f32>::default(), Vec::<(u32, bool)>::new());
         let (at, all) = lists(threads, close.len(), new, |(side, thirds, met), f, out: &mut Vec<(u32, [i8; 2])>| {
             let f = f as u32;
@@ -122,49 +154,57 @@ impl Turned {
                 }
             }
             for (m, p) in thirds.iter() {
-                met.extend(rows.of(*m as u32).take_while(|x| p * x.1 >= NEW).map(|x| (close.of[x.0 as usize], p * x.1 >= SHOWN)));
+                // As the file keeps them, some are a little more likely than they were.
+                met.extend(rows.of(*m as u32).take_while(|x| p * x.1 >= 0.95 * NEW).map(|x| (close.of[x.0 as usize], p * x.1 >= SHOWN)));
             }
             // The best way to each comes first.
             met.sort_unstable_by_key(|x| (x.0, !x.1));
             met.dedup_by_key(|x| x.0);
             origins.turn(side, first(f));
+            let own = sums(f);
             for (other, shown) in met.iter().filter(|o| o.0 != f && origins.knows(first(o.0))) {
                 let x = origins.of_families(side, first(*other));
-                let by = [0.0, 1.0].map(|alone| trees.odds(&then(&x, alone)));
-                if by.iter().any(|x| *x >= LITTLE || *shown && *x <= -LITTLE) {
-                    out.push((*other, by.map(|x| (x * TURN).round().clamp(-60.0, 60.0) as i8)));
+                if x[..STATED].iter().chain(&x[STATED + 2..]).all(|x| *x == 0.0) {
+                    continue;
+                }
+                let (by, none) = (weigh(&x), odds(nothing[apart(own, sums(*other))]));
+                if (0..2).any(|i| (by[i] - none[i]).abs() >= LITTLE && (*shown || by[i] >= LITTLE)) {
+                    out.push((*other, steps(by)));
                 }
             }
         });
-        // Only those have a number that need one.
-        let mut names = vec![0u32; close.len()];
-        let mut n = 0;
-        for w in &close.of {
-            let f = *w as usize;
-            if names[f] == 0 && at[f] < at[f + 1] {
-                n += 1;
-                names[f] = n;
+        // In the order of their first words, and only those that something is stated of.
+        let (mut names, mut order) = (vec![0u32; close.len()], Vec::new());
+        for f in &close.of {
+            if names[*f as usize] == 0 && origins.knows(first(*f)) {
+                order.push(*f);
+                names[*f as usize] = order.len() as u32;
             }
         }
-        let mut order: Vec<(u32, usize)> = names.iter().enumerate().filter(|x| *x.1 > 0).map(|(f, n)| (*n, f)).collect();
-        order.sort_unstable();
-        let mut turned = Turned { of: close.of.iter().map(|f| names[*f as usize]).collect(), at: vec![0], all: Vec::with_capacity(all.len()) };
-        for (_, f) in order {
-            let mut row: Vec<_> = all[at[f] as usize..at[f + 1] as usize].iter().map(|(o, by)| (names[*o as usize], *by)).collect();
-            row.sort_unstable();
-            turned.all.extend(row);
-            turned.at.push(turned.all.len() as u32);
+        // Most pairs were met from both sides.
+        let mut pairs: Vec<(u32, u32, [i8; 2])> = Vec::with_capacity(all.len());
+        for f in &order {
+            let own = names[*f as usize];
+            pairs.extend(all[at[*f as usize] as usize..at[*f as usize + 1] as usize].iter().map(|(o, by)| (own.min(names[*o as usize]), own.max(names[*o as usize]), *by)));
         }
-        turned
+        drop(all);
+        pairs.sort_unstable();
+        pairs.dedup_by_key(|x| (x.0, x.1));
+        let mut at = vec![0u32; order.len() + 1];
+        pairs.iter().for_each(|x| at[x.0 as usize] += 1);
+        (0..order.len()).for_each(|i| at[i + 1] += at[i]);
+        Turned { of: close.of.iter().map(|f| names[*f as usize]).collect(), sums: order.iter().map(|f| sums(*f)).collect(), apart: nothing, at, all: pairs.into_iter().map(|x| (x.1, x.2)).collect() }
     }
-    /// How many families it knows, and how many pairs of them.
+    /// How many families it knows, and how many pairs of them that have something in common.
     pub fn len(&self) -> (usize, usize) {
-        (self.at.len().max(1) - 1, self.all.len())
+        (self.sums.len(), self.all.len())
     }
     fn row(&self, family: usize) -> &[(u32, [i8; 2])] {
         &self.all[self.at[family] as usize..self.at[family + 1] as usize]
     }
 }
+/// Where [`FAMILIES`] has how much is stated of them.
+const STATED: usize = 7;
 /// What these trees get: [`FAMILIES`], and whether only third words lead from one word to the other.
 fn then(x: &[f32; FAMILIES.len()], alone: f32) -> [f32; FAMILIES.len() + 1] {
     let mut out = [alone; FAMILIES.len() + 1];
@@ -238,7 +278,7 @@ pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), laws
         }
         alike.add(&columns);
     }
-    let families = turned.at.len().max(1) - 1;
+    let families = turned.sums.len();
     for from in (0..families).step_by(BLOCK) {
         let mut columns: [Vec<u8>; 4] = Default::default();
         for f in from..(from + BLOCK).min(families) {
@@ -249,7 +289,7 @@ pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), laws
                 last = *other;
                 // The second one is nearly the same.
                 columns[2].push((by[0] as u8).wrapping_add(128));
-                columns[3].push((by[1] - by[0]) as u8);
+                columns[3].push(by[1].wrapping_sub(by[0]) as u8);
             }
         }
         turns.add(&columns);
@@ -259,7 +299,13 @@ pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), laws
     let mut z = DeflateEncoder::new(Vec::new(), Compression::new(6));
     z.write_all(laws.write().as_bytes()).unwrap();
     let laws = z.finish().unwrap();
-    [words.len(), t.dicts() as usize, letters.len(), rules.len(), firsts.len(), texts.len(), kin.len(), alike.len(), laws.len(), turns.len(), families].iter().for_each(|n| out.extend((*n as u32).to_le_bytes()));
+    let mut z = DeflateEncoder::new(Vec::new(), Compression::new(6));
+    for i in 0..2 {
+        z.write_all(&turned.apart.iter().map(|x| x[i] as u8).collect::<Vec<_>>()).unwrap();
+        z.write_all(&turned.sums.iter().map(|x| x[i]).collect::<Vec<_>>()).unwrap();
+    }
+    let sums = z.finish().unwrap();
+    [words.len(), t.dicts() as usize, letters.len(), rules.len(), firsts.len(), texts.len(), kin.len(), alike.len(), laws.len(), turns.len(), families, sums.len()].iter().for_each(|n| out.extend((*n as u32).to_le_bytes()));
     out.extend(letters);
     out.extend(rules.as_bytes());
     out.extend(laws);
@@ -268,6 +314,7 @@ pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), laws
     out.extend(texts);
     kin.write(&mut out);
     alike.write(&mut out);
+    out.extend(sums);
     turns.write(&mut out);
     let mut z = DeflateEncoder::new(out, Compression::new(6));
     z.write_all(&goes.write()).unwrap();
@@ -378,8 +425,9 @@ pub struct Web {
     kin: Table,
     alike: Table,
     turns: Table,
-    /// How many families [`Turned`] knows.
-    families: usize,
+    /// Those of [`Turned`].
+    sums: Vec<[u8; 2]>,
+    apart: Vec<[i8; 2]>,
     twins: Goes,
     /// How many blocks of rows and of texts were read so far.
     pub read: Mutex<[usize; 2]>,
@@ -391,7 +439,7 @@ impl Web {
         if &head[..8] != MAGIC {
             return bad("the web has another version");
         }
-        let [words, dicts, letters, rules, firsts, texts, rows, same, laws_len, turns, families] = std::array::from_fn(|i| num(&head[8 + 4 * i..]));
+        let [words, dicts, letters, rules, firsts, texts, rows, same, laws_len, turns, families, sums_len] = std::array::from_fn(|i| num(&head[8 + 4 * i..]));
         let l = read_vec(&*src, HEAD, letters as u64)?;
         let l: Vec<&[u8]> = l.chunks_exact(4).collect();
         let (size, codes) = (num(l[0]) as usize, num(l[1]) as usize);
@@ -417,11 +465,21 @@ impl Web {
         let texts = (at, at + texts as u64);
         let kin = Table::open(&src, texts.1, texts.1 + rows as u64, blocks)?;
         let alike = Table::open(&src, kin.to, kin.to + same as u64, blocks)?;
-        let turns = Table::open(&src, alike.to, alike.to + turns as u64, (families as u64).div_ceil(BLOCK as u64))?;
+        let (mut told, families) = (Vec::new(), families as usize);
+        DeflateDecoder::new(&read_vec(&*src, alike.to, sums_len as u64)?[..]).read_to_end(&mut told)?;
+        let apart = if families > 0 { SUMS * SUMS } else { 0 };
+        if told.len() != 2 * (families + apart) {
+            return bad("the web has no origins");
+        }
+        let (one, two) = told.split_at(apart + families);
+        let sums = one[apart..].iter().zip(&two[apart..]).map(|(a, b)| [*a, *b]).collect();
+        let apart = one[..apart].iter().zip(two).map(|(a, b)| [*a as i8, *b as i8]).collect();
+        let at = alike.to + sums_len as u64;
+        let turns = Table::open(&src, at, at + turns as u64, (families as u64).div_ceil(BLOCK as u64))?;
         let mut data = Vec::new();
         DeflateDecoder::new(&read_vec(&*src, turns.to, src.len() - turns.to)?[..]).read_to_end(&mut data)?;
         let Some(twins) = Goes::read(&data) else { return bad("the web is cut") };
-        Ok(Web { src, words: words as usize, dicts: dicts as f32, letters: kept, rules, laws, table, firsts, texts, kin, alike, turns, families: families as usize, twins, read: Mutex::default() })
+        Ok(Web { src, words: words as usize, dicts: dicts as f32, letters: kept, rules, laws, table, firsts, texts, kin, alike, turns, sums, apart, twins, read: Mutex::default() })
     }
     fn first(&self, block: usize) -> &[u8] {
         let to = self.table.get(block + 1).map_or(self.firsts.len(), |t| t.0 as usize);
@@ -450,7 +508,7 @@ impl Web {
             Some(Text { word: String::from_utf8(w).ok()?, heard: [x[0] as f32 / self.dicts, x[1] as f32 / 255.0], main, family: 0 })
         }).collect::<Option<_>>()?;
         let mut last = 0;
-        for t in all.iter_mut().filter(|_| self.families > 0) {
+        for t in all.iter_mut().filter(|_| !self.sums.is_empty()) {
             if let Some(n) = var(&mut rest)?.checked_sub(1) {
                 last += back(n);
                 t.family = last as u32;
@@ -479,22 +537,32 @@ impl Web {
             Some(Relative { word, likely: likely(bytes[i] & !NAMED), named: bytes[i] & NAMED != 0, piece: Piece { from: bytes[all + i], n: bytes[2 * all + i] }, hints: Hints(bytes[3 * all + i]) })
         }).collect()
     }
-    /// What origins change for the words of a family, by the families of the others: so much is added to the logarithm of the odds.
-    fn turned(&self, family: u32) -> Option<HashMap<u32, [f32; 2]>> {
-        let Some(f) = (family as usize).checked_sub(1) else { return Some(HashMap::new()) };
-        let data = self.turns.read(&self.src, f / BLOCK)?;
-        let mut rest = &data[..];
-        let (before, own, all) = counts(&mut rest, BLOCK.min(self.families - f / BLOCK * BLOCK), f % BLOCK)?;
+    /// What origins change for the words of two families: so much is added to the logarithm of the odds. `read`: blocks that are unpacked.
+    fn turned(&self, a: u32, b: u32, read: &mut HashMap<usize, Vec<u8>>) -> Option<[f32; 2]> {
+        let (a, b) = (a.min(b), a.max(b));
+        let Some(f) = (a as usize).checked_sub(1).filter(|_| a != b) else { return Some([0.0; 2]) };
+        let block = match read.entry(f / BLOCK) {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => e.insert(self.turns.read(&self.src, f / BLOCK)?),
+        };
+        let mut rest = &block[..];
+        let (before, own, all) = counts(&mut rest, BLOCK.min(self.sums.len() - f / BLOCK * BLOCK), f % BLOCK)?;
         for _ in 0..before {
             var(&mut rest)?;
         }
-        let bytes = data.get(data.len().checked_sub(2 * all)?..)?;
         let mut last = 0;
-        (before..before + own).map(|i| {
+        for i in before..before + own {
             last += var(&mut rest)?;
-            let one = bytes[i].wrapping_sub(128) as i8;
-            Some((last, [one, one + bytes[all + i] as i8].map(|x| x as f32 / TURN)))
-        }).collect()
+            if last >= b {
+                let bytes = block.get(block.len().checked_sub(2 * all)?..).filter(|_| last == b);
+                let Some(bytes) = bytes else { break };
+                let one = bytes[i].wrapping_sub(128) as i8;
+                return Some(odds([one, one.wrapping_add(bytes[all + i] as i8)]));
+            }
+        }
+        // They have nothing in common.
+        let sums = |f: u32| self.sums.get(f as usize - 1).copied();
+        Some(odds(*self.apart.get(apart(sums(a)?, sums(b)?))?))
     }
     /// The number of a folded word.
     fn find(&self, word: &str) -> Option<u32> {
@@ -629,7 +697,7 @@ impl Web {
             thirds.insert(m.word, third.encode_utf16().collect());
         }
         let x: Vec<u16> = word.encode_utf16().collect();
-        let (taken, turned) = (self.laws.take(&x), self.turned(own.family)?);
+        let (taken, mut turns) = (self.laws.take(&x), HashMap::new());
         let mut all: Vec<(u32, f32, bool, Hints, Ways)> = row.iter().map(|(r, _)| (r.word, r.likely, r.named, r.hints, ways.remove(&(r.word as u64)).unwrap_or_default())).collect();
         let found = all.len();
         all.extend(ways.iter().filter(|(_, e)| e.best >= NEW).map(|(c, e)| (*c as u32, UNSEEN, false, Hints::default(), *e)));
@@ -643,7 +711,8 @@ impl Web {
             let other = text(c)?;
             let y: Vec<u16> = other.word.encode_utf16().collect();
             let inside = thirds.get(&e.by).filter(|_| e.best > 0.0).map_or(0, |t| has(&x, t) as u8 + has(&y, t) as u8);
-            let odds = two.odds(&e.numbers(before, inside, hints, &taken, &self.laws.take(&y), &self.laws)) + turned.get(&other.family).map_or(0.0, |by| by[(i >= found) as usize]);
+            let by = self.turned(own.family, other.family, &mut turns)?;
+            let odds = two.odds(&e.numbers(before, inside, hints, &taken, &self.laws.take(&y), &self.laws)) + by[(i >= found) as usize];
             let p = 1.0 / (1.0 + (-odds).exp());
             if p >= least {
                 let (kind, s) = (kind(&x, &y), shape(&x, &y, own.heard, other.heard));
@@ -770,13 +839,17 @@ mod tests {
         // What origins say of families comes after everything else.
         let mut of = vec![0; names.len()];
         [("fliegen", 1), ("fliege", 1), ("abflug", 2), ("flug", 3)].iter().for_each(|(w, f)| of[id(w) as usize] = *f);
-        let turned = Turned { of, at: vec![0, 2, 3, 4], all: vec![(2, [-20, -20]), (3, [2, 2]), (1, [-20, -20]), (1, [2, 60])] };
+        // The first and the second one have nothing in common, and that is worth the more the more is stated of both.
+        let apart = (0..SUMS * SUMS).map(|i| [-((i / SUMS + i % SUMS) as i8), -120]).collect();
+        let turned = Turned { of, sums: vec![[9, 31], [20, 7], [1, 1]], apart, at: vec![0, 1, 1, 1], all: vec![(3, [4, 120])] };
         let web = Web::open(Arc::new(save(&t, &rows, &same, (&of_none, &rules), &Laws::default(), &Goes::default(), &turned))).unwrap();
-        assert_eq!(web.turned(1).unwrap(), HashMap::from([(2, [-5.0; 2]), (3, [0.5; 2])]));
-        assert!(web.turned(0).unwrap().is_empty() && web.turned(3).unwrap() == HashMap::from([(1, [0.5, 15.0])]));
+        let of_two = |a: u32, b: u32| web.turned(a, b, &mut HashMap::new()).unwrap();
+        assert_eq!([(1, 3), (3, 1), (1, 2), (3, 2)].map(|(a, b)| of_two(a, b)), [[0.5, 15.0], [0.5, 15.0], [-2.0, -15.0], [-0.25, -15.0]]);
+        assert_eq!([(2, 2), (0, 1), (1, 0), (0, 0)].map(|(a, b)| of_two(a, b)), [[0.0; 2]; 4]);
         let odds = |web: &Web| web.near("fliegen", None, &two, None, 0.0).unwrap().into_iter().map(|r| (r.word, (r.likely / (1.0 - r.likely)).ln())).collect::<HashMap<_, _>>();
         let (then, now) = (odds(&before), odds(&web));
-        for (w, by) in [("abflug", -5.0), ("flug", 0.5), ("fliege", 0.0)] {
+        // Only a third word leads to the first one.
+        for (w, by) in [("abflug", -15.0), ("flug", 0.5), ("fliege", 0.0)] {
             assert!((now[w] - then[w] - by).abs() < 0.001, "{w}: {then:?} {now:?}");
         }
     }
@@ -811,14 +884,21 @@ mod tests {
         let last = Trees::read(&format!("0 2 5  0 -0.5 1 2 0  -1 0 0 0 0  0 0.5 3 4 0  -1 0 0 0 -3  -1 0 0 0 1  3  {} 0.5 1 2 0  -1 0 0 0 0  -1 0 0 0 -1", FAMILIES.len())).unwrap();
         let turned = Turned::find(&t, &rows, told, &last, 1);
         let family = |w: &str| turned.of[id(w) as usize];
-        assert_eq!((turned.len(), family("leaf"), family("leave")), ((2, 2), family("leafy"), family("leaver")));
-        let by = |a: &str, b: &str| turned.row(family(a) as usize - 1).iter().find(|x| x.0 == family(b)).map(|x| x.1.map(|x| x as f32 / TURN));
-        assert_eq!((by("leave", "leaf"), by("leaf", "leave"), by("leaf", "leafy")), (Some([-3.0, -4.0]), Some([-3.0, -4.0]), None));
+        // They have nothing in common, so nothing is kept of the two together.
+        assert_eq!((turned.len(), family("leaf"), family("leave")), ((2, 0), family("leafy"), family("leaver")));
         assert!(names.iter().filter(|w| w.ends_with("ock")).all(|w| family(w) == 0));
         let same = same::find(names.len(), &[], &joined(names.len(), vec![]), &joined(names.len(), vec![]), 1);
         let web = |turned: &Turned| Web::open(Arc::new(save(&t, &rows, &same, (&vec![NONE; names.len()], &[]), &Laws::default(), &Goes::default(), turned))).unwrap();
         let has = |w: &Web, a: &str| w.near(a, None, &two, None, 0.5).unwrap().into_iter().map(|r| r.word).collect::<Vec<_>>();
         assert!(has(&web(&Turned::default()), "leave").contains(&"leaf".to_string()));
         assert!(!has(&web(&turned), "leave").contains(&"leaf".to_string()));
+        let by = |of: &Turned, a: &str, b: &str| web(of).turned(of.of[id(a) as usize], of.of[id(b) as usize], &mut HashMap::new()).unwrap();
+        assert_eq!([("leave", "leaf"), ("leaf", "leave"), ("leaf", "leafy")].map(|(a, b)| by(&turned, a, b)), [[-3.0, -4.0], [-3.0, -4.0], [0.0; 2]]);
+        // With one origin that both have, that is what is kept.
+        marks.all.push(super::super::origins::Mark { of: marks.heads.id("leave"), item: marks.names.id("loub"), rate: 0.9 });
+        let mut told = Told::default();
+        told.add(&t, &super::super::origins::Stated::open(Arc::new(marks.write())).unwrap());
+        let turned = Turned::find(&t, &rows, told, &last, 1);
+        assert_eq!((turned.len().1, by(&turned, "leave", "leaf"), by(&turned, "leaf", "leave")), (1, [1.0, 0.0], [1.0, 0.0]));
     }
 }

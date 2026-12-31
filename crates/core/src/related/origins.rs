@@ -853,7 +853,11 @@ impl Origins {
     }
     /// Whether something is stated of the family of a word.
     pub fn knows(&self, w: u32) -> bool {
-        self.families[0].norms[self.of[0][w as usize] as usize] > 0.0
+        self.stated(w)[0] > 0.0
+    }
+    /// How much is stated of the close family of a word, and of the wide one.
+    pub fn stated(&self, w: u32) -> [f32; 2] {
+        [0, 1].map(|k| self.families[k].norms[self.of[k][w as usize] as usize])
     }
     fn common(&self, a: &[(u32, f32)], b: &[(u32, f32)], norms: f32) -> Common {
         let (a, b) = if a.len() <= b.len() { (a, b) } else { (b, a) };
