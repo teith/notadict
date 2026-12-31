@@ -35,8 +35,10 @@
 //! `research/shared/origins` says of these words;
 //! `shared pieces <words> <pairs> <out>`: what the pieces that a list of words is made of say of pairs;
 //! `shared near <file of a web> <folder of models> <word>…`: the relatives of a word;
+//! `shared words <file of a web>`: its words;
 //! `shared paths <file of a web> <word> <word>…`: what the web believes of the first word and each of the others, and which words lead from the one to the
 //! other;
+//! `shared paronyms <cache> <pairs> <out>`: what the webs of the cache make of pairs of words that look alike, see `research/shared/paronyms`;
 //! `shared lists <folder with webs> <words> <folder of models> <out>`: the lists of `web` once more, by other trees for the second step and the order.
 //!
 //! `OFF=<id>,…` in the environment switches these dictionaries off, as a reader does, and all others on. The cache keeps that.
@@ -209,7 +211,14 @@ fn main() {
         ["texts", dir, cache, out, ..] => texts(dir, cache, Path::new(out), &rest[4..]),
         ["web", dir, cache, dicts, out] => web(dir, cache, dicts, out, &flag),
         ["near", file, models, ..] => near(file, models, &rest[3..]),
+        ["words", file] => {
+            let web = web::Web::open(Arc::new(File::open(file).unwrap())).unwrap();
+            let words = web.words(4).unwrap();
+            let mut out = BufWriter::new(std::io::stdout().lock());
+            (0..words.len()).for_each(|i| writeln!(out, "{}", shared::plain_text(&String::from_utf16_lossy(words.get(i)))).unwrap());
+        }
         ["paths", file, word, ..] => paths(file, word, &rest[3..]),
+        ["paronyms", cache, pairs, out] => paronyms(cache, pairs, Path::new(out)),
         ["lists", webs, words, models, out] => lists(Path::new(webs), words, Path::new(models), Path::new(out)),
         ["weave", dir, cache, ..] => weave(dir, cache, &rest[3..], true),
         ["asked", dir, cache, ..] => weave(dir, cache, &rest[3..], false),
@@ -949,12 +958,52 @@ fn lists(webs: &Path, words: &str, models: &Path, out: &Path) {
         }
     });
 }
+/// What the lists of the webs make of pairs of words, see `research/shared/paronyms`: to each line of a language, two columns of any kind and two words
+/// how likely the second is akin in the list of the first, as the web shows it and by itself. A minus where the web lacks one of them.
+fn paronyms(cache: &str, pairs: &str, out: &Path) {
+    let text = std::fs::read_to_string(pairs).unwrap();
+    let mut asked: std::collections::BTreeMap<(&str, &str), Vec<(&str, &str)>> = Default::default();
+    for l in text.lines() {
+        let c: Vec<&str> = l.split('\t').collect();
+        asked.entry((c[0], c[3])).or_default().push((l, c[4]));
+    }
+    let asked: Vec<_> = asked.into_iter().collect();
+    let langs: std::collections::BTreeSet<&str> = asked.iter().map(|a| a.0 .0).collect();
+    // The lists of common words tell Bokmål from Nynorsk, and Croatian not from Serbian.
+    let web = |l: &str| ["no", "hr", "sr"].into_iter().filter(|x| matches!((l, *x), ("nb", "no") | ("sh", "hr" | "sr"))).chain([l]).find_map(|x| web::Web::open(Arc::new(File::open(format!("{cache}/web-{x}.web")).ok()?)).ok());
+    let webs: HashMap<&str, web::Web> = langs.into_iter().filter_map(|l| Some((l, web(l)?))).collect();
+    let [_, two, three, ..] = shared::Trees::own();
+    let (next, to) = (AtomicUsize::new(0), Mutex::new(BufWriter::new(File::create(out).unwrap())));
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+            s.spawn(|| {
+                while let Some(((lang, a), others)) = asked.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let Some(web) = webs.get(lang) else { continue };
+                    let id = |w: &str| web.main(&shared::headword(lang, w, &dict_core::fold(w)));
+                    let mut lines = String::new();
+                    let own = id(a);
+                    let near: HashMap<String, f32> = own.and_then(|w| web.near(&web.word(w)?, None, two, Some(three), 0.2)).unwrap_or_default().into_iter().map(|n| (n.word, n.likely)).collect();
+                    let kin: HashMap<u32, f32> = own.and_then(|w| web.kin(w)).unwrap_or_default().into_iter().collect();
+                    for (line, b) in others {
+                        lines += &match (own, id(b)) {
+                            (Some(w), Some(c)) if w == c => format!("{line}\t1\t1\n"),
+                            (Some(_), Some(c)) => format!("{line}\t{:.3}\t{:.3}\n", near.get(&web.word(c).unwrap()).unwrap_or(&0.0), kin.get(&c).unwrap_or(&0.0)),
+                            _ => format!("{line}\t-\t-\n"),
+                        };
+                    }
+                    to.lock().unwrap().write_all(lines.as_bytes()).unwrap();
+                }
+            });
+        }
+    });
+}
 /// How a web comes from one word to others: what it believes of the two, and the words between them with what it believes of these.
 fn paths(file: &str, word: &str, others: &[&str]) {
     let web = web::Web::open(Arc::new(File::open(file).unwrap())).unwrap();
     let id = |w: &str| web.main(&dict_core::fold(w));
     let Some(w) = id(word) else { return println!("{word} is not there") };
     let [_, two, three, ..] = shared::Trees::own();
+    let form = |w: &str, i: u32| Some(web.word(i).unwrap()).filter(|m| *m != dict_core::fold(w)).map_or(String::new(), |m| format!(" ({m})"));
     let near = web.near(&web.word(w).unwrap(), None, two, Some(three), 0.0).unwrap();
     let kin: HashMap<u32, f32> = web.kin(w).unwrap().into_iter().collect();
     for other in others {
@@ -964,7 +1013,7 @@ fn paths(file: &str, word: &str, others: &[&str]) {
         by.sort_by(|a, b| (b.0 * b.1).total_cmp(&(a.0 * a.1)));
         let by: Vec<String> = by.iter().take(9).map(|(a, b, m)| format!("{} {a:.2} {b:.2}", web.word(*m).unwrap())).collect();
         let p = near.iter().position(|n| n.word == there).map(|i| (i, near[i].likely));
-        println!("{word} {other}: by itself {:.3}, in the list {p:.3?}, by {}", kin.get(&c).copied().unwrap_or(0.0), by.join(", "));
+        println!("{word}{} {other}{}: by itself {:.3}, in the list {p:.3?}, by {}", form(word, w), form(other, c), kin.get(&c).copied().unwrap_or(0.0), by.join(", "));
     }
 }
 fn near(file: &str, models: &str, words: &[&str]) {
