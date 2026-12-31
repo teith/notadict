@@ -47,11 +47,24 @@ Learned from the pairs that `shared translations` finds in 287 dictionaries (1.8
 A word that dictionaries translate the one by the other is shown if the letters alone are sure enough. An article of the word's own language may
 also name words of others with the name of the language in front: “akin to Dutch *dier*, German *Tier*”. There the letters hardly have to say anything,
 because the book does. Whether an article tells of origins or only translates into many languages is told by how much the words that it names are
-alike. Forms of one word (huis, huizen) are shown once, written as the dictionaries of that language write them.
+alike. Forms of one word (huis, huizen) are shown once, written as the dictionaries of that language write them, and what these know only as a form
+gives way to its word: таблица, though the page of table has таблице.
 
-1,943 words of 29 languages, 287 free dictionaries: 9,349 relatives, 96.2 % of the 5,031 that the lists know are right (98.4 % where a book names the word
-and another translates it, 95.8 % where only one of the two is so). A third or more of the “strangers” are relatives whose origin the lists do not follow
-far enough (хмурый and chmura, tripod and trípode).
+2,086 words of 29 languages, 287 free dictionaries: 11,969 relatives, 96.2 % of the 5,775 that the lists know are right (98.4 % where a book names the word
+and another translates it, 96.1 and 95.7 % where only one of the two is so). A third or more of the “strangers” are relatives whose origin the lists do
+not follow far enough (хмурый and chmura, tripod and trípode).
+
+What none of the dictionaries of a language has is no word of it only if they are many:
+
+| headwords of a language in all its dictionaries | relatives that none of them has | known to the lists | right of these |
+|---|---|---|---|
+| up to 50,000 (Bulgarian, Turkish, Czech, Portuguese …) | 1,311 | 18 % | 94.6 % |
+| 50,000 to 500,000 (Latin, Italian, Finnish, Swedish, Polish …) | 419 | 35 % | 92.4 % |
+| more (English, Spanish, Russian, French, German) | 671 | 0.3 % | |
+| those that one of its dictionaries has | 9,469 | 54 % | 96.1 % |
+
+So a word has to be in a dictionary where they have half a million headwords together, and elsewhere it only must not be one of the language that was
+asked for. Before that rule 9,473 relatives were found, as many of a hundred right.
 
 ## What did not help
 

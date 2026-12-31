@@ -38,6 +38,8 @@ pub(super) struct Whole {
     file: Source,
     /// Where the numbers of the sets begin, two bytes for each entry. The links come after these.
     from: u64,
+    /// How many entries each language has.
+    sizes: Vec<usize>,
 }
 impl Whole {
     fn open(file: Source) -> Option<Whole> {
@@ -49,16 +51,22 @@ impl Whole {
         }
         let mut head = vec![0; len as usize];
         file.read_at(12, &mut head).ok()?;
-        Some(Whole { head: serde_json::from_slice(&head).ok()?, file, from: 12 + len })
+        let head: Head = serde_json::from_slice(&head).ok()?;
+        let mut sizes = vec![0; head.langs.len()];
+        head.sets.iter().for_each(|(of, n)| of.iter().for_each(|l| sizes[*l as usize] += *n as usize));
+        Some(Whole { head, file, from: 12 + len, sizes })
     }
     fn set(&self, number: [u8; 2]) -> &[u16] {
         self.head.sets.get(u16::from_le_bytes(number) as usize).map_or(&[], |s| &s.0[..])
     }
     /// The languages of an entry.
-    fn of(&self, entry: u32) -> impl Iterator<Item = &str> {
+    pub(super) fn of(&self, entry: u32) -> impl Iterator<Item = &str> {
         let mut number = [255; 2];
         let _ = self.file.read_at(self.from + 2 * entry as u64, &mut number);
         self.set(number).iter().map(|l| &self.head.langs[*l as usize][..])
+    }
+    pub(super) fn has(&self, entry: u32, lang: &str) -> bool {
+        self.of(entry).any(|l| l == lang)
     }
     fn link(&self, i: u32) -> Option<Link> {
         let entries: u64 = self.head.sets.iter().map(|s| s.1 as u64).sum();
@@ -89,11 +97,9 @@ impl Whole {
         }
         all.chunks_exact(8).map(|two| (u32::from_le_bytes(two[..4].try_into().unwrap()), u32::from_le_bytes(two[4..].try_into().unwrap()))).collect()
     }
-    /// How many entries each language has.
-    fn sizes(&self) -> Vec<usize> {
-        let mut sizes = vec![0; self.head.langs.len()];
-        self.head.sets.iter().for_each(|(of, n)| of.iter().for_each(|l| sizes[*l as usize] += *n as usize));
-        sizes
+    /// How many entries a language has.
+    pub(super) fn size(&self, lang: &str) -> usize {
+        self.head.langs.iter().position(|l| l == lang).map_or(0, |i| self.sizes[i])
     }
 }
 /// A dictionary whose headings are being read.
@@ -120,7 +126,7 @@ pub(super) fn file_of(d: &Of) -> String {
 }
 
 impl Engine {
-    fn whole_of(&self, info: &Info) -> Option<Arc<Whole>> {
+    pub(super) fn whole_of(&self, info: &Info) -> Option<Arc<Whole>> {
         self.related.web.whole.get(&Self::cache_name(info, KIND), |name| self.store.get(name).and_then(Whole::open))
     }
     /// Whether nobody has looked yet if it is a dictionary of all languages.
@@ -232,7 +238,7 @@ impl Engine {
                 continue;
             };
             let to = if d.to.is_empty() { &whole.head.to } else { &d.to };
-            let sizes = whole.sizes();
+            let sizes = &whole.sizes;
             let enough = |l: &usize| {
                 let lang = &whole.head.langs[*l];
                 sizes[*l] >= ENOUGH[(others.contains(lang) || lang == to) as usize]
@@ -333,7 +339,7 @@ impl Page {
     /// Leaves of the lists of an article what is of one of its languages: words that the dictionary has are of those that it says, and all
     /// others stand in that part of the article.
     pub(super) fn only(&self, groups: &mut Vec<Group>, lang: &str) {
-        let of = |n: u32| self.whole.of(n).any(|l| l == lang);
+        let of = |n: u32| self.whole.has(n, lang);
         let html = |(_, word, loc): &(u32, String, (u64, u64))| match self.live.dict().ok()?.article(word, *loc) {
             Ok(Article::Html(html)) => Some(sections::only(&html, self.whole.head.level, lang)),
             _ => None,
@@ -342,7 +348,7 @@ impl Page {
         let keep = |kind: &str, word: &String| {
             let key = fold(word);
             match self.live.words().some(&key, SAME) {
-                Ok(found) if !found.is_empty() => found.iter().any(|e| of(e.0)) || kind == "link" && found.iter().any(|e| self.whole.of(e.0).any(|l| l == self.to())) && own.contains(&key),
+                Ok(found) if !found.is_empty() => found.iter().any(|e| of(e.0)) || kind == "link" && found.iter().any(|e| self.whole.has(e.0, self.to())) && own.contains(&key),
                 _ => own.contains(&key),
             }
         };

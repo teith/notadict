@@ -35,8 +35,15 @@ const FORM: f32 = 4.0;
 const LESS: f32 = 0.8;
 /// So many headwords of a dictionary are the same but for capitals and signs.
 const SAME: usize = 8;
-/// A word that the language of the article has so many times more often stands there by its own right: "Züge" beside "trains".
+/// So many dictionaries that have a word are asked if it is only a form.
+const ASKED: usize = 5;
+/// What all dictionaries of a language lack is no word of it if they have so many together. Of less they say nothing: "авантюрист" is not
+/// among some thousand Bulgarian words of a Wiktionary. Measured in research/shared/abroad.
+const RICH: usize = 500_000;
+/// A word that the language of the article has so many times more often stands there by its own right: "Züge" beside "trains". If those of the
+/// other language say nothing, so many of its own dictionaries are enough: "structured" in a small Turkish one.
 const FOREIGN: f32 = 4.0;
+const OWN: f32 = 0.1;
 
 /// A word of another language, and who says something of it.
 #[derive(Default)]
@@ -105,6 +112,15 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 /// "WEBSTER"
 fn is_loud(word: &str) -> bool {
     word.chars().count() > 1 && word.contains(char::is_uppercase) && !word.contains(char::is_lowercase)
+}
+/// Whether a word is written as those of a language are: "Fraktion" is none of Armenian.
+fn fits(lang: &str, word: &str) -> bool {
+    (lang::writing(lang) == lang::writing("la")) == (rel::writing(word) == rel::writing("a"))
+}
+/// What a dictionary has for a word, however others write it.
+fn same_as(live: &Live, ways: &[(String, usize)]) -> Vec<(u32, Entry)> {
+    let folds: BTreeSet<String> = ways.iter().map(|w| fold(&w.0)).collect();
+    folds.iter().filter_map(|w| live.words().some(w, SAME).ok()).flatten().collect()
 }
 /// How the table of letters has a word of a language.
 pub(super) fn letters(lang: &str, word: &str) -> String {
@@ -184,8 +200,15 @@ impl Engine {
             }
         }
     }
+    /// The languages that the dictionaries have so many words of that they should have any that is looked for.
+    fn rich(&self, notes: &steps::Notes) -> BTreeSet<String> {
+        let active = self.active();
+        let of: HashMap<&str, &(Info, Arc<Live>)> = active.iter().map(|d| (&d.0.id[..], d)).collect();
+        let size = |lang: &str, (info, live): &(Info, Arc<Live>)| self.whole_of(info).map_or(live.words().count as usize, |w| w.size(lang));
+        notes.sum(|lang, id| of.get(id).map_or(0, |d| size(lang, d)), RICH)
+    }
     /// What the articles of the word name as words of other languages.
-    fn named_abroad(&self, notes: &steps::Notes, asked: &[&Asked], lang: &str, word: &str, x: &str, all: &mut All) {
+    fn named_abroad(&self, notes: &steps::Notes, rich: &BTreeSet<String>, asked: &[&Asked], lang: &str, word: &str, x: &str, all: &mut All) {
         let table = Letters::own();
         let texts = each(asked.to_vec(), |a: &Asked| {
             let near = Near::new(&a.live, a.open.as_deref(), fold(word));
@@ -222,18 +245,29 @@ impl Engine {
         tokens.sort_by(|a, b| b.1[0].1.odds.total_cmp(&a.1[0].1.odds));
         tokens.truncate(NAMED);
         let keys: Vec<String> = tokens.iter().map(|t| fold(&t.1[0].1.way)).collect();
-        let has = each(self.active(), |(info, live)| (info.id.clone(), keys.iter().map(|k| live.words().some(k, 1).is_ok_and(|e| !e.is_empty())).collect::<Vec<bool>>()));
+        // Which of them a dictionary has, and as words of which languages if it is one of all.
+        let has = each(self.active(), |(info, live)| {
+            let whole = self.whole_of(&info);
+            let of = |k: &String| {
+                let found = live.words().some(k, if whole.is_some() { SAME } else { 1 }).ok().filter(|e| !e.is_empty())?;
+                Some(whole.as_ref().map(|w| found.iter().flat_map(|e| w.of(e.0)).map(String::from).collect::<Vec<_>>()))
+            };
+            (info.id.clone(), keys.iter().map(of).collect::<Vec<Option<Option<Vec<String>>>>>())
+        });
         let mut found: BTreeMap<&str, Vec<(String, &'static str, Token)>> = BTreeMap::new();
         for (i, (y, by)) in tokens.into_iter().enumerate() {
-            let ids: Vec<&str> = has.iter().filter(|h| h.1[i]).map(|h| &h.0[..]).collect();
+            let have: Vec<(&str, &Option<Vec<String>>)> = has.iter().filter_map(|h| Some((&h.0[..], h.1[i].as_ref()?))).collect();
             // How usual it is in the dictionaries of a language.
-            let share = |of: &str| notes.share(of, &ids);
+            let share = |of: &str| {
+                let ids: Vec<&str> = have.iter().filter(|h| h.1.as_ref().is_none_or(|langs| langs.iter().any(|l| l == of))).map(|h| h.0).collect();
+                notes.share(of, &ids)
+            };
             for (a, mut t) in by {
                 let home = share(lang).max(share(&a.to));
                 for name in std::mem::take(&mut t.names) {
                     let of: Vec<&str> = match name {
                         // Nobody has a dictionary of Gothic, but the book knows what is Gothic.
-                        Name::Whole(l) if notes.many(l) == 0 => Some(l).filter(|_| home < USUAL).into_iter().collect(),
+                        Name::Whole(l) if !rich.contains(l) && (home < USUAL || y == x && fits(l, &t.way)) => vec![l],
                         Name::Whole(l) => Some(l).filter(|l| if y == x { share(l) > home / 2.0 } else { share(l) > home && home < COMMON }).into_iter().collect(),
                         // "D." is Dutch before a word that German dictionaries hardly have. "Prov. et fig., qui" is no word of Provençal.
                         Name::Short { all, letter } => {
@@ -253,17 +287,18 @@ impl Engine {
             each_once.dedup_by(|a, b| (a.0, a.1) == (b.0, b.1));
             let speaks: f32 = each_once.iter().map(|w| ORIGINS[(w.2 >= 0.0) as usize + (w.2 >= ALIKE) as usize]).sum();
             let translates = speaks < 0.0;
-            for (y, to, t) in words.into_iter().filter(|w| w.2.odds >= if translates || notes.many(w.1) == 0 { 0.0 } else { ALIKE }) {
+            for (y, to, t) in words.into_iter().filter(|w| w.2.odds >= if translates || !rich.contains(w.1) { 0.0 } else { ALIKE }) {
                 let f = all.entry((to.to_string(), y)).or_default();
                 if translates { &mut f.said } else { &mut f.named }.insert(id.to_string());
                 f.add(&t.way, t.odds);
             }
         }
     }
-    /// Of the words of each language those that are likely, first those that more have: "Haus" before "Hausmusik". Where there are
-    /// dictionaries of the language they have to have the word too, and not far less often than those of `lang`: how it is spoken is no word,
-    /// and "Züge" is none of English. With each whether any dictionary has it.
-    fn best_abroad(&self, notes: &steps::Notes, lang: &str, all: All) -> Vec<(String, Found, bool)> {
+    /// Of the words of each language those that are likely, first those that more have: "Haus" before "Hausmusik". Where the dictionaries
+    /// are `rich` in words of the language they have to have the word too, and not far less often than those of `lang`: how it is spoken is no
+    /// word, and "Züge" is none of English. What they have as a form of another word gives way to that, unless the letters have something
+    /// against it: "huis" for "huizen". With each whether any dictionary has it.
+    fn best_abroad(&self, notes: &steps::Notes, rich: &BTreeSet<String>, lang: &str, x: &str, all: All) -> Vec<(String, Found, bool)> {
         let score = |f: &Found| f.likely() * (1.0 + f.said.len() as f32 + 2.0 * f.named.len() as f32).ln();
         let mut all: Vec<((String, String), Found)> = all.into_iter().filter(|(_, f)| f.likely() >= LIKELY).collect();
         all.sort_by(|a, b| a.0 .0.cmp(&b.0 .0).then(score(&b.1).total_cmp(&score(&a.1))).then(b.1.odds.total_cmp(&a.1.odds)));
@@ -276,30 +311,82 @@ impl Engine {
                 best.push((at, f));
             }
         }
-        let has = each(self.active(), |(info, live)| {
+        let dicts = self.active();
+        let has = each(dicts.iter().collect(), |(info, live): &(Info, Arc<Live>)| {
             let own = notes.has(lang, &info.id);
             best.iter().map(|((to, y), f)| {
                 let theirs = notes.has(to, &info.id);
-                let ways: Vec<String> = if own || theirs || notes.many(to) == 0 { f.ways.iter().map(|w| fold(&w.0)).collect::<BTreeSet<_>>().iter().filter_map(|w| live.words().some(w, SAME).ok()).flatten().map(|e| e.1.word).collect() } else { vec![] };
-                let is = |w: &String| letters(to, w) == *y;
-                ([!ways.is_empty(), theirs && !ways.is_empty(), own && !ways.is_empty()], ways.into_iter().filter(|w| theirs && is(w)).collect::<BTreeSet<_>>())
-            }).collect::<Vec<([bool; 3], BTreeSet<String>)>>()
+                if !own && !theirs && rich.contains(to) {
+                    return ([false; 3], vec![]);
+                }
+                let found = same_as(live, &f.ways);
+                // A dictionary of all languages has "Abhörens" too, but not as a word of Latin.
+                let whole = self.whole_of(info).filter(|_| !found.is_empty());
+                let of = |is: bool, lang: &str| found.iter().filter(|e| is && whole.as_ref().is_none_or(|w| w.has(e.0, lang))).map(|e| &e.1.word).collect::<BTreeSet<_>>();
+                let (theirs, own) = (of(theirs, to), of(own, lang));
+                ([!found.is_empty(), !theirs.is_empty(), !own.is_empty()], theirs.into_iter().filter(|w| letters(to, w) == *y).cloned().collect())
+            }).collect::<Vec<([bool; 3], Vec<String>)>>()
         });
-        let mut out: Vec<(String, Found, bool)> = Vec::new();
-        for (i, ((to, _), mut f)) in best.into_iter().enumerate() {
+        let mut kept: Vec<(String, Found, bool)> = Vec::new();
+        let mut by: Vec<Vec<usize>> = Vec::new();
+        for (i, ((to, y), mut f)) in best.into_iter().enumerate() {
             let [any, theirs, own] = std::array::from_fn(|k| has.iter().filter(|h| h[i].0[k]).count());
             let [there, here] = [(theirs, &to[..]), (own, lang)].map(|(n, l)| n as f32 / notes.many(l).max(1) as f32);
-            if (notes.many(&to) == 0 || theirs > 0 && here < FOREIGN * there) && out.iter().filter(|o| o.0 == to).count() < EACH {
+            let is = if theirs > 0 { here < FOREIGN * there } else { !rich.contains(&to) && (y == x || here < OWN) };
+            if is && kept.iter().filter(|o| o.0 == to).count() < EACH {
                 // "Nacht", though most who speak of it write "nacht".
                 let mut ways: BTreeMap<&String, usize> = BTreeMap::new();
                 has.iter().flat_map(|h| &h[i].1).for_each(|w| *ways.entry(w).or_default() += 1);
                 if !ways.is_empty() {
                     f.ways = ways.into_iter().map(|(w, n)| (w.clone(), n)).collect();
                 }
-                out.push((to, f, any > 0));
+                by.push((0..has.len()).filter(|d| has[*d][i].0[1]).take(ASKED).collect());
+                kept.push((to, f, any > 0));
+            }
+        }
+        let mains = self.mains_abroad(&dicts, &kept, &by);
+        let mut out: Vec<(String, Found, bool)> = Vec::new();
+        for ((to, mut f, open), main) in kept.into_iter().zip(mains) {
+            let main = main.and_then(|m| Some((Letters::own().odds(x, &letters(&to, &m))?, m)));
+            if let Some((odds, main)) = main.filter(|m| m.0 >= LESS * f.odds) {
+                (f.ways, f.odds) = (vec![(main, 1)], odds);
+            }
+            match out.iter_mut().find(|o| o.0 == to && o.1.written() == f.written()) {
+                Some(o) => {
+                    o.1.said.extend(f.said);
+                    o.1.named.extend(f.named);
+                }
+                None => out.push((to, f, open)),
             }
         }
         out
+    }
+    /// What words of other languages are forms of. `by`: the dictionaries that are asked for each. Nothing if most of them have it as a word of its
+    /// own.
+    fn mains_abroad(&self, dicts: &[(Info, Arc<Live>)], words: &[(String, Found, bool)], by: &[Vec<usize>]) -> Vec<Option<String>> {
+        let mut asked: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        by.iter().enumerate().for_each(|(i, of)| of.iter().for_each(|d| asked.entry(*d).or_default().push(i)));
+        let told = each(asked.into_iter().collect(), |(d, all): (usize, Vec<usize>)| {
+            let (info, live) = &dicts[d];
+            let (open, whole) = (self.open_related(info, live), self.whole_of(info));
+            let mains = |i: usize| -> BTreeSet<String> {
+                let Some(open) = &open else { return BTreeSet::new() };
+                let mut found = same_as(live, &words[i].1.ways);
+                found.retain(|e| whole.as_ref().is_none_or(|w| w.has(e.0, &words[i].0)));
+                if found.iter().any(|e| open.roots.mains.has(e.0)) {
+                    return BTreeSet::new();
+                }
+                found.iter().filter_map(|e| Near::new(live, Some(open), fold(&e.1.word)).own(&e.1.word).ok()).flat_map(|own| own.of).collect()
+            };
+            all.into_iter().map(|i| (i, mains(i))).collect::<Vec<_>>()
+        });
+        let mut found: Vec<Vec<BTreeSet<String>>> = vec![Vec::new(); words.len()];
+        told.into_iter().flatten().filter(|t| !t.1.is_empty()).for_each(|(i, mains)| found[i].push(mains));
+        found.into_iter().zip(by).map(|(all, by)| {
+            let mut many: BTreeMap<&String, usize> = BTreeMap::new();
+            all.iter().flatten().for_each(|w| *many.entry(w).or_default() += 1);
+            many.into_iter().filter(|_| 2 * all.len() > by.len()).max_by_key(|m| m.1).map(|m| m.0.clone())
+        }).collect()
     }
     /// `of`: the dictionaries that have a word, as [`Engine::related_all`] gets them. For each language of the word those of other languages
     /// that are most likely of its origin, with how likely each is, and the dictionaries that translate the one by the other or name it.
@@ -312,14 +399,14 @@ impl Engine {
             // Few dictionaries, or a rare word.
             langs.extend(notes.main(&asked.iter().map(|a| &a.id[..]).collect::<Vec<_>>()).map(String::from));
         }
-        let mut out = Vec::new();
+        let (mut out, rich) = (Vec::new(), self.rich(&notes));
         for lang in langs {
             let (own, x) = (asked.iter().filter(|a| notes.has(&lang, &a.id)).collect::<Vec<_>>(), letters(&lang, &word));
             let mut all = All::new();
             self.said_abroad(&own, &lang, &word, &x, &mut all);
-            self.named_abroad(&notes, &own, &lang, &word, &x, &mut all);
+            self.named_abroad(&notes, &rich, &own, &lang, &word, &x, &mut all);
             let mut words: Vec<Shown> = Vec::new();
-            for (to, f, open) in self.best_abroad(&notes, &lang, all) {
+            for (to, f, open) in self.best_abroad(&notes, &rich, &lang, &x, all) {
                 let (word, likely) = (f.written(), f.likely());
                 match words.iter_mut().find(|w| w.word == word) {
                     Some(w) => {

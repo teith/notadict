@@ -65,6 +65,11 @@ impl Notes {
     pub(super) fn many(&self, lang: &str) -> usize {
         self.langs.get(lang).map_or(0, |l| l.own.len())
     }
+    /// The languages whose dictionaries come to so much together, as `size` has each of them.
+    pub(super) fn sum(&self, size: impl Fn(&str, &str) -> usize, least: usize) -> BTreeSet<String> {
+        let enough = |(lang, l): &(&String, &Lang)| l.own.iter().scan(0, |sum, id| { *sum += size(lang, id); Some(*sum) }).any(|sum| sum >= least);
+        self.langs.iter().filter(enough).map(|l| l.0.clone()).collect()
+    }
     /// Which part of them these are.
     pub(super) fn share(&self, lang: &str, ids: &[&str]) -> f32 {
         self.langs.get(lang).map_or(0.0, |l| ids.iter().filter(|id| l.own.contains(**id)).count() as f32 / l.own.len().max(1) as f32)

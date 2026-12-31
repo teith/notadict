@@ -390,6 +390,10 @@ fn a_card_that_goes_and_comes_back() {
 
 /// Words, their articles in HTML and their forms.
 fn stardict(name: &str, words: &[(String, String, Vec<&str>)]) -> Book {
+    let files = stardict_files(name, words);
+    Book::of_files(&files.iter().map(|f| (f.0, &f.1[..])).collect::<Vec<_>>())
+}
+fn stardict_files(name: &str, words: &[(String, String, Vec<&str>)]) -> Vec<(&'static str, Vec<u8>)> {
     let (mut idx, mut dict, mut syn) = (Vec::new(), Vec::new(), Vec::new());
     for (n, (word, text, forms)) in words.iter().enumerate() {
         let line = |file: &mut Vec<u8>, word: &str, numbers: &[usize]| {
@@ -403,8 +407,9 @@ fn stardict(name: &str, words: &[(String, String, Vec<&str>)]) -> Book {
     // A file that was not copied to its end.
     dict.truncate(dict.len() - if name.starts_with("Cut") { 5 } else { 0 });
     let ifo = format!("StarDict's dict ifo file\nversion=2.4.2\nbookname={name}\nsametypesequence=h\n");
-    let files: [(&str, &[u8]); 4] = [("d.ifo", ifo.as_bytes()), ("d.idx", &idx), ("d.dict", &dict), ("d.syn", &syn)];
-    Book::of_files(&files[..if syn.is_empty() { 3 } else { 4 }])
+    let mut files = vec![("d.ifo", ifo.into_bytes()), ("d.idx", idx), ("d.dict", dict), ("d.syn", syn)];
+    files.retain(|f| !f.1.is_empty());
+    files
 }
 
 /// An article that cannot be read takes nothing from the others.
@@ -1440,15 +1445,12 @@ fn a_language_told_by_its_commonest_words() {
     assert_eq!(store.names().into_iter().filter(|n| n.starts_with("web-")).collect::<Vec<_>>(), ["web-de.web"]);
 }
 
-/// A dictionary of Pali with an index of English in the same list: these words go to the web of English, where others know them.
+/// A dictionary of Pali with an index of English in the same list: these words go to the web of English, where others know them. One other dictionary is
+/// enough for that.
 #[test]
 fn guests_in_the_list_of_a_dictionary() {
     let guests: String = ["ing", "er", "ness"].iter().map(|end| made_up("English", ["", "over", "under", "out"], end).split_once("\n\n").unwrap().1.to_string()).collect();
     let english = dsl("English", "German", &guests);
-    let files = Mem::default();
-    for name in ["a.dsl", "b.dsl", "c.dsl"] {
-        files.put(name, english.as_bytes()).unwrap();
-    }
     let roots = "kamm dhamm gacch pañc viññ citt sutt atth bhikkh nibbān ṭhān ñāṇ sīl samādh vedan saṅkhār magg phal loka rūp".split(' ').flat_map(|a| ["a", "ā", "i", "ī", "u", "ū", "e", "o"].map(|v| format!("{a}{v}")));
     let mut pali = String::new();
     for (i, root) in roots.enumerate() {
@@ -1458,27 +1460,32 @@ fn guests_in_the_list_of_a_dictionary() {
             }
         }
     }
-    files.put("p.dsl", dsl("Pali", "English", &(pali + &guests)).as_bytes()).unwrap();
-    let store = Arc::new(Mem::default());
-    let engine = Engine::new(Arc::new(files), store.clone());
-    let ids = prepared(&engine);
-    woven(&engine);
-    let mut webs: Vec<String> = store.names().into_iter().filter(|n| n.starts_with("web-")).collect();
-    webs.sort();
-    assert_eq!(webs, ["web-en.web", "web-pi.web"]);
-    let ask = |word: &str, ids: &[Value]| {
-        let of: Vec<Value> = ids.iter().map(|id| json!({ "id": id, "word": word })).collect();
-        let all = engine.call("related_all", &json!({ "of": of, "web": true })).unwrap();
-        let family = all["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "family").unwrap().clone();
-        family["parts"].as_array().unwrap().iter().map(|p| p["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect::<BTreeSet<_>>()).collect::<Vec<_>>()
-    };
-    // As if only dictionaries of English were asked.
-    let whose = |path: &str| all_of(&engine).iter().find(|d| d["path"] == path).unwrap()["id"].clone();
-    let own = ask("blachting", &["a.dsl", "b.dsl", "c.dsl"].map(whose));
-    assert!(own.len() == 1 && own[0].contains("outblachting"));
-    assert_eq!(ask("blachting", &ids), own);
-    let pali = ask("dhammati", &ids);
-    assert!(pali.len() == 1 && pali[0].contains("dhammassa") && !pali[0].contains("blachting"), "{pali:?}");
+    let pali = dsl("Pali", "English", &(pali + &guests));
+    for others in [&["a.dsl", "b.dsl", "c.dsl"][..], &["a.dsl"]] {
+        let files = Mem::default();
+        others.iter().for_each(|name| files.put(name, english.as_bytes()).unwrap());
+        files.put("p.dsl", pali.as_bytes()).unwrap();
+        let store = Arc::new(Mem::default());
+        let engine = Engine::new(Arc::new(files), store.clone());
+        let ids = prepared(&engine);
+        woven(&engine);
+        let mut webs: Vec<String> = store.names().into_iter().filter(|n| n.starts_with("web-")).collect();
+        webs.sort();
+        assert_eq!(webs, ["web-en.web", "web-pi.web"]);
+        let ask = |word: &str, ids: &[Value]| {
+            let of: Vec<Value> = ids.iter().map(|id| json!({ "id": id, "word": word })).collect();
+            let all = engine.call("related_all", &json!({ "of": of, "web": true })).unwrap();
+            let family = all["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "family").unwrap().clone();
+            family["parts"].as_array().unwrap().iter().map(|p| p["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect::<BTreeSet<_>>()).collect::<Vec<_>>()
+        };
+        // As if only dictionaries of English were asked.
+        let whose = |path: &&str| all_of(&engine).iter().find(|d| d["path"] == *path).unwrap()["id"].clone();
+        let own = ask("blachting", &others.iter().map(whose).collect::<Vec<_>>());
+        assert!(own.len() == 1 && own[0].contains("outblachting"));
+        assert_eq!(ask("blachting", &ids), own);
+        let pali = ask("dhammati", &ids);
+        assert!(pali.len() == 1 && pali[0].contains("dhammassa") && !pali[0].contains("blachting"), "{pali:?}");
+    }
 }
 
 /// "Blachten" is a word of two languages, and each has relatives of its own for it.
@@ -1702,13 +1709,20 @@ fn words_of_other_languages() {
     let own = "deer\n\t[m1]a wild animal with antlers (C. dama)[/m]\n\t[m1]akin to Dutch dier and Sw. & Dan. djur, German Tier, from Old English deor; the French say cerf, and a German word for it is Hirsch[/m]\n\
         tide\n\t[m1]the sea, twice a day; German Gezeiten[/m]\n\
         house\n\t[m1]a building[/m]\n\
+        thing\n\t[m1]something[/m]\n\
+        things\n\t[m1]what one has[/m]\n\
+        mouse\n\t[m1]a small animal[/m]\n\
         dog\n\t[m1]an animal. Dutch: hond. German: Hund. Swedish: hund, dogg. Danish: hund[/m]\n";
     files.put("en.dsl", dsl("English", "English", &format!("{filler}{own}")).as_bytes()).unwrap();
-    files.put("en-de.dsl", dsl("English", "German", &("house\n\t[m1][trn]Haus, Gebäude[/trn][/m]\ndeer\n\t[m1][trn]Hirsch[/trn][/m]\nthing\n\t[m1][trn]Ding, things[/trn][/m]\n".to_string() + &filler)).as_bytes()).unwrap();
+    files.put("en-de.dsl", dsl("English", "German", &("house\n\t[m1][trn]Haus, Gebäude[/trn][/m]\ndeer\n\t[m1][trn]Hirsch[/trn][/m]\nthing\n\t[m1][trn]Ding, things[/trn][/m]\nmouse\n\t[m1][trn]Maus[/trn][/m]\n".to_string() + &filler)).as_bytes()).unwrap();
     for (file, lang, words) in [("de.dsl", "German", "Haus Tier Hirsch Gebäude Raum Ding Hund Gezeiten"), ("nl.dsl", "Dutch", "dier huis hond ding"), ("sv.dsl", "Swedish", "djur hus hund dogg ting"), ("da.dsl", "Danish", "dyr hus hund ting")] {
         let all: String = words.split(' ').map(|w| format!("{w}\n\t[m1][trn]{}[/trn][/m]\n", if w.starts_with("hus") || w == "huis" { "house" } else { "some thing" })).collect();
         files.put(file, dsl(lang, "English", &format!("{all}{}", filler.replace("thing of", &format!("{lang} for")).replace("\nbe", "\nge"))).as_bytes()).unwrap();
     }
+    // The Dutch dictionaries know "huizen" as a form of "huis", and a dictionary into Dutch says nothing but that.
+    let known: Vec<(String, String, Vec<&str>)> = ["dier", "ding", "hond", "huis"].iter().map(|w| (w.to_string(), format!("<i>n</i> {w} in Dutch"), if *w == "huis" { vec!["huizen"] } else { vec![] })).collect();
+    stardict_files("Dutch-English Little", &known).iter().for_each(|(name, data)| files.put(&format!("nl/{name}"), data).unwrap());
+    files.put("en-nl.dsl", dsl("English", "Dutch", &format!("house\n\t[m1][trn]huizen[/trn][/m]\n{filler}")).as_bytes()).unwrap();
     let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
     let call = |method: &str, args: Value| engine.call(method, &args).unwrap();
     let dicts = call("refresh", Value::Null);
@@ -1728,6 +1742,8 @@ fn words_of_other_languages() {
     assert_eq!(ask("deer"), has(&[r#"Tier ["de"] 1 true"#, r#"deor ["ang"] 1 false"#, r#"dier ["nl"] 1 true"#, r#"djur ["sv"] 1 true"#]));
     // In the Dutch, the Swedish and the Danish dictionary a single article says "house".
     assert_eq!(ask("house"), has(&[r#"Haus ["de"] 0 true"#, r#"huis ["nl"] 0 true"#, r#"hus ["da","sv"] 0 true"#]));
+    // The German dictionary is far too small to say that there is no "Maus", but "things" is plainly English.
+    assert_eq!([ask("mouse"), ask("thing")], [has(&[r#"Maus ["de"] 0 false"#]), has(&[r#"Ding ["de"] 0 true"#])]);
     // These only mean the same, and a list of translations does not tell of origins.
     assert_eq!([ask("tide"), ask("dog")], [has(&[]), has(&[])]);
 }

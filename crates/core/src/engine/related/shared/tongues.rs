@@ -23,9 +23,10 @@ const MANY: usize = 8;
 /// A dictionary of many languages has at least this part of the usual words of one, or this part of its words is of it, and more if
 /// its own language is known.
 const HOLDS: [f32; 2] = [0.1, 0.25];
-/// One that names its language and has guests in its list has as many of them, and letters put so much of each side where it belongs. A word that
-/// looks no more like the others than this stays with its own ones too.
-const GUESTS: f32 = 0.85;
+/// One that names its language and has guests in its list has [`SOME`] of them that are of another language alone, as far as others tell. Where nobody
+/// else has its language, words that two languages share look like that too, but letters do not tell these apart: so much of its own words and of
+/// the guests they have to put where they belong. A word that looks no more like the others than this stays with its own ones too.
+const GUESTS: [f32; 2] = [0.8, 0.97];
 const LEANS: f32 = -1.0;
 /// Words by which letters are learned, of each side, and words that are looked at in one go.
 const SAMPLE: usize = 1 << 15;
@@ -546,16 +547,22 @@ impl Engine {
     /// language and has guests: a dictionary of Pali has an index of English words in the same list.
     fn many(&self, dicts: &mut Vec<Of>, words: &[Vec<u64>], both: &[bool], more: &[(String, Vec<u64>)], threads: usize) {
         let names = names(dicts);
-        let usual = known_of(&names, dicts, words, both, more).usual();
+        let known = known_of(&names, dicts, words, both, more);
+        let usual = known.usual();
         let joins: Vec<(usize, Vec<usize>)> = (0..dicts.len()).filter(|i| dicts[*i].only.is_none()).map(|i| {
-            let least = HOLDS[(dicts[i].told && !dicts[i].from.is_empty()) as usize];
-            let of = |l: &usize| {
-                let found = shared(&words[i], &usual[*l]);
-                let enough = found as f32 >= least * usual[*l].len().min(words[i].len()) as f32;
-                names[*l] != dicts[i].from && usual[*l].len() >= SOME && found >= 20 && enough
+            let d = &dicts[i];
+            let votes = names.iter().position(|n| *n == d.from).filter(|_| !d.told).map(|own| known.votes(&words[i], Some(own)));
+            let least = HOLDS[!d.from.is_empty() as usize];
+            let of = |l: &usize| match &votes {
+                Some(votes) => votes[*l][1] >= SOME,
+                None => {
+                    let found = shared(&words[i], &usual[*l]);
+                    usual[*l].len() >= SOME && found >= 20 && found as f32 >= least * usual[*l].len().min(words[i].len()) as f32
+                }
             };
-            (i, (0..names.len()).filter(of).collect())
+            (i, (0..names.len()).filter(|l| names[*l] != d.from).filter(of).collect())
         }).filter(|j: &(usize, Vec<usize>)| !j.1.is_empty()).collect();
+        drop((usual, known));
         let langs: BTreeSet<usize> = joins.iter().flat_map(|j| j.1.iter().copied().chain(names.iter().position(|n| *n == dicts[j.0].from))).collect();
         let full: HashMap<usize, Full> = langs.into_iter().map(|l| (l, self.known(&dicts[..], both, &names[l], threads))).collect();
         let parts = each(threads.clamp(1, 3), joins.len(), |j| {
@@ -585,50 +592,21 @@ impl Engine {
             });
             look(&mut some);
             drop(some);
-            let count = |bits: &[u64]| bits.iter().map(|b| b.count_ones() as usize).sum::<usize>();
-            let mut any = vec![0u64; n.div_ceil(64)];
-            found[..of.len()].iter().for_each(|f| any.iter_mut().zip(f).for_each(|(a, b)| *a |= b));
-            // Encyclopedias have names of all sorts.
-            if own.is_none() && count(&any) < n / 10 {
-                return vec![d.part("", &d.to, None)];
-            }
-            // In its own language it keeps what no other one of them has, or what looks as if it were of both.
-            let mut left: Vec<u64> = any.iter().map(|b| !b).collect();
-            let mut apart = [1.0; 2];
-            if let Some(mine) = own.map(|_| &found[of.len()]) {
-                left.iter_mut().zip(mine).for_each(|(a, b)| *a |= b);
-                let guests = n - count(&left).min(n);
-                let every = [(n - guests) / SAMPLE + 1, guests / SAMPLE + 1];
-                let (mut heads, mut z, mut seen) = (Heads::default(), Vec::new(), [0usize; 2]);
-                let _ = d.live.words().walk(0, |i, e| {
-                    let side = !forms::has(&left, i) as usize;
-                    seen[side] += 1;
-                    if seen[side] % every[side] == 0 {
-                        heads.push(bare(e.fold));
-                        z.push([2.0, -2.0][side]);
-                    }
-                    true
-                });
-                apart = parted::apart(&heads, &z);
-                if let Some(looks) = Looks::new(&heads, &z) {
-                    let _ = d.live.words().walk(0, |i, e| {
-                        if !forms::has(&left, i) && looks.of(bare(e.fold)) >= LEANS {
-                            left[i as usize / 64] |= 1 << (i % 64);
-                        }
-                        true
-                    });
-                }
-            }
-            let told = of.iter().zip(&found).map(|(l, f)| format!("{} {}", names[*l], count(f))).collect::<Vec<_>>().join(", ");
-            let two = d.told || apart.iter().all(|a| *a >= GUESTS);
-            done(&format!("  many: {} | {n} entries, {} to {}: {told}, its own {}, letters {:.2} and {:.2}, {}", d.info.meta.name, d.from, d.to, count(&left).min(n), apart[0], apart[1], if two { "several" } else { "whole" }));
-            if !two {
+            let mine = own.and_then(|_| found.pop());
+            let all: Vec<Guests> = of.iter().zip(found).map(|(lang, words)| Guests { lang: *lang, words }).collect();
+            // From the language of its articles it goes back.
+            let part = |g: Guests| d.part(&names[g.lang], if names[g.lang] == d.to && !d.from.is_empty() { &d.from } else { &d.to }, Some(Arc::new(g.words)));
+            let Some(mine) = mine else {
+                // Encyclopedias have names of all sorts.
+                let any: usize = (0..n.div_ceil(64)).map(|i| all.iter().fold(0, |a, g| a | g.words[i]).count_ones() as usize).sum();
+                return if any < n / 10 { vec![d.part("", &d.to, None)] } else { all.into_iter().map(part).collect() };
+            };
+            let (guests, left) = guests(d, all, &mine, &names);
+            if guests.is_empty() {
                 return vec![d.part(&d.from, &d.to, None)];
             }
-            // From the language of its articles it goes back.
-            let to = |l: &str| if l == d.to && !d.from.is_empty() { d.from.clone() } else { d.to.clone() };
-            let mut parts: Vec<Of> = of.iter().zip(found).map(|(l, f)| d.part(&names[*l], &to(&names[*l]), Some(Arc::new(f)))).collect();
-            parts.extend(own.map(|own| d.part(&names[own], &d.to, Some(Arc::new(left)))));
+            let mut parts: Vec<Of> = guests.into_iter().map(part).collect();
+            parts.push(d.part(&d.from, &d.to, Some(Arc::new(left))));
             parts
         });
         let gone: Vec<usize> = joins.iter().map(|j| j.0).collect();
@@ -636,6 +614,62 @@ impl Engine {
         dicts.retain(|_| (gone.binary_search(&i).is_err(), i += 1).0);
         dicts.extend(parts.into_iter().flatten());
     }
+}
+
+/// Words of another language in the list of a dictionary: which entries others know for them.
+struct Guests {
+    lang: usize,
+    words: Vec<u64>,
+}
+/// Which of them letters tell from the rest of the list, and the entries that stay with the language of the dictionary: those that are no guests or that
+/// others know as its own (`mine`), and those that look as if they were of both.
+fn guests(d: &Of, mut all: Vec<Guests>, mine: &[u64], names: &[String]) -> (Vec<Guests>, Vec<u64>) {
+    let stays = |of: &[Guests]| mine.iter().enumerate().map(|(i, m)| !of.iter().fold(0, |a, g| a | g.words[i]) | m).collect::<Vec<u64>>();
+    let count = |bits: &mut dyn Iterator<Item = u64>| bits.map(|b| b.count_ones() as usize).sum::<usize>();
+    let left = stays(&all);
+    // Some words of each of them, and some that stay.
+    let last = all.len();
+    let every: Vec<usize> = all.iter().map(|g| count(&mut g.words.iter().zip(&left).map(|(a, b)| a & !b))).chain([count(&mut left.iter().copied())]).map(|n| n / SAMPLE + 1).collect();
+    let (mut some, mut seen) = (vec![Vec::new(); last + 1], vec![0; last + 1]);
+    let _ = d.live.words().walk(0, |i, e| {
+        let of = |k: &usize| if *k == last { forms::has(&left, i) } else { !forms::has(&left, i) && forms::has(&all[*k].words, i) };
+        for k in (0..=last).filter(of) {
+            seen[k] += 1;
+            if seen[k] % every[k] == 0 {
+                some[k].push(bare(e.fold).to_string());
+            }
+        }
+        true
+    });
+    let beside = |of: &[usize]| {
+        let (mut heads, mut z) = (Heads::default(), Vec::new());
+        for (k, side) in of.iter().map(|k| (*k, -2.0)).chain([(last, 2.0)]) {
+            some[k].iter().for_each(|w| heads.push(w));
+            z.resize(heads.len(), side);
+        }
+        (heads, z)
+    };
+    let told: Vec<[f32; 2]> = (0..last).map(|k| {
+        let (heads, z) = beside(&[k]);
+        parted::apart(&heads, &z)
+    }).collect();
+    let sure = |k: &usize| d.told || told[*k].iter().zip(GUESTS).all(|(a, least)| *a >= least);
+    let real: Vec<usize> = (0..last).filter(sure).collect();
+    let list = (0..last).map(|k| format!("{}{} {} by {:.2} and {:.2}", if real.contains(&k) { "+" } else { "-" }, names[all[k].lang], count(&mut all[k].words.iter().copied()), told[k][0], told[k][1]));
+    done(&format!("  many: {} | {} entries, {} to {}: {}", d.info.meta.name, d.live.words().count, d.from, d.to, list.collect::<Vec<_>>().join(", ")));
+    let (heads, z) = beside(&real);
+    let mut k = 0;
+    all.retain(|_| (real.contains(&k), k += 1).0);
+    let mut left = stays(&all);
+    if let Some(looks) = Looks::new(&heads, &z).filter(|_| !all.is_empty()) {
+        let _ = d.live.words().walk(0, |i, e| {
+            if !forms::has(&left, i) && looks.of(bare(e.fold)) >= LEANS {
+                left[i as usize / 64] |= 1 << (i % 64);
+            }
+            true
+        });
+    }
+    (all, left)
 }
 
 #[cfg(test)]
