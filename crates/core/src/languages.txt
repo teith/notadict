@@ -133,7 +133,7 @@ as asams asame assam assza ассамс | asm
 sd синдх sindh szindh | sindi snd
 ks kashmir kaschmir cachemir кашмир kasmi kasjm kaszm caxem кашмі | kas
 mai maithil маитх
-bho bhojpur бходжпур | bhodzpurstina bhodschpuri bhoyapuri bhodjpouri bodzspuri bhodzpuri
+bho bihari bhojpur бходжпур | bhodzpurstina bhodschpuri bhoyapuri bhodjpouri bodzspuri bhodzpuri
 new! newari nepalbhasa невар nevar
 dv divehi dhivehi maldiv мальдив malediv malediw дивех | div
 kok! konka concan конка | gom
@@ -141,7 +141,6 @@ sat santal сантал szantal
 mni manipur meitei манипур меитеи meith маніпур
 awa! awadh avadh авадх | awadi
 raj раджастх radza radzs rajas
-bh bihari | bih
 km khmer кхмер cambod камбодж kambodsc chmer kambodj | khm jemer
 lo laosian лаосск laoski laotsk laost laoti laota лаось | =lao
 my burmes бирман myanmar мьянм barmanisc barmes barms burma birma бірма | mya bur
@@ -213,8 +212,7 @@ wo wolof ouolof волоф uolof | volof wol
 ff fulan fulfuld fulah pulaar peul фульфульде fulbs | ful =фула fula фулах
 bm бамбара bamba | bam
 dyu dioula dyula | djula diula диула діула
-ak | aka =akan =акан akanstina
-tw | =twi
+ak | aka =akan =акан akanstina =twi
 ee ewest | =ewe
 fon! fonsti fonsp | =fon
 gaa gasti

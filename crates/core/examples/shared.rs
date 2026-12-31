@@ -6,7 +6,7 @@
 //! `shared prepare <folder> <cache> [--mode=<0|1|2>] [--part=<i>/<n>]`: makes the files of all dictionaries and tells what that costs: 0 as the app
 //! does, 1 with texts that a single article has, 2 with the texts themselves;
 //! `shared texts <folder> <cache> <out> <name>…`: the texts of all articles of some dictionaries;
-//! `shared dicts <folder> <cache> <out>`: only the languages of the dictionaries, as `dump` writes them, for owndicts.py;
+//! `shared dicts <folder> <cache> [<out>]`: only the languages of the dictionaries, as `dump` writes them, for owndicts.py, or printed line by line;
 //! `shared weave <folder> <cache> <word>…`: the webs as the app makes them, and its lists before and after.
 //!
 //! `shared web <folder> <cache> <dicts> <out> --langs=deu,fra [--asked=<words>] [--models=<folder>] [--rounds=<n>] [--threads=<n>] [--knobs=<name>:<number>,…] [--why]`:
@@ -531,7 +531,7 @@ fn shown(dir: &str, cache: &str, words: &str, out: &Path) {
     let text = std::fs::read_to_string(words).unwrap();
     let asked: Vec<(&str, &str)> = text.lines().filter_map(|l| l.split_once('\t')).map(|(l, w)| (l, w.split('\t').next().unwrap())).collect();
     let (next, to) = (AtomicUsize::new(0), Mutex::new(BufWriter::new(File::create(out).unwrap())));
-    let key = |w: &str| shared::letters(&dict_core::fold_marks(w)).map_or_else(|| dict_core::fold(w), |l| String::from_utf16_lossy(&l));
+    let key = |w: &str| shared::letters(&dict_core::fold_marks(w)).map_or_else(|| dict_core::fold(w), |l| shared::plain_text(&String::from_utf16_lossy(&l)));
     std::thread::scope(|s| {
         for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
             s.spawn(|| {
