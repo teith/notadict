@@ -1,5 +1,5 @@
 use std::sync::OnceLock;
-use unicode_normalization::char::{decompose_canonical, decompose_compatible, is_combining_mark};
+use unicode_normalization::char::{decompose_compatible, is_combining_mark};
 
 /// The form words are compared in: no case, accents or punctuation, so that
 /// "cafe" finds "Café" and "еще" finds "ещё".
@@ -60,11 +60,11 @@ pub fn is_letter_mark(c: char) -> bool {
     let there = matches!(c as u32, 0x900..=0x10ff | 0x1700..=0x17ff | 0x1900..=0x1aaf | 0x1b00..=0x1ccf | 0x3099..=0x309a | 0xa800..=0xa8df | 0xa900..=0xabff);
     there && !matches!(c as u32, 0x93c | 0x951..=0x954 | 0x9bc | 0xa3c | 0xabc | 0xb3c | 0xc3c | 0xcbc) && is_combining_mark(c)
 }
-/// Whether a word has such marks, by themselves or in one character with a letter.
+/// Whether a word has such marks, by themselves or in one character with a letter, as "ำ" of Thai has.
 pub fn has_letter_marks(s: &str) -> bool {
     let within = |c: char| {
         let mut any = false;
-        decompose_canonical(c, |c| any |= is_letter_mark(c));
+        decompose_compatible(c, |c| any |= is_letter_mark(c));
         any
     };
     // Signs of Chinese and syllables of Korean have none.
@@ -198,7 +198,7 @@ mod tests {
     #[test]
     fn marks_that_are_letters() {
         for (word, bare, whole) in [
-            ("काम", "कम", "काम"), ("हिन्दी", "हनद", "हिन्दी"), ("ज़मीन", "जमन", "जमीन"), ("ที่", "ท", "ที่"), ("ភាសា", "ភស", "ភាសា"), ("བརྒྱད་", "བརད", "བརྒྱད"), ("かぎ", "かき", "かき\u{3099}"),
+            ("काम", "कम", "काम"), ("हिन्दी", "हनद", "हिन्दी"), ("ज़मीन", "जमन", "जमीन"), ("ที่", "ท", "ที่"), ("ทำ", "ทา", "ท\u{e4d}า"), ("ນ້ຳ", "ນາ", "ນ\u{ec9}\u{ecd}າ"), ("ភាសា", "ភស", "ភាសា"), ("བརྒྱད་", "བརད", "བརྒྱད"), ("かぎ", "かき", "かき\u{3099}"),
             ("Café", "cafe", "cafe"), ("كِتَاب", "كتاب", "كتاب"), ("하늘", "하늘", "하늘"),
         ] {
             let same = |s: &str| fold(s).chars().eq(s.chars().flat_map(|c| fold(c.encode_utf8(&mut [0; 4])).chars().collect::<Vec<_>>()));
