@@ -117,6 +117,9 @@ enum Stage {
     Read(Reading),
 }
 type Place = (u64, u64);
+/// How the name of the file ends that has the words which a single article of a dictionary says. The files of older versions lack them, and
+/// they are read once more when somebody asks for them, see `elsewhere`.
+const LONE: &str = "lone";
 
 /// The reading of all articles.
 struct Reading {
@@ -591,7 +594,7 @@ impl Engine {
 
     fn remove_related(&self, info: &Info) {
         self.close_related(info);
-        ["kin", "ties", "tiesat", "from", "signs", "langs"].iter().for_each(|k| self.store.remove(&Self::cache_name(info, k)));
+        ["kin", "ties", "tiesat", LONE, "from", "signs", "langs"].iter().for_each(|k| self.store.remove(&Self::cache_name(info, k)));
         for name in (0..).map(|i| Self::cache_name(info, &format!("ties{i}"))) {
             if self.store.get(&name).is_none() {
                 break;
@@ -827,9 +830,13 @@ impl Engine {
     /// Puts what was read into a file, and beside it where the reading is.
     fn put_part(&self, info: &Info, r: &mut Reading, end: bool) -> Result<()> {
         let part = std::mem::take(&mut r.part);
+        let whole = end && r.parts == 0 && ties::mode() == 0;
+        if whole && !r.open.roots.habits.own {
+            self.store.put(&Self::cache_name(info, LONE), &part.lone())?;
+        }
         let (kind, file) = match ties::mode() {
             2 => ("says", part.says.build()),
-            mode => ("ties", part.build(end && r.parts == 0 && mode == 0)),
+            _ => ("ties", part.build(whole)),
         };
         self.store.put(&Self::cache_name(info, &format!("{kind}{}", r.parts)), &file)?;
         r.parts += 1;

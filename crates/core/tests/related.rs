@@ -1319,6 +1319,89 @@ fn webs_within_the_memory() {
     assert_eq!((&all["stage"], &all["short"], webs()), (&json!("ready"), &json!([]), [true; 2]));
 }
 
+/// "House" and "hose" are in German dictionaries too, but whoever writes them small means the English ones.
+#[test]
+fn words_are_compared_in_the_language_they_are_written_in() {
+    let roots: Vec<String> = "bl br fl gr kl kr pf schl schn schr st str tr w z".split(' ').flat_map(|a| ["acht", "eld", "ing", "ock", "und", "ehr"].map(|b| format!("{a}{b}"))).collect();
+    let book = |from: &str, to: &str, words: [&str; 2], ends: [&str; 4]| {
+        let all = roots.iter().enumerate().flat_map(|(i, r)| ends.map(|e| format!("{r}{e}\n\t[m1]1) [trn]other{i}[/trn][/m]\n\t[m1]2) [trn]thing{i}{e}[/trn][/m]\n")));
+        dsl(from, to, &(all.collect::<String>() + &words.map(|w| format!("{w}\n\t[m1][trn]what {w} is[/trn][/m]\n")).concat()))
+    };
+    let files = Mem::default();
+    files.put("a.dsl", book("English", "French", ["house", "hose"], ["er", "ing", "s", "ed"]).as_bytes()).unwrap();
+    ["b.dsl", "c.dsl"].iter().for_each(|f| files.put(f, book("German", "French", ["House", "Hose"], ["en", "ung", "er", "te"]).as_bytes()).unwrap());
+    let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+    prepared(&engine);
+    while engine.call("weave", &json!({})).unwrap()["stage"] != "ready" {}
+    // Each dictionary's own way to write it, as the interface asks.
+    let of = |word: &str| -> Vec<Value> {
+        let found = engine.call("lookup", &json!({ "word": word })).unwrap();
+        found["dicts"].as_array().unwrap().iter().map(|d| json!({ "id": d["id"], "word": d.get("names").unwrap_or(&d["words"])[0] })).collect()
+    };
+    let lang = |typed: &str| engine.call("related_two", &json!({ "of": of("house"), "with": of(typed), "typed": typed })).unwrap()["lang"].clone();
+    assert_eq!([lang("hose"), lang("Hose")], ["en", "de"]);
+}
+
+/// The words of two languages, where each has one of the other for its only translation, and one meaning in common with others of its root.
+fn two_languages() -> [String; 2] {
+    let roots: Vec<String> = "bl br d f fl g gr k kl kr l m n p pl r s str t tr v".split(' ').flat_map(|a| "ac end ig ol um ast erc in".split(' ').map(move |b| format!("{a}{b}"))).collect();
+    let all: Vec<[String; 2]> = roots.iter().flat_map(|r| ["", "re", "con", "des"].map(|s| [format!("{s}{r}ar"), format!("{s}{r}are")])).collect();
+    [("Spanish", "Italian", 0), ("Italian", "Spanish", 1)].map(|(from, to, own)| {
+        let words = all.iter().enumerate().map(|(i, w)| format!("{}\n\t[m1]1) [trn]{}[/trn][/m]\n\t[m1]2) [trn]of the root {}[/trn][/m]\n", w[own], w[1 - own], i / 4));
+        dsl(from, to, &words.collect::<String>())
+    })
+}
+
+/// When all webs are there each is laid beside the others, once. What single articles say is read for that if an older version has left it out.
+#[test]
+fn webs_beside_each_other() {
+    let files = Arc::new(Mem::default());
+    ["es.dsl", "it.dsl"].iter().zip(two_languages()).for_each(|(name, text)| files.put(name, text.as_bytes()).unwrap());
+    let store = Arc::new(Phone(Mem::default(), AtomicU64::new(0)));
+    let engine = Engine::new(files.clone(), store.clone());
+    prepared(&engine);
+    let read = |name: &str| {
+        let file = store.get(name).unwrap();
+        let mut all = vec![0; file.len() as usize];
+        file.read_at(0, &mut all).unwrap();
+        all
+    };
+    let named = |end: &str| store.names().into_iter().filter(|n| n.ends_with(end)).collect::<BTreeSet<_>>();
+    let webs = ["web-es.web", "web-it.web"];
+    // A bit in the head says that others were asked.
+    let asked = || webs.map(|w| read(w)[8 + 4 * 12] & 2 == 2);
+    let lone: Vec<(String, Vec<u8>)> = named(".lone").into_iter().map(|n| (n.clone(), read(&n))).collect();
+    assert_eq!(lone.len(), 2);
+    lone.iter().for_each(|(name, _)| store.remove(name));
+    // Until the webs are made there is memory, and then there is not.
+    let rest = 400 << 20;
+    store.1.store(rest + (99 << 20), Relaxed);
+    let notes = || serde_json::from_slice::<Value>(&read("webs.json")).unwrap();
+    let mut last = 0.0;
+    while named(".web").len() < 2 || notes()["at"][0] != "all webs" {
+        let step = engine.call("weave", &json!({})).unwrap();
+        assert!(step["stage"] == "web" && step["done"].as_f64().unwrap() >= last, "{step} after {last}");
+        last = step["done"].as_f64().unwrap();
+    }
+    store.1.store(rest, Relaxed);
+    assert_eq!((&woven(&engine)["stage"], asked(), named(".lone").len()), (&json!("ready"), [false; 2], 0));
+    assert!(notes()["wants"].as_u64().unwrap() > 0 && notes()["beside"] == false);
+    store.1.store(rest + (99 << 20), Relaxed);
+    let before = webs.map(read);
+    assert_eq!((&woven(&engine)["stage"], asked()), (&json!("ready"), [true; 2]));
+    assert!(notes()["wants"] == 0 && notes()["beside"] == true);
+    // One was read once more, and that gave the same as when it was prepared. The other one has nothing to add.
+    let again = named(".lone");
+    assert!(again.len() == 1 && lone.iter().filter(|l| again.contains(&l.0)).all(|(name, file)| read(name) == *file));
+    let after = webs.map(read);
+    assert!(before != after);
+    assert_eq!((engine.call("weave", &json!({})).unwrap()["stage"].as_str(), webs.map(read)), (Some("ready"), after));
+    // A new dictionary makes the web of its language new, and that one asks again.
+    files.put("la.dsl", two_languages()[0].replace("Italian", "Latin").as_bytes()).unwrap();
+    prepared(&engine);
+    assert_eq!((&woven(&engine)["stage"], asked(), notes()["beside"].as_bool()), (&json!("ready"), [true; 2], Some(true)));
+}
+
 /// Of a dictionary that does not say its language and that no other one can tell it of a web is made too. It goes when one comes that knows.
 #[test]
 fn a_web_of_a_language_nobody_can_name() {
@@ -1643,7 +1726,8 @@ fn words_of_other_languages() {
     let has = |all: &[&str]| all.iter().map(|w| w.to_string()).collect::<BTreeSet<_>>();
     // "djur" is no word of the Danish dictionary, and "C." is no language. Nobody has a dictionary of Old English, but the article knows it.
     assert_eq!(ask("deer"), has(&[r#"Tier ["de"] 1 true"#, r#"deor ["ang"] 1 false"#, r#"dier ["nl"] 1 true"#, r#"djur ["sv"] 1 true"#]));
-    assert_eq!(ask("house"), has(&[r#"Haus ["de"] 0 true"#]));
+    // In the Dutch, the Swedish and the Danish dictionary a single article says "house".
+    assert_eq!(ask("house"), has(&[r#"Haus ["de"] 0 true"#, r#"huis ["nl"] 0 true"#, r#"hus ["da","sv"] 0 true"#]));
     // These only mean the same, and a list of translations does not tell of origins.
     assert_eq!([ask("tide"), ask("dog")], [has(&[]), has(&[])]);
 }

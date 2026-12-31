@@ -21,10 +21,11 @@ const STEP: f64 = 8.0;
 
 pub struct Letters {
     /// The letters in their order, with their numbers.
-    codes: Vec<(u16, usize)>,
+    codes: Vec<(u16, u16)>,
     ways: [f64; 3],
     lost: Vec<f64>,
-    two: Vec<i8>,
+    /// How each goes with each.
+    two: Vec<f64>,
 }
 impl Letters {
     pub fn own() -> &'static Letters {
@@ -41,52 +42,70 @@ impl Letters {
         let (ways, rest) = rest.split_first_chunk::<12>()?;
         let ways = std::array::from_fn(|i| f32::from_le_bytes(ways[4 * i..4 * i + 4].try_into().unwrap()) as f64);
         let (codes, rest) = rest.split_at_checked(2 * many)?;
-        let mut codes: Vec<(u16, usize)> = codes.chunks_exact(2).enumerate().skip(1).map(|(i, c)| (u16::from_le_bytes([c[0], c[1]]), i)).collect();
+        let mut codes: Vec<(u16, u16)> = codes.chunks_exact(2).enumerate().skip(1).map(|(i, c)| (u16::from_le_bytes([c[0], c[1]]), i as u16)).collect();
         codes.sort_unstable();
         let (lost, two) = rest.split_at_checked(many)?;
-        let two: Vec<i8> = two.iter().map(|x| *x as i8).collect();
-        (many > 0 && two.len() == many * (many + 1) / 2).then(|| Letters { codes, ways, lost: lost.iter().map(|x| (*x as i8 as f64 / STEP).exp()).collect(), two })
+        let of = |x: u8| (x as i8 as f64 / STEP).exp();
+        let two = |i: usize| two[i / many.max(1) * (i / many + 1) / 2 + i % many];
+        (many > 0 && rest.len() == many + many * (many + 1) / 2).then(|| {
+            let both = (0..many * many).map(|i| { let (a, b) = (i / many, i % many); of(two(a.max(b) * many + a.min(b))) });
+            Letters { codes, ways, two: both.collect(), lost: lost.iter().map(|x| of(*x)).collect() }
+        })
     }
     /// The numbers of the letters of a word, if that has any that stand for sounds, and neither one alone nor too many.
-    fn word(&self, word: &str) -> Option<Vec<usize>> {
+    pub fn word(&self, word: &str) -> Option<Vec<u16>> {
         let number = |c: u16| (!is_han(c) && !(0xd800..0xe000).contains(&c)).then(|| self.codes.binary_search_by_key(&c, |x| x.0).map_or(0, |i| self.codes[i].1));
-        let all: Vec<usize> = word.encode_utf16().map(number).collect::<Option<_>>()?;
+        let all: Vec<u16> = word.encode_utf16().map(number).collect::<Option<_>>()?;
         (2..=LONG).contains(&all.len()).then_some(all)
-    }
-    fn together(&self, a: usize, b: usize) -> f64 {
-        let (a, b) = (a.max(b), a.min(b));
-        (self.two[a * (a + 1) / 2 + b] as f64 / STEP).exp()
     }
     /// The logarithm of how many times likelier it is that two words are written like this if one has become both than if they have nothing to
     /// do with each other. All ways to lay one beside the other count: letters that go together, some that are lost, other endings.
     pub fn odds(&self, one: &str, other: &str) -> Option<f32> {
-        let (x, y) = (self.word(one)?, self.word(other)?);
-        let [open, more, tail] = self.ways;
-        let end = |left: usize| (1.0 - tail) * tail.powi(left as i32);
-        // What the last letters are: such that go together, one that only the one word has, or the other.
-        let mut last = vec![[0.0f64; 3]; y.len() + 1];
+        Some(self.between(&self.word(one)?, &self.word(other)?))
+    }
+    /// The same of two words that [`Letters::word`] has read.
+    pub fn between(&self, x: &[u16], y: &[u16]) -> f32 {
+        self.lay(x, y, |_, _| ()).max(1e-300).ln() as f32
+    }
+    /// How many letters of the first word the other one goes with: "Flächenstaat" and "flat" have nothing to do with each other from the sixth on.
+    pub fn reach(&self, x: &[u16], y: &[u16]) -> f32 {
         let mut all = 0.0;
-        for s in 0..=x.len() {
-            let mut row = vec![[0.0; 3]; y.len() + 1];
-            for t in 0..=y.len() {
-                let both = match (s, t) {
-                    (0, 0) => 1.0,
-                    (0, _) | (_, 0) => 0.0,
-                    _ => {
-                        let [both, one, other] = last[t - 1];
-                        self.together(x[s - 1], y[t - 1]) * ((1.0 - 2.0 * open) * both + (1.0 - more) * (one + other))
-                    }
-                };
-                let one = if s > 0 { self.lost[x[s - 1]] * (open * last[t][0] + more * last[t][1]) } else { 0.0 };
-                let other = if t > 0 { self.lost[y[t - 1]] * (open * row[t - 1][0] + more * row[t - 1][2]) } else { 0.0 };
-                row[t] = [both, one, other];
-                if s > 0 && t > 0 {
-                    all += both * end(x.len() - s) * end(y.len() - t);
-                }
-            }
-            last = row;
+        let odds = self.lay(x, y, |s, part| all += (s + 1) as f64 * part);
+        (all / odds.max(1e-300)) as f32
+    }
+    /// Lays one word beside the other in all ways. `told`: gets the last letter of the first word that goes with one of the other, and how much
+    /// of all those ways end there.
+    #[inline(always)]
+    fn lay(&self, x: &[u16], y: &[u16], mut told: impl FnMut(usize, f64)) -> f64 {
+        let [open, more, tail] = self.ways;
+        let (go, back) = (1.0 - 2.0 * open, 1.0 - more);
+        let mut ends = [1.0 - tail; LONG + 1];
+        (1..=LONG).for_each(|i| ends[i] = ends[i - 1] * tail);
+        // What the last letters are: such that go together, one that only the one word has, or the other.
+        let mut last = [[0.0f64; 3]; LONG + 1];
+        last[0][0] = 1.0;
+        for t in 1..=y.len() {
+            last[t][2] = self.lost[y[t - 1] as usize] * (open * last[t - 1][0] + more * last[t - 1][2]);
         }
-        Some(all.max(1e-300).ln() as f32)
+        let mut all = 0.0;
+        for (s, a) in x.iter().enumerate() {
+            let (lost, together) = (self.lost[*a as usize], &self.two[*a as usize * self.lost.len()..]);
+            let end = ends[x.len() - s - 1];
+            let mut before = last[0];
+            last[0] = [0.0, lost * (open * before[0] + more * before[1]), 0.0];
+            for (t, b) in y.iter().enumerate() {
+                let up = last[t + 1];
+                let both = together[*b as usize] * (go * before[0] + back * (before[1] + before[2]));
+                let one = lost * (open * up[0] + more * up[1]);
+                let other = self.lost[*b as usize] * (open * last[t][0] + more * last[t][2]);
+                last[t + 1] = [both, one, other];
+                before = up;
+                let part = both * end * ends[y.len() - t - 1];
+                all += part;
+                told(s, part);
+            }
+        }
+        all
     }
 }
 

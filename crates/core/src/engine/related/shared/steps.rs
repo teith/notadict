@@ -3,11 +3,12 @@
 //! ones that are there already answer until then.
 
 use super::*;
+use super::elsewhere::{Elsewhere, With};
 use super::stated::{self, Book};
 use super::whole::{self, Pages};
 use crate::crew::cores;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, VecDeque};
+use std::{collections::{BTreeMap, VecDeque}, sync::atomic::AtomicBool};
 
 /// What is known of the webs, as JSON.
 const NOTES: &str = "webs.json";
@@ -44,8 +45,16 @@ pub(super) struct Notes {
     /// The piece of work that was begun last and how many times, and those that are left out.
     at: (String, u32),
     skip: BTreeSet<String>,
+    /// How many times others were begun and the app went away in the middle of them.
+    #[serde(default)]
+    tries: BTreeMap<String, u32>,
     /// Languages that there was too little memory for, and how much they need.
     short: BTreeMap<String, u64>,
+    /// The webs that are there were laid beside each other, see [`Elsewhere`], or how much memory that needs if there was too little.
+    #[serde(default)]
+    beside: bool,
+    #[serde(default)]
+    wants: u64,
 }
 impl Notes {
     /// The languages with a web that a dictionary has words of.
@@ -67,6 +76,10 @@ impl Notes {
     }
     pub(super) fn has(&self, lang: &str, id: &str) -> bool {
         self.langs.get(lang).is_some_and(|l| l.own.contains(id))
+    }
+    /// The languages that have a web, in their order.
+    pub(super) fn made(&self) -> Vec<String> {
+        self.langs.iter().filter(|l| l.1.made).map(|l| l.0.clone()).collect()
     }
 }
 /// The language whose web is being made.
@@ -97,6 +110,10 @@ struct Work {
     /// Dictionaries that may state origins and are not read yet, by their places in the list, and the one that is being read.
     books: Vec<usize>,
     book: Option<(usize, Book)>,
+    /// All webs beside each other when they are there, whether that has begun, and how much work it seems to be.
+    beside: Option<Box<Elsewhere>>,
+    begun: bool,
+    last: f64,
     /// Pieces of work: how many are done, and all.
     done: f64,
     all: f64,
@@ -104,6 +121,8 @@ struct Work {
 #[derive(Default)]
 pub(in crate::engine) struct State {
     work: Mutex<Option<Box<Work>>>,
+    /// Something was begun since the app has started.
+    began: AtomicBool,
     open: Mutex<Option<Arc<Notes>>>,
     /// The ones asked last at the end.
     webs: Mutex<Vec<(String, Arc<Web>)>>,
@@ -111,15 +130,16 @@ pub(in crate::engine) struct State {
 }
 /// Webs that stay open.
 const OPEN: usize = 4;
-/// How much work it is to read a dictionary, where a web is 2.
+/// How much work it is to read a dictionary, and to lay a web beside others, where making one is 2.
 const BOOK: f64 = 0.3;
+const BESIDE: f64 = 0.5;
 /// Dictionaries are looked at one after another for so long in one step.
 const STEP: std::time::Duration = std::time::Duration::from_secs(1);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
-fn name_of(lang: &str) -> String {
+pub(super) fn name_of(lang: &str) -> String {
     let safe: String = lang.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     format!("web-{safe}.web")
 }
@@ -186,8 +206,16 @@ impl Engine {
     }
     /// Whether a piece of work may begin. It is put down that it does: nothing else tells what has brought the app down.
     fn begins(&self, piece: &str) -> Result<bool> {
+        // The one before it is over, unless that was before the app went away.
+        let over = self.related.web.began.swap(true, Relaxed);
         self.note(|n| {
-            n.at = if n.at.0 == piece { (piece.into(), n.at.1 + 1) } else { (piece.into(), 1) };
+            let (last, times) = std::mem::take(&mut n.at);
+            if over {
+                n.tries.remove(&last);
+            } else if times > 0 {
+                n.tries.insert(last, times);
+            }
+            n.at = (piece.into(), n.tries.get(piece).map_or(1, |n| n + 1));
             if n.at.1 > TRIES {
                 n.skip.insert(piece.into());
             }
@@ -200,7 +228,7 @@ impl Engine {
     pub(in crate::engine) fn weave_step(&self, again: bool) -> Result<Value> {
         let mut work = lock(&self.related.web.work);
         if again && !self.notes().skip.is_empty() {
-            self.note(|n| (n.skip, n.at, n.seen) = Default::default())?;
+            self.note(|n| (n.skip, n.at, n.tries, n.seen, n.beside) = Default::default())?;
         }
         let active: Vec<(Info, Arc<Live>)> = self.active().into_iter().filter(|(info, _)| !is_bank(info) && info.words < MOST && self.complete(info)).collect();
         let names: BTreeSet<String> = active.iter().map(|(info, _)| Self::cache_name(info, "")).collect();
@@ -210,7 +238,8 @@ impl Engine {
         let answer = |w: &Work| {
             let part = w.now.as_ref().map_or(0.0, |n| (n.at + 1 + (n.parts + 1) * n.first.is_some() as usize) as f64 / (2 * n.parts + 3) as f64)
                 + w.book.as_ref().map_or(0.0, |(_, b)| BOOK * b.part())
-                + w.pages.as_ref().map_or(0.0, |(_, p)| BOOK * p.part());
+                + w.pages.as_ref().map_or(0.0, |(_, p)| BOOK * p.part())
+                + w.beside.as_ref().map_or(0.0, |b| w.last * b.part());
             let lang = w.now.as_ref().map(|n| &n.lang).or(w.first.front()).or(w.langs.front()).filter(|l| !l.starts_with(OWN));
             json!({ "stage": "web", "done": ((w.done + part) / w.all).min(0.99), "lang": lang })
         };
@@ -226,7 +255,8 @@ impl Engine {
         }
         let Some(w) = &mut *work else {
             let notes = self.notes();
-            if names.is_subset(&notes.seen) && !notes.short.values().any(|need| fits(*need, room)) {
+            let beside = notes.beside || notes.made().len() < 2 || notes.wants > 0 && !fits(notes.wants, room);
+            if names.is_subset(&notes.seen) && beside && !notes.short.values().any(|need| fits(*need, room)) {
                 return Ok(ready());
             }
             if room == Some(0) {
@@ -237,7 +267,16 @@ impl Engine {
             *work = Some(Box::new(new));
             return Ok(told);
         };
-        if room == Some(0) {
+        if room == Some(0) || w.beside.as_ref().is_some_and(|b| !fits(b.takes()[1], room)) {
+            if let Some(b) = w.beside.take() {
+                // The webs are of use without that too.
+                let need = b.takes()[0];
+                self.note(|n| (n.wants, n.at) = (need.max(n.wants / 2 * 3).max(1), Default::default()))?;
+                drop(b);
+                *work = None;
+                self.store.give_back();
+                return Ok(ready());
+            }
             // One language less may be enough. The webs that are done stay.
             let Some(now) = w.now.take() else {
                 *work = None;
@@ -340,7 +379,7 @@ impl Engine {
         let heads: VecDeque<usize> = (0..dicts.len()).filter(|i| self.is_unseen(&dicts[*i])).collect();
         // Nobody knows yet how many webs it will be.
         let all = 1.0 + dicts.len() as f64 + heads.len() as f64;
-        let mut work = Work { names, dicts, first: Default::default(), langs: Default::default(), akin: Akins::new(), now: None, heads, pages: None, told: false, books: vec![], book: None, done: 0.0, all };
+        let mut work = Work { names, dicts, first: Default::default(), langs: Default::default(), akin: Akins::new(), now: None, heads, pages: None, told: false, books: vec![], book: None, beside: None, begun: false, last: 0.0, done: 0.0, all };
         if work.heads.is_empty() {
             self.weave_told(&mut work, room)?;
         }
@@ -371,8 +410,11 @@ impl Engine {
         let first: BTreeSet<&String> = dicts.iter().filter(|d| near(d)).flat_map(|d| [&d.from, &d.to]).filter(|l| dicts.iter().any(|d| d.from == **l)).collect();
         w.first = first.into_iter().filter(|l| !l.is_empty()).cloned().collect();
         w.books = (0..dicts.len()).filter(|i| langs.contains(&dicts[*i].from) && self.is_unread(&dicts[*i])).collect();
+        // Not all of these will be read, but each one is gone through.
+        let lone = dicts.iter().filter(|d| !d.from.is_empty() && !d.to.is_empty() && d.from != d.to && self.lone(&d.info).is_none()).count();
+        w.last = BESIDE * notes.langs.keys().chain(&langs).collect::<BTreeSet<_>>().len() as f64 + BOOK * lone as f64;
         w.done += 1.0;
-        w.all = w.done + w.first.len() as f64 + 2.0 * langs.len() as f64 + BOOK * w.books.len() as f64;
+        w.all = w.done + w.first.len() as f64 + 2.0 * langs.len() as f64 + BOOK * w.books.len() as f64 + w.last;
         (w.langs, w.dicts) = (langs, dicts);
         Ok(())
     }
@@ -420,7 +462,7 @@ impl Engine {
             }
             return Ok(true);
         }
-        let [one, _, _, four, five, six, _] = Trees::own();
+        let [one, _, _, four, five, six, _, eight] = Trees::own();
         if let Some(now) = &mut w.now {
             let (t, n) = (&now.ready.tongue, now.ready.tongue.words.len());
             if now.at < now.parts {
@@ -518,17 +560,40 @@ impl Engine {
             }
             return Ok(true);
         }
+        if w.begun {
+            let more = match &mut w.beside {
+                Some(b) => {
+                    let put = |lang: &str, file: &[u8]| {
+                        self.store.put(&name_of(lang), file)?;
+                        lock(&self.related.web.webs).retain(|w| w.0 != lang);
+                        Ok(())
+                    };
+                    // When something is gone or damaged the webs that were made stay as they are.
+                    matches!(self.elsewhere_on(b, &w.dicts, &With { trees: &|_| Some(eight), begins: &|piece| self.begins(piece), put: &put, threads }), Ok(true))
+                }
+                None => false,
+            };
+            if !more {
+                w.beside = None;
+                self.note(|n| (n.beside, n.wants, n.at) = (true, 0, Default::default()))?;
+            }
+            return Ok(more);
+        }
         // A language that all of its dictionaries have left, for now it is known which one they are of.
         let gone = |l: &Lang| !l.own.is_empty() && l.own.iter().all(|id| w.dicts.iter().any(|d| d.info.id == *id));
         let gone: Vec<String> = self.notes().langs.iter().filter(|(name, l)| w.dicts.iter().all(|d| d.from != **name) && gone(l)).map(|l| l.0.clone()).collect();
         gone.iter().for_each(|lang| self.store.remove(&name_of(lang)));
-        let names = std::mem::take(&mut w.names);
+        let names = w.names.clone();
         self.note(|n| {
             gone.iter().for_each(|lang| _ = (n.langs.remove(lang), n.short.remove(lang)));
             n.seen.extend(names);
             n.at = Default::default();
         })?;
-        Ok(false)
+        w.begun = true;
+        if !self.notes().beside && self.begins("all webs")? {
+            w.beside = self.elsewhere_begin(self.notes().made(), &w.dicts).map(Box::new);
+        }
+        Ok(true)
     }
     /// Puts down that a language is done.
     fn woven(&self, w: &Work, lang: &str, made: bool) -> Result<()> {
@@ -539,6 +604,7 @@ impl Engine {
             old.with.difference(&new.with).for_each(|d| _ = n.seen.remove(d));
             n.short.remove(lang);
             n.at = Default::default();
+            n.beside &= !made;
         })?;
         lock(&self.related.web.webs).retain(|w| w.0 != lang);
         Ok(())

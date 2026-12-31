@@ -8,7 +8,8 @@
 //! ```text
 //! magic | u32 of the head: words, dictionaries, bytes of the letters, of the rules, of the first words, of the texts, of
 //!         the rows, of the words of the same meaning, of the laws, of what origins change; families that these know, bytes of these;
-//!         whether words have signs of Chinese; how many dictionaries say something of the words; bytes of the changes
+//!         1 if words have signs of Chinese, and 2 if other languages were asked, see [`super::elsewhere`]; how many dictionaries say something of
+//!         the words; bytes of the changes
 //! letters: their number | u32 (letter, code) | f32 scores of two letters | f32 of gaps
 //! rules of forms: lines of what goes and what comes instead
 //! how roots change, packed, see [`Laws::write`]
@@ -31,13 +32,13 @@
 
 use super::{
     families::Families,
-    family::{Map, SHORT},
+    family::{Map, Words, SHORT},
     forms::{Rule, NONE},
     laws::{Laws, Like},
     nest::Changes,
     origins::{self, Origins, Side, Told, FAMILIES},
     same::Same,
-    shared::{fill, has, likely, lists, put_var, shape, step, sure, var, Hints, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, FAMILY, LIKELY, NEW, SIZE, UNSEEN, WAYS},
+    shared::{fill, gather, has, likely, lists, put_var, shape, share, step, sure, var, Hints, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, FAMILY, LIKELY, NEW, SIZE, UNSEEN, WAYS},
     signs::{self, Sign},
     twins::{Goes, Marks},
 };
@@ -46,6 +47,7 @@ use flate2::{read::DeflateDecoder, write::DeflateEncoder, Compression};
 use std::{
     collections::{hash_map::Entry, HashMap},
     io::{Read, Write},
+    ops::Range,
     sync::Mutex,
 };
 
@@ -56,6 +58,11 @@ const BLOCK: usize = 32;
 /// Set beside the number of languages if a dictionary calls two words synonyms, and beside how likely a relative is if an article has
 /// the one word among the relatives of the other.
 const NAMED: u8 = 128;
+/// Numbers of the head: how many bytes the rows take, and bits for what is there.
+const ROWS: usize = 6;
+const FLAGS: usize = 12;
+const SIGNED: u32 = 1;
+const ASKED_ELSEWHERE: u32 = 2;
 
 fn zigzag(n: i64) -> u32 {
     (n << 1 ^ n >> 63) as u32
@@ -66,7 +73,7 @@ fn back(n: u32) -> i64 {
 
 /// Packed columns of numbers: where each block begins, and all of them.
 #[derive(Default)]
-struct Blocks {
+pub struct Blocks {
     places: Vec<u32>,
     data: Vec<u8>,
 }
@@ -76,6 +83,10 @@ impl Blocks {
         let mut z = DeflateEncoder::new(&mut self.data, Compression::new(6));
         columns.iter().for_each(|c| z.write_all(c).unwrap());
         z.finish().unwrap();
+    }
+    fn add_packed(&mut self, block: &[u8]) {
+        self.places.push(self.data.len() as u32);
+        self.data.extend(block);
     }
     fn write(&self, out: &mut Vec<u8>) {
         self.places.iter().for_each(|x| out.extend(x.to_le_bytes()));
@@ -315,7 +326,7 @@ pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), (law
     let [laws, changes] = [laws.write().into_bytes(), changes.write()].map(|x| packed(&x));
     let sums = packed(&(0..2).flat_map(|i| turned.apart.iter().map(move |x| x[i] as u8).chain(turned.sums.iter().map(move |x| x[i]))).collect::<Vec<_>>());
     let [dicts, voices] = t.size().map(|n| n as usize);
-    [words.len(), dicts, letters.len(), rules.len(), firsts.len(), texts.len(), kin.len(), alike.len(), laws.len(), turns.len(), families, sums.len(), !t.roots.is_empty() as usize, voices, changes.len()].iter().for_each(|n| out.extend((*n as u32).to_le_bytes()));
+    [words.len(), dicts, letters.len(), rules.len(), firsts.len(), texts.len(), kin.len(), alike.len(), laws.len(), turns.len(), families, sums.len(), if t.roots.is_empty() { 0 } else { SIGNED as usize }, voices, changes.len()].iter().for_each(|n| out.extend((*n as u32).to_le_bytes()));
     out.extend(letters);
     out.extend(rules.as_bytes());
     out.extend(laws);
@@ -408,14 +419,41 @@ impl Table {
         let places = read_vec(&**src, at, blocks * 4)?.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
         Ok(Table { places, from: at + blocks * 4, to })
     }
-    /// A block as it is unpacked.
-    fn read(&self, src: &Source, block: usize) -> Option<Vec<u8>> {
+    fn packed(&self, src: &Source, block: usize) -> Option<Vec<u8>> {
         let from = self.from + self.places[block] as u64;
         let to = self.places.get(block + 1).map_or(self.to, |t| self.from + *t as u64);
-        let mut data = Vec::new();
-        DeflateDecoder::new(&read_vec(&**src, from, to - from).ok()?[..]).read_to_end(&mut data).ok()?;
-        Some(data)
+        read_vec(&**src, from, to - from).ok()
     }
+    /// A block as it is unpacked.
+    fn read(&self, src: &Source, block: usize) -> Option<Vec<u8>> {
+        unpacked(&self.packed(src, block)?)
+    }
+}
+fn unpacked(packed: &[u8]) -> Option<Vec<u8>> {
+    let mut data = Vec::new();
+    DeflateDecoder::new(packed).read_to_end(&mut data).ok()?;
+    Some(data)
+}
+/// The rows of a block: the number of its first word, where those of each word end, and all relatives with the steps of how likely each is.
+pub struct Part {
+    pub first: u32,
+    pub ends: Vec<u32>,
+    pub all: Vec<(u32, u8)>,
+}
+impl Part {
+    /// Each word with its relatives and their places among all.
+    pub fn rows(&self) -> impl Iterator<Item = (u32, impl Iterator<Item = (usize, &(u32, u8))>)> {
+        (0..self.ends.len()).map(|i| {
+            let from = if i == 0 { 0 } else { self.ends[i - 1] as usize };
+            (self.first + i as u32, self.all[from..self.ends[i] as usize].iter().enumerate().map(move |(j, x)| (from + j, x)))
+        })
+    }
+}
+/// What several threads make of a few things, in their order, or nothing if one of them fails.
+fn in_order<T: Send>(threads: usize, of: Range<usize>, f: impl Fn(usize) -> Option<T> + Sync) -> Option<Vec<T>> {
+    let mut all = gather(share(threads, of.len(), 8, Vec::new, |out, i| out.push((i, f(of.start + i)))));
+    all.sort_unstable_by_key(|x| x.0);
+    all.into_iter().map(|x| x.1).collect()
 }
 /// How many things the words of a block have: what comes before those of the one at `at`, its own, and all.
 fn counts(rest: &mut &[u8], words: usize, at: usize) -> Option<(usize, usize, usize)> {
@@ -444,6 +482,8 @@ pub struct Web {
     sums: Vec<[u8; 2]>,
     apart: Vec<[i8; 2]>,
     signed: bool,
+    /// Whether other languages were asked which of the relatives only look like it.
+    pub asked: bool,
     twins: Goes,
     /// How many blocks of rows and of texts were read so far.
     pub read: Mutex<[usize; 2]>,
@@ -497,7 +537,7 @@ impl Web {
         let mut data = Vec::new();
         DeflateDecoder::new(&read_vec(&*src, turns.to, src.len() - turns.to)?[..]).read_to_end(&mut data)?;
         let Some(twins) = Goes::read(&data) else { return bad("the web is cut") };
-        Ok(Web { src, words: words as usize, size: [dicts, voices].map(|n| n as f32), letters: kept, rules, laws, changes, table, firsts, texts, kin, alike, turns, sums, apart, signed: signed != 0, twins, read: Mutex::default() })
+        Ok(Web { src, words: words as usize, size: [dicts, voices].map(|n| n as f32), letters: kept, rules, laws, changes, table, firsts, texts, kin, alike, turns, sums, apart, signed: signed & SIGNED != 0, asked: signed & ASKED_ELSEWHERE != 0, twins, read: Mutex::default() })
     }
     fn first(&self, block: usize) -> &[u8] {
         let to = self.table.get(block + 1).map_or(self.firsts.len(), |t| t.0 as usize);
@@ -607,6 +647,9 @@ impl Web {
     fn text_of(&self, w: u32) -> Option<Text> {
         self.texts(w as usize / BLOCK)?.into_iter().nth(w as usize % BLOCK)
     }
+    pub fn word(&self, w: u32) -> Option<String> {
+        Some(self.text_of(w)?.word)
+    }
     /// The same for the word that this one is a form of, if it is one.
     pub fn main(&self, word: &str) -> Option<u32> {
         let w = self.number(word)?;
@@ -625,6 +668,108 @@ impl Web {
         let all: Vec<Option<u32>> = words.iter().map(|w| self.number(w)).collect();
         let at: HashMap<u32, usize> = all.iter().enumerate().filter_map(|(i, w)| Some(((*w)?, i))).collect();
         all.iter().map(|w| Some((self.text_of((*w)?)?.heard, self.kin((*w)?)?.into_iter().filter_map(|(c, p)| Some((*at.get(&c)?, p))).collect()))).collect()
+    }
+    /// How many words there are.
+    pub fn len(&self) -> usize {
+        self.words
+    }
+    pub fn is_empty(&self) -> bool {
+        self.words == 0
+    }
+    /// All words, in their order.
+    pub fn words(&self, threads: usize) -> Option<Words> {
+        let parts = in_order(threads, 0..self.blocks(), |b| {
+            let mut own = Words::default();
+            self.texts(b)?.iter().for_each(|t| _ = own.push(&t.word.encode_utf16().collect::<Vec<_>>()));
+            Some(own)
+        })?;
+        let mut all = Words::default();
+        parts.iter().for_each(|p| all.append(p));
+        Some(all)
+    }
+    /// How many blocks its rows are in.
+    pub fn blocks(&self) -> usize {
+        self.table.len()
+    }
+    /// Something of the rows of each block, in their order.
+    pub fn parts<T: Send>(&self, threads: usize, f: impl Fn(Part) -> T + Sync) -> Option<Vec<T>> {
+        in_order(threads, 0..self.blocks(), |b| Some(f(self.part(&self.rows(b)?, b)?)))
+    }
+    /// All rows of an unpacked block.
+    fn part(&self, data: &[u8], block: usize) -> Option<Part> {
+        let (mut rest, words) = (data, self.count(block));
+        let mut part = Part { first: (block * BLOCK) as u32, ends: Vec::with_capacity(words), all: vec![] };
+        let mut all = 0;
+        for _ in 0..words {
+            all += var(&mut rest)?;
+            part.ends.push(all);
+        }
+        part.all.reserve_exact(all as usize);
+        let steps = data.get(data.len().checked_sub(4 * all as usize)?..)?;
+        for (i, end) in part.ends.iter().enumerate() {
+            let mut last = None;
+            while part.all.len() < *end as usize {
+                let n = var(&mut rest)?;
+                let word = last.map_or_else(|| ((part.first as usize + i) as i64 + back(n)) as u32, |l: u32| l + n + 1);
+                last = Some(word);
+                part.all.push((word, steps[part.all.len()] & !NAMED));
+            }
+        }
+        Some(part)
+    }
+    /// Some blocks of the rows once more, with something else as how likely two words are akin. `start`: what each thread needs for `f`.
+    pub fn again<S: Send>(&self, blocks: Range<usize>, threads: usize, start: impl Fn() -> S + Sync, f: impl Fn(&mut S, u32, u32, f32) -> f32 + Sync) -> Option<Blocks> {
+        let done = share(threads, blocks.len(), 8, || (start(), Vec::new()), |(own, out), i| {
+            let b = blocks.start + i;
+            out.push((b, self.block_again(b, &mut |w, c, p| f(own, w, c, p))));
+        });
+        let mut all: Vec<(usize, Option<Vec<u8>>)> = gather(done.into_iter().map(|d| d.1).collect());
+        all.sort_unstable_by_key(|x| x.0);
+        let mut out = Blocks::default();
+        for (_, block) in all {
+            out.add_packed(&block?);
+        }
+        // No more room than they need, all of them wait for the last one.
+        out.data.shrink_to_fit();
+        Some(out)
+    }
+    fn block_again(&self, block: usize, f: &mut dyn FnMut(u32, u32, f32) -> f32) -> Option<Vec<u8>> {
+        let packed = self.kin.packed(&self.src, block)?;
+        let mut data = unpacked(&packed)?;
+        let part = self.part(&data, block)?;
+        let from = data.len() - 4 * part.all.len();
+        let mut changed = false;
+        for (w, row) in part.rows() {
+            for (i, (c, s)) in row {
+                let now = step(f(w, *c, likely(*s)));
+                changed |= now != *s;
+                data[from + i] = data[from + i] & NAMED | now;
+            }
+        }
+        if !changed {
+            return Some(packed);
+        }
+        let mut one = Blocks::default();
+        one.add(&[data]);
+        Some(one.data)
+    }
+    /// The file once more with these rows, all of them, as one that has asked other languages.
+    pub fn with(&self, rows: Vec<Blocks>) -> Result<Vec<u8>> {
+        let table = self.kin.from - 4 * self.blocks() as u64;
+        let len = 4 * self.blocks() + rows.iter().map(|b| b.data.len()).sum::<usize>();
+        let mut out = Vec::with_capacity(self.src.len() as usize - (self.kin.to - table) as usize + len);
+        out.extend(read_vec(&*self.src, 0, table)?);
+        let mut put = |place: usize, n: u32| out[8 + 4 * place..12 + 4 * place].copy_from_slice(&n.to_le_bytes());
+        put(ROWS, len as u32);
+        put(FLAGS, self.signed as u32 * SIGNED | ASKED_ELSEWHERE);
+        let mut before = 0;
+        for b in &rows {
+            b.places.iter().for_each(|x| out.extend((before + x).to_le_bytes()));
+            before += b.data.len() as u32;
+        }
+        rows.into_iter().for_each(|b| out.extend(b.data));
+        out.extend(read_vec(&*self.src, self.kin.to, self.src.len() - self.kin.to)?);
+        Ok(out)
     }
     /// What stands between words that are surely akin.
     pub fn changes(&self) -> Option<Changes> {
@@ -805,11 +950,57 @@ impl Web {
     }
 }
 
+/// A web of these words, which are in their order, with so much belief in these pairs.
+#[cfg(test)]
+pub(super) fn small(names: &[&str], pairs: &[(&str, &str, f32)]) -> Web {
+    use super::{same, shared::{joined, Masks, Pairs}};
+    let of = |w: &str| w.encode_utf16().collect::<Vec<u16>>();
+    let mut words = Words::default();
+    names.iter().for_each(|w| _ = words.push(&of(w)));
+    let mut t = Tongue::new(words, vec![1; names.len()], 1, 1);
+    t.masks = Masks::new(names.len(), &[]);
+    t.links = joined(names.len(), vec![]);
+    t.learn(1);
+    t.stated = Pairs::new(names.len(), || [].into_iter());
+    let id = |w: &str| t.find(&of(w)).unwrap();
+    let mut rows = Rows::new(&t, pairs.iter().map(|(a, b, p)| Rows::pack(id(a), id(b), *p, Hints(0))).collect(), 10, 1);
+    rows.mark(&t, 1);
+    let none = || joined(names.len(), vec![]);
+    let same = same::find(names.len(), &[], &none(), &none(), 1);
+    let file = save(&t, &rows, &same, (&vec![NONE; names.len()], &[]), (&Laws::default(), &Changes::default()), &Goes::default(), &Turned::default());
+    Web::open(std::sync::Arc::new(file)).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::{family::Words, same, shared::{fact, joined, Masks, Pairs, Stated}};
+    use super::super::{same, shared::{fact, joined, Masks, Pairs, Stated}};
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn a_web_is_written_once_more() {
+        let names: Vec<String> = (b'a'..=b'z').flat_map(|a| ["ob", "oc", "od"].map(|b| format!("{}{b}", a as char))).collect();
+        let names: Vec<&str> = names.iter().map(|w| &w[..]).collect();
+        let web = small(&names, &[("aob", "aoc", 0.9), ("aob", "aod", 0.5), ("zob", "zoc", 0.95)]);
+        assert!(!web.asked && web.blocks() == 3 && web.len() == names.len());
+        let words = web.words(2).unwrap();
+        assert!((0..names.len()).all(|i| String::from_utf16_lossy(words.get(i)) == names[i] && web.word(i as u32).unwrap() == names[i]));
+        let id = |w: &str| names.iter().position(|n| *n == w).unwrap() as u32;
+        // In two parts, as the app does it.
+        let once = |web: &Web, f: &(dyn Fn(u32, u32, f32) -> f32 + Sync)| {
+            let parts = [0..1, 1..3].map(|some| web.again(some, 2, || (), |_, w, c, p| f(w, c, p)).unwrap());
+            Web::open(Arc::new(web.with(parts.into()).unwrap())).unwrap()
+        };
+        let same = once(&web, &|_, _, p| p);
+        assert!(same.asked && same.src.len() == web.src.len());
+        let other = once(&web, &|w, c, p| if (w.min(c), w.max(c)) == (id("aob"), id("aoc")) { 0.2 } else { p });
+        for (a, b, was, now) in [("aob", "aoc", 0.9, 0.2), ("aoc", "aob", 0.9, 0.2), ("aob", "aod", 0.5, 0.5), ("aod", "aob", 0.5, 0.5), ("zoc", "zob", 0.95, 0.95)] {
+            let likely = |w: &Web| w.kin(id(a)).unwrap().iter().find(|k| k.0 == id(b)).unwrap().1;
+            assert!((likely(&web) - was).abs() < 0.03 && (likely(&same) - was).abs() < 0.03 && (likely(&other) - now).abs() < 0.03, "{a} {b}: {} {}", likely(&web), likely(&other));
+        }
+        let rows: usize = other.parts(2, |p| p.rows().map(|r| r.1.count()).sum::<usize>()).unwrap().iter().sum();
+        assert_eq!(rows, 6);
+    }
 
     #[test]
     fn steps_and_numbers() {

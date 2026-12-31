@@ -162,8 +162,8 @@ impl Engine {
         let into = |info: &Info| info.meta.to == lang && !info.meta.from.is_empty() && info.meta.from != lang && !have.contains(&info.id[..]);
         let turned = each(self.active().into_iter().filter(|(info, _)| into(info)).collect(), |(info, live)| {
             let mut out: Vec<(String, String, f32)> = Vec::new();
-            let open = self.open_related(&info, &live);
-            for part in open.as_deref().and_then(|o| o.ties.as_deref()).unwrap_or(&[]) {
+            let (open, lone) = (self.open_related(&info, &live), self.lone(&info));
+            for part in open.as_deref().and_then(|o| o.ties.as_deref()).unwrap_or(&[]).iter().chain(&lone) {
                 for (n, note) in part.find(ties::key(Space::Said, &fold(word)), SHARED).unwrap_or_default() {
                     if unspelled(note).0 & 3 == WEAK {
                         continue;
@@ -307,7 +307,7 @@ impl Engine {
         let asked: Vec<Asked> = self.asked(of).into_iter().map(|a| a.0).collect();
         let Some(word) = asked.first().and_then(|a| a.shown.clone()) else { return Ok(json!([])) };
         let notes = self.notes();
-        let mut langs: Vec<String> = self.languages_of(&notes, &asked, &word).into_iter().map(|l| l.0).collect();
+        let mut langs: Vec<String> = self.languages_of(&notes, &asked, &word, None).into_iter().map(|l| l.0).collect();
         if langs.is_empty() {
             // Few dictionaries, or a rare word.
             langs.extend(notes.main(&asked.iter().map(|a| &a.id[..]).collect::<Vec<_>>()).map(String::from));

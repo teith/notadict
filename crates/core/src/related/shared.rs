@@ -268,6 +268,26 @@ pub fn plain_text(word: &str) -> String {
     if word.is_ascii() { word.to_string() } else { plain(&word.encode_utf16().collect::<Vec<_>>()) }
 }
 
+/// The keys by which the files of dictionaries have the words of a language. They know no marks, so words that only marks tell apart have none, a 0:
+/// what is said of "कम" there may be meant for "काम".
+pub fn keys(words: &Words, key: impl Fn(&str) -> u64 + Sync, threads: usize) -> Vec<u64> {
+    let marked = AtomicBool::new(false);
+    let mut keys = fill(threads, words.len(), |w| {
+        let text = plain(words.get(w));
+        if !is_marked(words.get(w), &text) {
+            return key(&text);
+        }
+        marked.store(true, Relaxed);
+        key(&crate::fold(&text))
+    });
+    if marked.into_inner() {
+        let mut all: Vec<(u64, u32)> = keys.iter().copied().zip(0..).collect();
+        all.sort_unstable();
+        all.chunk_by(|a, b| a.0 == b.0).filter(|same| same.len() > 1).flatten().for_each(|x| keys[x.1 as usize] = 0);
+    }
+    keys
+}
+
 /// Powers of the base of the hashes, and what undoes them.
 fn powers() -> &'static [[u64; 64]; 2] {
     static ALL: OnceLock<[[u64; 64]; 2]> = OnceLock::new();
@@ -1298,24 +1318,9 @@ impl Tongue {
         let of = |w: u32| (self.words.get(w as usize), self.roots.of(w));
         guard(p, of(a), of(b))
     }
-    /// The keys by which the files of dictionaries have the words. They know no marks, so words that only marks tell apart have none, a 0:
-    /// what is said of "कम" there may be meant for "काम".
+    /// See [`keys`].
     pub fn keys(&self, key: impl Fn(&str) -> u64 + Sync, threads: usize) -> Vec<u64> {
-        let marked = AtomicBool::new(false);
-        let mut keys = fill(threads, self.words.len(), |w| {
-            let text = self.text(w as u32);
-            if !is_marked(self.words.get(w), &text) {
-                return key(&text);
-            }
-            marked.store(true, Relaxed);
-            key(&crate::fold(&text))
-        });
-        if marked.into_inner() {
-            let mut all: Vec<(u64, u32)> = keys.iter().copied().zip(0..).collect();
-            all.sort_unstable();
-            all.chunk_by(|a, b| a.0 == b.0).filter(|same| same.len() > 1).flatten().for_each(|x| keys[x.1 as usize] = 0);
-        }
-        keys
+        keys(&self.words, key, threads)
     }
     /// How large the collection is, by [`SIZE`]. What three of a hundred dictionaries say is not what one of one says.
     pub(super) fn size(&self) -> [f32; SIZE.len()] {
@@ -1920,11 +1925,12 @@ impl Trees {
     }
     /// Those of the app: for the first look, for words that only a third one leads to, for the order, for another look with all that
     /// families have in common, two for what dictionaries state of origins, after that other look and after the ways through third
-    /// words, and one for which word of a family another one is made of. Made by `teach.cpp` in the folders of `research/shared`.
-    pub fn own() -> &'static [Trees; 7] {
-        static OWN: OnceLock<[Trees; 7]> = OnceLock::new();
+    /// words, one for which word of a family another one is made of, and one for what other languages say. Made by `teach.cpp` in the folders of
+    /// `research/shared`.
+    pub fn own() -> &'static [Trees; 8] {
+        static OWN: OnceLock<[Trees; 8]> = OnceLock::new();
         OWN.get_or_init(|| {
-            [&include_bytes!("trees/1.z")[..], include_bytes!("trees/2.z"), include_bytes!("trees/3.z"), include_bytes!("trees/4.z"), include_bytes!("trees/5.z"), include_bytes!("trees/6.z"), include_bytes!("trees/7.z")].map(|file| {
+            [&include_bytes!("trees/1.z")[..], include_bytes!("trees/2.z"), include_bytes!("trees/3.z"), include_bytes!("trees/4.z"), include_bytes!("trees/5.z"), include_bytes!("trees/6.z"), include_bytes!("trees/7.z"), include_bytes!("trees/8.z")].map(|file| {
                 let mut text = String::new();
                 flate2::read::DeflateDecoder::new(file).read_to_string(&mut text).unwrap();
                 Trees::read(&text).unwrap()

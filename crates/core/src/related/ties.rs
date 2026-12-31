@@ -55,12 +55,15 @@ pub struct Builder {
     /// Pairs that need company, and pairs that do not.
     loose: Vec<Vec<u64>>,
     firm: Vec<Vec<u64>>,
+    /// Those of the first kind whose text is a single word, once more.
+    words: Vec<Vec<u64>>,
     len: usize,
     pub says: says::Builder,
 }
 impl Default for Builder {
     fn default() -> Self {
-        Builder { loose: vec![vec![]; 1 << TOP], firm: vec![vec![]; 1 << TOP], len: 0, says: Default::default() }
+        let new = || vec![vec![]; 1 << TOP];
+        Builder { loose: new(), firm: new(), words: new(), len: 0, says: Default::default() }
     }
 }
 /// For experiments: whoever listens gets every text that is written down, with its entry, before any is left out.
@@ -78,7 +81,7 @@ pub fn mode() -> u8 {
 
 /// Pairs on their way to a [`Builder`]. Several threads have them for one.
 #[derive(Default)]
-pub struct Notes(Vec<(Space, u8, u64)>, Vec<u8>, says::Builder);
+pub struct Notes(Vec<(Space, bool, u8, u64)>, Vec<u8>, says::Builder);
 impl Notes {
     pub fn add(&mut self, space: Space, text: &str, entry: u32, note: u16) {
         if space != Space::Card && listened() {
@@ -90,7 +93,7 @@ impl Notes {
         }
         let (shard, rest) = cut(key(space, text));
         let pair = rest | (entry as u64 & ((1 << NUMBER) - 1)) << NOTE | (note as u64 & ((1 << NOTE) - 1));
-        self.0.push((space, shard as u8, pair));
+        self.0.push((space, !text.contains(' '), shard as u8, pair));
     }
 }
 impl Builder {
@@ -102,9 +105,12 @@ impl Builder {
             }
         }
         self.says.take(notes.2);
-        for (space, shard, pair) in notes.0 {
+        for (space, word, shard, pair) in notes.0 {
             let to = if space == Space::Said { &mut self.loose } else { &mut self.firm };
             to[shard as usize].push(pair);
+            if word && space == Space::Said {
+                self.words[shard as usize].push(pair);
+            }
         }
     }
     pub fn full(&self) -> bool {
@@ -116,20 +122,20 @@ impl Builder {
 
     /// All of it as it is, to go on with it another time.
     pub fn save(&self, out: &mut Vec<u8>) {
-        for pairs in self.loose.iter().chain(&self.firm) {
+        for pairs in self.loose.iter().chain(&self.firm).chain(&self.words) {
             out.extend((pairs.len() as u32).to_le_bytes());
             pairs.iter().for_each(|p| out.extend(p.to_le_bytes()));
         }
     }
     pub fn load(mut file: &[u8]) -> Option<Builder> {
         let mut b = Builder::default();
-        for pairs in b.loose.iter_mut().chain(&mut b.firm) {
+        for pairs in b.loose.iter_mut().chain(&mut b.firm).chain(&mut b.words) {
             let (count, rest) = file.split_first_chunk()?;
             let (these, rest) = rest.split_at_checked(u32::from_le_bytes(*count) as usize * 8)?;
             pairs.extend(these.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())));
-            b.len += pairs.len();
             file = rest;
         }
+        b.len = b.loose.iter().chain(&b.firm).map(Vec::len).sum();
         file.is_empty().then_some(b)
     }
 
@@ -140,34 +146,51 @@ impl Builder {
             loose.sort_unstable();
             loose.dedup_by_key(|p| *p >> NOTE);
             if whole {
-                let same = |a: Option<&u64>, b: u64| a.is_some_and(|a| a >> (NUMBER + NOTE) == b >> (NUMBER + NOTE));
-                loose = (0..loose.len()).filter(|i| same(loose.get(i + 1), loose[*i]) || (*i > 0 && same(loose.get(i - 1), loose[*i]))).map(|i| loose[i]).collect();
+                loose = alone(&loose, false);
             }
             loose.extend(firm);
             loose.sort_unstable();
             loose.dedup();
             all.push(loose);
         }
-        let count: usize = all.iter().map(Vec::len).sum();
-        // About thirty pairs for each value.
-        let bits = (count / 32).max(1).ilog2().clamp(TOP, 20);
-        let mut starts = vec![0u32; (1 << bits) + 1];
-        for (shard, pairs) in all.iter().enumerate() {
-            for p in pairs {
-                starts[bucket(shard, *p, bits) + 1] += 1;
-            }
-        }
-        for i in 1..starts.len() {
-            starts[i] += starts[i - 1];
-        }
-        let mut out = Vec::with_capacity(HEAD as usize + starts.len() * 4 + count * 8);
-        out.extend(VERSION.as_bytes());
-        out.extend((count as u32).to_le_bytes());
-        out.extend(bits.to_le_bytes());
-        starts.iter().for_each(|x| out.extend(x.to_le_bytes()));
-        all.iter().flatten().for_each(|x| out.extend(x.to_le_bytes()));
-        out
+        written(all)
     }
+    /// What `whole` leaves out of the file, as far as it is a word: another file of the same kind. Which articles go together these do not
+    /// tell, but they tell which word translates which: "absorber" has "Absorber" to itself.
+    pub fn lone(&self) -> Vec<u8> {
+        written(self.words.iter().map(|words| {
+            let mut words = words.clone();
+            words.sort_unstable();
+            words.dedup_by_key(|p| *p >> NOTE);
+            alone(&words, true)
+        }).collect())
+    }
+}
+/// Those of sorted pairs that share their text with no other one, or that do.
+fn alone(pairs: &[u64], alone: bool) -> Vec<u64> {
+    pairs.chunk_by(|a, b| a >> (NUMBER + NOTE) == b >> (NUMBER + NOTE)).filter(|same| (same.len() == 1) == alone).flatten().copied().collect()
+}
+/// A file of pairs, by what their hashes begin with.
+fn written(all: Vec<Vec<u64>>) -> Vec<u8> {
+    let count: usize = all.iter().map(Vec::len).sum();
+    // About thirty pairs for each value.
+    let bits = (count / 32).max(1).ilog2().clamp(TOP, 20);
+    let mut starts = vec![0u32; (1 << bits) + 1];
+    for (shard, pairs) in all.iter().enumerate() {
+        for p in pairs {
+            starts[bucket(shard, *p, bits) + 1] += 1;
+        }
+    }
+    for i in 1..starts.len() {
+        starts[i] += starts[i - 1];
+    }
+    let mut out = Vec::with_capacity(HEAD as usize + starts.len() * 4 + count * 8);
+    out.extend(VERSION.as_bytes());
+    out.extend((count as u32).to_le_bytes());
+    out.extend(bits.to_le_bytes());
+    starts.iter().for_each(|x| out.extend(x.to_le_bytes()));
+    all.iter().flatten().for_each(|x| out.extend(x.to_le_bytes()));
+    out
 }
 fn bucket(shard: usize, pair: u64, bits: u32) -> usize {
     let more = bits - TOP;
@@ -265,6 +288,26 @@ mod tests {
         let words = ["each", "dach", "bach", "saving", "raving", "", "a"];
         let keys: HashSet<u64> = [Space::Said, Space::Named, Space::Topic].iter().flat_map(|s| words.map(|w| key(*s, w))).collect();
         assert_eq!(keys.len(), 3 * words.len());
+    }
+
+    /// Which word a single article says is kept beside the ties, but no phrases, and nothing that others say too.
+    #[test]
+    fn words_of_a_single_article() {
+        let mut notes = Notes::default();
+        for (entry, texts) in [["абсорбер", "поглощающее вещество", "поглотитель"], ["поглотитель", "губка", "губка"]].iter().enumerate() {
+            texts.iter().for_each(|t| notes.add(Space::Said, t, entry as u32, 5));
+        }
+        notes.add(Space::Named, "absorb", 0, 1);
+        let mut b = Builder::default();
+        b.take(notes);
+        let mut kept = Vec::new();
+        b.save(&mut kept);
+        let b = Builder::load(&kept).unwrap();
+        let [lone, ties] = [b.lone(), b.build(true)].map(|file| Part::open(Arc::new(file)).unwrap());
+        let find = |part: &Part, text: &str| part.find(key(Space::Said, text), 9).unwrap();
+        assert_eq!((find(&lone, "абсорбер"), find(&lone, "губка")), (vec![(0, 5)], vec![(1, 5)]));
+        assert!(find(&lone, "поглотитель").is_empty() && find(&lone, "поглощающее вещество").is_empty() && lone.pairs == 2);
+        assert_eq!((find(&ties, "поглотитель").len(), find(&ties, "абсорбер").len()), (2, 0));
     }
 
     #[test]

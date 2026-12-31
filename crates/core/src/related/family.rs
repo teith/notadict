@@ -104,6 +104,12 @@ impl Words {
         self.text.extend_from_slice(word);
         true
     }
+    /// The words of another list behind these.
+    pub fn append(&mut self, more: &Words) {
+        let before = self.text.len() as u32;
+        self.at.extend(more.at.iter().map(|x| before + x));
+        self.text.extend_from_slice(&more.text);
+    }
     pub fn len(&self) -> usize {
         self.at.len()
     }

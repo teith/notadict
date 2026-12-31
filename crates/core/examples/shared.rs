@@ -22,6 +22,11 @@
 //! word, with the language of each, how likely it is, and how many dictionaries translate the one by the other and how many name it;
 //! `shared translations <folder> <cache> <out> [--most=<n>]`: words of different languages that dictionaries translate by one another, so many of
 //! each two languages at most;
+//! `shared elsewhere <folder> <cache> [--asked=<words> --out=<files>] [--trees=<file> --to=<folder>]`: what other languages say of the words in the webs of the
+//! cache: of the rows of these words, lines of a language and a word, or so many of each language, the pairs in `<files>.tsv` and the numbers in
+//! `<files>.x`; with lines of a language and a file of trees the webs once more, as these trees judge them;
+//! `shared circles <cache> <words> <out>`: the lists of these words out of the webs alone, with all that the webs know of the words in each among each
+//! other;
 //! `shared two <folder> <cache> <word> <word>…`: what the app says of the first word beside each of the others;
 //! `shared nest <folder> <cache> <shown> <made> <out> [--trees=<folder>] [--none=<odds>] [--some=<n>]`: the lists that `shown` has written as nests,
 //! where each word stands below the one that it is made of: numbers to teach with, or with trees how often they are right. `made`: what
@@ -144,6 +149,49 @@ fn pieces(words: &str, pairs: &str, out: &str) {
     println!("{} words learned in {learned:.1?}, {size} bytes read in {read:.1?}, {n} pairs in {:.1?}", words.len(), t.elapsed());
 }
 
+/// The relatives of words with all that their webs know of these among each other: a line of the language, the word and how many follow, then for
+/// each of them, the word itself first, its name, how likely it is, how likely it was by itself, how many dictionaries have it and how many speak of
+/// it, and the others that are in its row, by their places.
+fn circles(cache: &str, words: &str, out: &Path, flag: &dyn Fn(&str) -> Option<String>) {
+    let text = std::fs::read_to_string(words).unwrap();
+    let mut asked: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+    text.lines().filter_map(|l| l.split_once('\t')).for_each(|(l, w)| asked.entry(l).or_default().push(w.split('\t').next().unwrap()));
+    let least: f32 = flag("--least").map_or(0.3, |n| n.parse().unwrap());
+    let models = flag("--models").map(|dir| shared::Trees::read(&std::fs::read_to_string(Path::new(&dir).join("all.2.txt")).unwrap()).unwrap());
+    let own = shared::Trees::own();
+    let mut to = BufWriter::new(File::create(out).unwrap());
+    for (lang, words) in asked {
+        let Ok(file) = File::open(format!("{cache}/web-{lang}.web")) else { continue };
+        let web = web::Web::open(Arc::new(file)).unwrap();
+        let next = AtomicUsize::new(0);
+        let found: Mutex<Vec<(usize, String)>> = Mutex::default();
+        std::thread::scope(|s| {
+            for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+                s.spawn(|| loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(word) = words.get(i) else { break };
+                    let key = shared::headword(lang, word, &dict_core::fold(word)).into_owned();
+                    let Some(row) = web.near(&key, None, models.as_ref().unwrap_or(&own[1]), Some(&own[2]), least) else { continue };
+                    let all: Vec<String> = std::iter::once(key.clone()).chain(row.iter().map(|r| r.word.clone())).collect();
+                    let mut lines = format!("{lang}\t{word}\t{}\n", all.len());
+                    for (j, (w, known)) in all.iter().zip(web.among(&all)).enumerate() {
+                        let (p, before) = if j == 0 { (1.0, 1.0) } else { (row[j - 1].likely, row[j - 1].x[1]) };
+                        let (heard, near) = known.unwrap_or_default();
+                        let near: Vec<String> = near.iter().map(|(k, p)| format!("{k}:{p:.3}")).collect();
+                        // How many relatives it has at all, those that are sure and those that are likely.
+                        let kin = web.number(w).and_then(|n| web.kin(n)).unwrap_or_default();
+                        let [sure, half] = [0.9, 0.5].map(|least| kin.iter().filter(|k| k.1 >= least).count());
+                        lines += &format!("{w}\t{p:.4}\t{before:.4}\t{}\t{}\t{sure}\t{half}\t{}\n", heard[0], heard[1], near.join(" "));
+                    }
+                    found.lock().unwrap().push((i, lines));
+                });
+            }
+        });
+        let mut found = found.into_inner().unwrap();
+        found.sort();
+        found.iter().for_each(|f| to.write_all(f.1.as_bytes()).unwrap());
+    }
+}
 fn main() {
     let (flags, rest): (Vec<String>, Vec<String>) = std::env::args().skip(1).partition(|a| a.starts_with("--"));
     let flag = |name: &str| flags.iter().find_map(|f| f.strip_prefix(name)).map(|v| v.trim_start_matches('=').to_string());
@@ -169,7 +217,16 @@ fn main() {
             call(&e, "refresh", Value::Null);
             println!("{}", call(&e, "translations", json!({ "path": out, "most": flag("--most").map(|n| n.parse::<u64>().unwrap()) })));
         }
+        ["elsewhere", dir, cache] => {
+            *shared::DONE.lock().unwrap() = Some(done);
+            let e = engine(dir, cache);
+            call(&e, "refresh", Value::Null);
+            let t = Instant::now();
+            println!("{}", call(&e, "elsewhere", json!({ "asked": flag("--asked"), "out": flag("--out"), "least": flag("--least").map(|n| n.parse::<f64>().unwrap()), "trees": flag("--trees"), "to": flag("--to"), "threads": flag("--threads").map(|n| n.parse::<u64>().unwrap()) })));
+            println!("{:.1?}, {} MB at most", t.elapsed(), MOST.load(Ordering::Relaxed) >> 20);
+        }
         ["pieces", words, pairs, out] => pieces(words, pairs, out),
+        ["circles", cache, words, out] => circles(cache, words, Path::new(out), &flag),
         ["nest", dir, cache, shown, made, out] => nest(dir, cache, shown, made, Path::new(out), &flag),
         ["dicts", dir, cache] => {
             let e = engine(dir, cache);
@@ -177,7 +234,7 @@ fn main() {
                 println!("{}\t{}\t{}\t{}\t{}", d["from"].as_str().unwrap_or(""), d["to"].as_str().unwrap_or(""), d["words"], d["name"].as_str().unwrap_or(""), d["path"].as_str().unwrap_or(""));
             }
         }
-        _ => panic!("shared dump|ask|prepare|letters|texts|web|near|lists|weave|asked|shown|two|abroad|translations|nest|pieces|dicts …"),
+        _ => panic!("shared dump|ask|prepare|letters|texts|web|near|lists|weave|asked|shown|circles|two|abroad|elsewhere|translations|nest|pieces|dicts …"),
     }
 }
 

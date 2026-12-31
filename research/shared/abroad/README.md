@@ -49,8 +49,8 @@ also name words of others with the name of the language in front: “akin to Dut
 because the book does. Whether an article tells of origins or only translates into many languages is told by how much the words that it names are
 alike. Forms of one word (huis, huizen) are shown once, written as the dictionaries of that language write them.
 
-1,870 words of 18 languages, 287 free dictionaries: 8,522 relatives, 96.0 % of the 4,595 that the lists know are right (98.2 % where a book names the word
-and another translates it, 95.6 % where only one of the two is so). A third or more of the “strangers” are relatives whose origin the lists do not follow
+1,943 words of 29 languages, 287 free dictionaries: 9,349 relatives, 96.2 % of the 5,031 that the lists know are right (98.4 % where a book names the word
+and another translates it, 95.8 % where only one of the two is so). A third or more of the “strangers” are relatives whose origin the lists do not follow
 far enough (хмурый and chmura, tripod and trípode).
 
 ## What did not help

@@ -322,6 +322,10 @@ pub(super) struct Page {
     entries: Vec<(u32, String, (u64, u64))>,
 }
 impl Page {
+    /// Whether it is written as it was asked for as a word of this language.
+    pub(super) fn writes(&self, lang: &str) -> bool {
+        self.langs.iter().any(|l| l.0 == lang && l.1)
+    }
     /// The language that explains the words.
     pub(super) fn to(&self) -> &str {
         &self.whole.head.to

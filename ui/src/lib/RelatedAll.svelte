@@ -142,7 +142,7 @@
       const all = variants((await backend.call('lookup', { word: query })).dicts);
       // "Leaves" are "leaf" for whoever reads of "leave".
       const other = all.find((v) => v.name.toLowerCase() !== (list.word ?? chosen).toLowerCase()) ?? all[0], word = other?.name ?? query;
-      const two = other ? await backend.call('related_two', { of, with: other.books }) : null;
+      const two = other ? await backend.call('related_two', { of, with: other.books, typed: query }) : null;
       if (list !== got) return;
       pairs = [{ word, two }, ...pairs.filter((p) => p.word !== word)];
       typed = '';

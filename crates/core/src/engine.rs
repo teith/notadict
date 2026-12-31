@@ -502,7 +502,7 @@ const AWAY_FOR: u64 = 30 * 24 * 60 * 60;
 fn purpose(kind: &str) -> Option<&'static str> {
     match kind.trim_end_matches(|c: char| c.is_ascii_digit()) {
         "words" | "inner" | "files" => Some("words"),
-        "kin" | "ties" | "tiesat" | "tries" => Some("related"),
+        "kin" | "ties" | "tiesat" | "lone" | "tries" => Some("related"),
         "texts" | "text" | "list" => Some("texts"),
         "from" | "signs" | "langs" => Some("web"),
         _ => None,
@@ -601,7 +601,7 @@ impl Engine {
             "leaf" => self.leaf(args),
             "related_all" => self.related_all(&args["of"], args["web"] == true, args["reads"].as_str().unwrap_or("")),
             "related_why" => self.related_why(&args["of"], &args["words"], args["meaning"] == true),
-            "related_two" => self.related_two(&args["of"], &args["with"]),
+            "related_two" => self.related_two(&args["of"], &args["with"], args["typed"].as_str()),
             "related_abroad" => self.related_abroad(&args["of"]),
             "related_nest" => self.related_nest(s("lang"), &args["words"]),
             "related" => self.related(s("id"), s("word")),
@@ -610,6 +610,7 @@ impl Engine {
             "dump" => self.dump(s("id"), s("path")),
             "dump_texts" => self.dump_texts(s("id"), s("path")),
             "web" => self.web(args),
+            "elsewhere" => self.elsewhere(args),
             "translations" => self.translations(s("path"), args["most"].as_u64().unwrap_or(200_000) as usize, args["threads"].as_u64().unwrap_or(4) as usize),
             "weave" => self.weave_step(args["again"] == true),
             "said" => Ok(json!(related::SAID.lock().unwrap().replace(vec![]))),

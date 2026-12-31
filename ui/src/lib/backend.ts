@@ -183,8 +183,8 @@ interface Methods {
   /** What speaks for some words of that list, by each of them. It is read out of the articles then. `meaning`: they are
       there for what they mean, not for their root. */
   related_why: [{ of: Book[]; words: string[]; meaning: boolean }, Record<string, Why>];
-  /** The dictionaries that have the one word, and those that have the other. */
-  related_two: [{ of: Book[]; with: Book[] }, Two | null];
+  /** The dictionaries that have the one word, and those that have the other. `typed`: how the reader has written that. */
+  related_two: [{ of: Book[]; with: Book[]; typed: string }, Two | null];
   /** For each language of a word, its relatives in other languages. */
   related_abroad: [{ of: Book[] }, Abroad[]];
   /** A word and the main list of its family, each word behind the one that it is made of. None where nothing is known of the word. */
