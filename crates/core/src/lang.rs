@@ -1,132 +1,252 @@
 //! Languages of dictionaries: every format spells them its own way.
 
-/// Code, how names of the language begin (English name first), other codes.
-const LANGUAGES: &[(&str, &[&str], &[&str])] = &[
-    ("en", &["english", "англ", "englisch", "anglais", "inglés", "ingles", "inglês", "angielsk", "américain", "americain", "ingiliz", "i̇ngiliz"], &["eng"]),
-    ("ru", &["russian", "русск", "рус", "rosyjsk", "russisch"], &["rus", "russe", "russo", "ruso"]),
-    ("uk", &["ukrain", "украин", "україн"], &["ukr", "ua"]),
-    ("be", &["belarus", "byelorus", "белорус", "белару"], &["bel", "by"]),
-    ("de", &["german", "deutsch", "немец", "allemand", "alemán", "aleman", "alemão", "tedesc", "duits", "niemiec"], &["deu", "ger", "ge"]),
-    ("fr", &["french", "franç", "франц", "franç", "francés", "frances", "francês", "franzö", "französ", "frans", "francus"], &["fra", "fre"]),
-    ("es", &["spanish", "españ", "испан", "spanis", "espagn", "espanhol", "espanol", "spagnol", "castellan", "hiszpań"], &["spa", "sp"]),
-    ("it", &["italian", "итал", "italien", "italiaans", "włosk"], &["ita"]),
-    ("pt", &["portug", "порту", "português"], &["por"]),
-    ("pl", &["polish", "polski", "польск", "polon", "polnisch"], &["pol"]),
-    ("cs", &["czech", "чешск"], &["ces", "cze", "cz"]),
-    ("sk", &["slovak", "словац"], &["slk", "slo"]),
-    ("sl", &["sloven", "словен"], &["slv"]),
-    ("nl", &["dutch", "nederl", "нидерл", "голланд", "niederl", "néerl", "neerl", "flamand"], &["nld", "dut", "du"]),
-    ("sv", &["swed", "швед"], &["swe", "sw"]),
-    ("no", &["norweg", "норвеж"], &["nor", "nob", "nno", "nb", "nn"]),
-    ("da", &["danish", "датск", "danois", "dänisch"], &["dan"]),
-    ("fi", &["finnish", "финск", "finnois", "suomi"], &["fin"]),
-    ("et", &["eston", "эстон"], &["est"]),
-    ("lv", &["latvian", "латыш", "latvie", "lettisch"], &["lav"]),
-    ("lt", &["lithuan", "литов"], &["lit"]),
-    ("hu", &["hungar", "венгер"], &["hun"]),
-    ("ro", &["romanian", "român", "roumain", "rumän", "румын"], &["ron", "rum"]),
-    ("bg", &["bulgar", "болгар", "бълг"], &["bul"]),
-    ("sr", &["serb", "сербск", "српск"], &["srp"]),
-    ("hr", &["croat", "хорват"], &["hrv"]),
-    ("mk", &["macedon", "македон"], &["mkd"]),
-    ("sq", &["alban", "албан", "albán"], &["sqi", "alb"]),
-    ("tr", &["turkish", "турец", "türk", "turc"], &["tur"]),
-    ("az", &["azer", "азерб"], &["aze"]),
-    ("kk", &["kazakh", "казах", "қазақ"], &["kaz"]),
-    ("ky", &["kyrgyz", "киргиз", "кыргыз"], &["kir"]),
-    ("uz", &["uzbek", "узбек"], &["uzb"]),
-    ("tg", &["tajik", "таджик"], &["tgk"]),
-    ("tt", &["tatar", "татар"], &["tat"]),
-    ("ba", &["bashkir", "башкир"], &["bak"]),
-    ("mn", &["mongol", "монгол"], &["mon"]),
-    ("el", &["greek", "гречес", "ελλην", "griech", "griego"], &["ell", "gre", "gr"]),
-    ("la", &["latin", "латин"], &["lat"]),
-    ("eo", &["esperanto", "эсперанто"], &["epo"]),
-    ("ga", &["irish", "ирланд"], &["gle"]),
-    ("cy", &["welsh", "валлий"], &["cym", "wel"]),
-    ("eu", &["basque", "баскс"], &["eus", "baq"]),
-    ("gl", &["galician", "gallego", "галис"], &["glg"]),
-    ("oc", &["occitan", "provenç", "окситан"], &["oci"]),
-    ("br", &["breton", "bretón", "бретон"], &["bre"]),
-    ("gd", &["gaelic", "гэльск"], &["gla"]),
-    ("bs", &["bosni", "боснийск"], &["bos"]),
-    ("cv", &["chuvash", "чуваш", "чăваш"], &["chv"]),
-    ("tk", &["turkmen", "туркмен"], &["tuk"]),
-    ("ug", &["uyghur", "уйгур"], &["uig"]),
-    ("bo", &["tibetan", "тибет"], &["bod", "tib"]),
-    ("ne", &["nepali", "непальск"], &["nep"]),
-    ("te", &["telugu", "телугу"], &["tel"]),
-    ("yo", &["yoruba", "йоруба"], &["yor"]),
-    ("ca", &["catalan", "катал"], &["cat"]),
-    ("is", &["iceland", "исланд"], &["isl", "ice"]),
-    ("af", &["afrikaans", "африкаанс"], &["afr"]),
-    ("sw", &["swahili", "суахили"], &["swa"]),
-    ("id", &["indones", "индонез"], &["ind"]),
-    ("ml", &["malayalam", "малаялам"], &["mal"]),
-    ("ms", &["malay", "малайск"], &["msa", "may"]),
-    ("vi", &["vietnam", "вьетн"], &["vie"]),
-    ("tl", &["tagalog", "filipino", "тагал"], &["tgl"]),
-    ("he", &["hebrew", "иврит"], &["heb", "iw"]),
-    ("yi", &["yiddish", "идиш"], &["yid"]),
-    ("ar", &["arabic", "араб"], &["ara"]),
-    ("fa", &["persian", "farsi", "персид"], &["fas", "per"]),
-    ("ur", &["urdu", "урду"], &["urd"]),
-    ("hy", &["armenian", "армян"], &["hye", "arm"]),
-    ("ka", &["georgian", "грузин"], &["kat", "geo"]),
-    ("hi", &["hindi", "хинди"], &["hin"]),
-    ("sa", &["sanskrit", "санскр"], &["san"]),
-    ("bn", &["bengali", "бенгал"], &["ben"]),
-    ("ta", &["tamil", "тамил"], &["tam"]),
-    ("th", &["thai", "тайск"], &["tha"]),
-    ("ja", &["japan", "япон", "日本", "japon"], &["jpn", "jp"]),
-    ("zh", &["chinese", "китай", "中文", "汉", "chinois", "漢"], &["zho", "chi", "cn"]),
-    ("ko", &["korean", "корей", "한국"], &["kor", "kr"]),
-];
+use crate::fold;
+use std::sync::OnceLock;
 
-pub fn codes() -> impl Iterator<Item = &'static str> {
-    LANGUAGES.iter().map(|l| l.0)
+/// A line for each language: its code, how names of it begin in the languages of readers, and after a bar what has to be the whole word:
+/// other codes and short names, with "=" where one stands alone in a title as well. All as [`fold`] leaves it and the words of a name
+/// together. The longest beginning wins: "slovensky" is Slovak, "slovenski" Slovenian. Two lines are of no language: "?" has what begins
+/// like a name and is none, such as "germanic", and "-" what says no more than the name after it: "modern Greek". A code with "!" is a
+/// usual word, and nobody means the language by it: "new".
+const NAMES: &str = include_str!("languages.txt");
+
+struct Names {
+    codes: Vec<&'static str>,
+    /// Where each begins in [`NAMES`] and in which line it is, sorted by what is there.
+    starts: Vec<(u32, u16)>,
+    whole: Vec<(u32, u16)>,
+}
+fn entry(at: u32) -> &'static str {
+    let rest = &NAMES[at as usize..];
+    &rest[..rest.find([' ', '\n']).unwrap_or(rest.len())]
+}
+fn names() -> &'static Names {
+    static ALL: OnceLock<Names> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut all = Names { codes: Vec::new(), starts: Vec::new(), whole: Vec::new() };
+        let mut at = 0;
+        for (n, line) in NAMES.lines().enumerate() {
+            let mut end = false;
+            for (i, word) in line.split(' ').enumerate() {
+                let place = at + (word.as_ptr() as usize - line.as_ptr() as usize);
+                match word {
+                    "|" => end = true,
+                    _ if i == 0 => {
+                        all.codes.push(word.trim_end_matches('!'));
+                        if !word.ends_with('!') {
+                            all.whole.push((place as u32, n as u16));
+                        }
+                    }
+                    _ if end => all.whole.push(((place + word.starts_with('=') as usize) as u32, n as u16)),
+                    _ => all.starts.push((place as u32, n as u16)),
+                }
+            }
+            at += line.len() + 1;
+        }
+        all.starts.sort_unstable_by_key(|e| entry(e.0));
+        all.whole.sort_unstable_by_key(|e| entry(e.0));
+        all
+    })
+}
+/// What a folded name tells.
+struct Told {
+    code: &'static str,
+    /// How much of the name that took.
+    by: usize,
+    /// Whether it also tells it in a title that has no other language.
+    alone: bool,
+}
+fn told(name: &str) -> Option<Told> {
+    let all = names();
+    let find = |list: &[(u32, u16)], name: &str| list.binary_search_by(|e| entry(e.0).cmp(name)).ok().map(|i| list[i]);
+    if let Some((at, line)) = find(&all.whole, name) {
+        return Some(Told { code: all.codes[line as usize], by: name.len(), alone: NAMES[..at as usize].ends_with('=') });
+    }
+    let ends = std::iter::once(name.len()).chain(name.char_indices().rev().map(|c| c.0).filter(|at| *at > 0));
+    ends.into_iter().find_map(|by| find(&all.starts, &name[..by]).map(|(_, line)| Told { code: all.codes[line as usize], by, alone: name.chars().count() >= 5 })).or_else(|| aged(name))
 }
 
-/// `EnglishUnitedStates`, `eng`, `Англо` → `en`; empty when unknown.
+/// What stands before the name of a language, or after it, for the oldest state of it that has a code, and for the one between.
+const AGES: [&[&str]; 2] = [
+    &["old", "ancient", "alt", "ancien", "vieux", "antiguo", "antico", "antigo", "древне", "старо", "давньо", "staro", "oud", "gammel", "forn", "stara"],
+    &["middle", "mittel", "moyen", "medio", "medievale", "средневеков", "средне", "середньо", "srednio", "stredo", "middel", "stredoveka"],
+];
+const OLDER: &[(&str, [&str; 2])] = &[
+    ("en", ["ang", "enm"]),
+    ("de", ["goh", "gmh"]),
+    ("nds", ["osx", "gml"]),
+    ("nl", ["", "dum"]),
+    ("fr", ["fro", "frm"]),
+    ("oc", ["pro", ""]),
+    ("ga", ["sga", "mga"]),
+    ("el", ["grc", ""]),
+    ("ru", ["orv", ""]),
+    ("fa", ["peo", "pal"]),
+    ("hy", ["xcl", ""]),
+    ("is", ["non", ""]),
+    ("no", ["non", ""]),
+    ("tr", ["otk", "ota"]),
+    ("fy", ["ofs", ""]),
+    ("zh", ["lzh", ""]),
+];
+fn older(code: &str, age: usize) -> Option<&'static str> {
+    OLDER.iter().find(|o| o.0 == code).map(|o| o.1[age]).filter(|c| !c.is_empty())
+}
+/// "oudfrans", "staroanglictina".
+fn aged(name: &str) -> Option<Told> {
+    let (age, rest) = AGES.iter().enumerate().find_map(|(age, of)| Some((age, of.iter().find_map(|w| name.strip_prefix(w))?)))?;
+    let of = told(rest).filter(|_| rest.chars().count() >= 4)?;
+    Some(Told { code: older(of.code, age).unwrap_or(of.code), by: name.len() - rest.len() + of.by, alone: true })
+}
+fn known(code: &str) -> bool {
+    !matches!(code, "?" | "-")
+}
+
+pub fn codes() -> impl Iterator<Item = &'static str> {
+    names().codes.iter().copied().filter(|c| known(c))
+}
+
+/// `EnglishUnitedStates`, `eng`, `Англо`, "Old Norse" → `en`, `en`, `en`, `non`; empty when unknown.
 pub fn code(name: &str) -> &'static str {
-    let n = name.trim().to_lowercase();
-    if n.is_empty() {
-        return "";
-    }
-    LANGUAGES
-        .iter()
-        .find(|l| l.0 == n || l.2.contains(&n.as_str()) || l.1.iter().any(|p| n.starts_with(p)))
-        .map_or("", |l| l.0)
+    named(name).first().map_or("", |n| n.code)
 }
 
 /// Languages with the same number are written with the same letters. Codes that nobody knows are
 /// taken for Latin ones.
 pub fn writing(code: &str) -> u8 {
     match code {
-        "ru" | "uk" | "be" | "bg" | "sr" | "mk" | "kk" | "ky" | "tg" | "tt" | "ba" | "mn" => 1,
-        "el" => 2,
-        "he" | "yi" => 3,
-        "ar" | "fa" | "ur" => 4,
-        "hy" => 5,
-        "ka" => 6,
-        "hi" | "sa" => 7,
-        "bn" => 8,
+        "ru" | "uk" | "be" | "bg" | "sr" | "mk" | "kk" | "ky" | "tg" | "tt" | "ba" | "mn" | "cv" | "cu" | "orv" | "rue" | "ab" | "abq" | "av" | "ce" | "inh" | "kbd" | "ady" | "lez" | "dar" | "lbe" | "kum" | "nog"
+        | "krc" | "os" | "tab" | "agx" | "rut" | "tkr" | "udi" | "kaa" | "tyv" | "alt" | "kjh" | "cjs" | "sah" | "xal" | "bua" | "evn" | "eve" | "gld" | "ulc" | "oaa" | "niv" | "ckt" | "kpy" | "itl" | "yrk" | "nio"
+        | "sel" | "ket" | "kca" | "mns" | "kv" | "koi" | "udm" | "chm" | "mrj" | "myv" | "mdf" | "sjd" | "dng" | "yag" | "sgh" => 1,
+        "el" | "grc" => 2,
+        "he" | "yi" | "arc" => 3,
+        "ar" | "fa" | "ur" | "ug" | "ps" | "prs" | "ckb" | "sd" | "ks" | "bal" | "glk" | "mzn" | "lrc" | "arz" | "ary" | "apc" => 4,
+        "hy" | "xcl" => 5,
+        "ka" | "xmf" | "sva" | "bbl" => 6,
+        "hi" | "sa" | "mr" | "ne" | "mai" | "bho" | "bh" | "awa" | "raj" | "kok" | "new" | "pra" => 7,
+        "bn" | "as" => 8,
         "ta" => 9,
         "th" => 10,
-        "ja" | "zh" => 11,
+        "ja" | "zh" | "yue" | "lzh" | "wuu" | "hak" | "ryu" => 11,
         "ko" => 12,
+        "te" => 13,
+        "kn" => 14,
+        "ml" => 15,
+        "gu" => 16,
+        "pa" => 17,
+        "or" => 18,
+        "si" => 19,
+        "km" => 20,
+        "lo" => 21,
+        "my" | "shn" | "mnw" => 22,
+        "bo" | "dz" => 23,
+        "am" | "ti" | "gez" => 24,
+        "syr" | "aii" => 25,
+        "dv" => 26,
+        "cop" => 27,
         _ => 0,
     }
 }
 
-/// Chinese and Japanese names of dictionaries have the pair as two characters.
-const TOGETHER: &[(&str, &str, &str)] = &[
-    ("英和", "en", "ja"), ("和英", "ja", "en"), ("英日", "en", "ja"), ("日英", "ja", "en"),
-    ("英汉", "en", "zh"), ("英漢", "en", "zh"), ("汉英", "zh", "en"), ("漢英", "zh", "en"),
-    ("日汉", "ja", "zh"), ("汉日", "zh", "ja"), ("德汉", "de", "zh"), ("汉德", "zh", "de"),
-    ("法汉", "fr", "zh"), ("汉法", "zh", "fr"), ("俄汉", "ru", "zh"), ("汉俄", "zh", "ru"),
-    ("英英", "en", "en"),
-];
+/// Chinese, Japanese and Korean titles have the pair as two characters: "英和辞典", "汉英词典", "영한사전".
+fn together(title: &str) -> Option<(&'static str, &'static str)> {
+    let of = |c: char| {
+        Some(match c {
+            '英' | '영' => "en",
+            '汉' | '漢' | '中' | '华' | '華' | '중' => "zh",
+            '日' | '和' | '일' => "ja",
+            '法' | '仏' | '불' => "fr",
+            '德' | '独' | '독' => "de",
+            '俄' | '露' | '노' | '러' => "ru",
+            '西' | '서' => "es",
+            '意' | '伊' => "it",
+            '韩' | '韓' | '한' => "ko",
+            '葡' => "pt",
+            '越' => "vi",
+            '泰' => "th",
+            '拉' | '羅' => "la",
+            '阿' => "ar",
+            '藏' => "bo",
+            '蒙' => "mn",
+            '维' | '維' => "ug",
+            '梵' => "sa",
+            '缅' | '緬' => "my",
+            '柬' => "km",
+            '荷' | '蘭' => "nl",
+            _ => return None,
+        })
+    };
+    // These say it by themselves. The others are parts of other words too, and "和" is "and" in Chinese.
+    const SURE: &[&str] = &["英和", "和英", "英日", "日英", "英汉", "英漢", "汉英", "漢英", "日汉", "汉日", "德汉", "汉德", "法汉", "汉法", "俄汉", "汉俄", "英英", "仏和", "和仏", "独和", "和独", "西和", "和西", "露和", "和露", "伊和", "和伊", "羅和", "葡和", "和葡", "蘭和"];
+    let letters: Vec<char> = title.chars().collect();
+    letters.windows(2).enumerate().find_map(|(i, w)| {
+        let after = letters.get(i + 2).copied();
+        let korean = |c: char| ('가'..='힣').contains(&c);
+        let sure = match (korean(w[0]), korean(w[1])) {
+            (true, true) => title.contains("사전") && after.is_none_or(|c| !korean(c) || matches!(c, '사' | '대' | '소' | '입' | '활')),
+            (false, false) => SURE.contains(&&*String::from_iter(w)) || !w.contains(&'和') && after.is_some_and(|c| matches!(c, '词' | '辞' | '詞' | '辭' | '字' | '大' | '双' | '雙')),
+            _ => false,
+        };
+        of(w[0]).zip(of(w[1])).filter(|_| sure)
+    })
+}
+
+/// A word of a title and the language that it names, or several words that name one together: "Old High German".
+struct Named {
+    /// What separates it from the previous one.
+    gap: String,
+    letters: usize,
+    code: &'static str,
+    alone: bool,
+}
+fn named(title: &str) -> Vec<Named> {
+    let mut words: Vec<(String, String)> = Vec::new();
+    let mut gap = String::new();
+    let mut inside = false;
+    let mut before = ' ';
+    for c in title.chars() {
+        if c.is_alphabetic() || inside && unicode_normalization::char::is_combining_mark(c) {
+            // UniversalEnRu
+            let hump = c.is_uppercase() && before.is_lowercase();
+            if !inside || hump {
+                words.push((std::mem::take(&mut gap), String::new()));
+            }
+            words.last_mut().unwrap().1.push(c);
+            inside = true;
+        } else {
+            inside = false;
+            gap.push(c);
+        }
+        before = c;
+    }
+    let folded: Vec<String> = words.iter().map(|w| fold(&w.1).replace(' ', "")).collect();
+    let mut out: Vec<Named> = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        gap += &words[i].0;
+        // The longest name of several words. It has to need the last of them, not only its beginning: "German-Icelandic" is not Germanic.
+        let found = (1..=3.min(words.len() - i)).rev().find_map(|n| {
+            let apart = words[i + 1..i + n].iter().any(|w| !matches!(w.0.trim(), "" | "-"));
+            let (whole, last) = (folded[i..i + n].concat(), &folded[i + n - 1]);
+            let needs = |by: usize| whole.get(whole.len() - last.len()..by).is_some_and(|w| w == last || w.chars().count() >= 4);
+            told(&whole).filter(|t| !apart && (n == 1 || t.code != "?" && needs(t.by))).map(|t| (n, t))
+        });
+        let (mut n, mut code, alone) = found.map_or((1, "", false), |(n, t)| (n, t.code, t.alone));
+        // "Persa antiguo"
+        if known(code) && !code.is_empty() {
+            let age = folded.get(i + n).filter(|_| words[i + n].0 == " ").and_then(|w| AGES.iter().position(|a| a.contains(&&**w)));
+            if let Some(old) = age.and_then(|a| older(code, a)) {
+                (n, code) = (n + 1, old);
+            }
+        }
+        if code != "-" {
+            let letters = words[i..i + n].iter().map(|w| w.1.chars().count()).sum();
+            out.push(Named { gap: std::mem::take(&mut gap), letters, code: if known(code) { code } else { "" }, alone });
+        }
+        i += n;
+    }
+    out
+}
 
 /// Finds a pair such as "En-Ru", "eng_rus", "English-Russian" or
 /// "Англо-русский" in the name of a dictionary.
@@ -143,29 +263,21 @@ pub fn guess(name: &str) -> Option<(&'static str, &'static str)> {
 fn wiki(name: &str) -> Option<(&'static str, &'static str)> {
     let name = name.to_lowercase();
     let (lang, rest) = name.split_at(name.find("wik")?);
-    let lang = if lang == "simple" { "en" } else { LANGUAGES.iter().find(|l| l.0 == lang)?.0 };
+    let lang = if lang == "simple" { "en" } else { codes().find(|c| *c == lang)? };
     ["wiki", "wiktionary"].iter().any(|w| rest.starts_with(w)).then_some((if rest.starts_with("wiktionary") { "" } else { lang }, lang))
 }
 
 /// The only language that a name has: "Dictionary of English Idioms". Nobody knows whether the other one is the same.
 fn alone(name: &str) -> Option<&'static str> {
     let mut found = None;
-    let letters: Vec<(usize, char)> = name.char_indices().collect();
-    let mut i = 0;
-    while i < letters.len() {
-        let end = (i..letters.len()).find(|&j| !letters[j].1.is_alphabetic()).unwrap_or(letters.len());
-        if end - i >= 5 {
-            let word: String = letters[i..end].iter().map(|l| l.1).collect::<String>().to_lowercase();
-            if let Some(l) = LANGUAGES.iter().find(|l| l.1.iter().any(|p| word.starts_with(p))) {
-                // "Danish-Klingon": one of a pair, and the other one is not known.
-                let joins = |c: Option<&(usize, char)>| c.is_some_and(|c| matches!(c.1, '-' | '–' | '—' | '→' | '↔' | '>' | '/' | '_'));
-                if joins(letters[..i].last()) || joins(letters.get(end)) || found.is_some_and(|f| f != l.0) {
-                    return None;
-                }
-                found = Some(l.0);
-            }
+    let words = named(name);
+    for (i, w) in words.iter().enumerate().filter(|(_, w)| !w.code.is_empty() && w.alone) {
+        // "Danish-Dothraki": one of a pair, and the other one is not known.
+        let joins = |c: Option<char>| c.is_some_and(|c| matches!(c, '-' | '–' | '—' | '→' | '↔' | '>' | '/' | '_'));
+        if i > 0 && joins(w.gap.chars().last()) || joins(words.get(i + 1).and_then(|w| w.gap.chars().next())) || found.is_some_and(|f| f != w.code) {
+            return None;
         }
-        i = end + 1;
+        found = Some(w.code);
     }
     found
 }
@@ -173,7 +285,6 @@ fn alone(name: &str) -> Option<&'static str> {
 /// Languages of a dictionary that does not tell them itself, by its name or its file. Either may stay empty.
 pub fn of_names(name: &str, file: &str) -> Option<(&'static str, &'static str)> {
     let stem = file.split('.').next().unwrap_or(file);
-    let together = |n: &str| TOGETHER.iter().filter_map(|t| Some((n.find(t.0)?, t))).min_by_key(|t| t.0).map(|t| (t.1 .1, t.1 .2));
     guess(name)
         .or_else(|| guess(stem))
         .or_else(|| wiki(stem))
@@ -183,39 +294,15 @@ pub fn of_names(name: &str, file: &str) -> Option<(&'static str, &'static str)> 
 }
 
 fn pair(name: &str) -> Option<(&'static str, &'static str)> {
-    // Words with what separates each from the previous one.
-    let mut words: Vec<(String, String)> = Vec::new();
-    let mut gap = String::new();
-    let mut inside = false;
-    let mut before = ' ';
-    for c in name.chars() {
-        if c.is_alphabetic() {
-            // UniversalEnRu
-            let hump = c.is_uppercase() && before.is_lowercase();
-            if !inside || hump {
-                words.push((std::mem::take(&mut gap), String::new()));
-            }
-            words.last_mut().unwrap().1.push(c);
-            inside = true;
-        } else {
-            inside = false;
-            gap.push(c);
-        }
-        before = c;
-    }
-    for w in words.windows(2) {
-        let (a, b, gap) = (&w[0].1, &w[1].1, w[1].0.trim());
-        let short = a.chars().count() <= 3 || b.chars().count() <= 3;
-        // Two letters are often just a word, so codes need a proper separator.
-        if short && !matches!(gap, "-" | "_" | "–" | "—" | ">" | "->" | "→" | "/") && !(gap.is_empty() && w[1].0.is_empty()) {
-            continue;
-        }
-        let (a, b) = (code(a), code(b));
-        if !a.is_empty() && !b.is_empty() {
-            return Some((a, b));
-        }
-    }
-    None
+    let usual = |code: &str| names().codes.iter().take_while(|c| **c != "?").any(|c| *c == code);
+    named(name).windows(2).find_map(|w| {
+        let (a, b, gap) = (&w[0], &w[1], w[1].gap.trim());
+        // Two letters are often just a word, so codes need a proper separator, and rare ones a usual one beside them.
+        let short = a.letters <= 3 || b.letters <= 3;
+        let apart = matches!(gap, "-" | "_" | "–" | "—" | ">" | "->" | "→" | "/") || w[1].gap.is_empty();
+        let sure = if short { apart && (usual(a.code) || usual(b.code)) } else { apart || a.code != b.code };
+        (sure && !a.code.is_empty() && !b.code.is_empty()).then_some((a.code, b.code))
+    })
 }
 
 #[cfg(test)]
@@ -223,7 +310,12 @@ mod tests {
     use super::*;
     #[test]
     fn names() {
-        for (n, c) in [("EnglishUnitedStates", "en"), ("Russian", "ru"), ("GermanNewSpelling", "de"), ("ukr", "uk"), ("Klingon", ""), ("Latvian", "lv"), ("Latin", "la")] {
+        for (n, c) in [("EnglishUnitedStates", "en"), ("Russian", "ru"), ("GermanNewSpelling", "de"), ("ukr", "uk"), ("Dothraki", ""), ("Latvian", "lv"), ("Latin", "la")]
+            .into_iter()
+            .chain([("Old English", "ang"), ("OldEnglish", "ang"), ("Middle High German", "gmh"), ("Древнегреческий", "grc"), ("ancien français", "fro"), ("oudfrans", "fro"), ("staropolski", "pl")])
+            .chain([("Greek", "el"), ("Khmer", "km"), ("khm", "km"), ("Slovenský", "sk"), ("slovenski", "sl"), ("Türkmence", "tk"), ("Türkçe", "tr"), ("Germanic", ""), ("Modern Greek", "el")])
+            .chain([("Český", "cs"), ("한국어", "ko"), ("ქართული", "ka"), ("Persa antiguo", "peo"), ("Sardinian", "sc")])
+         {
             assert_eq!(code(n), c, "{n}");
         }
     }
@@ -243,6 +335,25 @@ mod tests {
             ("Dizionario Italiano-Inglese / Inglese-Italiano", Some(("it", "en"))),
             ("Freelang English (Legal)-French Dictionary", Some(("en", "fr"))),
             ("dict.cc BS-DE-BS", Some(("bs", "de"))),
+            ("Old English-English", Some(("ang", "en"))),
+            ("Freelang English - Koine Greek Dictionary", Some(("en", "grc"))),
+            ("Français ancien - Français", Some(("fro", "fr"))),
+            ("Древнегреческо-русский словарь", Some(("grc", "ru"))),
+            ("Anglicko-český slovník", Some(("en", "cs"))),
+            ("Słownik niemiecko-polski", Some(("de", "pl"))),
+            ("English-Modern Greek", Some(("en", "el"))),
+            ("Mittelhochdeutsch – Deutsch", Some(("gmh", "de"))),
+            ("Alsacien-Français", Some(("gsw", "fr"))),
+            ("Burmese-English", Some(("my", "en"))),
+            ("Коми-русский словарь", Some(("kv", "ru"))),
+            ("Serbo-Croatian-English", Some(("sh", "en"))),
+            ("Irish Gaelic - English", Some(("ga", "en"))),
+            ("new-war words", None),
+            ("German - English Dictionary", Some(("de", "en"))),
+            ("German-Icelandic", Some(("de", "is"))),
+            ("Eurfa Cymraeg, Welsh-English", Some(("cy", "en"))),
+            ("Latin American Spanish-English", Some(("es", "en"))),
+            ("Slavic-Germanic parallels", None),
         ] {
             assert_eq!(guess(n), p, "{n}");
         }
@@ -258,7 +369,15 @@ mod tests {
             ("牛津袖珍英汉双解词典", "", Some(("en", "zh"))),
             ("Dictionary of English Idioms", "", Some(("en", ""))),
             ("Словарь синонимов русского языка", "", Some(("ru", ""))),
-            ("Danish-Klingon", "", None),
+            ("Danish-Dothraki", "", None),
+            ("Old Norse Dictionary", "", Some(("non", ""))),
+            ("Lexer: Mittelhochdeutsches Handwörterbuch", "", Some(("gmh", ""))),
+            ("Thai Dictionary", "", Some(("th", ""))),
+            ("Pali Text Society", "", Some(("pi", ""))),
+            ("Краткий словарь языка коми", "", Some(("kv", ""))),
+            ("영한사전", "", Some(("en", "ko"))),
+            ("新西汉词典", "", Some(("es", "zh"))),
+            ("Каталог слов", "", None),
             ("Duden - Deutsches Universalwörterbuch", "", Some(("de", ""))),
             ("English for Germans", "", None),
             ("Roman mythology", "", None),
@@ -266,5 +385,25 @@ mod tests {
         ] {
             assert_eq!(of_names(n, f), p, "{n} {f}");
         }
+    }
+    #[test]
+    fn names_are_folded_and_each_is_of_one_language() {
+        let mut seen: std::collections::HashMap<String, &str> = Default::default();
+        for line in NAMES.lines() {
+            let code = line.split(' ').next().unwrap().trim_end_matches('!');
+            let mut whole = false;
+            for w in line.split(' ').skip(1) {
+                if w == "|" {
+                    whole = true;
+                    continue;
+                }
+                let name = w.trim_start_matches('=');
+                assert!(!name.is_empty() && fold(name) == name, "{code}: {w:?} is not folded: {:?}", fold(name));
+                let old = seen.insert(format!("{whole} {name}"), code);
+                assert!(old.is_none(), "{name}: {old:?} and {code}");
+                assert_eq!(told(name).map(|t| t.code), Some(code), "{name}");
+            }
+        }
+        assert!(super::names().codes.len() > 300);
     }
 }
