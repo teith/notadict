@@ -29,6 +29,8 @@
 //! `shared pieces <words> <pairs> <out>`: what the pieces that a list of words is made of say of pairs;
 //! `shared near <file of a web> <folder of models> <word>…`: the relatives of a word;
 //! `shared lists <folder with webs> <words> <folder of models> <out>`: the lists of `web` once more, by other trees for the second step and the order.
+//!
+//! `OFF=<id>,…` in the environment switches these dictionaries off, as a reader does, and all others on. The cache keeps that.
 
 use dict_core::{related::{family::{self, letters, Headwords, Learner, Words}, pieces::Pieces, shared, ties, twins, web}, Engine, Error, Look, Result, Source, Store, Vfs};
 use flate2::{write::GzEncoder, Compression};
@@ -186,7 +188,13 @@ fn part_of(flag: Option<String>) -> (usize, usize) {
 
 fn engine(dir: &str, cache: &str) -> Engine {
     std::fs::create_dir_all(cache).unwrap();
-    Engine::new(Arc::new(Dir(dir.into())), Arc::new(Dir(cache.into())))
+    let e = Engine::new(Arc::new(Dir(dir.into())), Arc::new(Dir(cache.into())));
+    if let Ok(off) = std::env::var("OFF") {
+        call(&e, "refresh", Value::Null);
+        let order = call(&e, "settings", Value::Null)["order"].take();
+        call(&e, "arrange", json!({ "order": order, "off": off.split(',').filter(|id| !id.is_empty()).collect::<Vec<_>>() }));
+    }
+    e
 }
 fn call(e: &Engine, method: &str, args: Value) -> Value {
     e.call(method, &args).unwrap_or_else(|e| json!({ "error": e.to_string() }))

@@ -1,7 +1,8 @@
 #!/bin/bash
 # round.sh <name> <step>…: teaches the other looks on the reader's own dictionaries.
 #   build   the tool, the judge and the teacher
-#   dicts   the list of dictionaries with their languages, as the app knows them now
+#   dicts   the list of dictionaries with their languages, as the app knows them now, but those whose names $LEAVE matches: the judge's origins
+#           come from the English Wiktionary, so nobody may learn from that or be judged with it
 #   words   words to teach with and words of the test
 #   pairs   which pairs these words have after the first look, some of each kind of them, labelled by origins
 #   origins sheets of the first state: those pairs and all pairs of the words of the test, with what dictionaries of one language state of origins;
@@ -59,7 +60,7 @@ for step in "$@"; do
         c++ -O3 -std=c++17 "$R/gold.cpp" -o "$G" && c++ -O3 -std=c++17 -pthread "$R/deep/teach.cpp" -o "$N/bin/teach" || exit 1
         ;;
     dicts)
-        "$S" dicts "$W/own-full" "$W/cache-own/full" "$N/dicts" > "$N/dicts.log" 2>&1 && python3 "$R/owndicts.py" "$N/dicts" > "$N/dicts.tsv" && [ -s "$N/dicts.tsv" ] || { say "no list of dictionaries"; exit 1; }
+        "$S" dicts "$W/own-full" "$W/cache-own/full" "$N/dicts" > "$N/dicts.log" 2>&1 && python3 "$R/owndicts.py" "$N/dicts" | grep -vE "${LEAVE:-^\$}" > "$N/dicts.tsv" && [ -s "$N/dicts.tsv" ] || { say "no list of dictionaries"; exit 1; }
         [ -f "$W/run/dicts-full.was.tsv" ] || cp "$W/run/dicts-full.tsv" "$W/run/dicts-full.was.tsv"
         cp "$N/dicts.tsv" "$W/run/dicts-full.tsv"
         ;;
