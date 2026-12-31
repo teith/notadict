@@ -22,6 +22,7 @@
 - You can create a group by conditions, such as language or subject. New dictionaries that match are added to it automatically.
 - A group or a language can have its own icon on the home screen that opens the app in it (Android 8 or newer).
 - LSD dictionaries made for Lingvo 7 and 9 now open. Before, the app refused them as unsupported.
+- Some older Babylon (BGL) dictionaries showed unreadable characters instead of Russian or Polish text. They are now read correctly, with their own name, languages and icon. If words with special letters still can't be found in such a dictionary, prepare it again on its page.
 - MDX dictionaries now use the style sheet that has the same name as the dictionary file.
 - The Dictionaries screen now shows how much space the indexes take up. "Related words" and "Search in articles" can each be deleted for all dictionaries with one tap. This turns the feature off; turn it back on to prepare the dictionaries again.
 - Indexes take up much less space. The part that finds words inside phrases now goes only as deep as "Search inside phrases" is set to, and is compressed. If you use "Related words", which shows all phrases, it is only compressed. Your existing indexes are converted in the background after the update; dictionaries don't need to be indexed again. If you raise that setting, longer phrases appear in results once the indexes have been updated.
