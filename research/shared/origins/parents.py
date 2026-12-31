@@ -49,7 +49,7 @@ IN_TEXT = re.compile(r"[^\s(),;:“”\"⏎]+")
 PLAIN = re.compile(r"[\u0590-\u08ff\u0900-\u0dff\u0e00-\u0fff\u1000-\u109f\u1100-\u11ff\u1780-\u17ff\u3040-\u9fff\uac00-\ud7af]")
 # Most words of Korean and Vietnamese are Chinese, and templates tell the signs.
 HAN = re.compile("[\u3400-\u9fff\uf900-\ufaff]")
-GLOSSED = re.compile("^\\^?([^()]*)\\(([\u3400-\u9fff\uf900-\ufaff]+)\\)$")
+GLOSSED = re.compile("^\\^?([^()]*)\\(([\u3400-\u9fff\uf900-\ufaff]+)(?:/[^()]*)?\\)$")
 SIGNS = names("ko-etym-sino ko-etym-Sino ko-sino ko-sino-reading vi-etym-sino vi-etym-Sino vi-sinoe")
 SIGNED = {"ko", "vi"}
 
@@ -77,9 +77,24 @@ def dash(t):
     return t[:1] in ("-", "־", "ـ") or t[-1:] in ("-", "־", "ـ")
 
 
+PIECES = re.compile(
+    r"""<LINK\(\[(?P<link>.*?)\]\)\{\}[^<>]*>|<[A-Z_]+\(.*?\)\{\}[^<>]*>|<[A-Z_]+\(.*$|'(?P<one>(?:[^'\\]|\\.)*)'|"(?P<two>(?:[^"\\]|\\.)*)\"""", re.S
+)
+
+
+def flat(text):
+    """What wiktextract writes as a list of a text and the templates and links within: "['fr:abandon<ref:', <TEMPLATE(['R:pl:WSWO']){} >, '>']"."""
+    if not re.match(r"\[['\"<]", text):
+        return text
+    return "".join(m["one"] or m["two"] or (m["link"] or "").split("[")[-1].strip("'\"") for m in PIECES.finditer(text))
+
+
 def clean(t):
     t = re.sub(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]", r"\1", t)
-    t = re.sub(r"<[^<>]*>", "", t).split("//")[0].strip()
+    while (u := re.sub(r"<[^<>]*>", "", t)) != t:
+        t = u
+    # "<ng:cognate with …" may be cut short, "w:Torbane" is an article of Wikipedia, "ér#Hungarian: to reach" one of several entries.
+    t = re.sub(r"^(?:w|[A-Z]\w*\.):", "", t.split("<")[0].split("#")[0]).split("//")[0].strip()
     return t.split("/")[0].strip() if re.fullmatch(r"[^\W\d][\w'’-]*(?:\s*/\s*[^\W\d][\w'’-]*)+", t) else t
 
 
@@ -167,6 +182,10 @@ def of_roots(l, name, a):
 def parents(d):
     l, out = d["l"], []
     for name, a in d.get("t", []):
+        a = {k: flat(v) for k, v in a.items()}
+        if name in ("surf", "surface analysis") and a.get("1", "").startswith("+"):
+            # {{surf|+suf|en|cut|er}} is {{suf|en|cut|er}}.
+            name, a = a["1"].strip("+"), {str(int(k) - 1) if k.isdigit() else k: v for k, v in a.items() if k != "1"}
         if name in SIGNS and l in SIGNED:
             for j in range(1, 12, 2):
                 out += of_signs(l, a.get(str(j), ""), dash(a.get(str(j), "")))

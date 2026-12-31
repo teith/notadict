@@ -8,6 +8,9 @@
 //   S  what words may share: how far all their parts are followed (2 to an old root, 1 to a branch of a family, 0 not to the end), ancestors, old
 //      roots ("!" if inherited all the way), affixes, consonants of the ancestors in a branch. They are numbered from 0 in their order.
 //   W  a word as the webs have it, "n" for a name or "f" for a mere form, number of its S, its own number if it is somebody's ancestor
+//
+// With "abroad" behind them: abroad/<language>.anc for judging words of different languages, see ../abroad/judge.cpp. A line has a word, "n" or "f",
+// how far all is followed, its ancestors and itself, and its old roots, with numbers that are the same in all languages.
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -55,6 +58,8 @@ struct Entry {
     string pos;
     /// Its parents, each with its kind, see parents.py; "f" for the word that it is a form of.
     vector<pair<char, int>> up;
+    /// A part of it is named in a way that nobody can follow.
+    bool open = false;
     bool form() const {
         return all_of(up.begin(), up.end(), [](auto& p) { return p.first == 'f'; });
     }
@@ -117,7 +122,7 @@ static void read(const string& folder, const Set& wanted) {
         lines(folder + "/raw/" + to_string(part) + ".gz", [&](const vector<string_view>& c) {
             const string_view l = c[0];
             const int node = id(l, c[1]);
-            Entry e{string(c[3]), {}};
+            Entry e{string(c[3])};
             bool main = false;
             for (auto w : split(c[5], '|'))
                 if (!w.empty()) {
@@ -130,7 +135,8 @@ static void read(const string& folder, const Set& wanted) {
             for (auto p : split(c[4], '|'))
                 if (p.size() > 2 && p[1] == '~') {
                     const size_t at = p.find('~', 2);
-                    e.up.emplace_back(p[0], id(p.substr(2, at - 2), p.substr(at + 1)));
+                    if (p.substr(at + 1) == "?") e.open = true;
+                    else e.up.emplace_back(p[0], id(p.substr(2, at - 2), p.substr(at + 1)));
                 }
             const bool mine = wanted.count(l);
             if (!e.up.empty()) {
@@ -163,6 +169,7 @@ static bool weak(int node) {
 static int followed(int node, int depth);
 /// Whether everything that a word is made of is followed to its end: 2 to an old root, 1 to a branch of a family, 0 not.
 static int followed(const Entry& e, int depth) {
+    if (e.open) return 0;
     int chain = 0, parts = 3;
     bool made = false;
     for (auto& [kind, node] : e.up) {
@@ -302,7 +309,7 @@ static string joined(const T& all, F&& f) {
     return out;
 }
 
-static void write(const string& folder, const string& l) {
+static void write_gold(const string& folder, const string& l) {
     vector<Word> all;
     auto add = [&](Word&& w) {
         // Words with spaces count only where syllables stand apart.
@@ -376,8 +383,21 @@ static void write(const string& folder, const string& l) {
     for (auto& r : rows) out << r << '\n';
 }
 
+/// For words of different languages: ancestors have the same numbers everywhere.
+static void write_abroad(const string& folder, const string& l) {
+    ofstream out(folder + "/abroad/" + l + ".anc");
+    for (auto& line : told[l]) {
+        if (NONE.count(entries[line.entry].pos) || line.fold.empty()) continue;
+        const Word w = ancestors(line);
+        if (w.near.size() + w.old.size() < 2) continue;
+        out << w.fold << '\t' << (w.kind ? string(1, w.kind) : "") << '\t' << w.followed << '\t' << joined(w.near, number) << '\t'
+            << joined(w.old, [&](int k) { return (w.inherited.count(k) ? "!" : "") + number(k); }) << '\n';
+    }
+}
+
 int main(int n, char** v) {
-    if (n != 3) return cerr << "origins <folder> <languages>\n", 2;
+    const bool abroad = n == 4 && v[3] == string("abroad");
+    if (n != 3 && !abroad) return cerr << "origins <folder> <languages> [abroad]\n", 2;
     const string folder = v[1];
     Set wanted;
     for (auto l : split(v[2], ',')) wanted.emplace(l);
@@ -387,7 +407,7 @@ int main(int n, char** v) {
     for (auto& [_, all] : told)
         for (auto& line : all) followed(line.node, 0);
     explain();
-    filesystem::create_directories(folder + "/gold");
+    filesystem::create_directories(folder + (abroad ? "/abroad" : "/gold"));
     vector<string> todo;
     for (auto& l : wanted) told[l], silent[l], todo.push_back(l);
     sort(todo.begin(), todo.end(), [](auto& a, auto& b) { return told[a].size() > told[b].size(); });
@@ -395,7 +415,7 @@ int main(int n, char** v) {
     vector<thread> threads;
     for (unsigned i = 0; i < max(1u, thread::hardware_concurrency()); i++)
         threads.emplace_back([&] {
-            for (size_t i; (i = next++) < todo.size();) write(folder, todo[i]);
+            for (size_t i; (i = next++) < todo.size();) abroad ? write_abroad(folder, todo[i]) : write_gold(folder, todo[i]);
         });
     for (auto& t : threads) t.join();
 }

@@ -14,6 +14,8 @@ for i in 0 1 2 3; do python3 parents.py <folder> $i 4 & done; wait
 # All that each word comes from. A minute, 5 GB of memory.
 ./origins <folder> de,en,fr,ko,vi
 gzip <folder>/gold/*.gold
+# The same for words of different languages, 144 of them: <folder>/abroad, for ../abroad.
+./origins <folder> de,en,fr,la,ang,goh abroad
 ```
 
 `<folder>/gold` is what [`gold.cpp`](../gold.cpp), [`shown.py`](../shown.py) and [`deep/round.sh`](../deep/round.sh) ask for (`$W/gold3` there): `gold ask <folder>/gold deu` tells of
