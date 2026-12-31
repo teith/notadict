@@ -358,7 +358,7 @@ impl Engine {
                     None => share(threads, among.len(), 64, Vec::new, |pairs, i| {
                         let i = among.start + i as u32;
                         t.look(i, &told, |_| true, &mut |item| {
-                            let p = one.part(&item.x).max(t.rooted(i, item.word));
+                            let p = t.guard(i, item.word, one.part(&item.x).max(t.rooted(i, item.word)));
                             if p >= FIRST {
                                 pairs.push(Rows::pack(i, item.word, p, item.hints));
                             }
@@ -418,7 +418,7 @@ impl Engine {
         if let Some(at) = w.langs.front().and_then(|lang| w.books.iter().position(|i| w.dicts[*i].from == *lang)) {
             let i = w.books.remove(at);
             let d = &w.dicts[i];
-            let book = if self.begins(&Self::cache_name(&d.info, stated::KIND))? { self.begin_book(d).ok() } else { None };
+            let book = if self.begins(&stated::file_of(d))? { self.begin_book(d).ok() } else { None };
             match book {
                 Some(book) => w.book = Some((i, book)),
                 None => {
@@ -431,7 +431,8 @@ impl Engine {
         if let Some(lang) = w.langs.pop_front() {
             let ready = if self.begins(&lang)? { self.as_fits(&w.dicts, &lang, &w.akin, true, threads) } else { Err(0) };
             match ready {
-                Ok(ready) => {
+                Ok(mut ready) => {
+                    self.tell_signs(&w.dicts, &lang, &mut ready.tongue, threads);
                     let parts = ready.tongue.words.len().div_ceil(SOME[short as usize]).clamp(1, 64);
                     w.now = Some(Now { lang, ready, parts, at: 0, pairs: vec![], first: None });
                 }

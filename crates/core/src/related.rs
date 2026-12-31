@@ -23,6 +23,7 @@ pub mod roots;
 pub mod same;
 pub mod says;
 pub mod shared;
+pub mod signs;
 pub mod stretch;
 pub mod syllables;
 pub mod ties;

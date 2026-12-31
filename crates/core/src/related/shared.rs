@@ -8,6 +8,7 @@ use super::{
     family::{self, common, grown, is_vowel, mix, sum, turned, weighed, Map, Rules, Texts, Seen, Way, Words, AFTER, BASE, BEFORE, LONG, PART, SHORT},
     laws::{Laws, Taken},
     radicals::Radicals,
+    signs::{guard, Roots},
     syllables,
     twins::Twins,
 };
@@ -180,14 +181,14 @@ pub fn is_torn(word: &[u16]) -> bool {
 /// A sign of Chinese says as much as some letters do together, and so does a syllable of Korean, where most words are made of such signs:
 /// "역사", history, and "역시", also, have four letters of five in common and nothing else. It takes as many places in the lists of
 /// words, and nothing else has to know of scripts: one sign that two words share is as good as a root of three letters.
-const SIGN: usize = 3;
+pub(super) const SIGN: usize = 3;
 fn is_sign(c: u16) -> bool {
     is_han(c) || is_syllable(c)
 }
-fn is_han(c: u16) -> bool {
+pub(super) fn is_han(c: u16) -> bool {
     matches!(c, 0x3400..=0x9fff | 0xf900..=0xfaff)
 }
-fn is_syllable(c: u16) -> bool {
+pub(super) fn is_syllable(c: u16) -> bool {
     matches!(c, 0xac00..=0xd7a3)
 }
 /// The letters that a folded syllable falls into.
@@ -1191,6 +1192,8 @@ pub struct Tongue {
     pub radicals: Option<Radicals>,
     /// How the words are written, as far as that is known.
     pub twins: Twins,
+    /// The signs of Chinese that their syllables stand for.
+    pub roots: Roots,
     pub(super) letters: Letters,
     /// First letters of the roots of a word, and those that may take turns with them, as bits.
     heads: Vec<u64>,
@@ -1254,7 +1257,7 @@ impl Tongue {
         });
         let next = fill(threads, n, |i| if i == 0 { 0 } else { common(words.get(i - 1), words.get(i)) as u8 });
         let ends = ends.into_iter().map(|x| x.into_inner()).collect();
-        Tongue { words, sharp: vec![], known, dicts: dicts.max(1) as f32, back, rules, table, usual, strips, tails, ends, next, masks: Masks::default(), links: Pairs::default(), stated: Pairs::default(), turns: Turns::default(), radicals: None, twins: Twins::default(), letters: Letters::default(), heads: vec![], likes: vec![], wanted: [knob("clear", 1.6), knob("enough", 5.5)] }
+        Tongue { words, sharp: vec![], known, dicts: dicts.max(1) as f32, back, rules, table, usual, strips, tails, ends, next, masks: Masks::default(), links: Pairs::default(), stated: Pairs::default(), turns: Turns::default(), radicals: None, twins: Twins::default(), roots: Roots::default(), letters: Letters::default(), heads: vec![], likes: vec![], wanted: [knob("clear", 1.6), knob("enough", 5.5)] }
     }
     /// The masks and the links have to be there.
     pub fn learn(&mut self, threads: usize) {
@@ -1276,6 +1279,14 @@ impl Tongue {
     }
     pub fn text(&self, w: u32) -> String {
         plain(self.words.get(w as usize))
+    }
+    /// How likely two words are akin when the signs of Chinese are known that they are made of: see [`guard`].
+    pub fn guard(&self, a: u32, b: u32, p: f32) -> f32 {
+        if self.roots.is_empty() {
+            return p;
+        }
+        let of = |w: u32| (self.words.get(w as usize), self.roots.of(w));
+        guard(p, of(a), of(b))
     }
     /// The keys by which the files of dictionaries have the words. They know no marks, so words that only marks tell apart have none, a 0:
     /// what is said of "कम" there may be meant for "काम".

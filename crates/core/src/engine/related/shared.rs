@@ -607,7 +607,15 @@ impl Engine {
         }
         let mut told = Vec::new();
         for lang in wanted.into_iter().filter(|l| akin.contains_key(*l)) {
-            let Some(r) = self.prepare(&dicts, lang, &akin, true, threads) else { continue };
+            // What dictionaries state of origins is read once for all trials.
+            for d in dicts.iter().filter(|d| d.from == lang && net::knob("origins", 0.0) > 0.0 && self.is_unread(d)) {
+                let Ok(mut book) = self.begin_book(d) else { continue };
+                while self.read_book(d, &mut book, threads).unwrap_or(false) {}
+            }
+            let Some(mut r) = self.prepare(&dicts, lang, &akin, true, threads) else { continue };
+            if net::knob("origins", 0.0) > 0.0 && net::knob("signs", 1.0) > 0.0 {
+                self.tell_signs(&dicts, lang, &mut r.tongue, threads);
+            }
             // A word behind "=" is meant as it is written.
             let asked: BTreeSet<Wanted> = words.lines().filter_map(|l| l.split_once('\t')).filter(|l| l.0 == lang).filter_map(|l| {
                 let word = l.1.split('\t').next()?;
@@ -700,7 +708,7 @@ impl Engine {
             let found = share(threads, among.len(), 64, Seen::default, |(pairs, sheet), w| {
                 let w = among.start + w as u32;
                 t.look(w, &told, |_| true, &mut |item| {
-                    let p = one.as_ref().map(|m| m.part(&item.x).max(t.rooted(w, item.word)));
+                    let p = one.as_ref().map(|m| t.guard(w, item.word, m.part(&item.x).max(t.rooted(w, item.word))));
                     if let Some(p) = p.filter(|p| *p >= believed) {
                         pairs.push(Rows::pack(w, item.word, p, item.hints));
                     }
@@ -726,12 +734,7 @@ impl Engine {
             first.mark(t, threads);
         }
         done(&format!("{lang}: {} relatives after the first look", first.len()));
-        // What dictionaries state of origins is read once for all trials.
         let books = to.filter(|_| one.is_some() && net::knob("origins", 0.0) > 0.0).map_or(&[][..], |t| t.0);
-        for d in books.iter().filter(|d| d.from == lang && self.is_unread(d)) {
-            let Ok(mut book) = self.begin_book(d) else { continue };
-            while self.read_book(d, &mut book, threads).unwrap_or(false) {}
-        }
         if let Some(trees) = four.filter(|_| parts == 1) {
             for _ in 0..net::knob("again", 1.0) as usize {
                 let learned = learned(t, &first, &sources(r, lang, akin), self.told_by(books, lang, t), threads);
@@ -925,7 +928,7 @@ fn again(t: &Tongue, rows: &Rows, learned: &Learned, told: &Pairs<net::Told>, [f
                 odds = five.odds(&origins::beside(odds, deep::stated(&x)));
             }
             // That one root stands apart in both the trees do not know.
-            let p = 1.0 - (1.0 - 1.0 / (1.0 + (-odds).exp())) * (1.0 - t.rooted(w, item.word));
+            let p = t.guard(w, item.word, 1.0 - (1.0 - 1.0 / (1.0 + (-odds).exp())) * (1.0 - t.rooted(w, item.word)));
             if p >= believed {
                 pairs.push(Rows::pack(w, item.word, p, item.hints));
             }

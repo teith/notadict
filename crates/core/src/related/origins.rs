@@ -529,6 +529,24 @@ const BLOCK: usize = 32;
 const STEPS: f32 = 63.0;
 const FROM: u8 = b'0';
 impl Marks {
+    /// These and others of the same dictionary.
+    pub fn with(&self, more: &Marks) -> Marks {
+        let mut all: std::collections::BTreeMap<&str, Vec<(&str, f32)>> = Default::default();
+        for m in [more, self] {
+            m.all.iter().for_each(|x| all.entry(m.heads.get(x.of)).or_default().push((m.names.get(x.item), x.rate)));
+        }
+        let mut out = Marks { chance: self.chance, best: self.best.max(more.best), ..Marks::default() };
+        for (head, items) in all {
+            let of = out.heads.id(head);
+            for (i, (name, rate)) in items.iter().enumerate() {
+                if !items[..i].iter().any(|x| x.0 == *name) {
+                    let item = out.names.id(name);
+                    out.all.push(Mark { of, item, rate: *rate });
+                }
+            }
+        }
+        out
+    }
     /// The file of a dictionary.
     pub fn write(&self) -> Vec<u8> {
         let heads: Vec<&[Mark]> = self.all.chunk_by(|a, b| a.of == b.of).collect();
@@ -679,7 +697,13 @@ impl Told {
     pub fn is_empty(&self) -> bool {
         self.all.is_empty()
     }
-    pub fn add(&mut self, t: &Tongue, s: &Stated) {
+    /// The signs of Chinese that are stated of words, see [`super::signs`]: nothing else has one letter.
+    pub fn signs(&self) -> Vec<(u32, char)> {
+        let of: Vec<Option<char>> = (0..self.names.len() as u32).map(|i| self.names.get(i).chars().next().filter(|c| c.len_utf8() == self.names.get(i).len())).collect();
+        self.all.iter().filter_map(|x| Some((x.0, of[x.1 as usize]?))).collect()
+    }
+    /// `letters`: a headword as the web of the language has it.
+    pub fn add(&mut self, t: &Tongue, s: &Stated, letters: impl Fn(&str) -> Vec<u16>) {
         if s.lists_forms() {
             return;
         }
@@ -689,7 +713,7 @@ impl Told {
         let mut all = Vec::new();
         s.each(|head, name, rate| {
             if last.0 != head {
-                last = (head.to_string(), t.find(&coded(head).collect::<Vec<_>>()));
+                last = (head.to_string(), t.find(&letters(head)));
             }
             let item = self.names.id(name);
             *many.entry(item).or_default() += 1;
@@ -1067,10 +1091,10 @@ mod tests {
         }
         // So small a book looks like one of forms, which is not asked.
         let mut told = Told::default();
-        told.add(&t, &s);
+        told.add(&t, &s, |w| coded(w).collect());
         assert!(told.is_empty() && s.lists_forms());
         s.chance = 0.1;
-        told.add(&t, &s);
+        told.add(&t, &s, |w| coded(w).collect());
         assert_eq!(told.all.len(), m.all.len());
         let close = Families::find(&t, &rows, [0.35, 0.45, 1.0, 0.0], 1);
         let o = Origins::new(&t, told, [&close, &close], 1);
@@ -1098,7 +1122,7 @@ mod tests {
             m.all.push(Mark { of: m.heads.id(w), item: m.names.id(from), rate: 0.9 });
         }
         let mut told = Told::default();
-        told.add(&t, &Stated::open(std::sync::Arc::new(m.write())).unwrap());
+        told.add(&t, &Stated::open(std::sync::Arc::new(m.write())).unwrap(), |w| coded(w).collect());
         let mut kept: Vec<_> = told.all.iter().map(|x| (t.text(x.0), told.names.get(x.1))).collect();
         kept.sort();
         assert_eq!(kept.iter().map(|x| (&x.0[..], x.1)).collect::<Vec<_>>(), [("leaf", "leavum"), ("leaf", "loub"), ("leave", "leavum"), ("sheaf", "schaub")]);

@@ -591,7 +591,7 @@ impl Engine {
 
     fn remove_related(&self, info: &Info) {
         self.close_related(info);
-        ["kin", "ties", "tiesat", "from"].iter().for_each(|k| self.store.remove(&Self::cache_name(info, k)));
+        ["kin", "ties", "tiesat", "from", "signs"].iter().for_each(|k| self.store.remove(&Self::cache_name(info, k)));
         for name in (0..).map(|i| Self::cache_name(info, &format!("ties{i}"))) {
             if self.store.get(&name).is_none() {
                 break;
