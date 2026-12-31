@@ -11,12 +11,13 @@ use super::{
     twins::Twins,
 };
 use std::{
+    borrow::Cow,
     cmp::{Ordering, Reverse},
     io::Read,
     collections::{binary_heap::PeekMut, BinaryHeap, HashMap},
     ops::Range,
     sync::{
-        atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed},
         Mutex, OnceLock,
     },
 };
@@ -156,7 +157,11 @@ pub fn letters(fold: &str) -> Option<Vec<u16>> {
         return family::letters(fold);
     }
     let all: Vec<u16> = coded(fold).collect();
-    ((SHORT..=LONG).contains(&all.len()) && fold.chars().all(|c| c.is_alphabetic() && c as u32 <= 0xffff) && !is_torn(&all)).then_some(all)
+    ((SHORT..=LONG).contains(&all.len()) && fold.chars().all(|c| (c.is_alphabetic() || crate::is_letter_mark(c)) && c as u32 <= 0xffff) && !is_torn(&all)).then_some(all)
+}
+/// A headword as the webs have it: `fold`, but where a script writes letters as marks with these.
+pub fn headword<'a>(word: &str, fold: &'a str) -> Cow<'a, str> {
+    if crate::has_letter_marks(word) { crate::fold_marks(word).into() } else { fold.into() }
 }
 /// A sign of Chinese or Korean between letters of an alphabet: "gro괞ziehen" is "großziehen" in a file that was taken for a Korean one.
 pub fn is_torn(word: &[u16]) -> bool {
@@ -298,10 +303,10 @@ pub fn word_of(fact: u64) -> u32 {
 /// Numbers of words by such texts.
 pub struct Keys(Vec<u64>);
 impl Keys {
-    /// `all`: the text of each word, `more`: others that stand for them too.
+    /// `all`: the text of each word, or 0, `more`: others that stand for them too.
     pub fn new(all: &[u64], more: &[(u64, u32)]) -> Keys {
         let mut keys = Keys(vec![0; ((all.len() + more.len()) * 2).next_power_of_two().max(16)]);
-        for (text, id) in all.iter().copied().zip(0..).chain(more.iter().copied()) {
+        for (text, id) in all.iter().copied().zip(0..).chain(more.iter().copied()).filter(|k| k.0 != 0) {
             let mut i = mix(text) as usize & (keys.0.len() - 1);
             while keys.0[i] != 0 {
                 i = (i + 1) & (keys.0.len() - 1);
@@ -1244,6 +1249,25 @@ impl Tongue {
     }
     pub fn text(&self, w: u32) -> String {
         plain(self.words.get(w as usize))
+    }
+    /// The keys by which the files of dictionaries have the words. They know no marks, so words that only marks tell apart have none, a 0:
+    /// what is said of "कम" there may be meant for "काम".
+    pub fn keys(&self, key: impl Fn(&str) -> u64 + Sync, threads: usize) -> Vec<u64> {
+        let marked = AtomicBool::new(false);
+        let mut keys = fill(threads, self.words.len(), |w| {
+            let text = self.text(w as u32);
+            if !crate::has_letter_marks(&text) {
+                return key(&text);
+            }
+            marked.store(true, Relaxed);
+            key(&crate::fold(&text))
+        });
+        if marked.into_inner() {
+            let mut all: Vec<(u64, u32)> = keys.iter().copied().zip(0..).collect();
+            all.sort_unstable();
+            all.chunk_by(|a, b| a.0 == b.0).filter(|same| same.len() > 1).flatten().for_each(|x| keys[x.1 as usize] = 0);
+        }
+        keys
     }
     /// How many dictionaries there are.
     pub(super) fn dicts(&self) -> f32 {

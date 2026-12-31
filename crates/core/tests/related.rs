@@ -3,7 +3,7 @@
 use dict_core::{Engine, Error, Look, ReadAt, Result, Source, Store, Vfs};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     sync::{atomic::{AtomicBool, Ordering::Relaxed}, Arc, Mutex},
 };
 
@@ -1271,6 +1271,40 @@ fn numbers_behind_words() {
         all["groups"].as_array().unwrap().iter().flat_map(|g| g["parts"].as_array().unwrap()).flat_map(|p| p["words"].as_array().unwrap()).filter_map(|w| w.as_str().unwrap().strip_prefix("beblachten")).map(String::from).collect::<Vec<_>>()
     };
     assert_eq!((ask(false), ask(true)), (vec![" (1)".to_string(), " (2)".into()], vec![" (1)".to_string()]));
+}
+
+/// The vowels of Hindi are marks, and folded words have none of them: "कामना" and "कमना" are one key in the files, but two words of the web.
+#[test]
+fn letters_that_are_written_as_marks() {
+    let roots: Vec<String> = "क ग च ज त द न प ब म".split(' ').flat_map(|a| ["", "\u{93e}", "\u{93f}", "\u{94b}"].map(|v| format!("{a}{v}"))).flat_map(|a| ["ट", "ल", "श"].map(|b| format!("{a}{b}"))).collect();
+    let files = Mem::default();
+    for (n, name) in ["a.dsl", "b.dsl"].iter().enumerate() {
+        let mut all = String::new();
+        for (i, root) in roots.iter().enumerate() {
+            for (j, start) in ["", "अनु", "प्रति", "उप"].iter().enumerate() {
+                all += &format!("{start}{root}ना\n\t[m1]1) [trn]meaning{i}x{j}[/trn][/m]\n\t[m1]2) [trn]other{i}[/trn], [trn]thing{i}n{n}[/trn][/m]\n");
+            }
+        }
+        files.put(name, dsl("Hindi", "English", &all).as_bytes()).unwrap();
+    }
+    let store = Arc::new(Mem::default());
+    let engine = Engine::new(Arc::new(files), store.clone());
+    let call = |method: &str, args: Value| engine.call(method, &args).unwrap();
+    let ids: Vec<Value> = call("refresh", Value::Null).as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+    for id in &ids {
+        call("index", json!({ "id": id }));
+        while call("relate", json!({ "id": id }))["stage"] != "ready" {}
+    }
+    while call("weave", json!({}))["stage"] != "ready" {}
+    assert!(store.get("web-hi.web").is_some());
+    let ask = |word: &str| {
+        let all = call("related_all", json!({ "of": ids.iter().map(|id| json!({ "id": id, "word": word })).collect::<Vec<_>>(), "web": true }));
+        let family = all["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "family").unwrap().clone();
+        family["parts"][0]["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect::<BTreeSet<_>>()
+    };
+    for root in ["कटना", "काटना", "किटना", "कोटना"] {
+        assert_eq!(ask(root), ["अनु", "प्रति", "उप"].map(|s| format!("{s}{root}")).into(), "{root}");
+    }
 }
 
 /// A dictionary of one language that says where words come from is read for the web of it, once, and tells it to whoever asks.

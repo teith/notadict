@@ -2,7 +2,7 @@
 //! have the word tell which of these can be opened and how they are written.
 
 use super::*;
-use crate::related::web::{Alike, Near, SURE};
+use crate::{fold_marks, has_letter_marks, related::web::{Alike, Near, SURE}};
 
 /// Words that are [`SURE`] stand in the list. If there are enough of them, one of the first needs to be less likely only.
 const ENOUGH: usize = 10;
@@ -38,18 +38,27 @@ struct Word {
 }
 /// What two words are compared by: how the webs have them.
 pub(super) fn key(word: &str) -> String {
-    let word = fold(word);
+    let word = fold_marks(word);
     let word = bare(&word);
     net::letters(word).map_or_else(|| word.to_string(), |l| String::from_utf16_lossy(&l))
 }
 
 impl Asked {
+    /// The word that its article is about, as the webs have it. Folded words do not tell the marks that are letters in some scripts.
+    fn about(&self) -> String {
+        let own = self.shown.as_deref().filter(|w| self.keys[0] == self.keys[1] && has_letter_marks(w));
+        key(own.unwrap_or_else(|| bare(&self.keys[1])))
+    }
     /// How this dictionary writes a word of the web, if it has an article about it. `ways`: which marks it may have, `large`: rather
     /// "Essen" than "essen", if there are both.
     fn writes(&self, word: &str, ways: &[Marks], large: bool) -> Option<String> {
         let open = self.open.as_deref()?;
         let letters: Vec<u16> = word.encode_utf16().collect();
-        let word = net::plain(&letters);
+        let (entire, mut word) = (word, net::plain(&letters));
+        let marked = has_letter_marks(&word);
+        if marked {
+            word = fold(&word);
+        }
         // "ß" is "ss" there.
         let sharp = word.contains("ss").then(|| word.replace("ss", "ß"));
         for key in std::iter::once(&word[..]).chain(sharp.as_deref()) {
@@ -57,7 +66,8 @@ impl Asked {
                 continue;
             }
             let found = self.live.words().some(key, SAME).ok()?;
-            let fits = |e: &&(u32, Entry)| open.roots.mains.has(e.0) && (ways.is_empty() || twins::marks(&e.1.word, &letters).is_some_and(|m| ways.contains(&m)));
+            let same = |w: &str| if marked { self::key(w) == entire } else { ways.is_empty() || twins::marks(w, &letters).is_some_and(|m| ways.contains(&m)) };
+            let fits = |e: &&(u32, Entry)| open.roots.mains.has(e.0) && same(&e.1.word);
             let shown = |(n, e): &(u32, Entry)| match open.large.get(*n as usize) {
                 Some(&bits) if bits != 0 && bits != OTHERWISE => with_capitals(&e.word, bits),
                 _ => e.word.clone(),
@@ -161,13 +171,13 @@ impl Engine {
         let [_, two, three, ..] = Trees::own();
         let (mut near, mut same): (Vec<Near>, Vec<Alike>) = Default::default();
         let mut webs = Vec::new();
-        let mut own: HashSet<String> = answers.iter().flat_map(|a| a.keys.iter().map(|k| key(k))).collect();
+        let mut own: HashSet<String> = answers.iter().flat_map(|a| a.keys.iter().map(|k| key(k)).chain([a.about()])).collect();
         for (lang, _) in langs.iter().filter(|l| l.1 as f32 >= most as f32 * OTHERS).take(3) {
             let Some(web) = self.web_of(lang) else { continue };
             // The word as most of them have it: "befinden" for "befindet".
             let mut all: Vec<(String, &Asked, usize)> = Vec::new();
             for a in answers.iter().filter(|a| a.shown.is_some() && notes.has(lang, &a.id)) {
-                let word = key(bare(&a.keys[1]));
+                let word = a.about();
                 match all.iter_mut().find(|x| x.0 == word) {
                     Some(x) => x.2 += 1,
                     None => all.push((word, a, 1)),

@@ -178,7 +178,7 @@ impl Engine {
             let mut texts = first(texts);
             let web = self.web_of(lang);
             for t in &mut texts {
-                t.core = core(&t.key);
+                t.core = core(&net::headword(&t.shown, &t.key));
                 let kin = web.as_ref().filter(|_| !meaning).zip(t.core.as_ref()).and_then(|(w, c)| w.kin(w.number(&c.0)?));
                 t.kin = kin.into_iter().flatten().filter(|k| k.1 >= AKIN).collect();
             }
@@ -233,7 +233,7 @@ impl Engine {
                 };
                 let mut best: Vec<Said> = Vec::new();
                 for y in &two {
-                    let of = core(&y.key);
+                    let of = core(&net::headword(&y.shown, &y.key));
                     let number = one.web.as_ref().zip(of.as_ref()).and_then(|(w, c)| w.number(&c.0));
                     for x in &one.texts {
                         // One name for both, or the same word in two of them.

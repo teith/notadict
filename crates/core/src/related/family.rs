@@ -75,7 +75,7 @@ fn key(kind: u64, a: u64, b: u64) -> u64 {
 pub fn letters(fold: &str) -> Option<Vec<u16>> {
     let mut o = Vec::with_capacity(fold.len());
     for c in fold.chars() {
-        if !c.is_alphabetic() || c as u32 > 0xffff || o.len() == LONG {
+        if !(c.is_alphabetic() || crate::is_letter_mark(c)) || c as u32 > 0xffff || o.len() == LONG {
             return None;
         }
         o.push(c as u16);

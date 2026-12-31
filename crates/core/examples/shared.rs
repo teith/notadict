@@ -145,7 +145,13 @@ fn main() {
         ["asked", dir, cache, ..] => weave(dir, cache, &rest[3..], false),
         ["shown", dir, cache, words, out] => shown(dir, cache, words, Path::new(out)),
         ["pieces", words, pairs, out] => pieces(words, pairs, out),
-        _ => panic!("shared dump|ask|prepare|letters|texts|web|near|lists|weave|asked|shown|pieces …"),
+        ["dicts", dir, cache] => {
+            let e = engine(dir, cache);
+            for d in call(&e, "refresh", Value::Null).as_array().unwrap() {
+                println!("{}\t{}\t{}\t{}\t{}", d["from"].as_str().unwrap_or(""), d["to"].as_str().unwrap_or(""), d["words"], d["name"].as_str().unwrap_or(""), d["path"].as_str().unwrap_or(""));
+            }
+        }
+        _ => panic!("shared dump|ask|prepare|letters|texts|web|near|lists|weave|asked|shown|pieces|dicts …"),
     }
 }
 
@@ -375,7 +381,7 @@ fn letters_of(dump: &Path, plan: &str, asked: &str, out: &Path) {
         let mut back: Vec<Vec<u16>> = words.iter().map(|w| w.iter().rev().copied().collect()).collect();
         back.sort();
         let list = List { words, back };
-        let asked = sorted(asked.lines().filter_map(|l| l.split_once('\t')).filter(|l| l.0 == lang).filter_map(|l| letters(&dict_core::fold(l.1))).collect());
+        let asked = sorted(asked.lines().filter_map(|l| l.split_once('\t')).filter(|l| l.0 == lang).filter_map(|l| letters(&dict_core::fold_marks(l.1))).collect());
         let far = p["far"] == true;
         let learned = t.elapsed();
         let (next, file) = (AtomicUsize::new(0), Mutex::new(packed(&out.join(format!("{lang}.pairs.gz")))));
@@ -489,6 +495,9 @@ fn weave(dir: &str, cache: &str, words: &[&str], make: bool) {
         }
     };
     let (began, mut steps, mut longest) = (Instant::now(), 0, (0.0, String::new()));
+    if std::env::var("TELL").is_ok() {
+        *shared::DONE.lock().unwrap() = Some(done);
+    }
     let mut lang = Value::Null;
     while make {
         MOST.store(NOW.load(Ordering::Relaxed), Ordering::Relaxed);
@@ -522,7 +531,7 @@ fn shown(dir: &str, cache: &str, words: &str, out: &Path) {
     let text = std::fs::read_to_string(words).unwrap();
     let asked: Vec<(&str, &str)> = text.lines().filter_map(|l| l.split_once('\t')).map(|(l, w)| (l, w.split('\t').next().unwrap())).collect();
     let (next, to) = (AtomicUsize::new(0), Mutex::new(BufWriter::new(File::create(out).unwrap())));
-    let key = |w: &str| shared::letters(&dict_core::fold(w)).map_or_else(|| dict_core::fold(w), |l| String::from_utf16_lossy(&l));
+    let key = |w: &str| shared::letters(&dict_core::fold_marks(w)).map_or_else(|| dict_core::fold(w), |l| String::from_utf16_lossy(&l));
     std::thread::scope(|s| {
         for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
             s.spawn(|| {
@@ -565,7 +574,7 @@ fn lists(webs: &Path, words: &str, models: &Path, out: &Path) {
     let text = std::fs::read_to_string(words).unwrap();
     let mut asked: HashMap<&str, Vec<String>> = HashMap::new();
     for (lang, w) in text.lines().filter_map(|l| l.split_once('\t')) {
-        if let Some(w) = shared::letters(&dict_core::fold(w.split('\t').next().unwrap())) {
+        if let Some(w) = shared::letters(&dict_core::fold_marks(w.split('\t').next().unwrap())) {
             asked.entry(lang).or_default().push(String::from_utf16_lossy(&w));
         }
     }
@@ -604,6 +613,7 @@ fn near(file: &str, models: &str, words: &[&str]) {
         let since = Instant::now();
         let key = dict_core::fold(word);
         let marks = twins::marks(word, &key.encode_utf16().collect::<Vec<_>>());
+        let key = shared::headword(word, &key);
         let row = web.near(&key, marks, &two, three.as_ref(), 0.25);
         let took = since.elapsed();
         let under = |forms: &[String]| if forms.is_empty() { String::new() } else { format!(" ({})", forms.join(" ")) };

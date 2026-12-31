@@ -155,7 +155,7 @@ impl Reader {
             let id = match self.raw.get(raw) {
                 Some(id) => *id,
                 None => {
-                    let item = if is_letter(c) { crate::fold(raw).replace('ß', "ss") } else if c == '\n' { "\u{b6}".into() } else { c.to_string() };
+                    let item = if is_letter(c) { crate::fold_marks(raw).replace('ß', "ss") } else if c == '\n' { "\u{b6}".into() } else { c.to_string() };
                     let item = item.trim();
                     let id = if item.is_empty() { NONE } else { self.names.id(item) };
                     self.raw.insert(raw.into(), id);
@@ -611,7 +611,7 @@ impl Stated {
     pub fn written(text: &str, words: &[String]) -> Vec<String> {
         let mut out: Vec<Option<&str>> = vec![None; words.len()];
         for raw in text.split(|c| !is_letter(c)).filter(|w| !w.is_empty()) {
-            let word = crate::fold(raw).replace('ß', "ss");
+            let word = crate::fold_marks(raw).replace('ß', "ss");
             if let Some(i) = words.iter().position(|w| *w == word).filter(|i| out[*i].is_none()) {
                 out[i] = Some(raw);
             }
@@ -697,8 +697,8 @@ impl Told {
                 all.push((w, item, (1.0 - rate.min(0.98)).ln(), begins_like(head, name)));
             }
         });
-        let how = super::shared::knob("forms", 1.0);
-        let kept = |x: &(u32, u32, f32, bool)| !x.3 || many[&x.1] > 1 || how == 0.0 || how == 2.0 && t.find(&coded(self.names.get(x.1)).collect::<Vec<_>>()).is_some();
+        // What begins like its headword and is said of it alone is a form of it and no source.
+        let kept = |x: &(u32, u32, f32, bool)| !x.3 || many[&x.1] > 1;
         self.all.extend(all.iter().filter(|x| kept(x)).map(|x| (x.0, x.1, x.2)));
         if self.all.len() > 2 * self.tidy + (1 << 20) {
             self.tidy();

@@ -3,6 +3,7 @@
 //! [`answer`] is what it shows, [`reasons`] why. [`Engine::web`] does the same at once, for experiments.
 
 use super::*;
+use crate::fold_marks;
 use crate::related::{
     deep::{self, Deep, Learned},
     families::Families,
@@ -159,7 +160,8 @@ impl Engine {
         // Those that have another place in the order: "ß" is "ss", and the syllables of Korean come behind the signs of Chinese.
         let mut late: Vec<Vec<u16>> = Vec::new();
         index.walk(0, |n, e| {
-            let fold = bare(e.fold);
+            let fold = &net::headword(e.word, e.fold);
+            let fold = bare(fold);
             if let Some(w) = net::letters(fold).filter(|w| d.has(n) && net::fits(&d.from, w)) {
                 out.hashes[n as usize] = net::hashed(&w);
                 if every || open.roots.mains.has(n) {
@@ -321,7 +323,7 @@ impl Engine {
         done(&format!("{lang}: {n} words are joined, {} are written in another way too", t.sharp.len()));
         let keys = |space: Space| {
             let more: Vec<(u64, u32)> = t.sharp.iter().map(|(w, written)| (text(space, written), *w)).collect();
-            Keys::new(&fill(threads, n, |i| text(space, &t.text(i as u32))), &more)
+            Keys::new(&t.keys(|word| text(space, word), threads), &more)
         };
         let (said, named) = (keys(Space::Said), keys(Space::Named));
         let ids: Vec<Vec<u32>> = each(threads, own.len(), |i| hashes[i].iter().map(|h| if *h == 0 { NONE } else { t.by_hash(*h).unwrap_or(NONE) }).collect());
@@ -408,11 +410,11 @@ impl Engine {
     /// "resold" are there for the sake of "resell".
     fn led(&self, d: &Of, t: &Tongue) -> Option<Vec<(u32, u32)>> {
         let open = self.open_files(&d.info, &d.live)?;
-        let id = |fold: &str| net::letters(bare(fold)).and_then(|w| t.by_hash(net::hashed(&w)));
+        let id = |e: &crate::index::Seen| net::letters(bare(&net::headword(e.word, e.fold))).and_then(|w| t.by_hash(net::hashed(&w)));
         let (mut others, mut mains) = (Vec::new(), Vec::new());
         d.live.words().walk(0, |n, e| {
             if d.has(n) && !open.roots.mains.has(n) {
-                others.extend(id(e.fold).map(|w| (e.loc, w)));
+                others.extend(id(&e).map(|w| (e.loc, w)));
             }
             true
         }).ok()?;
@@ -422,7 +424,7 @@ impl Engine {
         others.sort_unstable();
         d.live.words().walk(0, |n, e| {
             if d.has(n) && open.roots.mains.has(n) && others.binary_search_by_key(&e.loc, |o| o.0).is_ok() {
-                mains.push((e.loc, id(e.fold).unwrap_or(NONE)));
+                mains.push((e.loc, id(&e).unwrap_or(NONE)));
             }
             true
         }).ok()?;
@@ -506,8 +508,8 @@ impl Engine {
     }
     fn by_texts(&self, t: &Tongue, kins: Vec<(u32, u32, f32)>, threads: usize) -> Akin {
         let by = |space: Space| {
-            let keys = fill(threads, t.words.len(), |i| text(space, &t.text(i as u32)));
-            let mut all: Kins = kins.iter().map(|(a, b, p)| (keys[*a as usize], keys[*b as usize], *p)).collect();
+            let keys = t.keys(|word| text(space, word), threads);
+            let mut all: Kins = kins.iter().map(|(a, b, p)| (keys[*a as usize], keys[*b as usize], *p)).filter(|k| k.0 != 0 && k.1 != 0).collect();
             // All ways to write a word are akin to what it is akin to, and to each other.
             let mut more: HashMap<u32, Vec<u64>> = HashMap::new();
             t.sharp.iter().for_each(|(w, written)| more.entry(*w).or_default().push(text(space, written)));
@@ -589,13 +591,13 @@ impl Engine {
             let asked: BTreeSet<Wanted> = words.lines().filter_map(|l| l.split_once('\t')).filter(|l| l.0 == lang).filter_map(|l| {
                 let word = l.1.split('\t').next()?;
                 let written = word.strip_prefix('=');
-                let of = net::letters(&written.map_or_else(|| word.to_string(), fold))?;
+                let of = net::letters(&written.map_or_else(|| word.to_string(), fold_marks))?;
                 let bare = String::from_utf16_lossy(&of);
                 Some((written.unwrap_or(&bare).to_string(), bare.clone(), written.map(|w| twins::marks(w, &of).unwrap_or(0))))
             }).collect();
             let asked: Vec<Wanted> = asked.into_iter().collect();
             // Where a second word stands beside it only this pair is written.
-            let id = |w: &str| net::letters(&fold(w)).and_then(|w| r.tongue.find(&w));
+            let id = |w: &str| net::letters(&fold_marks(w)).and_then(|w| r.tongue.find(&w));
             let only: HashSet<u64> = words.lines().filter_map(|l| {
                 let mut l = l.split('\t');
                 let (of, a, b) = (l.next()?, l.next()?, l.next()?);

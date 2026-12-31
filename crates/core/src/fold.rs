@@ -1,15 +1,22 @@
 use std::sync::OnceLock;
-use unicode_normalization::char::{decompose_compatible, is_combining_mark};
+use unicode_normalization::char::{decompose_canonical, decompose_compatible, is_combining_mark};
 
 /// The form words are compared in: no case, accents or punctuation, so that
 /// "cafe" finds "Café" and "еще" finds "ещё".
 pub fn fold(s: &str) -> String {
+    folded(s, |_| false)
+}
+/// The same, but with the marks that are letters: see [`is_letter_mark`].
+pub fn fold_marks(s: &str) -> String {
+    folded(s, is_letter_mark)
+}
+fn folded(s: &str, kept: impl Fn(char) -> bool + Copy) -> String {
     let mut out = String::with_capacity(s.len());
     let table = table();
     for c in s.chars() {
         match table.get(c as usize).copied().unwrap_or(MANY) {
             NONE => {}
-            MANY => unfold(c, |c| put(&mut out, c)),
+            MANY => unfold(c, kept, |c| put(&mut out, c)),
             // The table has only letters of its own range, and spaces.
             x => put(&mut out, char::from_u32(x as u32).unwrap_or(' ')),
         }
@@ -26,10 +33,13 @@ fn put(out: &mut String, c: char) {
         out.push(c);
     }
 }
-/// What is left of a character: letters, digits and spaces.
-fn unfold(c: char, mut put: impl FnMut(char)) {
+/// What is left of a character: letters, digits and spaces, and the marks that are `kept`.
+fn unfold(c: char, kept: impl Fn(char) -> bool, mut put: impl FnMut(char)) {
     decompose_compatible(c, |c| {
         if is_combining_mark(c) {
+            if kept(c) {
+                put(c);
+            }
             return;
         }
         for c in c.to_lowercase() {
@@ -40,6 +50,25 @@ fn unfold(c: char, mut put: impl FnMut(char)) {
             }
         }
     });
+}
+
+/// Marks that are letters in all but name: the vowels of the scripts of India, Tibet, Burma, Thailand, Laos and Cambodia, the tones of
+/// some, the lower letters of Tibetan, and what makes "ga" of "ka" in Japanese. Without them "काम", work, is the same word as "कम", less.
+/// That is good for searching and bad for whoever compares words. The dot under a letter of Hindi is left out as often as not, and the
+/// accents of the Vedas are none of their letters.
+pub fn is_letter_mark(c: char) -> bool {
+    let there = matches!(c as u32, 0x900..=0x10ff | 0x1700..=0x17ff | 0x1900..=0x1aaf | 0x1b00..=0x1ccf | 0x3099..=0x309a | 0xa800..=0xa8df | 0xa900..=0xabff);
+    there && !matches!(c as u32, 0x93c | 0x951..=0x954 | 0x9bc | 0xa3c | 0xabc | 0xb3c | 0xc3c | 0xcbc) && is_combining_mark(c)
+}
+/// Whether a word has such marks, by themselves or in one character with a letter.
+pub fn has_letter_marks(s: &str) -> bool {
+    let within = |c: char| {
+        let mut any = false;
+        decompose_canonical(c, |c| any |= is_letter_mark(c));
+        any
+    };
+    // Signs of Chinese and syllables of Korean have none.
+    s.bytes().any(|b| b >= 0xe0) && s.chars().any(|c| c >= '\u{900}' && !matches!(c, '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}') && within(c))
 }
 
 /// `char::is_alphabetic`, which has to search for letters that are not ASCII: here the ones
@@ -78,7 +107,7 @@ pub fn marks(text: &str) -> u8 {
             Some(x) => *x as u32 == small as u32 || *x == NONE,
             None => {
                 let mut bare = true;
-                unfold(c, |x| bare &= x == small);
+                unfold(c, |_| false, |x| bare &= x == small);
                 bare
             }
         };
@@ -96,7 +125,7 @@ fn table() -> &'static [u16; 0x500] {
     TABLE.get_or_init(|| {
         std::array::from_fn(|c| {
             let mut left = NONE;
-            unfold(char::from_u32(c as u32).unwrap_or(' '), |c| left = if left == NONE && (c as u32) < MANY as u32 { c as u16 } else { MANY });
+            unfold(char::from_u32(c as u32).unwrap_or(' '), |_| false, |c| left = if left == NONE && (c as u32) < MANY as u32 { c as u16 } else { MANY });
             left
         })
     })
@@ -164,6 +193,18 @@ mod tests {
         assert_eq!((marks("schön"), marks("SCHÖN")), (marks("scho\u{308}n"), marks("schön")));
         for (a, b) in [("schön", "schon"), ("côté", "cote"), ("côté", "côte"), ("рой", "рои"), ("かぎ", "かき"), ("bán", "bạn"), ("ano", "año"), ("समर", "समीर"), ("มา", "ม้า")] {
             assert_ne!(marks(a), marks(b), "{a} {b}");
+        }
+    }
+    #[test]
+    fn marks_that_are_letters() {
+        for (word, bare, whole) in [
+            ("काम", "कम", "काम"), ("हिन्दी", "हनद", "हिन्दी"), ("ज़मीन", "जमन", "जमीन"), ("ที่", "ท", "ที่"), ("ភាសា", "ភស", "ភាសា"), ("བརྒྱད་", "བརད", "བརྒྱད"), ("かぎ", "かき", "かき\u{3099}"),
+            ("Café", "cafe", "cafe"), ("كِتَاب", "كتاب", "كتاب"), ("하늘", "하늘", "하늘"),
+        ] {
+            let same = |s: &str| fold(s).chars().eq(s.chars().flat_map(|c| fold(c.encode_utf8(&mut [0; 4])).chars().collect::<Vec<_>>()));
+            assert!(same(bare) && fold(word) == fold(bare), "{word}: {}", fold(word));
+            assert_eq!(fold_marks(word), if has_letter_marks(word) { whole.to_string() } else { fold(word) }, "{word}");
+            assert_eq!(has_letter_marks(word), fold_marks(word) != fold(word), "{word}");
         }
     }
     #[test]

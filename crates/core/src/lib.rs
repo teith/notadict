@@ -25,7 +25,7 @@ mod sound;
 mod text;
 
 pub use engine::{Engine, Look, Store, Vfs};
-pub use fold::fold;
+pub use fold::{fold, fold_marks, has_letter_marks, is_letter_mark};
 pub use index::{Index, IndexBuilder};
 pub use io::{Draft, ReadAt, Scratch, Source};
 
