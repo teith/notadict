@@ -33,6 +33,7 @@ use super::{
     family::{Map, SHORT},
     forms::{Rule, NONE},
     laws::{Laws, Like},
+    nest::Changes,
     origins::{self, Origins, Side, Told, FAMILIES},
     same::Same,
     shared::{fill, has, likely, lists, put_var, shape, step, sure, var, Hints, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, FAMILY, LIKELY, NEW, SIZE, UNSEEN, WAYS},
@@ -614,6 +615,23 @@ impl Web {
     /// The relatives that a word has by itself, by their numbers, and how likely each is.
     pub fn kin(&self, w: u32) -> Option<Vec<(u32, f32)>> {
         Some(self.row(&self.rows(w as usize / BLOCK)?, w)?.into_iter().map(|r| (r.word, r.likely)).collect())
+    }
+    /// Of some words: how many dictionaries have each and how many sources speak of it, and the others that are in its row, by their places.
+    pub fn among(&self, words: &[String]) -> Vec<Option<([f32; 2], Vec<(usize, f32)>)>> {
+        let all: Vec<Option<u32>> = words.iter().map(|w| self.number(w)).collect();
+        let at: HashMap<u32, usize> = all.iter().enumerate().filter_map(|(i, w)| Some(((*w)?, i))).collect();
+        all.iter().map(|w| Some((self.text_of((*w)?)?.heard, self.kin((*w)?)?.into_iter().filter_map(|(c, p)| Some((*at.get(&c)?, p))).collect()))).collect()
+    }
+    /// What stands between words that are surely akin.
+    pub fn changes(&self, threads: usize) -> Changes {
+        let blocks = self.words.div_ceil(BLOCK);
+        let words: Vec<(Vec<u16>, f32)> = (0..blocks).flat_map(|b| self.texts(b).unwrap_or_default()).map(|t| (t.word.encode_utf16().collect(), t.heard[1])).collect();
+        let near: Vec<Vec<u32>> = (0..blocks).flat_map(|b| {
+            let data = self.rows(b).unwrap_or_default();
+            let row = move |w: usize| self.row(&data, w as u32).unwrap_or_default().into_iter().filter(|r| r.likely >= SURE && r.word as usize > w).map(|r| r.word).collect();
+            (b * BLOCK..b * BLOCK + self.count(b)).map(row).collect::<Vec<Vec<u32>>>()
+        }).collect();
+        Changes::find(words.len(), |w| (&words[w as usize].0, words[w as usize].1), |w, f| near[w as usize].iter().for_each(|c| f(*c)), threads)
     }
     /// The best third word, of a few, that both words are akin to.
     pub fn between(&self, one: u32, other: u32) -> Option<String> {

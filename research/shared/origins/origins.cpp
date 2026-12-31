@@ -11,6 +11,10 @@
 //
 // With "abroad" behind them: abroad/<language>.anc for judging words of different languages, see ../abroad/judge.cpp. A line has a word, "n" or "f",
 // how far all is followed, its ancestors and itself, and its old roots, with numbers that are the same in all languages.
+//
+// With "made" behind them: made/<language>.tsv for telling which word a word is made of, see ../nest. A line has a word, "n", "f", or "s" for one that
+// nothing is said of, how far all is followed, numbers of the word itself and of what it was in older languages, and those of the words that it is made of,
+// each with the number of steps. "!" is behind old roots. Numbers that no other line has are left out.
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -395,9 +399,94 @@ static void write_abroad(const string& folder, const string& l) {
     }
 }
 
+/// The words that an entry comes from, each with the number of times that something was made of something on the way there. None of them for what is
+/// the same word in an older language: "produce" was "producere", and "production", once "productio", is made of that.
+using Steps = unordered_map<int, int>;
+/// Those of the words that were met before, for each thread. A word that comes from itself has none.
+using Met = unordered_map<int, Steps>;
+static void put(Steps& all, int x, int n) {
+    if (auto [i, fresh] = all.emplace(x, n); !fresh) i->second = min(i->second, n);
+}
+static Steps steps(int node, const Entry& e, Met& met) {
+    Steps all;
+    struct Way {
+        int node, more;
+        const Steps* on;
+    };
+    vector<Way> ways;
+    for (auto& [kind, to] : e.up) {
+        if (kind == 'x' || kind == 'r' || to == node || kinds[to].affix || (kind == 't' && of[to].empty())) continue;
+        if (!met.count(to)) {
+            met[to];
+            Steps some;
+            for (int k : of[to])
+                if (k >= 0)
+                    for (auto& [x, n] : steps(to, entries[k], met)) put(some, x, n);
+            met[to] = std::move(some);
+        }
+        // An etymology names all words on the way back, "lectura" and then "lectus" behind "lecture".
+        const bool before = any_of(ways.begin(), ways.end(), [&](auto& o) { return o.node != to && !o.more && lang(o.node) == lang(to); });
+        ways.push_back({to, kind == 'a' || lang(to) == lang(node) || before, &met[to]});
+    }
+    for (auto& w : ways) {
+        if (!w.more && any_of(ways.begin(), ways.end(), [&](auto& o) { return o.node != w.node && o.on->count(w.node) && o.on->at(w.node) > 0; })) continue;
+        put(all, w.node, w.more);
+        for (auto& [x, n] : *w.on)
+            if (x != node) put(all, x, n + w.more);
+    }
+    return all;
+}
+static void write_made(const string& folder, const string& l) {
+    struct Row {
+        string fold;
+        char kind;
+        int followed;
+        vector<int> same;
+        vector<pair<int, int>> up;
+    };
+    vector<Row> rows;
+    Met met;
+    // Only what two rows have tells something.
+    unordered_map<int, int> often, above;
+    for (auto& line : told[l]) {
+        const Entry& e = entries[line.entry];
+        if (NONE.count(e.pos) || line.fold.empty()) continue;
+        if (met.size() > 300000) met.clear();
+        auto all = steps(line.node, e, met);
+        all.erase(line.node);
+        Row r{line.fold, e.form() ? 'f' : e.pos == "name" ? 'n' : char(0), followed(e, 0), {line.node}, {}};
+        for (auto& [x, n] : all)
+            if (n) r.up.emplace_back(x, n);
+            else r.same.push_back(x);
+        sort(r.same.begin() + 1, r.same.end());
+        sort(r.up.begin(), r.up.end(), [](auto& a, auto& b) { return pair(a.second, a.first) < pair(b.second, b.first); });
+        for (int x : r.same) often[x]++;
+        for (auto& x : r.up) above[x.first]++;
+        rows.push_back(std::move(r));
+    }
+    for (auto& line : silent[l])
+        if (!SILENT.count(line.pos) && !line.fold.empty()) rows.push_back({line.fold, 's', 0, {line.node}, {}}), often[line.node]++;
+    vector<pair<int, int>> order;
+    for (auto& [x, n] : often)
+        if (above.count(x) || n > 1) order.emplace_back(-n - above[x], x);
+    sort(order.begin(), order.end());
+    unordered_map<int, int> to;
+    for (auto& o : order) to.emplace(o.second, to.size());
+    const auto of = [&](int x) { return number(to[x]) + (kinds[x].old ? "!" : ""); };
+    const auto alone = [&](int x) { return !to.count(x); };
+    ofstream out(folder + "/made/" + l + ".tsv");
+    for (auto& r : rows) {
+        erase_if(r.same, alone);
+        erase_if(r.up, [&](auto& x) { return alone(x.first); });
+        out << r.fold << '\t' << (r.kind ? string(1, r.kind) : "") << '\t' << r.followed << '\t' << joined(r.same, of) << '\t'
+            << joined(r.up, [&](auto& x) { return of(x.first) + ":" + to_string(x.second); }) << '\n';
+    }
+}
+
 int main(int n, char** v) {
-    const bool abroad = n == 4 && v[3] == string("abroad");
-    if (n != 3 && !abroad) return cerr << "origins <folder> <languages> [abroad]\n", 2;
+    const string more = n == 4 ? v[3] : "";
+    const bool abroad = more == "abroad", made = more == "made";
+    if (n != 3 && !abroad && !made) return cerr << "origins <folder> <languages> [abroad|made]\n", 2;
     const string folder = v[1];
     Set wanted;
     for (auto l : split(v[2], ',')) wanted.emplace(l);
@@ -407,7 +496,7 @@ int main(int n, char** v) {
     for (auto& [_, all] : told)
         for (auto& line : all) followed(line.node, 0);
     explain();
-    filesystem::create_directories(folder + (abroad ? "/abroad" : "/gold"));
+    filesystem::create_directories(folder + "/" + (n == 4 ? more : "gold"));
     vector<string> todo;
     for (auto& l : wanted) told[l], silent[l], todo.push_back(l);
     sort(todo.begin(), todo.end(), [](auto& a, auto& b) { return told[a].size() > told[b].size(); });
@@ -415,7 +504,7 @@ int main(int n, char** v) {
     vector<thread> threads;
     for (unsigned i = 0; i < max(1u, thread::hardware_concurrency()); i++)
         threads.emplace_back([&] {
-            for (size_t i; (i = next++) < todo.size();) abroad ? write_abroad(folder, todo[i]) : write_gold(folder, todo[i]);
+            for (size_t i; (i = next++) < todo.size();) (abroad ? write_abroad : made ? write_made : write_gold)(folder, todo[i]);
         });
     for (auto& t : threads) t.join();
 }

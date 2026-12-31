@@ -1,4 +1,4 @@
-//! Words of other languages that have one origin with a word, loans among them: "Haus", "huis" and "хаус" for "house". Two sources tell of
+//! Words of other languages that have one origin with a word, loans among them: "Haus", "huis" and "hus" for "house". Two sources tell of
 //! them. What dictionaries translate a word by means the same, so it is enough that the letters go together. And articles in the word's own
 //! language name words of others with the name of the language in front: "akin to Dutch dier, German Tier". Those may mean something else by
 //! now.

@@ -23,6 +23,9 @@
 //! `shared translations <folder> <cache> <out> [--most=<n>]`: words of different languages that dictionaries translate by one another, so many of
 //! each two languages at most;
 //! `shared two <folder> <cache> <word> <word>…`: what the app says of the first word beside each of the others;
+//! `shared nest <folder> <cache> <shown> <made> <out> [--trees=<folder>] [--none=<odds>] [--some=<n>]`: the lists that `shown` has written as nests,
+//! where each word stands below the one that it is made of: numbers to teach with, or with trees how often they are right. `made`: what
+//! `research/shared/origins` says of these words;
 //! `shared pieces <words> <pairs> <out>`: what the pieces that a list of words is made of say of pairs;
 //! `shared near <file of a web> <folder of models> <word>…`: the relatives of a word;
 //! `shared lists <folder with webs> <words> <folder of models> <out>`: the lists of `web` once more, by other trees for the second step and the order.
@@ -32,9 +35,9 @@ use flate2::{write::GzEncoder, Compression};
 use serde_json::{json, Value};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::File,
-    io::{BufRead, BufWriter, Write},
+    io::{BufRead, BufWriter, Read, Write},
     path::{Path, PathBuf},
     sync::{atomic::{AtomicUsize, Ordering}, Arc, Mutex, OnceLock},
     time::Instant,
@@ -165,13 +168,14 @@ fn main() {
             println!("{}", call(&e, "translations", json!({ "path": out, "most": flag("--most").map(|n| n.parse::<u64>().unwrap()) })));
         }
         ["pieces", words, pairs, out] => pieces(words, pairs, out),
+        ["nest", dir, cache, shown, made, out] => nest(dir, cache, shown, made, Path::new(out), &flag),
         ["dicts", dir, cache] => {
             let e = engine(dir, cache);
             for d in call(&e, "refresh", Value::Null).as_array().unwrap() {
                 println!("{}\t{}\t{}\t{}\t{}", d["from"].as_str().unwrap_or(""), d["to"].as_str().unwrap_or(""), d["words"], d["name"].as_str().unwrap_or(""), d["path"].as_str().unwrap_or(""));
             }
         }
-        _ => panic!("shared dump|ask|prepare|letters|texts|web|near|lists|weave|asked|shown|two|abroad|translations|pieces|dicts …"),
+        _ => panic!("shared dump|ask|prepare|letters|texts|web|near|lists|weave|asked|shown|two|abroad|translations|nest|pieces|dicts …"),
     }
 }
 
@@ -512,6 +516,171 @@ fn abroad(dir: &str, cache: &str, words: &str, out: &Path, flag: &dyn Fn(&str) -
         asked += 1;
     }
     println!("{asked} words, {:.0} ms each", t.elapsed().as_secs_f64() * 1e3 / asked.max(1) as f64);
+}
+/// What Wiktionary says of an entry, see `research/shared/origins`: how far it is followed, the words that it is and was in older languages, old roots
+/// that it is of itself, and those that it is made of in so many steps.
+#[derive(Default)]
+struct Made {
+    kind: String,
+    followed: u8,
+    same: Vec<u32>,
+    roots: Vec<u32>,
+    up: Vec<(u32, u8)>,
+}
+/// Whether each other word of a list is the nearest one that this is made of (1), a farther one (2), neither (0), or nobody knows (3).
+/// None if nothing can be said of the word.
+fn made_of(all: &[&[Made]], b: usize) -> Option<Vec<u8>> {
+    // "Fliegen" is a word of its own, whatever else is written like it.
+    let real = |all: &[Made]| -> Vec<usize> {
+        let of = |kind: &str| (0..all.len()).filter(|i| all[*i].kind == kind).collect::<Vec<usize>>();
+        ["", "f", "n"].iter().map(|k| of(k)).find(|all| !all.is_empty()).unwrap_or_default()
+    };
+    let mine: Vec<&Made> = real(all[b]).into_iter().map(|i| &all[b][i]).collect();
+    if mine.is_empty() {
+        return None;
+    }
+    let far: Vec<Option<Option<u8>>> = all.iter().enumerate().map(|(a, of)| {
+        let theirs: HashSet<u32> = of.iter().flat_map(|m| &m.same).copied().collect();
+        // The same word in another form is no answer.
+        if a == b || mine.iter().any(|m| m.same.iter().any(|x| theirs.contains(x))) {
+            return None;
+        }
+        Some(mine.iter().flat_map(|m| &m.up).filter(|x| theirs.contains(&x.0)).map(|x| x.1).min())
+    }).collect();
+    let nearest = far.iter().flatten().flatten().min().copied();
+    if nearest.is_none() && mine.iter().any(|m| m.followed == 0) {
+        return None;
+    }
+    let roots: HashSet<u32> = mine.iter().flat_map(|m| &m.roots).copied().collect();
+    Some(far.iter().zip(all).map(|(far, of)| match far {
+        None => 3,
+        Some(Some(n)) => if Some(*n) == nearest { 1 } else { 2 },
+        // Both may be of one old root, and nobody says how.
+        Some(None) if nearest.is_none() && (real(of).is_empty() || of.iter().any(|m| m.roots.iter().chain(m.up.iter().map(|x| &x.0)).any(|x| roots.contains(x)))) => 3,
+        Some(None) => 0,
+    }).collect())
+}
+/// Families as nests: sheets of numbers to teach with for each language, <out>/<language>.x with <language>.gold, or, with trees, how often they say
+/// what a word is made of. `made`: the folder that `origins … made` writes, its files packed. `--some`: only so many wrong words for each.
+fn nest(dir: &str, cache: &str, shown: &str, made: &str, out: &Path, flag: &dyn Fn(&str) -> Option<String>) {
+    use dict_core::related::nest::{Changes, Nest, NAMES};
+    let e = engine(dir, cache);
+    call(&e, "refresh", Value::Null);
+    let mut nests = std::collections::BTreeMap::<(String, String), Vec<String>>::new();
+    for line in std::fs::read_to_string(shown).unwrap().lines() {
+        let c: Vec<&str> = line.split('\t').collect();
+        if c[4] == "list" {
+            nests.entry((c[0].into(), c[1].into())).or_default().push(c[2].into());
+        }
+    }
+    std::fs::create_dir_all(out).unwrap();
+    std::fs::write(out.join("names"), NAMES.join(" ")).unwrap();
+    let mut webs: HashMap<String, (Changes, HashMap<String, Vec<Made>>)> = HashMap::new();
+    let mut files: HashMap<String, [BufWriter<File>; 2]> = HashMap::new();
+    let mut count: std::collections::BTreeMap<String, [usize; 6]> = Default::default();
+    let mut all = BufWriter::new(File::create(out.join("nests.txt")).unwrap());
+    let some = flag("--some").map(|n| n.parse::<usize>().unwrap());
+    let wanted: HashSet<(&str, &str)> = nests.iter().flat_map(|((l, w), list)| list.iter().chain([w]).map(|w| (&l[..], &w[..]))).collect();
+    for ((lang, word), list) in &nests {
+        let (rules, known) = webs.entry(lang.clone()).or_insert_with(|| {
+            let w = web::Web::open(Arc::new(File::open(format!("{cache}/web-{lang}.web")).unwrap())).unwrap();
+            let t = Instant::now();
+            let rules = w.changes(4);
+            eprintln!("{lang}: {} changes, {:.1} s", rules.len(), t.elapsed().as_secs_f64());
+            let mut known: HashMap<String, Vec<Made>> = HashMap::new();
+            let number = |s: &str| u32::from_str_radix(s, 36).unwrap();
+            let mut text = String::new();
+            if let Ok(f) = File::open(format!("{made}/{lang}.tsv.gz")) {
+                flate2::read::GzDecoder::new(f).read_to_string(&mut text).unwrap();
+            }
+            for line in text.lines() {
+                let c: Vec<&str> = line.split('\t').collect();
+                if wanted.contains(&(&lang[..], c[0])) {
+                    let mut m = Made { kind: c[1].into(), followed: c[2].parse().unwrap(), ..Default::default() };
+                    c[3].split(',').filter(|x| !x.is_empty()).for_each(|x| match x.strip_suffix('!') { Some(x) => m.roots.push(number(x)), None => m.same.push(number(x)) });
+                    m.up = c[4].split(',').filter_map(|x| x.split_once(':')).map(|(x, n)| (number(x.trim_end_matches('!')), n.parse().unwrap_or(u8::MAX))).collect();
+                    known.entry(c[0].into()).or_default().push(m);
+                }
+            }
+            (rules, known)
+        });
+        let words: Vec<String> = std::iter::once(word).chain(list).cloned().collect();
+        let family = e.members(lang, &words);
+        if family.len() < 4 {
+            continue;
+        }
+        let nest = Nest::new(&family, rules);
+        let of: Vec<&[Made]> = words.iter().map(|w| known.get(w).map_or(&[][..], |m| &m[..])).collect();
+        let right: Vec<Option<Vec<u8>>> = (0..words.len()).map(|b| made_of(&of, b)).collect();
+        let Some(trees) = flag("--trees") else {
+            let f = files.entry(lang.clone()).or_insert_with(|| ["x", "gold"].map(|e| BufWriter::new(File::create(out.join(format!("{lang}.{e}"))).unwrap())));
+            for (b, right) in right.iter().enumerate().filter_map(|(b, r)| Some((b, r.as_ref()?))) {
+                let mut all = nest.numbers(b);
+                if let Some(some) = some {
+                    // Any of the others will do, but always the same ones.
+                    let place = |a: usize| (a as u32 + 1).wrapping_mul(2654435761).rotate_left(b as u32 % 31);
+                    all.retain(|x| right[x.0] != 3);
+                    all.sort_by_key(|x| (right[x.0] != 1, place(x.0)));
+                    all.truncate(all.iter().filter(|x| right[x.0] == 1).count() + some);
+                }
+                // How many words it may come from, a number of its own, then for each whether it does.
+                let own = words[b].bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+                [all.len() as u32, own].iter().for_each(|n| f[1].write_all(&n.to_le_bytes()).unwrap());
+                for (a, x) in all {
+                    x.iter().for_each(|v| f[0].write_all(&v.to_le_bytes()).unwrap());
+                    f[1].write_all(&[right[a]]).unwrap();
+                }
+            }
+            continue;
+        };
+        let trees = shared::Trees::read(&std::fs::read_to_string(format!("{trees}/{lang}.7.txt")).unwrap_or_else(|_| std::fs::read_to_string(format!("{trees}/all.7.txt")).unwrap())).unwrap();
+        let from = nest.grow(&trees, flag("--none").map_or(dict_core::related::nest::NONE, |n| n.parse().unwrap()));
+        let n = count.entry(lang.clone()).or_default();
+        for (b, right) in right.iter().enumerate().filter_map(|(b, r)| Some((b, r.as_ref()?))) {
+            // Words that are made of others here, those under the right one, and under a farther one; those that are not, and that stand alone.
+            let made = right.contains(&1);
+            let is = from[b].map(|a| right[a]);
+            n[if made { 0 } else { 3 }] += 1;
+            match is {
+                Some(1) => n[1] += 1,
+                Some(2) => n[2] += 1,
+                Some(3) if !made => n[5] += 1,
+                None if !made => n[4] += 1,
+                _ => {}
+            }
+        }
+        // As a reader would see it. Behind each word that something is known of: "." right, "~" nobody knows, "+" below a farther one, "?" below a
+        // wrong one, and the right ones.
+        let mark = |b: usize| right[b].as_ref().map_or(String::new(), |r| {
+            let own: Vec<&str> = (0..r.len()).filter(|a| r[*a] == 1).map(|a| &words[a][..]).collect();
+            match from[b].map(|a| r[a]) {
+                Some(1) => " .".into(),
+                None if own.is_empty() => " .".into(),
+                Some(3) => " ~".into(),
+                Some(2) => format!(" + {}", own.join(", ")),
+                _ => format!(" ? {}", own.join(", ")),
+            }
+        });
+        fn put(out: &mut impl Write, words: &[String], from: &[Option<usize>], mark: &dyn Fn(usize) -> String, at: usize, deep: usize) {
+            writeln!(out, "{}{}{}", "  ".repeat(deep), words[at], mark(at)).unwrap();
+            for i in (0..words.len()).filter(|i| from[*i] == Some(at)) {
+                put(out, words, from, mark, i, deep + 1);
+            }
+        }
+        writeln!(all, "== {lang} {word}").unwrap();
+        for root in (0..words.len()).filter(|i| from[*i].is_none()) {
+            put(&mut all, &words, &from, &mark, root, 0);
+        }
+    }
+    // Words that are made of others: how many, right, and with a farther one; words that are made of none: how many, alone, and below one that may be right.
+    let share = |a: usize, b: usize| 100.0 * a as f64 / b.max(1) as f64;
+    for (l, n) in &count {
+        println!("{l}\t{}\t{:.1}\t{:.1}\t{}\t{:.1}\t{:.1}", n[0], share(n[1], n[0]), share(n[2], n[0]), n[3], share(n[4], n[3]), share(n[5], n[3]));
+    }
+    if !count.is_empty() {
+        let mean = |f: &dyn Fn(&[usize; 6]) -> f64| count.values().map(f).sum::<f64>() / count.len() as f64;
+        println!("mean\t\t{:.1}\t{:.1}\t\t{:.1}\t{:.1}", mean(&|n| share(n[1], n[0])), mean(&|n| share(n[2], n[0])), mean(&|n| share(n[4], n[3])), mean(&|n| share(n[5], n[3])));
+    }
 }
 /// What the app says of two words, for each word but the first with this one.
 fn two(dir: &str, cache: &str, words: &[&str]) {

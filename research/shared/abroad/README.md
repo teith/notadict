@@ -1,6 +1,6 @@
 # Words of one origin in other languages
 
-house: Haus, huis, hus, хаус. What “Cognates in other languages” shows, learned from pairs of words that dictionaries translate by one another and
+house: Haus, huis, hus. What “Cognates in other languages” shows, learned from pairs of words that dictionaries translate by one another and
 judged by the lists of [`../origins`](../origins). How the app uses it is in [`abroad.rs`](../../../crates/core/src/engine/related/shared/abroad.rs).
 
 ```sh
