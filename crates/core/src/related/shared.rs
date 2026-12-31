@@ -889,18 +889,26 @@ impl Letters {
         }
         let mut most: Vec<(u16, f64)> = n.iter().map(|(c, k)| (*c, k + n0.get(c).unwrap_or(&0.0))).collect();
         most.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        // Rare letters are strangers in an alphabet, and nothing is learned of them. Where words are made of thousands of signs the rare
+        // ones say the most: they share the numbers that are left, so two that are the same have one number, and others hardly ever.
+        let rare = most.iter().skip(LETTERS).map(|x| x.1).sum::<f64>() > knob("rare", 0.02) as f64 * most.iter().map(|x| x.1).sum::<f64>();
+        let shared = if rare { most.split_off(LETTERS) } else { vec![] };
         most.truncate(LETTERS);
-        let size = most.len() + 1;
+        let size = if rare { 256 } else { most.len() + 1 };
+        let number = |c: u16| LETTERS as u8 + 1 + (mix(c as u64) % (255 - LETTERS as u64)) as u8;
+        let codes: HashMap<u16, u8> = most.iter().enumerate().map(|(i, c)| (c.0, i as u8 + 1)).chain(shared.into_iter().map(|c| (c.0, number(c.0)))).collect();
         let part = |of: &HashMap<u16, f64>| -> Vec<f64> {
             let all: f64 = of.values().sum::<f64>().max(1.0);
-            std::iter::once(1e-5).chain(most.iter().map(|(c, _)| (of.get(c).unwrap_or(&0.0) / all).max(1e-5))).collect()
+            let mut out = vec![0f64; size];
+            of.iter().filter_map(|(c, k)| Some((codes.get(c)?, k))).for_each(|(i, k)| out[*i as usize] += k / all);
+            out.into_iter().map(|q| q.max(1e-5)).collect()
         };
         let (q, q0) = (part(&n), part(&n0));
-        let mut l = Letters { size, codes: most.iter().enumerate().map(|(i, c)| (c.0, i as u8 + 1)).collect(), inside: vec![-2.5; size * size], first: vec![-4.0; size * size], gap: vec![-1.6; size], ..Default::default() };
+        let mut l = Letters { size, codes, inside: vec![-2.5; size * size], first: vec![-4.0; size * size], gap: vec![-1.6; size], ..Default::default() };
         l.coded = words.text.iter().map(|c| l.codes.get(c).copied().unwrap_or(0)).collect();
         for i in 1..size {
             for j in 1..size {
-                if is_vowel(most[i - 1].0) && is_vowel(most[j - 1].0) {
+                if [i, j].iter().all(|x| most.get(x - 1).is_some_and(|c| is_vowel(c.0))) {
                     l.inside[i * size + j] = -0.5;
                 }
             }
@@ -1239,12 +1247,12 @@ impl Tongue {
         self.radicals = radicals;
         self.letters = Letters::learn(self, threads);
         let l = &self.letters;
-        let like: Vec<u64> = (0..l.size).map(|x| (0..l.size).filter(|y| x == *y || l.first[x * l.size + y] >= seldom).fold(0, |b, y| b | 1 << y)).collect();
+        let like: Vec<u64> = (0..l.size).map(|x| (0..l.size).filter(|y| x == *y || l.first[x * l.size + y] >= seldom).fold(0, |b, y| b | 1 << (y % 64))).collect();
         let heads: Vec<u64> = fill(threads, self.words.len(), |w| {
             let code = l.code(self, w as u32);
-            std::iter::once(0).chain(lengths(self.strips[w])).fold(0, |b, k| b | 1 << code[k])
+            std::iter::once(0).chain(lengths(self.strips[w])).fold(0, |b, k| b | 1 << (code[k] % 64))
         });
-        self.likes = heads.iter().map(|h| bits(*h).fold(0, |b, x| b | like[x])).collect();
+        self.likes = heads.iter().map(|h| bits(*h).fold(0, |b, x| b | (x..l.size).step_by(64).fold(0, |b, x| b | like[x]))).collect();
         self.heads = heads;
     }
     pub fn text(&self, w: u32) -> String {
