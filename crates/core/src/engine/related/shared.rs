@@ -583,15 +583,23 @@ impl Engine {
         }
         let langs: BTreeSet<&str> = dicts.iter().map(|d| &d.from[..]).filter(|l| !l.is_empty()).collect();
         done(&format!("{} dictionaries of {} languages", dicts.len(), langs.len()));
-
-        let mut akin = Akins::new();
-        for lang in &langs {
-            if let Some(r) = self.prepare(&dicts, lang, &Akins::new(), false, threads) {
-                let a = self.akin(&r, threads);
-                done(&format!("{lang}: {} pairs for others", a.said.len()));
-                akin.insert(lang.to_string(), a);
-            }
+        // What readers with a few dictionaries get, each such set in a folder of its own.
+        if let Some(sets) = args["few"].as_str() {
+            let all: Vec<(&str, &str)> = wanted.iter().flat_map(|l| sets.split(',').map(move |s| (*l, s))).collect();
+            let made = each(threads, all.len(), |i| {
+                let (lang, set) = all[i];
+                let some = few(&dicts, lang, set);
+                if some.is_empty() {
+                    return Ok(None);
+                }
+                let (dir, akin) = (out.join(set), self.akins(&some, 1));
+                std::fs::create_dir_all(&dir)?;
+                self.trial(&some, lang, &akin, &words, &|n| models(lang, n), &dir, 1).map(|told| told.map(|told| json!({ "set": set, "made": told })))
+            });
+            return Ok(json!(made.into_iter().collect::<Result<Vec<_>>>()?));
         }
+
+        let mut akin = self.akins(&dicts, threads);
         done("== first round");
         // Webs are better teachers than what was guessed at first.
         for _ in 1..args["rounds"].as_u64().unwrap_or(1) {
@@ -607,36 +615,57 @@ impl Engine {
         }
         let mut told = Vec::new();
         for lang in wanted.into_iter().filter(|l| akin.contains_key(*l)) {
-            // What dictionaries state of origins is read once for all trials.
-            for d in dicts.iter().filter(|d| d.from == lang && net::knob("origins", 0.0) > 0.0 && self.is_unread(d)) {
-                let Ok(mut book) = self.begin_book(d) else { continue };
-                while self.read_book(d, &mut book, threads).unwrap_or(false) {}
-            }
-            let Some(mut r) = self.prepare(&dicts, lang, &akin, true, threads) else { continue };
-            if net::knob("origins", 0.0) > 0.0 && net::knob("signs", 1.0) > 0.0 {
-                self.tell_signs(&dicts, lang, &mut r.tongue, threads);
-            }
-            // A word behind "=" is meant as it is written.
-            let asked: BTreeSet<Wanted> = words.lines().filter_map(|l| l.split_once('\t')).filter(|l| l.0 == lang).filter_map(|l| {
-                let word = l.1.split('\t').next()?;
-                let written = word.strip_prefix('=');
-                let of = net::letters(&net::headword(lang, word, &written.map_or_else(|| word.to_string(), fold_marks)))?;
-                let bare = String::from_utf16_lossy(&of);
-                Some((written.unwrap_or(&bare).to_string(), bare.clone(), written.map(|w| twins::marks(w, &of).unwrap_or(0))))
-            }).collect();
-            let asked: Vec<Wanted> = asked.into_iter().collect();
-            // Where a second word stands beside it only this pair is written.
-            let id = |w: &str| net::letters(&net::headword(lang, w, &fold_marks(w))).and_then(|w| r.tongue.find(&w));
-            let only: HashSet<u64> = words.lines().filter_map(|l| {
-                let mut l = l.split('\t');
-                let (of, a, b) = (l.next()?, l.next()?, l.next()?);
-                if of != lang { return None }
-                Some(pair(id(a)?, id(b)?))
-            }).collect();
-            let made = self.weave(&r, lang, &akin, [1, 2, 3, 4, 5, 6].map(|n| models(lang, n)), &asked, Some((&dicts[..], out, &only)), threads)?.0;
-            told.push(json!({ "lang": lang, "words": r.tongue.words.len(), "sources": r.all.len(), "made": made }));
+            told.extend(self.trial(&dicts, lang, &akin, &words, &|n| models(lang, n), out, threads)?);
         }
         Ok(json!(told))
+    }
+    /// What the languages of these dictionaries can tell each other before there are webs.
+    fn akins(&self, dicts: &[Of], threads: usize) -> Akins {
+        let langs: BTreeSet<&str> = dicts.iter().map(|d| &d.from[..]).filter(|l| !l.is_empty()).collect();
+        langs.into_iter().filter_map(|lang| {
+            let r = self.prepare(dicts, lang, &Akins::new(), false, threads)?;
+            let a = self.akin(&r, threads);
+            done(&format!("{lang}: {} pairs for others", a.said.len()));
+            Some((lang.to_string(), a))
+        }).collect()
+    }
+    /// The web of one language, or its sheet, for the words that are asked for in lines of a language, a word and perhaps another one.
+    #[allow(clippy::too_many_arguments)]
+    fn trial(&self, dicts: &[Of], lang: &str, akin: &Akins, words: &str, models: &dyn Fn(usize) -> Option<Trees>, out: &Path, threads: usize) -> Result<Option<Value>> {
+        // What dictionaries state of origins is read once for all trials.
+        let stated = net::knob("origins", 0.0) > 0.0;
+        for d in dicts.iter().filter(|d| d.from == lang && stated && self.is_unread(d)) {
+            let Ok(mut book) = self.begin_book(d) else { continue };
+            while self.read_book(d, &mut book, threads).unwrap_or(false) {}
+        }
+        let Some(mut r) = self.prepare(dicts, lang, akin, true, threads) else { return Ok(None) };
+        if stated && net::knob("signs", 1.0) > 0.0 {
+            self.tell_signs(dicts, lang, &mut r.tongue, threads);
+        }
+        // A word behind "=" is meant as it is written.
+        let asked: BTreeSet<Wanted> = words.lines().filter_map(|l| l.split_once('\t')).filter(|l| l.0 == lang).filter_map(|l| {
+            let word = l.1.split('\t').next()?;
+            let written = word.strip_prefix('=');
+            let of = net::letters(&net::headword(lang, word, &written.map_or_else(|| word.to_string(), fold_marks)))?;
+            let bare = String::from_utf16_lossy(&of);
+            Some((written.unwrap_or(&bare).to_string(), bare.clone(), written.map(|w| twins::marks(w, &of).unwrap_or(0))))
+        }).collect();
+        let asked: Vec<Wanted> = asked.into_iter().collect();
+        // Where a second word stands beside it only this pair is written.
+        let id = |w: &str| net::letters(&net::headword(lang, w, &fold_marks(w))).and_then(|w| r.tongue.find(&w));
+        let mut pairs = false;
+        let only: HashSet<u64> = words.lines().filter_map(|l| {
+            let mut l = l.split('\t');
+            let (of, a, b) = (l.next()?, l.next()?, l.next()?);
+            if of != lang { return None }
+            pairs = true;
+            Some(pair(id(a)?, id(b)?))
+        }).collect();
+        if pairs && only.is_empty() {
+            return Ok(None);
+        }
+        let made = self.weave(&r, lang, akin, [1, 2, 3, 4, 5, 6].map(models), &asked, Some((dicts, out, &only)), threads)?.0;
+        Ok(Some(json!({ "lang": lang, "words": r.tongue.words.len(), "sources": r.all.len(), "made": made })))
     }
 
     /// What the sources say of pairs with some words of a language.
@@ -854,6 +883,22 @@ impl Engine {
     }
 }
 
+/// Some dictionaries that have words of a language or lead to it. `set`: how many, and a letter by which others are picked, "10b"; "m" for one that
+/// explains the words in their own language. None if there are not more than that.
+fn few(dicts: &[Of], lang: &str, set: &str) -> Vec<Of> {
+    let many: usize = set.trim_end_matches(|c: char| c.is_alphabetic()).parse().unwrap_or(1);
+    let alone = set.starts_with('m');
+    let mut all: Vec<&Of> = dicts.iter().filter(|d| d.from == lang && (!alone || d.to == lang) || d.to == lang && !alone).collect();
+    if all.len() <= many && !alone {
+        return vec![];
+    }
+    all.sort_by_key(|d| ties::key(Space::Said, &format!("{set} {lang} {}", d.info.id)));
+    // Somebody has to have the words.
+    if let Some(i) = all.iter().position(|d| d.from == lang) {
+        all.swap(0, i);
+    }
+    all.into_iter().take(many).cloned().map(|d| Of { weight: 1.0, ..d }).collect()
+}
 /// Relatives of a word that come behind it in the list.
 fn rows_of(rows: &Rows, w: u32, least: f32) -> impl Iterator<Item = (u32, f32)> + '_ {
     rows.of(w).take_while(move |x| x.1 >= least).filter(move |x| x.0 > w)

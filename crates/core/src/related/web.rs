@@ -8,7 +8,7 @@
 //! ```text
 //! magic | u32 of the head: words, dictionaries, bytes of the letters, of the rules, of the first words, of the texts, of
 //!         the rows, of the words of the same meaning, of the laws, of what origins change; families that these know, bytes of these;
-//!         whether words have signs of Chinese
+//!         whether words have signs of Chinese; how many dictionaries say something of the words
 //! letters: their number | u32 (letter, code) | f32 scores of two letters | f32 of gaps
 //! rules of forms: lines of what goes and what comes instead
 //! how roots change, packed, see [`Laws::write`]
@@ -35,7 +35,7 @@ use super::{
     laws::{Laws, Like},
     origins::{self, Origins, Side, Told, FAMILIES},
     same::Same,
-    shared::{fill, has, likely, lists, put_var, shape, step, sure, var, Hints, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, FAMILY, LIKELY, NEW, UNSEEN},
+    shared::{fill, has, likely, lists, put_var, shape, step, sure, var, Hints, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, FAMILY, LIKELY, NEW, SIZE, UNSEEN, WAYS},
     signs::{self, Sign},
     twins::{Goes, Marks},
 };
@@ -48,7 +48,7 @@ use std::{
 };
 
 const MAGIC: &[u8; 8] = b"DICTWEBC";
-const HEAD: u64 = 60;
+const HEAD: u64 = 64;
 /// Words in a block.
 const BLOCK: usize = 32;
 /// Set beside the number of languages if a dictionary calls two words synonyms, and beside how likely a relative is if an article has
@@ -133,7 +133,7 @@ impl Turned {
         let origins = Origins::new(t, told, [&families[0], &families[1]], threads);
         let close = &families[0];
         let first = |f: u32| close.words(f)[0];
-        let weigh = |x: &[f32; FAMILIES.len()]| [0.0, 1.0].map(|alone| trees.odds(&then(x, alone)));
+        let weigh = |x: &[f32; FAMILIES.len()]| [0.0, 1.0].map(|alone| trees.odds(&then(x, alone, origins.books)));
         let nothing: Vec<[i8; 2]> = fill(threads, SUMS * SUMS, |i| {
             let mut x = [0.0; FAMILIES.len()];
             (x[STATED], x[STATED + 1]) = (stated(i / SUMS), stated(i % SUMS));
@@ -208,10 +208,11 @@ impl Turned {
 }
 /// Where [`FAMILIES`] has how much is stated of them.
 const STATED: usize = 7;
-/// What these trees get: [`FAMILIES`], and whether only third words lead from one word to the other.
-fn then(x: &[f32; FAMILIES.len()], alone: f32) -> [f32; FAMILIES.len() + 1] {
-    let mut out = [alone; FAMILIES.len() + 1];
+/// What these trees get: [`FAMILIES`], whether only third words lead from one word to the other, and how many dictionaries state origins.
+fn then(x: &[f32; FAMILIES.len()], alone: f32, books: f32) -> [f32; FAMILIES.len() + 2] {
+    let mut out = [alone; FAMILIES.len() + 2];
     out[..x.len()].copy_from_slice(x);
+    out[x.len() + 1] = books;
     out
 }
 
@@ -313,7 +314,8 @@ pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), laws
         z.write_all(&turned.sums.iter().map(|x| x[i]).collect::<Vec<_>>()).unwrap();
     }
     let sums = z.finish().unwrap();
-    [words.len(), t.dicts() as usize, letters.len(), rules.len(), firsts.len(), texts.len(), kin.len(), alike.len(), laws.len(), turns.len(), families, sums.len(), !t.roots.is_empty() as usize].iter().for_each(|n| out.extend((*n as u32).to_le_bytes()));
+    let [dicts, voices] = t.size().map(|n| n as usize);
+    [words.len(), dicts, letters.len(), rules.len(), firsts.len(), texts.len(), kin.len(), alike.len(), laws.len(), turns.len(), families, sums.len(), !t.roots.is_empty() as usize, voices].iter().for_each(|n| out.extend((*n as u32).to_le_bytes()));
     out.extend(letters);
     out.extend(rules.as_bytes());
     out.extend(laws);
@@ -423,7 +425,8 @@ fn counts(rest: &mut &[u8], words: usize, at: usize) -> Option<(usize, usize, us
 pub struct Web {
     src: Source,
     words: usize,
-    dicts: f32,
+    /// How large the collection is, see [`Tongue::size`].
+    size: [f32; SIZE.len()],
     letters: Letters,
     /// What goes and what comes instead in forms.
     rules: Vec<(String, String)>,
@@ -449,7 +452,7 @@ impl Web {
         if &head[..8] != MAGIC {
             return bad("the web has another version");
         }
-        let [words, dicts, letters, rules, firsts, texts, rows, same, laws_len, turns, families, sums_len, signed] = std::array::from_fn(|i| num(&head[8 + 4 * i..]));
+        let [words, dicts, letters, rules, firsts, texts, rows, same, laws_len, turns, families, sums_len, signed, voices] = std::array::from_fn(|i| num(&head[8 + 4 * i..]));
         let l = read_vec(&*src, HEAD, letters as u64)?;
         let l: Vec<&[u8]> = l.chunks_exact(4).collect();
         let (size, codes) = (num(l[0]) as usize, num(l[1]) as usize);
@@ -489,7 +492,7 @@ impl Web {
         let mut data = Vec::new();
         DeflateDecoder::new(&read_vec(&*src, turns.to, src.len() - turns.to)?[..]).read_to_end(&mut data)?;
         let Some(twins) = Goes::read(&data) else { return bad("the web is cut") };
-        Ok(Web { src, words: words as usize, dicts: dicts as f32, letters: kept, rules, laws, table, firsts, texts, kin, alike, turns, sums, apart, signed: signed != 0, twins, read: Mutex::default() })
+        Ok(Web { src, words: words as usize, size: [dicts, voices].map(|n| n as f32), letters: kept, rules, laws, table, firsts, texts, kin, alike, turns, sums, apart, signed: signed != 0, twins, read: Mutex::default() })
     }
     fn first(&self, block: usize) -> &[u8] {
         let to = self.table.get(block + 1).map_or(self.firsts.len(), |t| t.0 as usize);
@@ -515,7 +518,7 @@ impl Web {
         let (heard, mut rest) = rest.split_at_checked(2 * words.len())?;
         let mut all: Vec<Text> = words.into_iter().zip(heard.chunks_exact(2)).enumerate().map(|(i, (w, x))| {
             let main = Some(var(&mut rest)?).filter(|m| *m != 0).map(|m| ((block * BLOCK + i) as i64 + back(m)) as u32);
-            Some(Text { word: String::from_utf8(w).ok()?, heard: [x[0] as f32 / self.dicts, x[1] as f32 / 255.0], main, family: 0, signs: vec![] })
+            Some(Text { word: String::from_utf8(w).ok()?, heard: [x[0] as f32 / self.size[0], x[1] as f32 / 255.0], main, family: 0, signs: vec![] })
         }).collect::<Option<_>>()?;
         let mut last = 0;
         for t in all.iter_mut().filter(|_| !self.sums.is_empty()) {
@@ -725,7 +728,10 @@ impl Web {
             let y: Vec<u16> = other.word.encode_utf16().collect();
             let inside = thirds.get(&e.by).filter(|_| e.best > 0.0).map_or(0, |t| has(&x, t) as u8 + has(&y, t) as u8);
             let by = self.turned(own.family, other.family, &mut turns)?;
-            let odds = two.odds(&e.numbers(before, inside, hints, &taken, &self.laws.take(&y), &self.laws)) + by[(i >= found) as usize];
+            let mut way = [0.0; WAYS.len() + SIZE.len()];
+            way[..WAYS.len()].copy_from_slice(&e.numbers(before, inside, hints, &taken, &self.laws.take(&y), &self.laws));
+            way[WAYS.len()..].copy_from_slice(&self.size);
+            let odds = two.odds(&way) + by[(i >= found) as usize];
             let p = signs::guard(1.0 / (1.0 + (-odds).exp()), (&x, &own.signs), (&y, &other.signs));
             if p >= least {
                 let (kind, s) = (kind(&x, &y), shape(&x, &y, own.heard, other.heard));

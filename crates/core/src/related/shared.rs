@@ -1307,9 +1307,9 @@ impl Tongue {
         }
         keys
     }
-    /// How many dictionaries there are.
-    pub(super) fn dicts(&self) -> f32 {
-        self.dicts
+    /// How large the collection is, by [`SIZE`]. What three of a hundred dictionaries say is not what one of one says.
+    pub(super) fn size(&self) -> [f32; SIZE.len()] {
+        [self.dicts, self.masks.weights.len() as f32]
     }
     /// By the hash that [`hashed`] gives.
     pub fn by_hash(&self, h: u64) -> Option<u32> {
@@ -2141,6 +2141,8 @@ fn less(x: u32) -> u32 {
     x >> ID & SURE as u32
 }
 
+/// How many dictionaries have words of the language, and how many say something of them, those that lead to the language too.
+pub const SIZE: [&str; 2] = ["lists", "voices"];
 /// What is known of a pair when the relatives of relatives are known: how likely it was, the best way through a third
 /// word, the next one, all of them together, how many there are, whether the third word is in both, and how many of its
 /// letters both have ("Haus" and "Tür" are both in "Haustür", but not in the same place); then whether the longer word

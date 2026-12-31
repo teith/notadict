@@ -692,6 +692,8 @@ pub struct Told {
     all: Vec<(u32, u32, f32)>,
     /// So many of them are one for each word and item already.
     tidy: usize,
+    /// How many dictionaries that was.
+    books: u32,
 }
 impl Told {
     pub fn is_empty(&self) -> bool {
@@ -707,6 +709,7 @@ impl Told {
         if s.lists_forms() {
             return;
         }
+        let before = self.all.len();
         let mut last = (String::new(), None);
         // How many articles of the book have it, and what is stated of words of the language.
         let mut many: HashMap<u32, u32> = HashMap::new();
@@ -724,6 +727,7 @@ impl Told {
         // What begins like its headword and is said of it alone is a form of it and no source.
         let kept = |x: &(u32, u32, f32, bool)| !x.3 || many[&x.1] > 1;
         self.all.extend(all.iter().filter(|x| kept(x)).map(|x| (x.0, x.1, x.2)));
+        self.books += (self.all.len() > before) as u32;
         if self.all.len() > 2 * self.tidy + (1 << 20) {
             self.tidy();
         }
@@ -747,8 +751,8 @@ pub fn beside(odds: f32, x: &[f32]) -> [f32; 1 + NAMES.len()] {
     out[1..].copy_from_slice(x);
     out
 }
-pub const NAMES: [&str; 17] = [
-    "owner", "obest", "ocos", "oown", "owfmax", "owfmin", "offcos", "offbest", "offmany", "offown", "owidecos", "owidebest", "owideown", "osmin", "ofsmin", "owsmin", "offlike",
+pub const NAMES: [&str; 18] = [
+    "owner", "obest", "ocos", "oown", "owfmax", "owfmin", "offcos", "offbest", "offmany", "offown", "owidecos", "owidebest", "owideown", "osmin", "ofsmin", "owsmin", "offlike", "obooks",
 ];
 /// Those of them that say something of two families.
 pub const FAMILIES: [&str; 10] = ["offcos", "offbest", "offmany", "offown", "owidecos", "owidebest", "owideown", "ofsmin", "owsmin", "offlike"];
@@ -767,6 +771,8 @@ pub struct Origins {
     rare: Vec<f32>,
     word: Vec<u32>,
     names: Names,
+    /// How many dictionaries state something: one alone may be wrong, and so may all that comes of it.
+    pub books: f32,
 }
 /// What two bags have in common.
 #[derive(Clone, Copy, Default)]
@@ -841,7 +847,7 @@ pub struct Side {
 impl Origins {
     pub fn new(t: &Tongue, mut told: Told, families: [&Families; 2], threads: usize) -> Origins {
         told.tidy();
-        let Told { names, all, .. } = told;
+        let Told { names, all, books, .. } = told;
         let n = t.words.len();
         let mut words = Bags { at: vec![0; n + 1], all: Vec::with_capacity(all.len()), norms: vec![] };
         for (w, item, log) in all {
@@ -869,7 +875,7 @@ impl Origins {
         let word = fill(threads, names.len(), |i| t.find(&coded(names.get(i as u32)).collect::<Vec<_>>()).unwrap_or(NONE));
         let [a, b] = pools;
         let ends = ends(&names, &rare, &a, threads);
-        Origins { words, of: families.map(|f| f.of.clone()), families: [a, b], ends, rare, word, names }
+        Origins { words, of: families.map(|f| f.of.clone()), families: [a, b], ends, rare, word, names, books: books as f32 }
     }
     /// Whether anything is stated at all.
     pub fn is_empty(&self) -> bool {
@@ -965,7 +971,7 @@ impl Origins {
         if same {
             out[9] = self.names_one(0, mine, fa).max(self.names_one(0, theirs, fb));
         }
-        out[13..].copy_from_slice(&[norms[0].min(norms[1]), na.min(nb), of[8], of[9]]);
+        out[13..].copy_from_slice(&[norms[0].min(norms[1]), na.min(nb), of[8], of[9], self.books]);
         out
     }
     /// What the families of two words have in common, and how much is stated of them at least, by [`FAMILIES`].

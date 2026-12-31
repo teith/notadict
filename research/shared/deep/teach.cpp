@@ -9,6 +9,8 @@
 // Each language is judged by trees that saw neither it nor a near one: <lang>.<n>.txt. all.<n>.txt is taught by everything. Then it is said how
 // many strangers are among as many pairs as hold 50, 70, 85 and 95 % of the relatives, in each language, and how many are right by belief.
 // Beside <lang>.x there are <lang>.gold, what origins say of each pair (see gold.cpp), and <lang>.w, what each one stands for.
+// Folders inside of the sheets hold what a few dictionaries of each language make of the same pairs, by their number and a letter, "10b"; "m" is one
+// that explains the words in their own language. All of a language together teach as much as the large one does, and are tried by themselves.
 #include "../trees.hpp"
 #include <array>
 #include <atomic>
@@ -37,13 +39,15 @@ static Strings words(const string& s) {
 }
 // What one of these teaches of itself it would teach of the others too.
 const vector<Strings> NEAR = {words("nno dan swe nor nob isl"), words("hrv srp slv bul mkd"), words("ces slk pol"), words("spa por cat glg ita"), words("nld afr deu gsw yid"), words("rus ukr bel"), words("fra oci"), words("lit lav"), words("fin est"), words("tur aze kaz uzb tat")};
-const Strings WAYS = words("p1 best second sum ways inside over begins ends alike short voice rule vowels coda gain scarce rest own first last");
+const Strings WAYS = words("p1 best second sum ways inside over begins ends alike short voice rule vowels coda gain scarce rest own first last lists voices");
 const Strings FAMILIES = words("offcos offbest offmany offown owidecos owidebest owideown ofsmin owsmin offlike");
-/// Origins are the last numbers, and this is the first of them.
-const string STATED = "owner";
+/// Origins are the last numbers, and this is the first of them. The last one is how many dictionaries state any.
+const string STATED = "owner", BOOKS = "obooks";
 /// Pairs of a language and a kind of sheets that teach, and what all of them count for at most.
 const size_t PAIRS = 9000;
 const double WEIGHT = 8000;
+/// The same of a few dictionaries.
+const size_t SOME = 1500;
 const size_t FOLDS = 8;
 
 template <class T>
@@ -58,13 +62,15 @@ static vector<T> file(const string& path) {
 
 struct Sheet {
     string lang;
+    /// Empty for all dictionaries.
+    string set;
     size_t k = 0, bytes = 0;
     const float* x = nullptr;
     vector<int8_t> gold;
     vector<float> weight;
     /// Pairs of which it is known whether they are akin.
     vector<uint32_t> known;
-    Sheet(const string& folder, const string& lang, size_t k) : lang(lang), k(k), gold(file<int8_t>(folder + "/" + lang + ".gold")), weight(file<float>(folder + "/" + lang + ".w")) {
+    Sheet(const string& folder, const string& set, const string& lang, size_t k) : lang(lang), set(set), k(k), gold(file<int8_t>(folder + "/" + lang + ".gold")), weight(file<float>(folder + "/" + lang + ".w")) {
         int f = open((folder + "/" + lang + ".x").c_str(), O_RDONLY);
         struct stat s;
         if (f < 0 || fstat(f, &s) || size_t(s.st_size) != gold.size() * k * 4) throw runtime_error(folder + " " + lang + " has not as many numbers as pairs");
@@ -75,12 +81,17 @@ struct Sheet {
             if (gold[i] >= 2 || gold[i] < 0) known.push_back(i);
     }
     Sheet(const Sheet&) = delete;
-    Sheet(Sheet&& o) : lang(o.lang), k(o.k), bytes(exchange(o.bytes, 0)), x(o.x), gold(std::move(o.gold)), weight(std::move(o.weight)), known(std::move(o.known)) {}
+    Sheet(Sheet&& o) : lang(o.lang), set(o.set), k(o.k), bytes(exchange(o.bytes, 0)), x(o.x), gold(std::move(o.gold)), weight(std::move(o.weight)), known(std::move(o.known)) {}
     ~Sheet() {
         if (bytes) munmap(const_cast<float*>(x), bytes);
     }
     const float* row(size_t i) const { return x + i * k; }
     bool akin(size_t i) const { return gold[i] >= 2; }
+    size_t most() const { return set.empty() ? PAIRS : SOME; }
+    /// How many dictionaries.
+    string size() const {
+        return set.substr(0, isdigit(set[0]) ? set.find_first_not_of("0123456789") : 1);
+    }
 };
 
 struct All {
@@ -88,17 +99,25 @@ struct All {
     vector<Sheet> sheets;
     size_t teaching = 0;
     map<string, size_t> fold;
+    /// How many sheets each language has of a few dictionaries.
+    map<string, size_t> small;
     All(const string& teach, const string& test) {
-        for (auto& folder : {teach, test}) {
-            ifstream f(folder + "/names");
-            Strings own{istream_iterator<string>(f), {}};
-            if (!names.empty() && own != names) throw runtime_error("the sheets have different numbers");
-            names = own;
-            set<string> langs;
-            for (auto& e : fs::directory_iterator(folder))
-                if (e.path().extension() == ".gold") langs.insert(e.path().stem());
-            for (auto& l : langs) sheets.emplace_back(folder, l, names.size());
-            if (folder == teach) teaching = sheets.size();
+        for (auto& all : {teach, test}) {
+            std::set<string> sets = {""};
+            for (auto& e : fs::directory_iterator(all))
+                if (fs::exists(e.path() / "names")) sets.insert(e.path().filename());
+            for (auto& s : sets) {
+                const string folder = all + "/" + s;
+                ifstream f(folder + "/names");
+                Strings own{istream_iterator<string>(f), {}};
+                if (!names.empty() && own != names) throw runtime_error("the sheets have different numbers");
+                names = own;
+                std::set<string> langs;
+                for (auto& e : fs::directory_iterator(folder))
+                    if (e.path().extension() == ".gold") langs.insert(e.path().stem());
+                for (auto& l : langs) sheets.emplace_back(folder, s, l, names.size()), small[l] += !s.empty();
+            }
+            if (all == teach) teaching = sheets.size();
         }
         // Near languages go together, the largest first to where the least is.
         map<string, vector<string>> groups;
@@ -107,7 +126,7 @@ struct All {
             string of = s.lang;
             for (auto& n : NEAR)
                 if (find(n.begin(), n.end(), of) != n.end()) of = n[0];
-            size[of] += min(s.known.size(), PAIRS);
+            size[of] += min(s.known.size(), s.most());
             groups[of].push_back(s.lang);
         }
         vector<pair<size_t, string>> order;
@@ -151,7 +170,7 @@ struct Step {
             const Sheet& sheet = all.sheets[s];
             vector<uint32_t> some(sheet.known.size());
             iota(some.begin(), some.end(), 0);
-            if (some.size() > PAIRS) shuffle(some.begin(), some.end(), dice), some.resize(PAIRS), sort(some.begin(), some.end());
+            if (some.size() > sheet.most()) shuffle(some.begin(), some.end(), dice), some.resize(sheet.most()), sort(some.begin(), some.end());
             size_t from = y.size();
             for (uint32_t j : some) {
                 uint32_t i = sheet.known[j];
@@ -159,7 +178,8 @@ struct Step {
                 y.push_back(sheet.akin(i)), weight.push_back(sheet.weight[i]), start.push_back(now[s][j]), fold.push_back(all.fold.at(sheet.lang));
             }
             double sum = accumulate(weight.begin() + from, weight.end(), 0.0);
-            for (size_t i = from; i < y.size(); i++) weight[i] *= min(1.0, WEIGHT / sum);
+            const double most = sheet.set.empty() ? WEIGHT : 2 * WEIGHT / all.small.at(sheet.lang);
+            for (size_t i = from; i < y.size(); i++) weight[i] *= min(1.0, most / sum);
         }
         const size_t threads = max(1u, thread::hardware_concurrency());
         const Steps steps(x, how.way.size(), threads);
@@ -196,14 +216,20 @@ struct Step {
     }
     /// The sheets of the test, for all pairs that have been picked by nobody.
     void say(const char* what) const {
+        std::set<string> sizes;
+        for (size_t s = all.teaching; s < now.size(); s++) sizes.insert(all.sheets[s].size());
+        for (auto& size : sizes) say(what, size);
+    }
+    void say(const char* what, const string& size) const {
         const array<double, 4> parts = {.5, .7, .85, .95};
         array<double, 4> sum{};
         const array<double, 7> bands = {.95, .9, .85, .8, .65, .5, .2};
         array<array<double, 2>, 7> right{};
         size_t n = 0;
-        printf("%s: strangers in %% among as many pairs as hold 50/70/85/95 %% of the relatives\n  ", what);
+        printf("%s, %s dictionaries: strangers in %% among as many pairs as hold 50/70/85/95 %% of the relatives\n  ", what, size.empty() ? "all" : size == "m" ? "single" : size.c_str());
         for (size_t s = all.teaching; s < now.size(); s++) {
             const Sheet& sheet = all.sheets[s];
+            if (sheet.size() != size) continue;
             vector<uint32_t> order(now[s].size());
             iota(order.begin(), order.end(), 0);
             stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return now[s][a] > now[s][b]; });
@@ -276,12 +302,14 @@ int main(int n, char** v) {
         if (find(all.names.begin(), all.names.end(), STATED) == all.names.end()) return 0;
         for (auto& f : FAMILIES) families.push_back(all.at(f));
         const size_t least = all.at("ofsmin");
-        now.teach(out, 6, {100, 12, .1, 10, 100, vector<int>(families.size() + 1)}, true, [&](const float* x, float, vector<float>& to) {
+        const size_t books = all.at(BOOKS);
+        now.teach(out, 6, {100, 12, .1, 10, 100, vector<int>(families.size() + 2)}, true, [&](const float* x, float, vector<float>& to) {
             // Nothing is asked of families of which nothing is stated.
             if (!(x[least] > 0)) return false;
             for (size_t f : families) to.push_back(x[f]);
             to.push_back(x[ways[0]] < .1);
+            to.push_back(x[books]);
             return true;
-        }, range(0, families.size() + 1));
+        }, range(0, families.size() + 2));
     }
 }

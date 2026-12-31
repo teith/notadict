@@ -11,12 +11,12 @@ use super::{
 };
 
 /// What the trees get: [`net::NAMES`], [`net::WAYS`], [`families::NAMES`] of close families and of wide ones, [`families::MATED`], two numbers of
-/// silence, [`stretch::NAMES`] and [`origins::NAMES`].
-pub const NUMBERS: usize = net::NUMBERS + net::WAYS.len() + 2 * families::NAMES.len() + families::MATED.len() + 2 + stretch::NAMES.len() + origins::NAMES.len();
+/// silence, [`stretch::NAMES`], [`net::SIZE`] and [`origins::NAMES`].
+pub const NUMBERS: usize = net::NUMBERS + net::WAYS.len() + 2 * families::NAMES.len() + families::MATED.len() + 2 + stretch::NAMES.len() + net::SIZE.len() + origins::NAMES.len();
 pub fn names() -> Vec<String> {
     let mut names: Vec<String> = net::NAMES.iter().chain(&net::WAYS).chain(&families::NAMES).map(|n| n.to_string()).collect();
     names.extend(families::NAMES.iter().map(|n| format!("{n}.1")));
-    names.extend(families::MATED.iter().chain(&["silent", "fsilent"]).chain(&stretch::NAMES).chain(&origins::NAMES).map(|n| n.to_string()));
+    names.extend(families::MATED.iter().chain(&["silent", "fsilent"]).chain(&stretch::NAMES).chain(&net::SIZE).chain(&origins::NAMES).map(|n| n.to_string()));
     names
 }
 /// Those that say something of origins.
@@ -128,6 +128,7 @@ impl<'a> Deep<'a> {
         let quiet = -(1.0 - item.x[r1].max(item.x[r2]).min(0.97)).ln();
         put(&[quiet * item.x[none].max(0.0), quiet * close[fnone].max(0.0)]);
         put(&self.l.stretches.as_ref().map_or([0.0; 9], |s| s.numbers(t, w, c)));
+        put(&t.size());
         put(&self.l.origins.numbers(&mut s.origin, c));
         out
     }
