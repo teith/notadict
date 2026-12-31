@@ -87,6 +87,9 @@
   /** A word may be in two groups, and for each there are other reasons. */
   const whyOf = (kind: string, word: string): Why | undefined => whys[`${kind === 'near'} ${word}`];
   const NONE: Why = { likely: null, said: [], named: [], like: [], by: null, from: null };
+  /** In the main list are words that are this likely, and less likely ones that the lists of the dictionaries have too: as many of those are right. */
+  const SURE = 0.95;
+  const likely = (why: Why, sure: boolean) => percent(Math.min(sure ? Math.max(why.likely!, SURE) : why.likely!, 0.99));
   let untold = $derived.by(() => {
     if (!prefs.relatedWhy) return;
     for (const g of groups.filter((g) => TOLD.includes(g.kind))) for (const p of g.parts) {
@@ -187,7 +190,7 @@
                 {#each p.words.slice(0, told) as w (w)}
                   {const why = $derived(whyOf(kind, w)!)}
                   {#snippet reason()}
-                    {#if why.likely !== null && kind !== 'near'}{' '}<em>{percent(Math.min(why.likely, 0.99))}</em>{/if}{#each reasons(why, got?.word ?? chosen, w, kind, nameOf) as line (line)}<small dir="auto">{line}</small>{/each}
+                    {#if why.likely !== null && kind !== 'near'}{' '}<em>{likely(why, g.kind === 'family' && p.by !== MAYBE)}</em>{/if}{#each reasons(why, got?.word ?? chosen, w, kind, nameOf) as line (line)}<small dir="auto">{line}</small>{/each}
                   {/snippet}
                   {@render button(w, reason)}
                 {/each}

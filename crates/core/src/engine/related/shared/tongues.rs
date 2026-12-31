@@ -2,7 +2,8 @@
 //! have many. Their words tell it, as others know most of them. See docs/SHARED.md.
 
 use super::*;
-use crate::related::parted::{apart, sides, Heads};
+use crate::common;
+use crate::related::parted::{self, apart, sides, Heads, Looks};
 
 /// To tell a language one word of so many is enough, and so many of them make a language known.
 const PART: u64 = 16;
@@ -22,6 +23,15 @@ const MANY: usize = 8;
 /// A dictionary of many languages has at least this part of the usual words of one, or this part of its words is of it, and more if
 /// its own language is known.
 const HOLDS: [f32; 2] = [0.1, 0.25];
+/// One that names its language and has guests in its list has as many of them, and letters put so much of each side where it belongs. A word that
+/// looks no more like the others than this stays with its own ones too.
+const GUESTS: f32 = 0.85;
+const LEANS: f32 = -1.0;
+/// Words by which letters are learned, of each side, and words that are looked at in one go.
+const SAMPLE: usize = 1 << 15;
+const AT_ONCE: usize = 1 << 20;
+/// With more words a dictionary is not looked at as a whole: that takes 60 bytes for each.
+const LARGE: usize = 3_000_000;
 /// Two languages have at least this part of the words of a dictionary that goes both ways, and one that does not say its language
 /// has at least this part of its words from the one that it gets.
 const TWO: f32 = 0.85;
@@ -31,6 +41,11 @@ const HEARD: f32 = 0.3;
 const SPOKEN: f32 = 0.3;
 /// Two dictionaries whose language nobody tells are of the same one if the lesser has this part of its words from the larger.
 const SAME: f32 = 0.3;
+/// So many headwords and so many articles are looked at to see what language they are of, and so much of each article.
+const LOOKED: [u32; 2] = [400, 200];
+const BEGINS: usize = 2000;
+/// A dictionary explains words of a language in itself if so much of the words that it does that with are headwords.
+const EXPLAINS: f32 = 0.5;
 /// With fewer words a dictionary of an unknown language gets no web.
 const LEAST: u32 = 1000;
 
@@ -138,9 +153,6 @@ impl Along<'_> {
         self.rest = &self.rest[self.rest.iter().position(|k| k >> 8 >= key).unwrap_or(self.rest.len())..];
         self.rest.first().filter(|k| **k >> 8 == key).map_or(0, |k| (k & 255) as usize)
     }
-    fn knows(&mut self, key: u64) -> bool {
-        self.count(key) > (self.many >= MANY) as usize
-    }
     fn part(&mut self, key: u64) -> f32 {
         self.count(key) as f32 / (self.many + FEW) as f32
     }
@@ -186,6 +198,7 @@ impl Engine {
     /// knob `languages` all are looked at, to see how often it is right.
     pub(super) fn tell_languages(&self, dicts: &mut Vec<Of>, threads: usize) {
         let all = net::knob("languages", 0.0) > 0.0;
+        self.by_common_words(dicts, false, all, threads);
         let words: Vec<Vec<u64>> = each(threads, dicts.len(), |i| {
             let mut keys = Vec::new();
             let read = dicts[i].live.words().walk(0, |_, e| {
@@ -209,7 +222,8 @@ impl Engine {
         }).collect();
         done(&format!("{} dictionaries have their own headwords among their translations", both.iter().filter(|b| **b).count()));
         self.names_of(dicts, &words, &said, &mut both, &[], all, threads);
-        // Others may know that too, where the articles do not show it.
+        // Others may know that too, where the articles do not show it. `guessed`: nothing but that tells what it translates to.
+        let mut guessed = vec![false; dicts.len()];
         if least < 1.0 {
             let names = names(dicts);
             let known = known_of(&names, dicts, &words, &both, &[]);
@@ -224,6 +238,7 @@ impl Engine {
             });
             let more = second.iter().flatten().count();
             for (i, l) in second.into_iter().enumerate().filter_map(|(i, l)| Some((i, l?))) {
+                guessed[i] = dicts[i].to.is_empty();
                 dicts[i].to.clone_from(&names[l]);
                 both[i] = true;
             }
@@ -235,7 +250,7 @@ impl Engine {
         let langs: BTreeSet<&str> = two.iter().flat_map(|i| [&dicts[*i].from[..], &dicts[*i].to[..]]).collect();
         let known: HashMap<&str, Full> = langs.into_iter().map(|l| (l, self.known(&dicts[..], &both, l, threads))).collect();
         let some = threads.clamp(1, 3);
-        let parted = each(some, two.len(), |j| self.parted(&dicts[two[j]], &known, (threads / some).max(1)));
+        let parted = each(some, two.len(), |j| self.parted(&dicts[two[j]], guessed[two[j]], &known, (threads / some).max(1)));
         drop(known);
         let mut more = Vec::new();
         for (i, parts) in two.into_iter().zip(parted) {
@@ -256,45 +271,76 @@ impl Engine {
         said.resize(dicts.len(), vec![]);
         self.names_of(dicts, &words, &said, &mut both, &more, false, threads);
         self.many(dicts, &words, &both, &more, threads);
+        self.by_common_words(dicts, true, all, threads);
         self.unnamed(dicts, threads);
+    }
+    /// What the commonest words of languages tell of those that do not say it, see [`common`]: of their headwords, or of their `articles`.
+    fn by_common_words(&self, dicts: &mut [Of], articles: bool, all: bool, threads: usize) {
+        let lang = |d: &Of| if articles { d.to.clone() } else { d.from.clone() };
+        let open: Vec<usize> = (0..dicts.len()).filter(|i| all || lang(&dicts[*i]).is_empty()).collect();
+        let told = each(threads, open.len(), |i| {
+            let (live, words) = (&dicts[open[i]].live, dicts[open[i]].live.words());
+            let some = |n: u32| {
+                let n = n.min(words.count);
+                (0..n).filter_map(move |k| words.get((k as u64 * words.count as u64 / n as u64) as u32).ok()?)
+            };
+            let has = |w: &str| words.some(w, 1).is_ok_and(|found| !found.is_empty());
+            if !articles {
+                let some: Vec<String> = some(LOOKED[0]).map(|e| e.word).collect();
+                let told = common::of_heads(&some.iter().map(|w| &w[..]).collect::<Vec<_>>(), has);
+                if told.is_some() {
+                    return told;
+                }
+            }
+            let dict = live.dict().ok()?;
+            let texts: Vec<String> = some(LOOKED[1]).filter_map(|e| match dict.article(&e.word, e.loc) {
+                Ok(Article::Html(html)) => Some(crate::text::plain(&html).chars().take(BEGINS).collect()),
+                _ => None,
+            }).collect();
+            let texts: Vec<&str> = texts.iter().map(|t| &t[..]).collect();
+            // "The" is no headword of WordNet, but the words that explain others are.
+            common::of_texts(&texts).filter(|_| articles || common::part_of(&texts, has) >= EXPLAINS)
+        });
+        let [mut found, mut left, mut right, mut wrong] = [0; 4];
+        for (i, told) in open.into_iter().zip(told) {
+            let l = lang(&dicts[i]);
+            match told {
+                Some(t) if l.is_empty() => {
+                    *(if articles { &mut dicts[i].to } else { &mut dicts[i].from }) = t.into();
+                    found += 1;
+                }
+                Some(t) if l == t => right += 1,
+                Some(t) => {
+                    done(&format!("  {l}, but {t} by its words: {}", dicts[i].info.meta.name));
+                    wrong += 1;
+                }
+                None => left += 1,
+            }
+        }
+        let of = if articles { "articles" } else { "headwords" };
+        done(&format!("languages of the {of} by common words: {found} are told, {left} stay open, of those that were known {right} are right and {wrong} wrong"));
     }
     /// A web needs no name of its language: what nobody can tell gets one of its own. Dictionaries that have many words in common share it.
     fn unnamed(&self, dicts: &mut [Of], threads: usize) {
         let open: Vec<usize> = (0..dicts.len()).filter(|i| dicts[*i].from.is_empty() && dicts[*i].live.words().count >= LEAST).collect();
         let words = each(threads, open.len(), |i| {
-            // The keys of its words, and how many words have signs of Chinese, Japanese and Korean.
-            let (mut keys, mut signs, mut all) = (Vec::new(), [0usize; 3], 0);
+            let mut keys = Vec::new();
             let _ = dicts[open[i]].live.words().walk(0, |_, e| {
                 keys.extend(key(e.fold).filter(|k| k % PART == 0));
-                let has = |is: fn(char) -> bool| e.word.chars().any(is) as usize;
-                let some = [has(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), has(|c| ('\u{3040}'..='\u{30ff}').contains(&c)), has(|c| ('\u{ac00}'..='\u{d7a3}').contains(&c))];
-                signs.iter_mut().zip(some).for_each(|(s, n)| *s += n);
-                all += 1;
                 true
             });
-            let lang = match signs {
-                [_, kana, _] if kana * 10 > all => "ja",
-                [_, _, korean] if korean * 2 > all => "ko",
-                [han, ..] if han * 2 > all => "zh",
-                _ => "",
-            };
-            (once(keys), lang)
+            once(keys)
         });
         let mut by: Vec<usize> = (0..open.len()).collect();
-        by.sort_by_key(|i| std::cmp::Reverse(words[*i].0.len()));
+        by.sort_by_key(|i| std::cmp::Reverse(words[*i].len()));
         let mut first: Vec<usize> = Vec::new();
         for i in by {
-            let (keys, lang) = &words[i];
-            let like = first.iter().copied().find(|f| shared(keys, &words[*f].0) as f32 >= SAME * keys.len() as f32);
-            let lang = match like {
-                _ if !lang.is_empty() => lang.to_string(),
-                Some(f) => dicts[open[f]].from.clone(),
-                None => format!("{OWN}{}", dicts[open[i]].info.id),
-            };
+            let keys = &words[i];
+            let like = first.iter().copied().find(|f| shared(keys, &words[*f]) as f32 >= SAME * keys.len() as f32);
             if like.is_none() {
                 first.push(i);
             }
-            dicts[open[i]].from = lang;
+            dicts[open[i]].from = like.map_or_else(|| format!("{OWN}{}", dicts[open[i]].info.id), |f| dicts[open[f]].from.clone());
         }
         done(&format!("{} dictionaries of unknown languages have webs of their own", open.len()));
     }
@@ -414,9 +460,13 @@ impl Engine {
     }
 
     /// The two halves of a dictionary that goes both ways, each with a part of the keys of its words, or the whole of it
-    /// without them if it does not.
-    fn parted(&self, d: &Of, known: &HashMap<&str, Full>, threads: usize) -> Option<Vec<(Of, Vec<u64>)>> {
+    /// without them if it does not. `guess`: it does not say what it translates to.
+    fn parted(&self, d: &Of, guess: bool, known: &HashMap<&str, Full>, threads: usize) -> Option<Vec<(Of, Vec<u64>)>> {
         let n = d.live.words().count as usize;
+        let whole = |from: &str, to: &str| Some(vec![(d.part(from, if guess { "" } else { to }, None), vec![])]);
+        if n > LARGE {
+            return whole(&d.from, &d.to);
+        }
         let (mut heads, mut keys, mut words) = (Heads::default(), Vec::with_capacity(n), Vec::with_capacity(n));
         d.live.words().walk(0, |i, e| {
             let fold = bare(e.fold);
@@ -455,15 +505,15 @@ impl Engine {
         let sure = |least: f32| apart.iter().all(|a| *a >= least);
         let against = |i: usize| -votes[i] / many[i].max(1) as f32;
         let two = !least(0) && !least(1) && sure(APART[0]) && [0, 1].iter().all(|i| against(*i) <= 0.0 || against(*i) < 0.1 && sure(APART[1]));
-        let turned = least(0) && votes[1] > 0.0;
+        // Where nobody else knows words of its language, all that others know is of the other one.
+        let turned = least(0) && votes[1] > 0.0 && !one.words.is_empty() && !guess;
         done(&format!(
             "  both ways: {} | {n} entries, {} to {}: {:.3} and {:.3} of them, votes {:.0} and {:.0}, letters {:.2} and {:.2}, {} links, {}",
             d.info.meta.name, d.from, d.to, many[0] as f32 / n as f32, many[1] as f32 / n as f32, votes[0], votes[1], apart[0], apart[1], links.len(),
             if two { "two" } else if turned { "turned round" } else { "whole" }
         ));
         if !two {
-            let (from, to) = if turned { (&d.to, &d.from) } else { (&d.from, &d.to) };
-            return Some(vec![(d.part(from, to, None), vec![])]);
+            return if turned { whole(&d.to, &d.from) } else { whole(&d.from, &d.to) };
         }
         let half = |from: &str, to: &str, s: f32| {
             let mine = |i: usize| z[i] * s >= 1.0;
@@ -472,12 +522,13 @@ impl Engine {
         Some(vec![half(&d.from, &d.to, 1.0), half(&d.to, &d.from, -1.0)])
     }
 
-    /// Dictionaries of many languages speak for each of those of which they have enough, with the words that others know.
+    /// Dictionaries of many languages speak for each of those of which they have enough, with the words that others know. So does one that names its
+    /// language and has guests: a dictionary of Pali has an index of English words in the same list.
     fn many(&self, dicts: &mut Vec<Of>, words: &[Vec<u64>], both: &[bool], more: &[(String, Vec<u64>)], threads: usize) {
         let names = names(dicts);
         let usual = known_of(&names, dicts, words, both, more).usual();
-        let joins: Vec<(usize, Vec<usize>)> = (0..dicts.len()).filter(|i| dicts[*i].told && dicts[*i].only.is_none()).map(|i| {
-            let least = HOLDS[!dicts[i].from.is_empty() as usize];
+        let joins: Vec<(usize, Vec<usize>)> = (0..dicts.len()).filter(|i| dicts[*i].only.is_none()).map(|i| {
+            let least = HOLDS[(dicts[i].told && !dicts[i].from.is_empty()) as usize];
             let of = |l: &usize| {
                 let found = shared(&words[i], &usual[*l]);
                 let enough = found as f32 >= least * usual[*l].len().min(words[i].len()) as f32;
@@ -490,34 +541,74 @@ impl Engine {
         let parts = each(threads.clamp(1, 3), joins.len(), |j| {
             let (i, of) = &joins[j];
             let (d, own) = (&dicts[*i], names.iter().position(|n| *n == dicts[*i].from));
-            let mut keys = Vec::new();
+            let n = d.live.words().count as usize;
+            // The words that others know of each language, its own at the end.
+            let all: Vec<usize> = of.iter().copied().chain(own).collect();
+            let mut found = vec![vec![0u64; n.div_ceil(64)]; all.len()];
+            let mut look = |some: &mut Vec<(u64, u32)>| {
+                some.sort_unstable();
+                for (l, found) in all.iter().zip(&mut found) {
+                    // It is one of those of its own language itself.
+                    let me = (Some(*l) == own) as usize;
+                    let (least, mut known) = (me + (full[l].many - me >= MANY) as usize, full[l].along());
+                    some.iter().filter(|k| known.count(k.0) > least).for_each(|(_, i)| found[*i as usize / 64] |= 1 << (i % 64));
+                }
+                some.clear();
+            };
+            let mut some = Vec::new();
             let _ = d.live.words().walk(0, |n, e| {
-                keys.extend(key(e.fold).map(|k| (k, n)));
+                some.extend(key(e.fold).map(|k| (k, n)));
+                if some.len() >= AT_ONCE {
+                    look(&mut some);
+                }
                 true
             });
-            keys.sort_unstable();
-            let n = d.live.words().count as usize;
-            let mut found: HashMap<usize, Vec<u32>> = HashMap::new();
-            for l in of.iter().copied().chain(own) {
-                let mut known = full[&l].along();
-                found.insert(l, keys.iter().filter(|k| known.knows(k.0)).map(|k| k.1).collect());
-            }
-            // Encyclopedias have names of all sorts.
+            look(&mut some);
+            drop(some);
+            let count = |bits: &[u64]| bits.iter().map(|b| b.count_ones() as usize).sum::<usize>();
             let mut any = vec![0u64; n.div_ceil(64)];
-            of.iter().flat_map(|l| &found[l]).for_each(|i| any[*i as usize / 64] |= 1 << (i % 64));
-            if own.is_none() && any.iter().map(|b| b.count_ones() as usize).sum::<usize>() < n / 10 {
+            found[..of.len()].iter().for_each(|f| any.iter_mut().zip(f).for_each(|(a, b)| *a |= b));
+            // Encyclopedias have names of all sorts.
+            if own.is_none() && count(&any) < n / 10 {
                 return vec![d.part("", &d.to, None)];
             }
-            done(&format!("  many: {} | {n} entries, {} to {}: {}", d.info.meta.name, d.from, d.to, of.iter().map(|l| format!("{} {}", names[*l], found[l].len())).collect::<Vec<_>>().join(", ")));
-            let bits = |of: &[u32]| mask(n, of.iter().map(|i| *i as usize));
-            let mut parts: Vec<Of> = of.iter().map(|l| d.part(&names[*l], &d.to, bits(&found[l]))).collect();
-            // In its own language it keeps what no other one of them has.
-            if let Some(own) = own {
-                let mut left = vec![u64::MAX; n.div_ceil(64)];
-                of.iter().flat_map(|l| &found[l]).for_each(|i| left[*i as usize / 64] &= !(1 << (i % 64)));
-                found[&own].iter().for_each(|i| left[*i as usize / 64] |= 1 << (i % 64));
-                parts.push(d.part(&names[own], &d.to, Some(Arc::new(left))));
+            // In its own language it keeps what no other one of them has, or what looks as if it were of both.
+            let mut left: Vec<u64> = any.iter().map(|b| !b).collect();
+            let mut apart = [1.0; 2];
+            if let Some(mine) = own.map(|_| &found[of.len()]) {
+                left.iter_mut().zip(mine).for_each(|(a, b)| *a |= b);
+                let guests = n - count(&left).min(n);
+                let every = [(n - guests) / SAMPLE + 1, guests / SAMPLE + 1];
+                let (mut heads, mut z, mut seen) = (Heads::default(), Vec::new(), [0usize; 2]);
+                let _ = d.live.words().walk(0, |i, e| {
+                    let side = !forms::has(&left, i) as usize;
+                    seen[side] += 1;
+                    if seen[side] % every[side] == 0 {
+                        heads.push(bare(e.fold));
+                        z.push([2.0, -2.0][side]);
+                    }
+                    true
+                });
+                apart = parted::apart(&heads, &z);
+                if let Some(looks) = Looks::new(&heads, &z) {
+                    let _ = d.live.words().walk(0, |i, e| {
+                        if !forms::has(&left, i) && looks.of(bare(e.fold)) >= LEANS {
+                            left[i as usize / 64] |= 1 << (i % 64);
+                        }
+                        true
+                    });
+                }
             }
+            let told = of.iter().zip(&found).map(|(l, f)| format!("{} {}", names[*l], count(f))).collect::<Vec<_>>().join(", ");
+            let two = d.told || apart.iter().all(|a| *a >= GUESTS);
+            done(&format!("  many: {} | {n} entries, {} to {}: {told}, its own {}, letters {:.2} and {:.2}, {}", d.info.meta.name, d.from, d.to, count(&left).min(n), apart[0], apart[1], if two { "several" } else { "whole" }));
+            if !two {
+                return vec![d.part(&d.from, &d.to, None)];
+            }
+            // From the language of its articles it goes back.
+            let to = |l: &str| if l == d.to && !d.from.is_empty() { d.from.clone() } else { d.to.clone() };
+            let mut parts: Vec<Of> = of.iter().zip(found).map(|(l, f)| d.part(&names[*l], &to(&names[*l]), Some(Arc::new(f)))).collect();
+            parts.extend(own.map(|own| d.part(&names[own], &d.to, Some(Arc::new(left)))));
             parts
         });
         let gone: Vec<usize> = joins.iter().map(|j| j.0).collect();

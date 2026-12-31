@@ -5,6 +5,7 @@
 //! ([`Store`]).
 
 mod adapt;
+mod common;
 mod crew;
 mod defs;
 mod engine;

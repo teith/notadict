@@ -1278,6 +1278,9 @@ fn prepared(engine: &Engine) -> Vec<Value> {
     }
     ids
 }
+fn all_of(engine: &Engine) -> Vec<Value> {
+    engine.call("refresh", &Value::Null).unwrap().as_array().unwrap().clone()
+}
 fn woven(engine: &Engine) -> Value {
     loop {
         let step = engine.call("weave", &json!({})).unwrap();
@@ -1339,6 +1342,60 @@ fn a_web_of_a_language_nobody_can_name() {
     woven(&engine);
     assert_eq!(webs(), ["web-de.web"]);
     assert!(ask());
+}
+
+/// The commonest words tell what language a dictionary is of that says it nowhere.
+#[test]
+fn a_language_told_by_its_commonest_words() {
+    let common: String = "der die und in das den von zu mit sich des auf ist für nicht ein im eine als dem auch es an er hat aus bei sie wie nach".split(' ').map(|w| format!("{w}\n\t[m1][trn]small word[/trn][/m]\n")).collect();
+    let files = Mem::default();
+    files.put("a.dsl", (made_up("German", ["", "be", "ver", "aus"], "en") + &common).replace("#INDEX_LANGUAGE \"German\"", "#INDEX_LANGUAGE \"\"").as_bytes()).unwrap();
+    let store = Arc::new(Mem::default());
+    let engine = Engine::new(Arc::new(files), store.clone());
+    prepared(&engine);
+    woven(&engine);
+    assert_eq!(store.names().into_iter().filter(|n| n.starts_with("web-")).collect::<Vec<_>>(), ["web-de.web"]);
+}
+
+/// A dictionary of Pali with an index of English in the same list: these words go to the web of English, where others know them.
+#[test]
+fn guests_in_the_list_of_a_dictionary() {
+    let guests: String = ["ing", "er", "ness"].iter().map(|end| made_up("English", ["", "over", "under", "out"], end).split_once("\n\n").unwrap().1.to_string()).collect();
+    let english = dsl("English", "German", &guests);
+    let files = Mem::default();
+    for name in ["a.dsl", "b.dsl", "c.dsl"] {
+        files.put(name, english.as_bytes()).unwrap();
+    }
+    let roots = "kamm dhamm gacch pañc viññ citt sutt atth bhikkh nibbān ṭhān ñāṇ sīl samādh vedan saṅkhār magg phal loka rūp".split(' ').flat_map(|a| ["a", "ā", "i", "ī", "u", "ū", "e", "o"].map(|v| format!("{a}{v}")));
+    let mut pali = String::new();
+    for (i, root) in roots.enumerate() {
+        for (j, start) in ["", "anu", "paṭi", "upa", "abhi"].iter().enumerate() {
+            for (k, end) in ["ti", "ssa", "naṃ", "hi"].iter().enumerate() {
+                pali += &format!("{start}{root}{end}\n\t[m1]1) [trn]sense{i}x{j}x{k}[/trn][/m]\n\t[m1]2) [trn]same{i}[/trn][/m]\n");
+            }
+        }
+    }
+    files.put("p.dsl", dsl("Pali", "English", &(pali + &guests)).as_bytes()).unwrap();
+    let store = Arc::new(Mem::default());
+    let engine = Engine::new(Arc::new(files), store.clone());
+    let ids = prepared(&engine);
+    woven(&engine);
+    let mut webs: Vec<String> = store.names().into_iter().filter(|n| n.starts_with("web-")).collect();
+    webs.sort();
+    assert_eq!(webs, ["web-en.web", "web-pi.web"]);
+    let ask = |word: &str, ids: &[Value]| {
+        let of: Vec<Value> = ids.iter().map(|id| json!({ "id": id, "word": word })).collect();
+        let all = engine.call("related_all", &json!({ "of": of, "web": true })).unwrap();
+        let family = all["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "family").unwrap().clone();
+        family["parts"].as_array().unwrap().iter().map(|p| p["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect::<BTreeSet<_>>()).collect::<Vec<_>>()
+    };
+    // As if only dictionaries of English were asked.
+    let whose = |path: &str| all_of(&engine).iter().find(|d| d["path"] == path).unwrap()["id"].clone();
+    let own = ask("blachting", &["a.dsl", "b.dsl", "c.dsl"].map(whose));
+    assert!(own.len() == 1 && own[0].contains("outblachting"));
+    assert_eq!(ask("blachting", &ids), own);
+    let pali = ask("dhammati", &ids);
+    assert!(pali.len() == 1 && pali[0].contains("dhammassa") && !pali[0].contains("blachting"), "{pali:?}");
 }
 
 /// "Blachten" is a word of two languages, and each has relatives of its own for it.

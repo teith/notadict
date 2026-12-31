@@ -44,6 +44,17 @@ pub(super) fn key(lang: &str, word: &str) -> String {
 }
 
 impl Asked {
+    /// The same as a dictionary of this language, which may be that of its translations.
+    fn of_language(&self, lang: &str) -> Asked {
+        let mut own = self.clone();
+        if own.from != lang {
+            let from = std::mem::replace(&mut own.from, lang.to_string());
+            if own.to == lang {
+                own.to = from;
+            }
+        }
+        own
+    }
     /// The word that its article is about, as the webs have it. Folded words do not tell the marks that are letters in some scripts.
     fn about(&self) -> String {
         let own = self.shown.as_deref().filter(|w| self.keys[0] == self.keys[1] && (syllables::apart(&self.from) || has_letter_marks(w)));
@@ -157,32 +168,38 @@ fn called<'a>(meanings: &[usize], of: impl Iterator<Item = (usize, &'a Name)>, r
 }
 
 impl Engine {
-    /// The dictionaries by the languages that they have the word in, those first that most of them are of. Each comes once, and not at all where
-    /// hardly any others are of its language.
+    /// The dictionaries by the languages that they have the word in, those first that most of them have it in, and not at all where hardly
+    /// any others have it. One that goes both ways is in the webs of two languages, and these know of which the word is: "house" of one,
+    /// "gift" and "Gift" of both.
     pub(in crate::engine::related) fn by_language(&self, answers: Vec<Asked>) -> Vec<(String, Vec<Asked>)> {
         let notes = self.notes();
-        let langs: Vec<(String, usize)> = {
-            let ids: Vec<&str> = answers.iter().filter(|a| a.shown.is_some()).map(|a| &a.id[..]).collect();
-            notes.langs_of(&ids).into_iter().map(|l| (l.0.to_string(), l.1)).collect()
-        };
-        let most = langs.first().map_or(0, |l| l.1);
-        let mut out: Vec<(String, Vec<Asked>)> = langs.iter().filter(|l| l.1 as f32 >= most as f32 * OTHERS).take(LANGUAGES).map(|l| (l.0.clone(), vec![])).collect();
-        if out.is_empty() {
-            return vec![(String::new(), answers)];
-        }
-        for a in answers {
-            // One that no web has yet may say its language itself.
-            let new = || (!langs.iter().any(|l| notes.has(&l.0, &a.id))).then(|| out.iter().position(|l| l.0 == a.from).unwrap_or(0));
-            if let Some(i) = out.iter().position(|l| notes.has(&l.0, &a.id)).or_else(new) {
-                out[i].1.push(a);
-            }
-        }
-        out.retain(|l| !l.1.is_empty());
-        out
+        let ids: Vec<&str> = answers.iter().map(|a| &a.id[..]).collect();
+        let langs: Vec<&str> = notes.langs_of(&ids).into_iter().map(|l| l.0).collect();
+        let mut asked: HashMap<(usize, &str), bool> = HashMap::new();
+        let of: Vec<Vec<usize>> = answers.iter().map(|a| {
+            let all: Vec<usize> = (0..langs.len()).filter(|l| notes.has(langs[*l], &a.id)).collect();
+            let Some(word) = a.shown.as_deref().filter(|_| all.len() > 1) else { return all };
+            let knows = |l: &usize| *asked.entry((*l, word)).or_insert_with(|| self.web_of(langs[*l]).is_some_and(|w| w.number(&key(langs[*l], word)).is_some()));
+            let own: Vec<usize> = all.iter().copied().filter(knows).collect();
+            if own.is_empty() { all[..1].to_vec() } else { own }
+        }).collect();
+        let many = |l: usize| answers.iter().zip(&of).filter(|(a, of)| a.shown.is_some() && of.contains(&l)).count();
+        let mut most: Vec<(usize, usize)> = (0..langs.len()).map(|l| (many(l), l)).filter(|l| l.0 > 0).collect();
+        most.sort_by_key(|l| std::cmp::Reverse(l.0));
+        let Some(&(first, _)) = most.first() else { return vec![(String::new(), answers)] };
+        most.retain(|l| l.0 as f32 >= first as f32 * OTHERS);
+        most.truncate(LANGUAGES);
+        // One that no web has yet may say its language itself.
+        let new = |a: &Asked| most.iter().position(|l| langs[l.1] == a.from).unwrap_or(0);
+        most.iter().enumerate().map(|(i, (_, l))| {
+            let there = answers.iter().zip(&of).filter(|(a, of)| of.contains(l) || of.is_empty() && new(a) == i);
+            (langs[*l].to_string(), there.map(|(a, _)| a.of_language(langs[*l])).collect())
+        }).collect()
     }
-    /// The lists of dictionaries of one language with what the web of it knows. As they are where that does not have the word. `first`: most
-    /// dictionaries are of this one, `names`: what they call the meanings, `reads`: the language that the reader likes best for that.
-    pub(in crate::engine::related) fn with_webs(&self, lang: &str, first: bool, answers: &[Asked], list: Vec<Group>, names: &[Name], reads: &str) -> Vec<Group> {
+    /// The lists of the dictionaries of one language with what the web of it knows. As they are where that does not have the word. `langs`: all that
+    /// have it, those first that most dictionaries are of, `names`: what these call the meanings, `reads`: the language that the reader likes best
+    /// for that.
+    pub(in crate::engine::related) fn with_webs(&self, lang: &str, langs: &[String], answers: &[Asked], mut list: Vec<Group>, names: &[Name], reads: &str) -> Vec<Group> {
         let notes = self.notes();
         let key = |word: &str| key(lang, word);
         let [_, two, three, ..] = Trees::own();
@@ -196,9 +213,23 @@ impl Engine {
             }
         }
         let Some(web) = self.web_of(lang) else { return list };
+        // Dictionaries that go both ways have words of both languages in their lists.
+        let both = |l: &&String| *l != lang && answers.iter().any(|a| notes.has(l, &a.id));
+        let others: Vec<(&String, Arc<Web>)> = langs.iter().filter(both).filter_map(|l| Some((l, self.web_of(l)?))).collect();
+        if !others.is_empty() {
+            let has = |web: &Web, lang: &str, word: &str, forms: bool| {
+                let key = self::key(lang, word);
+                let mut parts = key.split(' ').filter_map(|w| net::letters(w)).map(|l| String::from_utf16_lossy(&l)).peekable();
+                parts.peek().is_some() && parts.all(|w| if forms { web.number(&w).is_some() } else { web.knows(&w) })
+            };
+            let own = |w: &String| has(&web, lang, w, true) || !others.iter().any(|(l, web)| has(web, l, w, false));
+            list.iter_mut().flat_map(|g| &mut g.parts).for_each(|p| p.1.retain(own));
+            list.iter_mut().for_each(|g| g.parts.retain(|p| !p.1.is_empty()));
+            list.retain(|g| !g.parts.is_empty());
+        }
         let Some((word, a, _)) = all.into_iter().rev().max_by_key(|x| x.2) else { return list };
         // By a rule for forms another language would find something for any word.
-        if !first && !web.knows(&word) {
+        if langs.first().is_some_and(|l| l != lang) && !web.knows(&word) {
             return list;
         }
         let marks = a.shown.as_ref().and_then(|w| twins::marks(w, &word.encode_utf16().collect::<Vec<_>>()));

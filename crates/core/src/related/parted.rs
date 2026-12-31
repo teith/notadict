@@ -101,6 +101,18 @@ pub fn sides(heads: &Heads, known: &[f32], links: &[(u32, u32)], threads: usize)
     z
 }
 
+/// What the letters of a word say of its side, where a few words of each are known.
+pub struct Looks(Vec<f32>);
+impl Looks {
+    pub fn new(heads: &Heads, z: &[f32]) -> Option<Looks> {
+        letters(heads, z).map(Looks)
+    }
+    /// More than 0 for the first side, at most [`MOST`].
+    pub fn of(&self, word: &str) -> f32 {
+        look(&self.0, word)
+    }
+}
+
 /// Whether the two sides are two languages: the part of the words of each that letters put there, as learned from the
 /// other half of the words. Words of one language that were parted by mistake look alike.
 pub fn apart(heads: &Heads, z: &[f32]) -> [f32; 2] {

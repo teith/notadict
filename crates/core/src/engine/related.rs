@@ -968,13 +968,14 @@ impl Engine {
         // "Kind" is a word of several languages, and each has relatives and meanings of its own for it.
         let langs = if web { self.by_language(answers) } else { vec![(String::new(), answers)] };
         let several = langs.len() > 1;
+        let there: Vec<String> = langs.iter().map(|l| l.0.clone()).collect();
         let mut parts: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
-        for (i, (lang, mut answers)) in langs.into_iter().enumerate() {
+        for (lang, mut answers) in langs {
             alike::without_forms(&mut answers);
             alike::without_outvoted(&mut answers);
             let names = if web { shared::names_of_meanings(&answers) } else { vec![] };
             let list = joined(answers.iter_mut().map(|a| std::mem::take(&mut a.groups)).collect());
-            let list = if web { self.with_webs(&lang, i == 0, &answers, list, &names, reads) } else { list };
+            let list = if web { self.with_webs(&lang, &there, &answers, list, &names, reads) } else { list };
             for g in list {
                 let part = |(by, words)| if several { json!({ "by": by, "lang": lang, "words": words }) } else { json!({ "by": by, "words": words }) };
                 parts.entry(ORDER.iter().position(|k| *k == g.kind).unwrap_or(ORDER.len() - 1)).or_default().extend(g.parts.into_iter().map(part));
@@ -1023,6 +1024,7 @@ impl Engine {
 }
 
 /// What one of several dictionaries answers.
+#[derive(Clone)]
 pub(super) struct Asked {
     id: String,
     /// The languages of its words and of its translations.
@@ -1644,6 +1646,7 @@ fn turned(note: u8) -> &'static str {
     }
 }
 
+#[derive(Clone)]
 struct Group {
     kind: &'static str,
     /// Words by what they have in common, when that can be told.

@@ -232,8 +232,8 @@ fn named(title: &str) -> Vec<Named> {
             told(&whole).filter(|t| !apart && (n == 1 || t.code != "?" && needs(t.by))).map(|t| (n, t))
         });
         let (mut n, mut code, alone) = found.map_or((1, "", false), |(n, t)| (n, t.code, t.alone));
-        // "American" is English, but not in "American Spanish".
-        let next = || folded.get(i + n).filter(|_| words[i + n].0 == " ").and_then(|w| told(w));
+        // "American" is English, but not in "American Spanish". The code of Dutch is a usual word behind it: "Américain du cinéma".
+        let next = || folded.get(i + n).filter(|w| words[i + n].0 == " " && w.chars().count() > 3).and_then(|w| told(w));
         if code == "-" && ["ameri", "амери"].iter().any(|a| folded[i].starts_with(a)) && !next().is_some_and(|t| known(t.code)) {
             code = "en";
         }
@@ -380,6 +380,7 @@ mod tests {
             ("Americain (US) - Français", Some(("en", "fr"))),
             ("Français - Americain (US)", Some(("fr", "en"))),
             ("Freelang Américain des affaires - Français", Some(("en", "fr"))),
+            ("Freelang Américain du cinéma - Français", Some(("en", "fr"))),
             ("Anglais de l'hydrologie - Français", Some(("en", "fr"))),
             ("Espagnol de l'astronomie - Français", Some(("es", "fr"))),
             ("American Spanish-English", Some(("es", "en"))),
