@@ -5,7 +5,7 @@ use super::{
     families::{self, Families, Kindred, Mates, Sums},
     family::Map,
     laws::{Laws, Taken},
-    origins::{self, Origins},
+    origins::{self, Origins, Told},
     shared::{self as net, done, Hints, Item, Kins, Rows, Tongue, Voice, Ways},
     stretch::{self, Stretches},
 };
@@ -18,6 +18,12 @@ pub fn names() -> Vec<String> {
     names.extend(families::NAMES.iter().map(|n| format!("{n}.1")));
     names.extend(families::MATED.iter().chain(&["silent", "fsilent"]).chain(&stretch::NAMES).chain(&origins::NAMES).map(|n| n.to_string()));
     names
+}
+/// What the trees for origins get: what the others think of two words, as the logarithm of the odds, and [`origins::NAMES`].
+pub fn with_origins(odds: f32, x: &[f32; NUMBERS]) -> [f32; 1 + origins::NAMES.len()] {
+    let mut out = [odds; 1 + origins::NAMES.len()];
+    out[1..].copy_from_slice(&x[NUMBERS - origins::NAMES.len()..]);
+    out
 }
 fn place(name: &str, of: &[&str]) -> usize {
     of.iter().position(|n| *n == name).unwrap()
@@ -36,7 +42,7 @@ pub struct Learned {
 }
 impl Learned {
     /// `rows` have to be marked.
-    pub fn new(t: &Tongue, rows: &Rows, all: &[Source], marks: &[origins::Marks], threads: usize) -> Learned {
+    pub fn new(t: &Tongue, rows: &Rows, all: &[Source], told: Told, threads: usize) -> Learned {
         let laws = Laws::learn(t, rows, threads);
         let kindred = [("tested", 1.0), ("wide", 1000.0)].map(|(name, tested)| {
             let f = Families::find(t, rows, net::knob("fleast", 0.35), net::knob("dear", 0.45), net::knob(name, tested), threads);
@@ -44,8 +50,12 @@ impl Learned {
             Kindred::new(t, rows, f, all, threads)
         });
         done("it is known what families have in common");
-        let origins = Origins::new(t, marks, [&kindred[0].families, &kindred[1].families], threads);
+        let origins = Origins::new(t, told, [&kindred[0].families, &kindred[1].families], threads);
         Learned { laws, kindred, stretches: None, origins }
+    }
+    /// Whether a dictionary states origins.
+    pub fn states(&self) -> bool {
+        !self.origins.is_empty()
     }
     /// Looks who else has the letters that some pairs share. `pairs`: those of the i-th of `n` parts.
     pub fn share(&mut self, t: &Tongue, pairs: &(dyn Fn(usize) -> Vec<(u32, u32)> + Sync), n: usize, threads: usize) {

@@ -3,9 +3,18 @@
 //! "Préface" and "face" look alike and even mean things that could go together, and no list of translations tells them apart. Linguists
 //! look at the origins: the one is Latin praefatio, the other facies. Many dictionaries state these, but each in a way of its own:
 //! "étymologie", "[L. …]", "herkunft:", "from". So that is learned here from the book itself, without a word about any language: a rare word
-//! that stands in the articles of two headwords is worth as much there as the headwords mostly are relatives where the signs around it are
-//! the same. A model of these signs is taught with what the web believes already, and then says of each word of each article how likely
-//! another article with it is one of a relative.
+//! that stands in the articles of two headwords is worth as much there as the headwords mostly look like relatives where the signs around it
+//! are the same. A model of these signs is taught with the letters of the headwords alone, and then says of each word of each article how
+//! likely another article with it is one of a relative.
+//!
+//! That needs nothing but the book, so each dictionary has a file of its own with what it states, made once.
+//!
+//! ```text
+//! magic | f32 how often a word that two articles share is one of look-alikes, f32 how much better the best marks are | u32: headwords,
+//!         bytes of the first ones
+//! table: u32 (place of the first headword, place of the block) | first headwords
+//! blocks of 32 headwords, packed: lines of a headword, a tab, and its marks: a sign for the rate, the word, a space
+//! ```
 //!
 //! Derived words mostly have no origin stated, their families do. So words are compared with words, words with families, and families with
 //! families.
@@ -13,9 +22,14 @@
 use super::{
     families::Families,
     family::{mix, Map},
-    shared::{coded, fill, share, Rows, Tongue},
+    shared::{coded, fill, lists, put_var, share, var, Tongue},
 };
-use std::collections::HashMap;
+use crate::{bad, io::read_vec, Result, Source};
+use flate2::{read::DeflateDecoder, write::DeflateEncoder, Compression};
+use std::{
+    collections::HashMap,
+    io::{Read, Write},
+};
 
 const NONE: u32 = u32::MAX;
 /// Rare is what no more articles have than so many.
@@ -23,128 +37,217 @@ const RARE: u32 = 64;
 /// Items on each side of a place that are its signs.
 const SIDE: usize = 12;
 const BITS: u32 = 20;
-/// An article is read no further, and less far where there are so many that all of them together would have more items than that.
+/// Of a longer article only the beginning and the end are read: that is where origins stand.
 const LONG: usize = 6000;
+/// All articles of a dictionary together have no more items than that, or few more.
 const ALL: usize = 60_000_000;
 /// So many words of an article are kept, and so many more that no other article of the book has.
-const KEPT: [usize; 2] = [24, 12];
+const KEPT: [usize; 2] = [16, 6];
+/// Words that say less are not kept, nor those that say hardly more than others do in the same book, up to the second limit.
+const LEAST: [f32; 2] = [0.1, 0.3];
+/// With fewer articles there is nothing to learn from.
+const FEW: usize = 200;
+
+/// Texts by their numbers, in the order in which they came.
+#[derive(Default)]
+pub struct Names {
+    text: String,
+    ends: Vec<u32>,
+    /// Their numbers at places that the letters tell.
+    table: Vec<u32>,
+}
+impl Names {
+    pub fn len(&self) -> usize {
+        self.ends.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+    pub fn get(&self, i: u32) -> &str {
+        let from = if i == 0 { 0 } else { self.ends[i as usize - 1] as usize };
+        &self.text[from..self.ends[i as usize] as usize]
+    }
+    /// Where a text is in the table, or would be.
+    fn place(&self, name: &str) -> usize {
+        let last = self.table.len() - 1;
+        let hash = name.as_bytes().chunks(8).fold(name.len() as u64, |h, c| {
+            let mut x = [0; 8];
+            x[..c.len()].copy_from_slice(c);
+            mix(h ^ u64::from_le_bytes(x))
+        });
+        let mut at = hash as usize & last;
+        while self.table[at] != NONE && self.get(self.table[at]) != name {
+            at = (at + 1) & last;
+        }
+        at
+    }
+    pub fn find(&self, name: &str) -> Option<u32> {
+        (!self.is_empty()).then(|| self.table[self.place(name)]).filter(|i| *i != NONE)
+    }
+    pub fn id(&mut self, name: &str) -> u32 {
+        if (self.len() + 1) * 2 > self.table.len() {
+            self.table = vec![NONE; (self.table.len() * 2).max(1024)];
+            for i in 0..self.len() as u32 {
+                let at = self.place(self.get(i));
+                self.table[at] = i;
+            }
+        }
+        let at = self.place(name);
+        if self.table[at] == NONE {
+            self.table[at] = self.len() as u32;
+            self.text += name;
+            self.ends.push(self.text.len() as u32);
+        }
+        self.table[at]
+    }
+}
 
 fn is_letter(c: char) -> bool {
     crate::fold::is_word(c) || unicode_normalization::char::is_combining_mark(c)
 }
 
-/// What a different item is.
-#[derive(Clone, Copy, Default)]
-struct Item {
-    /// Its number among the words of the language.
-    word: u32,
-    /// Where its text begins.
-    at: u32,
-    letters: u8,
-    digit: bool,
-}
-/// The articles of a dictionary as folded words and signs.
-#[derive(Default)]
-pub struct Texts {
-    /// The word of each article by its number in the language, and where its items begin.
-    heads: Vec<u32>,
-    at: Vec<usize>,
-    items: Vec<u32>,
-    all: Vec<Item>,
-    text: String,
+/// An article: its place among all, its headword, where its items begin and how many they are.
+#[derive(Clone, Copy)]
+struct Card {
+    n: u32,
+    head: u32,
+    from: usize,
+    many: u32,
 }
 /// Reads articles for [`Texts`].
 #[derive(Default)]
 pub struct Reader {
-    /// Places among all articles, words, how many items.
-    cards: Vec<(u32, u32, u32)>,
-    items: Vec<u32>,
-    by: HashMap<String, u32>,
-    /// As they are written.
+    heads: Names,
+    names: Names,
+    cards: Vec<Card>,
+    /// The numbers of the items, the usual ones in one byte.
+    items: Vec<u8>,
+    /// Words as they are written: most come again and again.
     raw: HashMap<Box<str>, u32>,
 }
 impl Reader {
-    /// `n`: the place among all articles, of which there are `all`, `text`: plain text.
-    pub fn read(&mut self, n: u32, all: usize, head: u32, text: &str) {
-        let from = self.items.len();
-        let long = (ALL / all.max(1)).clamp(100, LONG);
-        let mut rest = text;
-        while let Some(c) = rest.chars().next().filter(|_| self.items.len() < from + long) {
+    /// `n`: the place among all articles, `long`: how many items of it are read, `head`: the folded headword, `text`: plain text.
+    pub fn read(&mut self, n: u32, long: usize, head: &str, text: &str) {
+        /// So many ways to write words are remembered.
+        const WAYS: usize = 1 << 16;
+        /// An item with the space behind it has more bytes than that in most languages.
+        const BYTES: usize = 3;
+        if self.raw.len() > WAYS {
+            self.raw.clear();
+        }
+        let (from, half) = (self.items.len(), long * BYTES / 2);
+        let many = if text.len() <= 2 * half {
+            self.part(text, long)
+        } else {
+            let cut = |at: usize| (at..=text.len()).find(|i| text.is_char_boundary(*i)).unwrap_or(text.len());
+            self.part(&text[..cut(half)], long) + self.part("\u{2026}", 1) + self.part(&text[cut(text.len() - half)..], long)
+        };
+        let head = self.heads.id(head);
+        self.cards.push(Card { n, head, from, many: many as u32 });
+    }
+    /// Puts down the items of a text, and answers how many there are.
+    fn part(&mut self, mut rest: &str, long: usize) -> usize {
+        let mut many = 0;
+        while let Some(c) = rest.chars().next().filter(|_| many < long) {
             let end = if is_letter(c) { rest.find(|c| !is_letter(c)).unwrap_or(rest.len()) } else { c.len_utf8() };
             let (raw, more) = rest.split_at(end);
             rest = more;
             let id = match self.raw.get(raw) {
                 Some(id) => *id,
                 None => {
-                    let item = if is_letter(c) { crate::fold(raw) } else if c == '\n' { "\u{b6}".into() } else { c.to_string() };
+                    let item = if is_letter(c) { crate::fold(raw).replace('ß', "ss") } else if c == '\n' { "\u{b6}".into() } else { c.to_string() };
                     let item = item.trim();
-                    let id = if item.is_empty() {
-                        NONE
-                    } else {
-                        let next = self.by.len() as u32;
-                        *self.by.entry(item.to_string()).or_insert(next)
-                    };
+                    let id = if item.is_empty() { NONE } else { self.names.id(item) };
                     self.raw.insert(raw.into(), id);
                     id
                 }
             };
             if id != NONE {
-                self.items.push(id);
+                put_var(&mut self.items, id);
+                many += 1;
             }
         }
-        self.cards.push((n, head, (self.items.len() - from) as u32));
-    }
-}
-impl Texts {
-    pub fn new(t: &Tongue, readers: Vec<Reader>) -> Texts {
-        let mut texts = Texts { at: vec![0], ..Texts::default() };
-        let mut by: HashMap<&str, u32> = HashMap::new();
-        let mut parts = Vec::new();
-        for r in &readers {
-            let mut names = vec![""; r.by.len()];
-            r.by.iter().for_each(|(text, i)| names[*i as usize] = text);
-            let ids: Vec<u32> = names.into_iter().map(|name| {
-                *by.entry(name).or_insert_with(|| {
-                    let letters = if name.chars().next().is_some_and(char::is_alphabetic) { name.chars().count().min(200) as u8 } else { 0 };
-                    let word = if letters > 0 { t.find(&coded(name).collect::<Vec<_>>()).unwrap_or(NONE) } else { NONE };
-                    texts.all.push(Item { word, at: texts.text.len() as u32, letters, digit: name.starts_with(|c: char| c.is_ascii_digit()) });
-                    texts.text += name;
-                    texts.all.len() as u32 - 1
-                })
-            }).collect();
-            parts.push(ids);
-        }
-        let mut cards: Vec<(u32, u32, usize, usize, usize)> = Vec::new();
-        for (i, r) in readers.iter().enumerate() {
-            let mut from = 0;
-            for (n, head, many) in &r.cards {
-                cards.push((*n, *head, i, from, from + *many as usize));
-                from += *many as usize;
-            }
-        }
-        cards.sort_unstable();
-        for (_, head, i, from, to) in cards {
-            texts.heads.push(head);
-            texts.items.extend(readers[i].items[from..to].iter().map(|x| parts[i][*x as usize]));
-            texts.at.push(texts.items.len());
-        }
-        texts
-    }
-    pub fn len(&self) -> usize {
-        self.heads.len()
-    }
-    pub fn is_empty(&self) -> bool {
-        self.heads.is_empty()
+        many
     }
     pub fn items(&self) -> usize {
-        self.items.len()
+        self.cards.iter().map(|c| c.many as usize).sum()
     }
-    fn name(&self, item: u32) -> &str {
-        let i = item as usize;
-        &self.text[self.all[i].at as usize..self.all.get(i + 1).map_or(self.text.len(), |x| x.at as usize)]
+}
+/// How many items of each article are read, when so many articles are left and so many items were read of others.
+pub fn long(left: usize, items: usize) -> usize {
+    // Few articles are that long.
+    (ALL.saturating_sub(items) / left.max(1) * 4).clamp(100, LONG)
+}
+
+/// What a different item is.
+#[derive(Clone, Copy, Default)]
+struct Item {
+    /// Its number among the headwords.
+    head: u32,
+    letters: u8,
+    digit: bool,
+}
+/// The articles of a dictionary as folded words and signs.
+#[derive(Default)]
+pub struct Texts {
+    heads: Names,
+    names: Names,
+    all: Vec<Item>,
+    /// In the order of the book, with the part that each is in.
+    cards: Vec<(Card, u32)>,
+    /// What each reader has: the numbers of its items here, and its articles.
+    parts: Vec<(Vec<u32>, Vec<u8>)>,
+}
+impl Texts {
+    pub fn new(readers: Vec<Reader>) -> Texts {
+        let mut t = Texts::default();
+        for (i, r) in readers.into_iter().enumerate() {
+            // The first one's numbers stay.
+            let join = |all: &mut Names, new: Names| -> Vec<u32> {
+                if all.is_empty() {
+                    let n = new.len() as u32;
+                    *all = new;
+                    return (0..n).collect();
+                }
+                (0..new.len() as u32).map(|i| all.id(new.get(i))).collect()
+            };
+            let (heads, names) = (join(&mut t.heads, r.heads), join(&mut t.names, r.names));
+            t.cards.extend(r.cards.into_iter().map(|c| (Card { head: heads[c.head as usize], ..c }, i as u32)));
+            t.parts.push((names, r.items));
+        }
+        t.cards.sort_unstable_by_key(|c| c.0.n);
+        // How a word sounds is written with letters that words are not written with, and nobody else has it.
+        let sounds = '\u{250}'..='\u{2ff}';
+        let mut own: Map<u32> = Map::default();
+        (0..t.heads.len() as u32).for_each(|i| t.heads.get(i).chars().filter(|c| sounds.contains(c)).for_each(|c| *own.entry(c as u64).or_default() += 1));
+        own.retain(|_, n| *n as usize * 1000 >= t.heads.len());
+        let sound = |c: char| sounds.contains(&c) && !own.contains_key(&(c as u64));
+        t.all = (0..t.names.len() as u32).map(|i| {
+            let name = t.names.get(i);
+            let letters = if name.starts_with(char::is_alphabetic) && !name.contains(|c: char| c.is_whitespace() || sound(c)) { name.chars().count().min(200) as u8 } else { 0 };
+            let head = if letters > 0 { t.heads.find(name) } else { None };
+            Item { head: head.unwrap_or(NONE), letters, digit: name.starts_with(|c: char| c.is_ascii_digit()) }
+        }).collect();
+        t
     }
-    fn article(&self, i: usize) -> &[u32] {
-        &self.items[self.at[i]..self.at[i + 1]]
+    pub fn len(&self) -> usize {
+        self.cards.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.cards.is_empty()
+    }
+    pub fn items(&self) -> usize {
+        self.cards.iter().map(|c| c.0.many as usize).sum()
+    }
+    fn head(&self, i: usize) -> &str {
+        self.heads.get(self.cards[i].0.head)
+    }
+    /// The items of an article.
+    fn article(&self, i: usize) -> impl Iterator<Item = u32> + '_ {
+        let (c, part) = self.cards[i];
+        let (ids, bytes) = &self.parts[part as usize];
+        let mut rest = &bytes[c.from..];
+        (0..c.many).map_while(move |_| var(&mut rest)).map(|x| ids[x as usize])
     }
 }
 
@@ -155,16 +258,14 @@ struct Signs<'a> {
     has: Vec<u32>,
     often: Vec<u32>,
     least: u32,
-    /// Items that are headwords.
-    head: Vec<bool>,
 }
 impl Signs<'_> {
-    fn new(texts: &Texts, words: usize) -> Signs<'_> {
+    fn new(texts: &Texts) -> Signs<'_> {
         let n = texts.all.len();
         let (mut has, mut often, mut last) = (vec![0u32; n], vec![0u32; n], vec![NONE; n]);
         for i in 0..texts.len() {
             for t in texts.article(i) {
-                let t = *t as usize;
+                let t = t as usize;
                 often[t] += 1;
                 if last[t] != i as u32 {
                     last[t] = i as u32;
@@ -172,15 +273,14 @@ impl Signs<'_> {
                 }
             }
         }
-        let mut heads = vec![false; words];
-        texts.heads.iter().for_each(|h| heads[*h as usize] = true);
-        let head = texts.all.iter().map(|x| x.word != NONE && heads[x.word as usize]).collect();
-        Signs { texts, has, often, least: (texts.len() / 500).clamp(20, 100) as u32, head }
+        Signs { texts, has, often, least: (texts.len() / 500).clamp(20, 100) as u32 }
+    }
+    fn is_head(&self, item: u32) -> bool {
+        self.texts.all[item as usize].head != NONE
     }
     /// Whether an item can be a word of an origin.
     fn good(&self, item: u32) -> bool {
-        let i = item as usize;
-        self.texts.all[i].letters >= 3 && (self.has[i] <= RARE || self.head[i])
+        self.texts.all[item as usize].letters >= 3 && (self.has[item as usize] <= RARE || self.is_head(item))
     }
     fn kind(&self, item: u32, head: &str) -> u64 {
         let i = item as usize;
@@ -189,9 +289,9 @@ impl Signs<'_> {
             item as u64 + 1000
         } else if x.letters == 0 {
             if x.digit { 1 } else { 2 }
-        } else if self.texts.name(item).chars().zip(head.chars()).take_while(|(a, b)| a == b).take(4).count() == 4 {
+        } else if self.texts.names.get(item).chars().zip(head.chars()).take_while(|(a, b)| a == b).take(4).count() == 4 {
             3
-        } else if self.head[i] {
+        } else if self.is_head(item) {
             4
         } else {
             5
@@ -215,7 +315,7 @@ impl Signs<'_> {
         kinds[p.saturating_sub(2 * SIDE)..p].iter().rev().filter(|k| **k >= 1000).take(SIDE).for_each(|k| add(8, *k, 0));
         kinds[p + 1..m.min(p + 1 + SIDE)].iter().filter(|k| **k >= 1000).take(SIDE / 2).for_each(|k| add(9, *k, 0));
         let i = item as usize;
-        add(10, (self.has[i] as f32 + 1.0).log2().min(12.0) as u64, self.head[i] as u64 + 2 * (self.often[i] >= self.least) as u64);
+        add(10, (self.has[i] as f32 + 1.0).log2().min(12.0) as u64, self.is_head(item) as u64 + 2 * (self.often[i] >= self.least) as u64);
         let (left, step) = (m - 1 - p, |n: usize, a: usize, b: usize| (n >= a) as u64 + (n >= b) as u64);
         add(11, step(left, 12, 40), step(p, 6, 20));
         add(13, 0, 0);
@@ -226,7 +326,7 @@ impl Signs<'_> {
 /// A word that the article of another one has: how likely further words with it there are relatives.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mark {
-    /// The headword, by its number in the language.
+    /// The headword.
     pub of: u32,
     pub item: u32,
     pub rate: f32,
@@ -234,19 +334,67 @@ pub struct Mark {
 /// What a dictionary states.
 #[derive(Default)]
 pub struct Marks {
-    pub all: Vec<Mark>,
+    pub heads: Names,
     /// The words that marks speak of.
-    pub names: Vec<String>,
-    /// How often a word that two articles share is one of relatives, and how much better the marks are than that: the mean of the best one
-    /// of each article.
+    pub names: Names,
+    /// Those of each headword together, the best ones first.
+    pub all: Vec<Mark>,
+    /// How often a word that two articles share is one of look-alikes, and how much better the marks are than that: the mean of the best
+    /// one of each article.
     pub chance: f32,
     pub best: f32,
 }
 
-pub fn marks(texts: &Texts, t: &Tongue, rows: &Rows, threads: usize) -> Marks {
-    let words = t.words.len();
-    let signs = Signs::new(texts, words);
+/// How much two words look like relatives by their letters alone: the more so the fewer headwords begin or end as they both do. "Über…" and
+/// "…ation" say nothing, "heart…" does. That is wrong often enough, but as often with some signs as with others.
+struct Alike {
+    /// How many headwords begin and how many end in a way, at places that the letters tell.
+    starts: Vec<u32>,
+    ends: Vec<u32>,
+    all: f32,
+}
+impl Alike {
+    /// So many bytes at each end are looked at.
+    const LONG: usize = 10;
+    /// What this many bits say is nothing, and with so many more it is enough.
+    const LESS: f32 = 7.0;
+    const MORE: f32 = 3.0;
+
+    fn new(heads: &Names) -> Alike {
+        let slots = (heads.len() * 8).next_power_of_two().clamp(1 << 15, 1 << 23);
+        let mut new = Alike { starts: vec![0; slots], ends: vec![0; slots], all: heads.len().max(2000) as f32 };
+        for name in (0..heads.len() as u32).map(|i| heads.get(i).as_bytes()) {
+            let add = |at: &mut Vec<u32>, bytes: &mut dyn Iterator<Item = &u8>| _ = bytes.take(Alike::LONG).fold(0, |h, b| {
+                let h = Alike::step(h, *b);
+                at[Alike::slot(h, slots)] += 1;
+                h
+            });
+            add(&mut new.starts, &mut name.iter());
+            add(&mut new.ends, &mut name.iter().rev());
+        }
+        new
+    }
+    fn step(hash: u64, b: u8) -> u64 {
+        (hash ^ (b as u64 + 1)).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(23)
+    }
+    fn slot(hash: u64, slots: usize) -> usize {
+        (hash.wrapping_mul(0xD6E8_FEB8_6659_FD93) >> 32) as usize & (slots - 1)
+    }
+    fn of(&self, a: &str, b: &str) -> f32 {
+        let common = |a: &mut dyn Iterator<Item = &u8>, b: &mut dyn Iterator<Item = &u8>| a.zip(b).take(Alike::LONG).take_while(|(x, y)| x == y).fold(0, |h, (x, _)| Alike::step(h, *x));
+        let many = |of: &[u32], h: u64| if h == 0 { self.all } else { (of[Alike::slot(h, of.len())] as f32).max(2.0) };
+        let (a, b) = (a.as_bytes(), b.as_bytes());
+        let least = many(&self.starts, common(&mut a.iter(), &mut b.iter())).min(many(&self.ends, common(&mut a.iter().rev(), &mut b.iter().rev())));
+        (((self.all / least).log2() - Alike::LESS) / Alike::MORE).clamp(0.0, 1.0)
+    }
+}
+
+pub fn marks(texts: &Texts, threads: usize) -> Marks {
     let n = texts.len();
+    if n < FEW {
+        return Marks::default();
+    }
+    let (signs, alike) = (Signs::new(texts), Alike::new(&texts.heads));
     let items = texts.all.len();
     // Which articles have a rare item.
     let mut at = vec![0u32; items + 1];
@@ -255,8 +403,8 @@ pub fn marks(texts: &Texts, t: &Tongue, rows: &Rows, threads: usize) -> Marks {
     (0..items).for_each(|i| at[i + 1] += at[i]);
     let (mut next, mut last, mut of) = (at.clone(), vec![NONE; items], vec![0u32; at[items] as usize]);
     for i in 0..n {
-        for x in texts.article(i).iter().filter(|x| rare(**x)) {
-            let x = *x as usize;
+        for x in texts.article(i).filter(|x| rare(*x)) {
+            let x = x as usize;
             if last[x] != i as u32 {
                 last[x] = i as u32;
                 of[next[x] as usize] = i as u32;
@@ -264,26 +412,25 @@ pub fn marks(texts: &Texts, t: &Tongue, rows: &Rows, threads: usize) -> Marks {
             }
         }
     }
-    let names: Vec<String> = fill(threads, n, |i| t.text(texts.heads[i]));
+    drop((next, last));
     // Teaching.
     let (mut w, mut g) = (vec![0f32; 1 << BITS], vec![1e-3f32; 1 << BITS]);
     let (mut sum, mut many) = (0f64, 0f64);
-    let mut near = vec![0f32; words];
-    let (mut kinds, mut x, mut dice, mut places) = (Vec::new(), Vec::new(), 88_172_645_463_325_252u64, 0usize);
+    let (mut article, mut kinds, mut x, mut dice, mut places) = (Vec::new(), Vec::new(), Vec::new(), 88_172_645_463_325_252u64, 0usize);
     for i in 0..(2 * n).min(120_000) {
         if places > 24_000_000 {
             break;
         }
         let i = (mix(i as u64 * 77 + 5) % n as u64) as usize;
-        let (h, name) = (texts.heads[i], &names[i][..]);
-        rows.of(h).for_each(|(c, p)| near[c as usize] = p);
-        let article = texts.article(i);
+        let (h, name) = (texts.cards[i].0.head, texts.head(i));
+        article.clear();
+        article.extend(texts.article(i));
         kinds.clear();
         kinds.extend(article.iter().map(|x| signs.kind(*x, name)));
         places += article.len();
         for (p, item) in article.iter().copied().enumerate() {
             let k = &texts.all[item as usize];
-            if !signs.good(item) || k.word == h || name.contains(texts.name(item)) {
+            if !signs.good(item) || k.head == h || name.contains(texts.names.get(item)) {
                 continue;
             }
             let mut much = 1.0;
@@ -296,17 +443,16 @@ pub fn marks(texts: &Texts, t: &Tongue, rows: &Rows, threads: usize) -> Marks {
                 }
                 much = 8.0;
             }
-            // What is believed about the headwords that share it.
+            // How many of the headwords that share it look alike.
             let (mut y, mut m) = (0f32, 0f32);
             for q in &of[at[item as usize] as usize..at[item as usize + 1] as usize] {
-                let other = texts.heads[*q as usize];
-                if other != h {
-                    y += near[other as usize];
+                if texts.cards[*q as usize].0.head != h {
+                    y += alike.of(name, texts.head(*q as usize));
                     m += 1.0;
                 }
             }
-            if signs.head[item as usize] {
-                y += 2.0 * near[k.word as usize];
+            if k.head != NONE {
+                y += 2.0 * alike.of(name, texts.names.get(item));
                 m += 2.0;
             }
             if m == 0.0 {
@@ -323,25 +469,25 @@ pub fn marks(texts: &Texts, t: &Tongue, rows: &Rows, threads: usize) -> Marks {
                 w[f] -= 0.12 * e / g[f].sqrt();
             }
         }
-        rows.of(h).for_each(|(c, _)| near[c as usize] = 0.0);
     }
+    drop((g, of));
     let chance = (sum / many.max(1.0)) as f32;
     // What each article states.
-    let least = (2.0 * chance / (1.0 + chance)).max(0.04);
+    let least = (2.0 * chance / (1.0 + chance)).clamp(LEAST[0], LEAST[1]);
     let mut order: Vec<u32> = (0..n as u32).collect();
-    order.sort_unstable_by_key(|i| (texts.heads[*i as usize], *i));
-    let cards: Vec<&[u32]> = order.chunk_by(|a, b| texts.heads[*a as usize] == texts.heads[*b as usize]).collect();
-    type Own = (Vec<Mark>, Vec<u64>, Vec<u32>, Map<f32>, f64);
-    let parts = share(threads, cards.len(), 256, || -> Own { Default::default() }, |(out, kinds, x, mine, best), c| {
-        let h = texts.heads[cards[c][0] as usize];
-        let name = &names[cards[c][0] as usize][..];
+    order.sort_unstable_by(|a, b| texts.head(*a as usize).cmp(texts.head(*b as usize)).then(a.cmp(b)));
+    let cards: Vec<&[u32]> = order.chunk_by(|a, b| texts.cards[*a as usize].0.head == texts.cards[*b as usize].0.head).collect();
+    type Own = (Vec<(u32, u32, f32)>, Vec<u32>, Vec<u64>, Vec<u32>, Map<f32>, f64);
+    let parts = share(threads, cards.len(), 256, || -> Own { Default::default() }, |(out, article, kinds, x, mine, best), c| {
+        let (h, name) = (texts.cards[cards[c][0] as usize].0.head, texts.head(cards[c][0] as usize));
         mine.clear();
         for i in cards[c] {
-            let article = texts.article(*i as usize);
+            article.clear();
+            article.extend(texts.article(*i as usize));
             kinds.clear();
             kinds.extend(article.iter().map(|x| signs.kind(*x, name)));
             for (p, item) in article.iter().copied().enumerate() {
-                if !signs.good(item) || texts.all[item as usize].word == h {
+                if !signs.good(item) || texts.all[item as usize].head == h {
                     continue;
                 }
                 signs.around(kinds, p, item, x);
@@ -352,34 +498,129 @@ pub fn marks(texts: &Texts, t: &Tongue, rows: &Rows, threads: usize) -> Marks {
                 }
             }
         }
-        let mut all: Vec<Mark> = mine.iter().map(|(item, rate)| Mark { of: h, item: *item as u32, rate: *rate }).collect();
-        all.sort_unstable_by(|a, b| b.rate.total_cmp(&a.rate).then(a.item.cmp(&b.item)));
-        *best += all.first().map_or(0.0, |m| m.rate as f64);
+        let mut all: Vec<(u32, u32, f32)> = mine.iter().map(|(item, rate)| (c as u32, *item as u32, *rate)).collect();
+        all.sort_unstable_by(|a, b| b.2.total_cmp(&a.2).then(a.1.cmp(&b.1)));
+        *best += all.first().map_or(0.0, |m| m.2 as f64);
         let mut left = KEPT;
-        all.retain(|m| {
-            let i = m.item as usize;
-            let left = &mut left[(signs.has[i] < 2 && !signs.head[i]) as usize];
+        all.retain(|(_, item, _)| {
+            let left = &mut left[(signs.has[*item as usize] < 2 && !signs.is_head(*item)) as usize];
             let there = *left > 0;
             *left -= there as usize;
             there
         });
         out.extend(all);
     });
-    let mut out = Marks { chance, best: (parts.iter().map(|p| p.4).sum::<f64>() / cards.len().max(1) as f64) as f32, ..Marks::default() };
-    let mut ids = vec![NONE; items];
-    for m in parts.into_iter().flat_map(|p| p.0) {
-        let id = &mut ids[m.item as usize];
-        if *id == NONE {
-            *id = out.names.len() as u32;
-            out.names.push(texts.name(m.item).to_string());
-        }
-        out.all.push(Mark { item: *id, ..m });
-    }
-    out.all.sort_unstable_by(|a, b| a.of.cmp(&b.of).then(b.rate.total_cmp(&a.rate)).then(a.item.cmp(&b.item)));
+    let mut out = Marks { chance, best: (parts.iter().map(|p| p.5).sum::<f64>() / cards.len().max(1) as f64) as f32, ..Marks::default() };
+    let mut all: Vec<(u32, u32, f32)> = parts.into_iter().flat_map(|p| p.0).collect();
+    // By headwords in their order. Those of each one stay as they are.
+    all.sort_by_key(|m| m.0);
+    out.all = all.into_iter().map(|(c, item, rate)| Mark { of: out.heads.id(texts.head(cards[c as usize][0] as usize)), item: out.names.id(texts.names.get(item)), rate }).collect();
     out
 }
 fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
+}
+
+const MAGIC: &[u8; 8] = b"DICTFRO1";
+const HEAD: u64 = 24;
+/// Headwords in a block.
+const BLOCK: usize = 32;
+/// Rates are kept in so many steps, as signs from this one on.
+const STEPS: f32 = 63.0;
+const FROM: u8 = b'0';
+impl Marks {
+    /// The file of a dictionary.
+    pub fn write(&self) -> Vec<u8> {
+        let heads: Vec<&[Mark]> = self.all.chunk_by(|a, b| a.of == b.of).collect();
+        let (mut table, mut firsts, mut data) = (Vec::<u8>::new(), Vec::<u8>::new(), Vec::<u8>::new());
+        for some in heads.chunks(BLOCK) {
+            [firsts.len(), data.len()].iter().for_each(|n| table.extend((*n as u32).to_le_bytes()));
+            firsts.extend(self.heads.get(some[0][0].of).as_bytes());
+            let mut text = String::new();
+            for all in some {
+                text += self.heads.get(all[0].of);
+                text.push('\t');
+                for m in *all {
+                    text.push((FROM + (m.rate * STEPS).round() as u8) as char);
+                    text += self.names.get(m.item);
+                    text.push(' ');
+                }
+                text.push('\n');
+            }
+            let mut z = DeflateEncoder::new(&mut data, Compression::new(6));
+            z.write_all(text.as_bytes()).unwrap();
+            z.finish().unwrap();
+        }
+        let mut out = MAGIC.to_vec();
+        [self.chance, self.best].iter().for_each(|x| out.extend(x.to_le_bytes()));
+        [heads.len(), firsts.len()].iter().for_each(|n| out.extend((*n as u32).to_le_bytes()));
+        out.extend(table);
+        out.extend(firsts);
+        out.extend(data);
+        out
+    }
+}
+/// Such a file.
+pub struct Stated {
+    src: Source,
+    table: Vec<(u32, u32)>,
+    firsts: Vec<u8>,
+    data: u64,
+    pub chance: f32,
+    pub best: f32,
+}
+impl Stated {
+    pub fn open(src: Source) -> Result<Stated> {
+        let head = read_vec(&*src, 0, HEAD)?;
+        if &head[..8] != MAGIC {
+            return bad("what is stated has another version");
+        }
+        let num = |d: &[u8]| u32::from_le_bytes(d[..4].try_into().unwrap());
+        let blocks = (num(&head[16..]) as u64).div_ceil(BLOCK as u64);
+        let table = read_vec(&*src, HEAD, blocks * 8)?.chunks_exact(8).map(|c| (num(c), num(&c[4..]))).collect();
+        let firsts = read_vec(&*src, HEAD + blocks * 8, num(&head[20..]) as u64)?;
+        let data = HEAD + blocks * 8 + firsts.len() as u64;
+        Ok(Stated { src, table, firsts, data, chance: f32::from_bits(num(&head[8..])), best: f32::from_bits(num(&head[12..])) })
+    }
+    fn block(&self, i: usize) -> Option<String> {
+        let from = self.data + self.table[i].1 as u64;
+        let to = self.table.get(i + 1).map_or(self.src.len(), |t| self.data + t.1 as u64);
+        let mut text = String::new();
+        DeflateDecoder::new(&read_vec(&*self.src, from, to.checked_sub(from)?).ok()?[..]).read_to_string(&mut text).ok()?;
+        Some(text)
+    }
+    fn marks(line: &str) -> impl Iterator<Item = (&str, f32)> {
+        line.split(' ').filter_map(|m| Some((m.get(1..)?, (m.as_bytes()[0].checked_sub(FROM)?) as f32 / STEPS)))
+    }
+    /// What the article of a folded word states: words of its origin, and how likely others with these are relatives. The best first.
+    pub fn of(&self, word: &str) -> Vec<(String, f32)> {
+        let first = |i: usize| &self.firsts[self.table[i].0 as usize..self.table.get(i + 1).map_or(self.firsts.len(), |t| t.0 as usize)];
+        let (mut from, mut to) = (0, self.table.len());
+        while from < to {
+            let mid = (from + to) / 2;
+            if first(mid) <= word.as_bytes() { from = mid + 1 } else { to = mid }
+        }
+        let text = from.checked_sub(1).and_then(|b| self.block(b)).unwrap_or_default();
+        let line = text.lines().find_map(|l| l.split_once('\t').filter(|l| l.0 == word));
+        line.into_iter().flat_map(|l| Stated::marks(l.1)).map(|(name, rate)| (name.to_string(), rate)).collect()
+    }
+    /// How a text writes these words, or as they are where it does not have them.
+    pub fn written(text: &str, words: &[String]) -> Vec<String> {
+        let mut out: Vec<Option<&str>> = vec![None; words.len()];
+        for raw in text.split(|c| !is_letter(c)).filter(|w| !w.is_empty()) {
+            let word = crate::fold(raw).replace('ß', "ss");
+            if let Some(i) = words.iter().position(|w| *w == word).filter(|i| out[*i].is_none()) {
+                out[i] = Some(raw);
+            }
+        }
+        out.into_iter().zip(words).map(|(o, w)| o.unwrap_or(w).to_string()).collect()
+    }
+    /// Everything that it states.
+    fn each(&self, mut f: impl FnMut(&str, &str, f32)) {
+        for text in (0..self.table.len()).filter_map(|i| self.block(i)) {
+            text.lines().filter_map(|l| l.split_once('\t')).for_each(|(head, marks)| Stated::marks(marks).for_each(|(name, rate)| f(head, name, rate)));
+        }
+    }
 }
 
 /// Items with the logarithm of how unlikely each is not to speak of relatives, for each word or family.
@@ -393,13 +634,8 @@ impl Bags {
     fn of(&self, i: u32) -> &[(u32, f32)] {
         &self.all[self.at[i as usize] as usize..self.at[i as usize + 1] as usize]
     }
-    fn new(parts: Vec<Vec<(u32, f32)>>) -> Bags {
-        let mut b = Bags { at: vec![0], ..Bags::default() };
-        for p in parts {
-            b.all.extend(p);
-            b.at.push(b.all.len() as u32);
-        }
-        b
+    fn len(&self) -> usize {
+        self.at.len() - 1
     }
 }
 /// Several marks of the same item become one.
@@ -417,6 +653,43 @@ fn value(log: f32) -> f32 {
     1.0 - log.exp()
 }
 
+/// What all dictionaries of a language state, before it is laid on families.
+#[derive(Default)]
+pub struct Told {
+    names: Names,
+    /// Words of the language with the items that are stated of them.
+    all: Vec<(u32, u32, f32)>,
+    /// So many of them are one for each word and item already.
+    tidy: usize,
+}
+impl Told {
+    pub fn add(&mut self, t: &Tongue, s: &Stated) {
+        let mut last = (String::new(), None);
+        s.each(|head, name, rate| {
+            if last.0 != head {
+                last = (head.to_string(), t.find(&coded(head).collect::<Vec<_>>()));
+            }
+            if let Some(w) = last.1 {
+                self.all.push((w, self.names.id(name), (1.0 - rate.min(0.98)).ln()));
+            }
+        });
+        if self.all.len() > 2 * self.tidy + (1 << 20) {
+            self.tidy();
+        }
+    }
+    fn tidy(&mut self) {
+        self.all.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)));
+        self.all.dedup_by(|b, a| {
+            let same = (a.0, a.1) == (b.0, b.1);
+            if same {
+                a.2 += b.2;
+            }
+            same
+        });
+        self.tidy = self.all.len();
+    }
+}
+
 pub const NAMES: [&str; 16] = [
     "owner", "obest", "ocos", "oown", "owfmax", "owfmin", "offcos", "offbest", "offmany", "offown", "owidecos", "owidebest", "owideown", "osmin", "ofsmin", "owsmin",
 ];
@@ -432,7 +705,7 @@ pub struct Origins {
     /// How rare each item is among families, and its word in the language.
     rare: Vec<f32>,
     word: Vec<u32>,
-    names: Vec<String>,
+    names: Names,
 }
 /// What two bags have in common.
 #[derive(Clone, Copy, Default)]
@@ -451,37 +724,34 @@ pub struct Side {
     named: [Map<f32>; 2],
 }
 impl Origins {
-    pub fn new(t: &Tongue, all: &[Marks], families: [&Families; 2], threads: usize) -> Origins {
-        let mut by: HashMap<&str, u32> = HashMap::new();
-        let mut names: Vec<String> = Vec::new();
-        let mut parts: Vec<Vec<(u32, f32)>> = vec![vec![]; t.words.len()];
-        for m in all {
-            let ids: Vec<u32> = m.names.iter().map(|n| {
-                *by.entry(n).or_insert_with(|| {
-                    names.push(n.clone());
-                    names.len() as u32 - 1
-                })
-            }).collect();
-            m.all.iter().for_each(|x| parts[x.of as usize].push((ids[x.item as usize], (1.0 - x.rate.min(0.98)).ln())));
+    pub fn new(t: &Tongue, mut told: Told, families: [&Families; 2], threads: usize) -> Origins {
+        told.tidy();
+        let Told { names, all, .. } = told;
+        let n = t.words.len();
+        let mut words = Bags { at: vec![0; n + 1], all: Vec::with_capacity(all.len()), norms: vec![] };
+        for (w, item, log) in all {
+            words.at[w as usize + 1] += 1;
+            words.all.push((item, log));
         }
-        parts.iter_mut().for_each(tidy);
+        (0..n).for_each(|i| words.at[i + 1] += words.at[i]);
         let pool = |f: &Families| {
-            Bags::new(fill(threads, f.len(), |i| {
-                let mut all: Vec<(u32, f32)> = f.words(i as u32).iter().take(ASKED).flat_map(|w| parts[*w as usize].iter().copied()).collect();
-                tidy(&mut all);
-                all
-            }))
+            let (at, all) = lists(threads, f.len(), Vec::new, |own: &mut Vec<(u32, f32)>, i, out| {
+                own.clear();
+                own.extend(f.words(i as u32).iter().take(ASKED).flat_map(|w| words.of(*w)));
+                tidy(own);
+                out.append(own);
+            });
+            Bags { at, all, norms: vec![] }
         };
         let mut pools = families.map(pool);
         let mut many = vec![0u32; names.len()];
         pools[0].all.iter().for_each(|x| many[x.0 as usize] += 1);
         let top = (1.0 + families[0].len() as f32).ln();
         let rare: Vec<f32> = many.iter().map(|n| (((1.0 + families[0].len() as f32) / (1.0 + *n as f32)).ln() / top).max(0.0)).collect();
-        let mut words = Bags::new(parts);
         for b in pools.iter_mut().chain([&mut words]) {
-            b.norms = fill(threads, b.at.len() - 1, |i| b.of(i as u32).iter().map(|(x, l)| (value(*l) * rare[*x as usize]).powi(2)).sum::<f32>().sqrt());
+            b.norms = fill(threads, b.len(), |i| b.of(i as u32).iter().map(|(x, l)| (value(*l) * rare[*x as usize]).powi(2)).sum::<f32>().sqrt());
         }
-        let word = fill(threads, names.len(), |i| t.find(&coded(&names[i]).collect::<Vec<_>>()).unwrap_or(NONE));
+        let word = fill(threads, names.len(), |i| t.find(&coded(names.get(i as u32)).collect::<Vec<_>>()).unwrap_or(NONE));
         let [a, b] = pools;
         Origins { words, of: families.map(|f| f.of.clone()), families: [a, b], rare, word, names }
     }
@@ -599,7 +869,7 @@ impl Origins {
         for [x, y] in bags {
             for (i, l) in x {
                 if let Ok(j) = y.binary_search_by_key(i, |z| z.0) {
-                    out.push((&self.names[*i as usize], (value(*l) * value(y[j].1)).sqrt() * self.rare[*i as usize]));
+                    out.push((self.names.get(*i), (value(*l) * value(y[j].1)).sqrt() * self.rare[*i as usize]));
                 }
             }
         }
@@ -613,7 +883,7 @@ impl Origins {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::related::{family::Words, shared::{joined, Hints, Masks}};
+    use crate::related::{family::Words, shared::{joined, Hints, Masks, Rows}};
 
     /// A book of 100 roots with three words each that says "[from …]" and also has rare words that say nothing.
     #[test]
@@ -636,20 +906,32 @@ mod tests {
         });
         let mut rows = Rows::new(&t, pairs.map(|(a, b)| Rows::pack(a, b, 0.9, Hints(0))).collect(), 10, 1);
         rows.mark(&t, 1);
-        let mut book = Reader::default();
+        let mut books = [Reader::default(), Reader::default()];
         for (n, (w, i)) in all.iter().enumerate() {
             // Every seventh article has the same rare word as another one that has nothing to do with it.
-            book.read(n as u32, all.len(), id(w), &format!("{w}, noun [from x{}um] It is a thing like qu{}, or so.", two(99 - i), two(n / 7)));
+            books[n % 2].read(n as u32, long(all.len(), 0), w, &format!("{w} |{w}\u{259}|, noun [from x{}um] It is a thing like qu{}, or so.", two(99 - i), two(n / 7)));
         }
-        let texts = Texts::new(&t, vec![book]);
-        assert_eq!((texts.len(), texts.article(0).len()), (300, 17));
-        let m = marks(&texts, &t, &rows, 2);
-        let best = |w: &str| m.all.iter().find(|x| x.of == id(w)).map(|x| &m.names[x.item as usize][..]);
+        let texts = Texts::new(books.into());
+        assert_eq!((texts.len(), texts.article(0).count(), texts.items()), (300, 20, 6000));
+        assert!(all.iter().all(|(w, _)| texts.all[texts.names.find(&format!("{w}\u{259}")).unwrap() as usize].letters == 0));
+        let m = marks(&texts, 2);
+        let best = |w: &str| m.all.iter().find(|x| m.heads.get(x.of) == w).map(|x| m.names.get(x.item));
         let right = all.iter().filter(|(w, i)| best(w) == Some(&format!("x{}um", two(99 - i)))).count();
         assert!(right >= 298, "{right}");
         assert!(m.best > 1.3 * m.chance, "{} {}", m.chance, m.best);
+        // Its file says the same.
+        let s = Stated::open(std::sync::Arc::new(m.write())).unwrap();
+        for w in all.iter().map(|x| &x.0[..]).chain(["", "aaa", "basa", "zzz"]) {
+            let own: Vec<_> = m.all.iter().filter(|x| m.heads.get(x.of) == w).map(|x| (m.names.get(x.item), x.rate)).collect();
+            let kept = s.of(w);
+            assert_eq!(kept.len(), own.len(), "{w}");
+            kept.iter().zip(own).for_each(|(a, b)| assert!(a.0 == b.0 && (a.1 - b.1).abs() < 0.01, "{w}: {a:?} {b:?}"));
+        }
+        let mut told = Told::default();
+        told.add(&t, &s);
+        assert_eq!(told.all.len(), m.all.len());
         let close = Families::find(&t, &rows, 0.35, 0.45, 1.0, 1);
-        let o = Origins::new(&t, &[m], [&close, &close], 1);
+        let o = Origins::new(&t, told, [&close, &close], 1);
         let mut side = Side::default();
         o.turn(&mut side, id("basar"));
         let (kin, other, same) = (o.numbers(&mut side, id("basarist")), o.numbers(&mut side, id("batenist")), o.numbers(&mut side, id("basaral")));
@@ -661,5 +943,44 @@ mod tests {
         assert!(same[at("offcos")] == -1.0 && same[at("ocos")] > 0.8 && same[at("owfmin")] > 0.8, "{same:?}");
         assert_eq!(o.shared(id("basar"), id("basarist"))[0].0, format!("x{}um", two(99)));
         assert!(o.shared(id("basar"), id("batenist")).is_empty());
+    }
+
+    #[test]
+    fn a_book_that_says_nothing_has_a_file_too() {
+        let texts = Texts::new(vec![]);
+        let s = Stated::open(std::sync::Arc::new(marks(&texts, 1).write())).unwrap();
+        assert!(s.of("word").is_empty());
+        s.each(|_, _, _| panic!());
+    }
+
+    #[test]
+    fn long_articles_are_read_at_both_ends() {
+        assert_eq!([long(1000, 0), long(100_000, 0), long(1_000_000, 50_000_000), long(10, ALL + 1)], [LONG, 2400, 100, 100]);
+        let mut r = Reader::default();
+        r.read(0, 100, "word", &format!("word {}, from Latin verbum.", "и ещё ".repeat(200)));
+        let texts = Texts::new(vec![r]);
+        let all: Vec<&str> = texts.article(0).map(|i| texts.names.get(i)).collect();
+        assert_eq!((&all[..3], &all[all.len() - 6..]), (&["word", "и", "еще"][..], &["еще", ",", "from", "latin", "verbum", "."][..]));
+        assert!(all.len() < 100 && all.contains(&"\u{2026}"), "{all:?}");
+        let words = ["heorþ", "cor", "strasse"].map(String::from);
+        assert_eq!(Stated::written("OE. Heorþ, heart; L. cor, cordis. Straße", &words), ["Heorþ", "cor", "Straße"]);
+        assert_eq!(Stated::written("Cor", &words), ["heorþ", "Cor", "strasse"]);
+    }
+
+    #[test]
+    fn letters_that_few_words_have_say_more() {
+        let mut heads = Names::default();
+        // 40 words begin with "über" and 60 end in "ung".
+        let part = |i: usize| ["ba", "de", "fi", "go", "lu", "ka", "me", "ni", "po", "tu"][i % 10].to_string() + ["sar", "ten", "vil", "zom", "bur", "dag"][i / 10];
+        (0..40).for_each(|i| _ = heads.id(&format!("über{}", part(i))));
+        (0..60).for_each(|i| _ = heads.id(&(part(i) + "ung")));
+        ["heart", "hearty", "hearth", "ziehen", "beziehen", "сердце", "сердечный", "а"].iter().for_each(|w| _ = heads.id(w));
+        let alike = Alike::new(&heads);
+        for (a, b, more, less) in [
+            ("heart", "hearty", 0.7, 1.0), ("ziehen", "beziehen", 0.7, 1.0), ("сердце", "сердечный", 0.7, 1.0), ("überbasar", "überdeten", 0.0, 0.0), ("basarung", "detenung", 0.0, 0.0), ("а", "heart", 0.0, 0.0),
+        ] {
+            let much = alike.of(a, b);
+            assert!((more..=less).contains(&much) && alike.of(b, a) == much, "{a} {b}: {much}");
+        }
     }
 }

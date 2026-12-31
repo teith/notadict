@@ -1,10 +1,10 @@
 //! Why a word stands in the common list of another one, for a reader who wants to judge alone: what both are called in other languages,
-//! which articles name the one beside the other, which other roots change in the same way. Nothing of it is kept anywhere. The articles and
-//! the webs tell it when somebody asks.
+//! which articles name the one beside the other, which other roots change in the same way, and where both come from. Nothing of it is kept
+//! anywhere. The articles and the webs tell it when somebody asks.
 
 use super::*;
 use super::answer::{self, written};
-use crate::{crew::each, related::laws::Like};
+use crate::{crew::each, related::{laws::Like, origins::Stated}};
 use std::collections::BTreeMap;
 
 /// Words that are asked about at once.
@@ -23,6 +23,9 @@ const FURTHER: f32 = 0.8;
 const LONG: usize = 4;
 /// A translation so far down in an article says half as much as the first one.
 const DOWN: f32 = 8.0;
+/// From here on a word of an article is one of its origin, and so much is enough where the other word has it too.
+const ORIGIN: f32 = 0.45;
+const COMMON: f32 = 0.2;
 
 /// A text that stands for a word: folded, as it is written, how many dictionaries have it, and how far down at most. For those of the
 /// word that the list belongs to also their [`core`] and its relatives in the web of the language.
@@ -48,6 +51,12 @@ type Texts = Vec<Stands>;
 struct Known {
     texts: Texts,
     web: Option<Arc<Web>>,
+}
+/// A dictionary that states origins, and that of the word that the list belongs to.
+struct Origin<'a> {
+    asked: &'a Asked,
+    stated: Stated,
+    own: Vec<(String, f32)>,
 }
 /// Two texts of a language that speak for two words.
 struct Said {
@@ -95,12 +104,47 @@ impl Asked {
         }
         Some(all)
     }
+    /// How the articles of a word write these words of its origin.
+    fn writes_origin(&self, word: &str, origin: &[String]) -> Vec<String> {
+        let near = Near::new(&self.live, self.open.as_deref(), fold(word));
+        let text: String = near.own(word).map(|o| o.html.iter().map(|h| crate::text::plain(h) + "\n").collect()).unwrap_or_default();
+        Stated::written(&text, origin)
+    }
     /// The entries of a word, and those whose articles name it.
     fn entries(&self, word: &str) -> (Vec<u32>, Vec<u32>) {
         let near = Near::new(&self.live, self.open.as_deref(), fold(word));
         let entries = near.entries_of(&near.key).unwrap_or_default().into_iter().map(|e| e.0).collect();
         (entries, near.named(&near.key, |_| true).unwrap_or_default().into_iter().map(|e| e.0).collect())
     }
+}
+
+/// Where two words come from as one dictionary states it: words that both articles have, or else some of each that are no words of the
+/// dictionary itself. Rather one with the former.
+fn from(all: &[Origin], word: &str, other: &str) -> Value {
+    let key = net::plain_text(&answer::key(other));
+    let mut best: Option<(f32, &Origin, [Vec<String>; 3])> = None;
+    for o in all {
+        let theirs = o.stated.of(&key);
+        let both = |a: &(String, f32)| theirs.iter().find(|b| b.0 == a.0).map(|b| (a.0.clone(), (a.1 * b.1).sqrt())).filter(|b| b.1 >= COMMON);
+        let mut same: Vec<(String, f32)> = o.own.iter().filter_map(both).collect();
+        same.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let foreign = |of: &[(String, f32)]| {
+            let is_head = |w: &str| o.asked.live.words().some(w, 1).is_ok_and(|e| !e.is_empty());
+            of.iter().filter(|w| w.1 >= ORIGIN && !is_head(&w.0)).take(SHOWN).map(|w| w.0.clone()).collect::<Vec<_>>()
+        };
+        let [a, b] = if same.is_empty() { [&o.own, &theirs].map(|w| foreign(w)) } else { Default::default() };
+        let much = match same.first() {
+            Some(first) => 1.0 + first.1,
+            None if a.is_empty() || b.is_empty() => continue,
+            None => o.own[0].1.min(theirs[0].1),
+        };
+        if best.as_ref().is_none_or(|b| much > b.0) {
+            best = Some((much, o, [same.into_iter().take(SHOWN).map(|w| w.0).collect(), a, b]));
+        }
+    }
+    let Some((_, o, [same, a, b])) = best else { return Value::Null };
+    let written = |of: &str, words: &[String]| if words.is_empty() { vec![] } else { o.asked.writes_origin(of, words) };
+    json!({ "in": o.asked.id, "same": written(word, &same), "one": written(word, &a), "other": written(other, &b) })
 }
 
 impl Engine {
@@ -111,6 +155,7 @@ impl Engine {
         let words: Vec<&str> = words.as_array().into_iter().flatten().filter_map(Value::as_str).take(WORDS).collect();
         let Some(word) = of.first().map(|d| d.1.to_string()) else { return Ok(json!({})) };
         let to: Vec<String> = of.iter().map(|d| d.0 .0.meta.to.clone()).collect();
+        let stated: Vec<Option<Stated>> = of.iter().map(|d| self.stated(&d.0 .0).filter(|_| !meaning)).collect();
         let asked: Vec<Asked> = each(of, |((info, live), word)| {
             let open = self.open_related(&info, &live);
             Asked { id: info.id, keys: [fold(word), fold(word)], shown: Some(word.to_string()), live, open, groups: vec![] }
@@ -148,6 +193,11 @@ impl Engine {
         let webs: Vec<(Arc<Web>, HashMap<String, f32>)> = notes.langs_of(&ids).iter().take(3).filter_map(|l| self.web_of(l.0)).map(|web| {
             let near = web.near(&x, None, &Trees::own()[1], None, 0.0).unwrap_or_default();
             (web, near.into_iter().map(|n| (n.word, n.likely)).collect())
+        }).collect();
+        let origins: Vec<Origin> = asked.iter().zip(stated).filter_map(|(asked, stated)| {
+            let stated = stated?;
+            let own = stated.of(&net::plain_text(&x));
+            own.iter().any(|w| w.1 >= COMMON).then_some(Origin { asked, stated, own })
         }).collect();
         let there: Vec<&Asked> = asked.iter().filter(|a| a.open.is_some()).collect();
         let shown = |w: &str| written(&there, w, &[], false);
@@ -216,7 +266,7 @@ impl Engine {
                 (!pairs.is_empty()).then(|| json!({ "turn": turn, "pairs": pairs, "many": many }))
             }).collect();
             let said: Vec<Value> = said.into_iter().map(|s| json!([s.lang, s.texts[0], s.texts[1]])).collect();
-            (other.to_string(), json!({ "likely": likely, "said": said, "named": named, "like": like, "by": by }))
+            (other.to_string(), json!({ "likely": likely, "said": said, "named": named, "like": like, "by": by, "from": from(&origins, &word, other) }))
         });
         Ok(Value::Object(all.into_iter().collect()))
     }

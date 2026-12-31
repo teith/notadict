@@ -104,6 +104,8 @@ export interface Why {
   like: { turn: [string, string]; pairs: [string, string][]; many: number }[];
   /** The word through which the two belong together, where little or nothing speaks for them directly. */
   by: string | null;
+  /** What a dictionary, by its id, states of where they come from: words that both articles have, or else some of each. */
+  from: { in: string; same: string[]; one: string[]; other: string[] } | null;
 }
 interface Methods {
   /** Looks for dictionaries; `quick` trusts the last look at the folders. */

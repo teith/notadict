@@ -77,7 +77,7 @@
   const kindOf = (kind: string, by: string) => (kind === 'maybe' && by && by !== MAYBE ? by : kind);
   /** A word may be in two groups, and for each there are other reasons. */
   const whyOf = (kind: string, word: string): Why | undefined => whys[`${kind === 'near'} ${word}`];
-  const NONE: Why = { likely: null, said: [], named: [], like: [], by: null };
+  const NONE: Why = { likely: null, said: [], named: [], like: [], by: null, from: null };
   let untold = $derived.by(() => {
     if (!prefs.relatedWhy) return;
     for (const g of groups.filter((g) => TOLD.includes(g.kind))) for (const p of g.parts) {

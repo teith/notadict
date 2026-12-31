@@ -1790,12 +1790,12 @@ impl Trees {
         }
         (trees <= TREES).then(|| Trees { base, trees, numbers, limits: all.into_iter().map(|x| x.1).collect(), leaves })
     }
-    /// Those of the app: for the first look, for words that only a third one leads to, for the order, and for another look with all
-    /// that families have in common. Made by `research/shared/teach.cpp`.
-    pub fn own() -> &'static [Trees; 4] {
-        static OWN: OnceLock<[Trees; 4]> = OnceLock::new();
+    /// Those of the app: for the first look, for words that only a third one leads to, for the order, for another look with all that
+    /// families have in common, and for what dictionaries state of origins. Made by `research/shared/teach.cpp`.
+    pub fn own() -> &'static [Trees; 5] {
+        static OWN: OnceLock<[Trees; 5]> = OnceLock::new();
         OWN.get_or_init(|| {
-            [&include_bytes!("trees/1.z")[..], include_bytes!("trees/2.z"), include_bytes!("trees/3.z"), include_bytes!("trees/4.z")].map(|file| {
+            [&include_bytes!("trees/1.z")[..], include_bytes!("trees/2.z"), include_bytes!("trees/3.z"), include_bytes!("trees/4.z"), include_bytes!("trees/5.z")].map(|file| {
                 let mut text = String::new();
                 flate2::read::DeflateDecoder::new(file).read_to_string(&mut text).unwrap();
                 Trees::read(&text).unwrap()

@@ -1241,3 +1241,48 @@ fn one_web_of_all_dictionaries() {
     }
     assert_eq!(left, 5);
 }
+
+/// A dictionary of one language that says where words come from is read for the web of it, once, and tells it to whoever asks.
+#[test]
+fn origins_are_read_once() {
+    let roots: Vec<String> = "bl br fl gr kl kr pf schl schn schr st str tr w z".split(' ').flat_map(|a| ["acht", "eld", "ing", "ock", "und", "ehr"].map(|b| format!("{a}{b}"))).collect();
+    let words = |make: &dyn Fn(usize, String) -> String| roots.iter().enumerate().flat_map(|(i, root)| ["", "be", "ver", "aus"].map(|start| (i, format!("{start}{root}en")))).map(|(i, w)| make(i, w)).collect::<String>();
+    let files = Mem::default();
+    files.put("a.dsl", dsl("German", "English", &words(&|i, w| format!("{w}\n\t[m1][trn]meaning{i}[/trn][/m]\n"))).as_bytes()).unwrap();
+    // Of the roots that end alike each has an origin of its own.
+    let stated = |i: usize, w: String| format!("{w}\n\t[m1]ein Wort, das {} mit sich bringt [aus Gor{}um]. Es steht hier und da.[/m]\n", ["Haus", "Baum", "Tisch"][i % 3], roots[i].chars().rev().collect::<String>());
+    files.put("own.dsl", dsl("German", "German", &words(&stated)).as_bytes()).unwrap();
+    let (files, store) = (Arc::new(files), Arc::new(Mem::default()));
+    let engine = Engine::new(files.clone(), store.clone());
+    let call = |method: &str, args: Value| engine.call(method, &args).unwrap();
+    let ready = || {
+        let all = call("refresh", Value::Null);
+        for d in all.as_array().unwrap() {
+            call("index", json!({ "id": d["id"] }));
+            while call("relate", json!({ "id": d["id"] }))["stage"] != "ready" {}
+        }
+        let mut steps = 0;
+        while call("weave", json!({}))["stage"] != "ready" {
+            steps += 1;
+        }
+        (all.as_array().unwrap().iter().map(|d| d["id"].clone()).collect::<Vec<_>>(), steps)
+    };
+    let kept = || store.names().into_iter().filter(|n| n.ends_with(".from")).collect::<Vec<_>>();
+    let (ids, steps) = ready();
+    assert_eq!(kept().len(), 1);
+    let file = kept().remove(0);
+    let of = |word: &str| json!(ids.iter().map(|id| json!({ "id": id, "word": word })).collect::<Vec<_>>());
+    let why = call("related_why", json!({ "of": of("blachten"), "words": ["beblachten", "brachten"] }));
+    let own = ids.iter().find(|id| file.starts_with(id.as_str().unwrap())).unwrap();
+    assert_eq!(why["beblachten"]["from"], json!({ "in": own, "same": ["Gorthcalbum"], "one": [], "other": [] }), "{why}");
+    assert_eq!(why["brachten"]["from"], json!({ "in": own, "same": [], "one": ["Gorthcalbum"], "other": ["Gorthcarbum"] }), "{why}");
+    // What has the same meaning need not have the same origin.
+    assert_eq!(call("related_why", json!({ "of": of("blachten"), "words": ["brachten"], "meaning": true }))["brachten"]["from"], Value::Null);
+    // Another dictionary needs a new web, and the old one is not read again.
+    files.put("b.dsl", dsl("German", "English", &words(&|i, w| format!("{w}\n\t[m1][trn]other{i}[/trn][/m]\n"))).as_bytes()).unwrap();
+    let (_, again) = ready();
+    assert!(again < steps && again > 3, "{again} {steps}");
+    assert_eq!(kept(), [file]);
+    call("clear", json!({ "kind": "web" }));
+    assert_eq!((kept().len(), call("room", Value::Null)["web"].as_u64()), (0, Some(0)));
+}

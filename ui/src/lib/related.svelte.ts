@@ -70,6 +70,10 @@ export function reasons(why: Why, word: string, other: string, kind: string, nam
   if (kind !== 'near') for (const { turn, pairs } of why.like) out.push(`${turn.join(' → ')}: ${pairs.map(two).join(', ')}`);
   if (why.named.length) out.push(t('relWhyNamed', cut(nameOf(why.named[0])) + (why.named.length > 1 ? ` +${why.named.length - 1}` : '')));
   if (kind === 'near') return out;
+  if (why.from) {
+    const { same, one, other: theirs } = why.from, name = cut(nameOf(why.from.in));
+    out.push((same.length ? t('relWhyBoth', same.join(', ')) : `${word} ← ${one.join(', ')}; ${other} ← ${theirs.join(', ')}`) + ` (${name})`);
+  }
   const [a, b] = [word.toLowerCase(), other.toLowerCase()], part = shared(a, b), whole = part === a && a.length > 2;
   if (why.by && !whole) out.push(t('relWhyBy', why.by));
   return out.length ? out : [whole ? t('relWhyIn', word) : part.length > 1 ? t('relWhyShare', part) : t('relWhyLetters')];

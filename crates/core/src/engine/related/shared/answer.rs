@@ -111,7 +111,7 @@ impl Engine {
         let ids: Vec<&str> = answers.iter().filter(|a| a.shown.is_some()).map(|a| &a.id[..]).collect();
         let langs = notes.langs_of(&ids);
         let most = langs.first().map_or(0, |l| l.1);
-        let [_, two, three, _] = Trees::own();
+        let [_, two, three, ..] = Trees::own();
         let (mut near, mut same): (Vec<Near>, Vec<Alike>) = Default::default();
         let mut webs = Vec::new();
         let mut own: HashSet<String> = answers.iter().flat_map(|a| a.keys.iter().map(|k| key(k))).collect();

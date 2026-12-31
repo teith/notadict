@@ -496,12 +496,13 @@ const AWAY: &str = "away.json";
 const AWAY_FOR: u64 = 30 * 24 * 60 * 60;
 
 /// What a file of a dictionary is for, by the end of its name: "words", without which it cannot be used, or one of the
-/// two things that are prepared apart. None for the small rest.
+/// things that are prepared apart. None for the small rest.
 fn purpose(kind: &str) -> Option<&'static str> {
     match kind.trim_end_matches(|c: char| c.is_ascii_digit()) {
         "words" | "inner" | "files" => Some("words"),
         "kin" | "ties" | "tiesat" | "tries" => Some("related"),
         "texts" | "text" | "list" => Some("texts"),
+        "from" => Some("web"),
         _ => None,
     }
 }
