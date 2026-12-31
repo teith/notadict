@@ -297,6 +297,15 @@ fn stretch(x: &[u16], y: &[u16]) -> Range<usize> {
     }
     best
 }
+/// The stretch of letters in the first of two words that is asked about, or nothing if all of both words is.
+fn in_question(x: &[u16], y: &[u16]) -> Option<Range<usize>> {
+    Some(stretch(x, y)).filter(|s| s.len() >= STRETCH && s.len() as f32 >= PART * x.len().min(y.len()) as f32)
+}
+/// How many letters of either word a relative elsewhere has to go with if it is to say something of the two together.
+pub fn asked_from(x: &str, y: &str) -> [usize; 2] {
+    let [x, y] = [x, y].map(|w| w.encode_utf16().collect::<Vec<_>>());
+    [(&x, &y), (&y, &x)].map(|(x, y)| in_question(x, y).map_or(0, |s| s.start + s.len().div_ceil(2)))
+}
 impl Own {
     pub fn read(web: &Web, threads: usize) -> Option<Own> {
         let words = web.words(threads)?;
@@ -320,9 +329,7 @@ impl Own {
     /// The stretch of letters that is asked about, or none if all of both words is.
     fn shared(&self, w: u32, c: u32) -> &[u16] {
         let (x, y) = (self.letters(w), self.letters(c));
-        let both = stretch(x, y);
-        let much = both.len() >= STRETCH && both.len() as f32 >= PART * x.len().min(y.len()) as f32;
-        if much { &x[both] } else { &[] }
+        in_question(x, y).map_or(&[], |s| &x[s])
     }
     /// How many letters of a word a relative elsewhere has to go with if it is to say something of such a stretch. Nothing if the word itself does not
     /// have most of it.

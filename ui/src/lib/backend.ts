@@ -120,6 +120,13 @@ export interface Two extends Why {
   /** Words that surely belong to the one, and to the other, where none belongs to both. */
   kin: [string[], string[]] | null;
 }
+/** What became of two words in another language: a relative of either, and whether these are akin there. */
+export interface Beside {
+  lang: string;
+  one: string;
+  other: string;
+  akin: boolean;
+}
 /** Words of other languages that are most likely of the same origin, for a word of `lang`. */
 export interface Abroad {
   lang: string;
@@ -185,6 +192,8 @@ interface Methods {
   related_why: [{ of: Book[]; words: string[]; meaning: boolean }, Record<string, Why>];
   /** The dictionaries that have the one word, and those that have the other. `typed`: how the reader has written that. */
   related_two: [{ of: Book[]; with: Book[]; typed: string }, Two | null];
+  /** The same two in other languages. `lang`: the one that they are compared in. */
+  related_beside: [{ of: Book[]; with: Book[]; lang: string }, Beside[]];
   /** For each language of a word, its relatives in other languages. */
   related_abroad: [{ of: Book[] }, Abroad[]];
   /** A word and the main list of its family, each word behind the one that it is made of. None where nothing is known of the word. */

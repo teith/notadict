@@ -602,6 +602,7 @@ impl Engine {
             "related_all" => self.related_all(&args["of"], args["web"] == true, args["reads"].as_str().unwrap_or("")),
             "related_why" => self.related_why(&args["of"], &args["words"], args["meaning"] == true),
             "related_two" => self.related_two(&args["of"], &args["with"], args["typed"].as_str()),
+            "related_beside" => self.related_beside(&args["of"], &args["with"], s("lang")),
             "related_abroad" => self.related_abroad(&args["of"]),
             "related_nest" => self.related_nest(s("lang"), &args["words"]),
             "related" => self.related(s("id"), s("word")),

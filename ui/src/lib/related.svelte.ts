@@ -1,6 +1,7 @@
 // How the list of related words is shown and grows. What it is made from: prepare.svelte.ts.
-import type { Abroad, Book, Found, Nested, Related, Two, Why } from './backend';
+import type { Abroad, Beside, Book, Found, Nested, Related, Two, Why } from './backend';
 import { count, t, type Key } from './i18n';
+import { inText } from './lang';
 
 /** Groups by the names that the core gives them, in the order they are shown in. */
 export const groupNames: Record<string, Key> = {
@@ -64,6 +65,8 @@ function shared(a: string, b: string) {
 }
 /** In the main list are words that are this likely, and less likely ones that the lists of the dictionaries have too: as many of those are right. */
 export const SURE = 0.95;
+/** Where two words are this likely to be akin it is nothing against them that another language does not know their relatives to be. */
+const AGREED = 0.8;
 /** That in a few lines. `word`: the one that the list belongs to, `other`: one of its group `kind`, `nameOf`: how a dictionary is called. */
 export function reasons(why: Why, word: string, other: string, kind: string, nameOf: (id: string) => string): string[] {
   const out = spoken(why, word, other, kind, nameOf);
@@ -118,13 +121,15 @@ export function verdict(two: Two | null, sure: boolean): { is: Key; likely?: num
   const [one, other] = two.langs;
   return { is: two.lang ? 'relTwoNone' : one && other && one !== other ? 'relTwoLangs' : 'relTwoFew' };
 }
-/** What speaks for it and what against it, in a few lines. */
-export function compared(two: Two, word: string, other: string, nameOf: (id: string) => string): string[] {
+/** What speaks for it and what against it, in a few lines. `beside`: what became of both in other languages, as far as that is known by now. */
+export function compared(two: Two, beside: Beside[], word: string, other: string, nameOf: (id: string) => string): string[] {
   // A way from one to the other that leads to nothing is no reason.
   const by = (two.likely ?? 0) >= 0.5 ? two.by : null;
   const out = spoken({ ...two, by }, word, other, 'family', nameOf);
   if (two.apart && !two.said.length) out.push(count('relTwoApart', two.apart));
   two.kin?.forEach((all, i) => all.length && out.push(`${t('relTwoKin', i ? other : word)}: ${all.map(alone).join(', ')}`));
+  const there = beside.filter((b) => b.akin || (two.likely ?? 0) < AGREED);
+  if (there.length) out.push(t('relTwoBeside', there.map((b) => `${b.one === b.other ? alone(b.one) : `${alone(b.one)} ${b.akin ? '~' : '≠'} ${alone(b.other)}`} (${inText(b.lang)})`).join(', ')));
   return out;
 }
 

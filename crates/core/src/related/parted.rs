@@ -34,7 +34,9 @@ const ROUNDS: usize = 6;
 /// So sure a word has to be of its side to speak for the letters of that, and so many of them each side needs.
 const SPEAKS: f32 = 0.5;
 const ENOUGH: usize = 20;
-/// More than so much the letters never say, and neighbours not more than so many of them.
+/// A piece that is not there counts as so many in the smaller side.
+const UNSEEN: f32 = 0.3;
+/// More than so much the letters never say of a side, and neighbours not more than so many of them.
 const MOST: f32 = 3.0;
 
 /// The pieces of a word, by numbers of 16 bits: two and three letters each, with its beginning and its end.
@@ -49,9 +51,9 @@ fn pieces(word: &str, f: &mut impl FnMut(usize)) {
         (a, b) = (b, c);
     }
 }
-/// How much each piece speaks for the first language.
+/// How much each piece speaks for the first language. What neither side has says nothing, however much more there is of the one.
 fn letters(heads: &Heads, z: &[f32]) -> Option<Vec<f32>> {
-    let mut found = [vec![0.3f32; 1 << 16], vec![0.3f32; 1 << 16]];
+    let mut found = [vec![0f32; 1 << 16], vec![0f32; 1 << 16]];
     let mut many = [0usize; 2];
     for (i, z) in z.iter().enumerate().filter(|z| z.1.abs() > SPEAKS) {
         let side = (*z < 0.0) as usize;
@@ -61,9 +63,9 @@ fn letters(heads: &Heads, z: &[f32]) -> Option<Vec<f32>> {
     if many.iter().any(|n| *n < ENOUGH) {
         return None;
     }
-    let all = [0, 1].map(|i| found[i].iter().sum::<f32>().ln());
-    let [one, two] = found;
-    Some(one.into_iter().zip(two).map(|(a, b)| (a.ln() - all[0]) - (b.ln() - all[1])).collect())
+    let all = [0, 1].map(|i| found[i].iter().sum::<f32>());
+    let (least, [one, two]) = (UNSEEN / all[0].min(all[1]), found);
+    Some(one.into_iter().zip(two).map(|(a, b)| ((a / all[0] + least) / (b / all[1] + least)).ln()).collect())
 }
 
 /// What the letters of a word say.
@@ -73,7 +75,7 @@ fn look(of: &[f32], word: &str) -> f32 {
         sum += of[p];
         n += 1.0;
     });
-    (sum / n.max(1.0).sqrt()).clamp(-MOST, MOST)
+    sum / n.max(1.0).sqrt()
 }
 
 /// On which side each headword is: more than 0 for the first language, less for the second, and the nearer to 0 the less
@@ -95,7 +97,7 @@ pub fn sides(heads: &Heads, known: &[f32], links: &[(u32, u32)], threads: usize)
         let of = letters(heads, &z);
         z = fill(threads, n, |i| {
             let near = around[i] / many[i].max(1.0) * many[i].min(MOST);
-            known[i] + near + of.as_ref().map_or(0.0, |of| look(of, heads.get(i)))
+            known[i] + near + of.as_ref().map_or(0.0, |of| look(of, heads.get(i)).clamp(-MOST, MOST))
         });
     }
     z
@@ -107,7 +109,7 @@ impl Looks {
     pub fn new(heads: &Heads, z: &[f32]) -> Option<Looks> {
         letters(heads, z).map(Looks)
     }
-    /// More than 0 for the first side, at most [`MOST`].
+    /// More than 0 for the first side.
     pub fn of(&self, word: &str) -> f32 {
         look(&self.0, word)
     }

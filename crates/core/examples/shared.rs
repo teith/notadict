@@ -18,8 +18,10 @@
 //! `--list=1` nothing but the words of each language;
 //! `shared shown <folder> <cache> <words> <out>`: the words of one root that the app shows for lines of a language and a word, with the webs
 //! of the cache: where each stands, `old` for the list without webs, at which place, and how likely the web calls it;
-//! `shared abroad <folder> <cache> <words> <out>`: the words of one origin in other languages that the app shows for lines of a language and a
-//! word, with the language of each, how likely it is, and how many dictionaries translate the one by the other and how many name it;
+//! `shared abroad <folder> <cache> <words> <out> [--why]`: the words of one origin in other languages that the app shows for lines of a language and
+//! a word, with the language of each, how likely it is, and how many dictionaries translate the one by the other and how many name it, with `why`
+//! also which;
+//! `shared stated <folder> <cache> <language> <word>…`: what each dictionary of the language states of the origins of these words;
 //! `shared translations <folder> <cache> <out> [--most=<n>]`: words of different languages that dictionaries translate by one another, so many of
 //! each two languages at most;
 //! `shared elsewhere <folder> <cache> [--asked=<words> --out=<files>] [--trees=<file> --to=<folder>]`: what other languages say of the words in the webs of the
@@ -33,11 +35,13 @@
 //! `research/shared/origins` says of these words;
 //! `shared pieces <words> <pairs> <out>`: what the pieces that a list of words is made of say of pairs;
 //! `shared near <file of a web> <folder of models> <word>…`: the relatives of a word;
+//! `shared paths <file of a web> <word> <word>…`: what the web believes of the first word and each of the others, and which words lead from the one to the
+//! other;
 //! `shared lists <folder with webs> <words> <folder of models> <out>`: the lists of `web` once more, by other trees for the second step and the order.
 //!
 //! `OFF=<id>,…` in the environment switches these dictionaries off, as a reader does, and all others on. The cache keeps that.
 
-use dict_core::{related::{family::{self, letters, Headwords, Learner, Words}, pieces::Pieces, shared, ties, twins, web}, Engine, Error, Look, Result, Source, Store, Vfs};
+use dict_core::{related::{family::{self, letters, Headwords, Learner, Words}, origins::Stated, pieces::Pieces, shared, ties, twins, web}, Engine, Error, Look, Result, Source, Store, Vfs};
 use flate2::{write::GzEncoder, Compression};
 use serde_json::{json, Value};
 use std::{
@@ -205,12 +209,14 @@ fn main() {
         ["texts", dir, cache, out, ..] => texts(dir, cache, Path::new(out), &rest[4..]),
         ["web", dir, cache, dicts, out] => web(dir, cache, dicts, out, &flag),
         ["near", file, models, ..] => near(file, models, &rest[3..]),
+        ["paths", file, word, ..] => paths(file, word, &rest[3..]),
         ["lists", webs, words, models, out] => lists(Path::new(webs), words, Path::new(models), Path::new(out)),
         ["weave", dir, cache, ..] => weave(dir, cache, &rest[3..], true),
         ["asked", dir, cache, ..] => weave(dir, cache, &rest[3..], false),
         ["shown", dir, cache, words, out] => shown(dir, cache, words, Path::new(out)),
         ["two", dir, cache, ..] => two(dir, cache, &rest[3..]),
         ["abroad", dir, cache, words, out] => abroad(dir, cache, words, Path::new(out), &flag),
+        ["stated", dir, cache, lang, ..] => stated(dir, cache, lang, &rest[4..]),
         ["translations", dir, cache, out] => {
             *shared::DONE.lock().unwrap() = Some(done);
             let e = engine(dir, cache);
@@ -563,7 +569,7 @@ fn texts(dir: &str, cache: &str, out: &Path, wanted: &[&str]) {
 fn abroad(dir: &str, cache: &str, words: &str, out: &Path, flag: &dyn Fn(&str) -> Option<String>) {
     knobs(flag);
     let e = engine(dir, cache);
-    call(&e, "refresh", Value::Null);
+    let names = names_with_languages(&call(&e, "refresh", Value::Null));
     let (mut out, t, mut asked) = (BufWriter::new(File::create(out).unwrap()), Instant::now(), 0);
     for line in std::fs::read_to_string(words).unwrap().lines() {
         let Some((lang, word)) = line.split_once('\t') else { continue };
@@ -573,14 +579,40 @@ fn abroad(dir: &str, cache: &str, words: &str, out: &Path, flag: &dyn Fn(&str) -
         for l in all.as_array().into_iter().flatten().filter(|l| l["lang"] == lang) {
             for w in l["words"].as_array().unwrap() {
                 let (n, way) = (|k: &str| w[k].as_array().map_or(0, |a| a.len()), w["word"].as_str().unwrap());
+                let who = |k: &str| w[k].as_array().into_iter().flatten().map(|id| &names[id.as_str().unwrap()][..]).collect::<Vec<_>>().join(" | ");
+                let why = flag("--why").map_or(String::new(), |_| format!("\t{}\t{}", who("by"), who("named")));
                 for to in w["langs"].as_array().unwrap() {
-                    writeln!(out, "{lang}\t{word}\t{}\t{}\t{way}\t{:.3}\t{}\t{}\t{}", to.as_str().unwrap(), dict_core::fold(way), w["likely"].as_f64().unwrap(), n("by"), n("named"), w["open"]).unwrap();
+                    writeln!(out, "{lang}\t{word}\t{}\t{}\t{way}\t{:.3}\t{}\t{}\t{}{why}", to.as_str().unwrap(), dict_core::fold(way), w["likely"].as_f64().unwrap(), n("by"), n("named"), w["open"]).unwrap();
                 }
             }
         }
         asked += 1;
     }
     println!("{asked} words, {:.0} ms each", t.elapsed().as_secs_f64() * 1e3 / asked.max(1) as f64);
+}
+/// Dictionaries by their ids: the languages and the name of each.
+fn names_with_languages(dicts: &Value) -> HashMap<String, String> {
+    let of = |d: &Value, k: &str| d[k].as_str().unwrap_or("").to_string();
+    dicts.as_array().unwrap().iter().map(|d| (of(d, "id"), format!("{}>{} {}", of(d, "from"), of(d, "to"), of(d, "name")))).collect()
+}
+/// What each dictionary states of the origins of these words, the words of these with how likely each speaks of relatives.
+fn stated(dir: &str, cache: &str, lang: &str, words: &[&str]) {
+    let e = engine(dir, cache);
+    let dicts = call(&e, "refresh", Value::Null);
+    let names = names_with_languages(&dicts);
+    let files: Vec<String> = std::fs::read_dir(cache).unwrap().flatten().filter_map(|f| f.file_name().into_string().ok()).filter(|f| f.ends_with(".from") || f.ends_with(".signs")).collect();
+    for d in dicts.as_array().unwrap().iter().filter(|d| d["from"] == lang) {
+        let id = d["id"].as_str().unwrap();
+        let Some(file) = files.iter().find(|f| f.starts_with(id)) else { continue };
+        let Ok(s) = Stated::open(Arc::new(File::open(Path::new(cache).join(file)).unwrap())) else { continue };
+        let all: Vec<String> = words.iter().filter_map(|w| {
+            let own: Vec<String> = s.of(&dict_core::fold(w)).iter().map(|(name, rate)| format!("{name} {rate:.2}")).collect();
+            (!own.is_empty()).then(|| format!("  {w}: {}", own.join(", ")))
+        }).collect();
+        if !all.is_empty() {
+            println!("{}{}\n{}", names[id], if s.lists_forms() { " (lists forms)" } else { "" }, all.join("\n"));
+        }
+    }
 }
 /// What Wiktionary says of an entry, see `research/shared/origins`: how far it is followed, the words that it is and was in older languages, old roots
 /// that it is of itself, and those that it is made of in so many steps.
@@ -761,6 +793,11 @@ fn two(dir: &str, cache: &str, words: &[&str]) {
         let t = Instant::now();
         let all = call(&e, "related_two", json!({ "of": one, "with": other }));
         println!("{} {w}: {} and {} dictionaries, {:.0} ms\n  {all}", words[0], one.len(), other.len(), t.elapsed().as_secs_f64() * 1e3);
+        if let Some(lang) = all["lang"].as_str().filter(|_| all["same"] == false) {
+            let t = Instant::now();
+            let beside = call(&e, "related_beside", json!({ "of": one, "with": other, "lang": lang }));
+            println!("  beside, {:.0} ms: {beside}", t.elapsed().as_secs_f64() * 1e3);
+        }
     }
 }
 /// Makes the webs as the app does, and shows its lists of some words before and after.
@@ -911,6 +948,24 @@ fn lists(webs: &Path, words: &str, models: &Path, out: &Path) {
             });
         }
     });
+}
+/// How a web comes from one word to others: what it believes of the two, and the words between them with what it believes of these.
+fn paths(file: &str, word: &str, others: &[&str]) {
+    let web = web::Web::open(Arc::new(File::open(file).unwrap())).unwrap();
+    let id = |w: &str| web.main(&dict_core::fold(w));
+    let Some(w) = id(word) else { return println!("{word} is not there") };
+    let [_, two, three, ..] = shared::Trees::own();
+    let near = web.near(&web.word(w).unwrap(), None, two, Some(three), 0.0).unwrap();
+    let kin: HashMap<u32, f32> = web.kin(w).unwrap().into_iter().collect();
+    for other in others {
+        let Some(c) = id(other) else { println!("{other} is not there"); continue };
+        let there = web.word(c).unwrap();
+        let mut by: Vec<(f32, f32, u32)> = web.kin(c).unwrap().into_iter().filter_map(|(m, p)| Some((*kin.get(&m)?, p, m))).collect();
+        by.sort_by(|a, b| (b.0 * b.1).total_cmp(&(a.0 * a.1)));
+        let by: Vec<String> = by.iter().take(9).map(|(a, b, m)| format!("{} {a:.2} {b:.2}", web.word(*m).unwrap())).collect();
+        let p = near.iter().position(|n| n.word == there).map(|i| (i, near[i].likely));
+        println!("{word} {other}: by itself {:.3}, in the list {p:.3?}, by {}", kin.get(&c).copied().unwrap_or(0.0), by.join(", "));
+    }
 }
 fn near(file: &str, models: &str, words: &[&str]) {
     let web = web::Web::open(Arc::new(File::open(file).unwrap())).unwrap();

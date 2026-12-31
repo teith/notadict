@@ -3,7 +3,7 @@
   // where the groups are folded and a word stands once. See `related_all` in the core, and
   // RelatedWords.svelte for the list of one dictionary.
   import { tick, untrack, type Snippet } from 'svelte';
-  import { backend, type Abroad, type All, type Book, type Nested, type Related, type Two, type Why } from './backend';
+  import { backend, type Abroad, type All, type Beside, type Book, type Nested, type Related, type Two, type Why } from './backend';
   import { number, percent, reads, t } from './i18n';
   import Icon from './Icon.svelte';
   import { languageName, languageNames } from './lang';
@@ -130,7 +130,7 @@
     }).catch(onfail);
   });
   /** Words that the reader compares with this one, the last one first, and the field for them. */
-  let pairs = $state.raw<{ word: string; two: Two | null }[]>([]);
+  let pairs = $state.raw<{ word: string; two: Two | null; beside?: Beside[] }[]>([]);
   let comparing = $state(false);
   let typed = $state('');
   const focus = (el: HTMLInputElement) => el.focus();
@@ -148,6 +148,9 @@
       typed = '';
       // The keyboard would cover it.
       field.blur();
+      if (!other || !two?.lang || two.same) return;
+      const beside = await backend.call('related_beside', { of, with: other.books, lang: two.lang });
+      if (list === got) pairs = pairs.map((p) => (p.two === two ? { ...p, beside } : p));
     } catch (e) {
       onfail(e);
     }
@@ -245,10 +248,10 @@
   {#if comparing}
     <form onsubmit={compare}><input bind:value={typed} {@attach focus} type="text" dir="auto" enterkeyhint="search" placeholder={t('relTwoWith')} aria-label={t('relTwoWith')} autocomplete="off" autocapitalize="off" spellcheck="false" /></form>
     <div class="words told" aria-live="polite">
-      {#each pairs as { word, two } (word)}
+      {#each pairs as { word, two, beside = [] } (word)}
         {const { is, likely: p } = $derived(verdict(two, listed(word)))}
         {#snippet reason()}
-          <small class="is">{t(is)}{#if two?.lang && two.langs[0] !== two.langs[1]}{` (${languageName(two.lang)})`}{/if}{#if p !== undefined}{' '}<em>{likely(p)}</em>{/if}</small>{#each two && !two.same ? compared(two, got?.word ?? chosen, word, nameOf) : [] as line (line)}<small dir={way}>{line}</small>{/each}
+          <small class="is">{t(is)}{#if two?.lang && two.langs[0] !== two.langs[1]}{` (${languageName(two.lang)})`}{/if}{#if p !== undefined}{' '}<em>{likely(p)}</em>{/if}</small>{#each two && !two.same ? compared(two, beside, got?.word ?? chosen, word, nameOf) : [] as line (line)}<small dir={way}>{line}</small>{/each}
         {/snippet}
         {@render button(word, reason)}
       {/each}

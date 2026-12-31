@@ -659,6 +659,10 @@ impl Web {
     pub fn is_form(&self, word: &str) -> bool {
         self.find(word).and_then(|w| self.text_of(w)?.main).is_some()
     }
+    /// How many dictionaries have a word.
+    pub fn books(&self, w: u32) -> Option<usize> {
+        Some((self.text_of(w)?.heard[0] * self.size[0]).round() as usize)
+    }
     /// The relatives that a word has by itself, by their numbers, and how likely each is.
     pub fn kin(&self, w: u32) -> Option<Vec<(u32, f32)>> {
         Some(self.row(&self.rows(w as usize / BLOCK)?, w)?.into_iter().map(|r| (r.word, r.likely)).collect())

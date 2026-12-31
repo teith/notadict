@@ -55,7 +55,7 @@ function rareName(code: string) {
   return language.code === 'ru' ? ru?.toLowerCase() : en;
 }
 /** As it stands within a sentence. */
-function inText(code: string) {
+export function inText(code: string) {
   const name = rareName(code) ?? language.names[code] ?? browserNames()?.of(code) ?? code;
   // No browser has "Old High German".
   if (name === code) void ask().catch(() => {});

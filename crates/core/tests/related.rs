@@ -1401,6 +1401,14 @@ fn webs_beside_each_other() {
     let after = webs.map(read);
     assert!(before != after);
     assert_eq!((engine.call("weave", &json!({})).unwrap()["stage"].as_str(), webs.map(read)), (Some("ready"), after));
+    // Two words that are akin, two that only look like it, and what became of them in the other language.
+    let spanish = &all_of(&engine).into_iter().find(|d| d["from"] == "es").unwrap()["id"];
+    let beside = |other: &str| {
+        let [of, with] = ["blacar", other].map(|w| json!([{ "id": spanish, "word": w }]));
+        engine.call("related_beside", &json!({ "of": of, "with": with, "lang": "es" })).unwrap()
+    };
+    let italian = |other: &str, akin: bool| json!([{ "lang": "it", "one": "blacare", "other": other, "akin": akin }]);
+    assert_eq!([beside("reblacar"), beside("bracar")], [italian("reblacare", true), italian("bracare", false)]);
     // A new dictionary makes the web of its language new, and that one asks again.
     files.put("la.dsl", two_languages()[0].replace("Italian", "Latin").as_bytes()).unwrap();
     prepared(&engine);
@@ -1446,7 +1454,7 @@ fn a_language_told_by_its_commonest_words() {
 }
 
 /// A dictionary of Pali with an index of English in the same list: these words go to the web of English, where others know them. One other dictionary is
-/// enough for that.
+/// enough for that. If it is a small one letters tell the words that it lacks.
 #[test]
 fn guests_in_the_list_of_a_dictionary() {
     let guests: String = ["ing", "er", "ness"].iter().map(|end| made_up("English", ["", "over", "under", "out"], end).split_once("\n\n").unwrap().1.to_string()).collect();
@@ -1460,10 +1468,14 @@ fn guests_in_the_list_of_a_dictionary() {
             }
         }
     }
-    let pali = dsl("Pali", "English", &(pali + &guests));
-    for others in [&["a.dsl", "b.dsl", "c.dsl"][..], &["a.dsl"]] {
+    // Of the words that it has the little one lacks each seventh: "blachting", though not "blachter".
+    let first: String = guests.split_inclusive("[/m]\n").collect::<Vec<_>>().chunks(2 * 4).map(|w| w[..2].concat()).collect();
+    let less: String = first.split_inclusive("[/m]\n").collect::<Vec<_>>().chunks(2).enumerate().filter(|(i, _)| i % 7 > 0).map(|w| w.1.concat()).collect();
+    let small = dsl("English", "German", &less);
+    let [all, first] = [guests, first].map(|guests| dsl("Pali", "English", &(pali.clone() + &guests)));
+    for (others, text, pali) in [(&["a.dsl", "b.dsl", "c.dsl"][..], &english, &all), (&["a.dsl"], &english, &all), (&["a.dsl"], &small, &first)] {
         let files = Mem::default();
-        others.iter().for_each(|name| files.put(name, english.as_bytes()).unwrap());
+        others.iter().for_each(|name| files.put(name, text.as_bytes()).unwrap());
         files.put("p.dsl", pali.as_bytes()).unwrap();
         let store = Arc::new(Mem::default());
         let engine = Engine::new(Arc::new(files), store.clone());
@@ -1472,17 +1484,20 @@ fn guests_in_the_list_of_a_dictionary() {
         let mut webs: Vec<String> = store.names().into_iter().filter(|n| n.starts_with("web-")).collect();
         webs.sort();
         assert_eq!(webs, ["web-en.web", "web-pi.web"]);
+        let of = |word: &str, ids: &[Value]| ids.iter().map(|id| json!({ "id": id, "word": word })).collect::<Vec<Value>>();
+        let two = engine.call("related_two", &json!({ "of": of("blachter", &ids), "with": of("blachting", &ids), "typed": "blachting" })).unwrap();
+        assert_eq!((&two["lang"], &two["langs"]), (&json!("en"), &json!(["en", "en"])), "{two}");
         let ask = |word: &str, ids: &[Value]| {
-            let of: Vec<Value> = ids.iter().map(|id| json!({ "id": id, "word": word })).collect();
-            let all = engine.call("related_all", &json!({ "of": of, "web": true })).unwrap();
+            let all = engine.call("related_all", &json!({ "of": of(word, ids), "web": true })).unwrap();
             let family = all["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "family").unwrap().clone();
             family["parts"].as_array().unwrap().iter().map(|p| p["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect::<BTreeSet<_>>()).collect::<Vec<_>>()
         };
-        // As if only dictionaries of English were asked.
+        // As if only dictionaries of English were asked. The little one lacks a word.
         let whose = |path: &&str| all_of(&engine).iter().find(|d| d["path"] == *path).unwrap()["id"].clone();
-        let own = ask("blachting", &others.iter().map(whose).collect::<Vec<_>>());
-        assert!(own.len() == 1 && own[0].contains("outblachting"));
-        assert_eq!(ask("blachting", &ids), own);
+        let [own, all] = [ask("blachter", &others.iter().map(whose).collect::<Vec<_>>()), ask("blachter", &ids)];
+        let less = |all: &[BTreeSet<String>]| all.iter().map(|p| p.iter().filter(|w| *w != "blachting").cloned().collect::<Vec<_>>()).collect::<Vec<_>>();
+        assert!(own[0].contains("flachter"), "{own:?}");
+        assert_eq!(less(&all), less(&own));
         let pali = ask("dhammati", &ids);
         assert!(pali.len() == 1 && pali[0].contains("dhammassa") && !pali[0].contains("blachting"), "{pali:?}");
     }
@@ -1712,7 +1727,10 @@ fn words_of_other_languages() {
         thing\n\t[m1]something[/m]\n\
         things\n\t[m1]what one has[/m]\n\
         mouse\n\t[m1]a small animal[/m]\n\
-        dog\n\t[m1]an animal. Dutch: hond. German: Hund. Swedish: hund, dogg. Danish: hund[/m]\n";
+        dog\n\t[m1]an animal. Dutch: hond. German: Hund. Swedish: hund, dogg. Danish: hund[/m]\n\
+        hand\n\t[m1]a part of the arm, akin to Scots hand and Old Norse hond[/m]\n\
+        opera\n\t[m1]a play that is sung. Breton: opera[/m]\n\
+        music\n\t[m1]sounds in time, such as Breton music and Italian music[/m]\n";
     files.put("en.dsl", dsl("English", "English", &format!("{filler}{own}")).as_bytes()).unwrap();
     files.put("en-de.dsl", dsl("English", "German", &("house\n\t[m1][trn]Haus, Gebäude[/trn][/m]\ndeer\n\t[m1][trn]Hirsch[/trn][/m]\nthing\n\t[m1][trn]Ding, things[/trn][/m]\nmouse\n\t[m1][trn]Maus[/trn][/m]\n".to_string() + &filler)).as_bytes()).unwrap();
     for (file, lang, words) in [("de.dsl", "German", "Haus Tier Hirsch Gebäude Raum Ding Hund Gezeiten"), ("nl.dsl", "Dutch", "dier huis hond ding"), ("sv.dsl", "Swedish", "djur hus hund dogg ting"), ("da.dsl", "Danish", "dyr hus hund ting")] {
@@ -1744,6 +1762,8 @@ fn words_of_other_languages() {
     assert_eq!(ask("house"), has(&[r#"Haus ["de"] 0 true"#, r#"huis ["nl"] 0 true"#, r#"hus ["da","sv"] 0 true"#]));
     // The German dictionary is far too small to say that there is no "Maus", but "things" is plainly English.
     assert_eq!([ask("mouse"), ask("thing")], [has(&[r#"Maus ["de"] 0 false"#]), has(&[r#"Ding ["de"] 0 true"#])]);
+    // "Italian music" is English, but what stands behind a colon or beside words of other languages is not.
+    assert_eq!([ask("hand"), ask("opera"), ask("music")], [has(&[r#"hand ["sco"] 1 true"#, r#"hond ["non"] 1 true"#]), has(&[r#"opera ["br"] 1 true"#]), has(&[])]);
     // These only mean the same, and a list of translations does not tell of origins.
     assert_eq!([ask("tide"), ask("dog")], [has(&[]), has(&[])]);
 }

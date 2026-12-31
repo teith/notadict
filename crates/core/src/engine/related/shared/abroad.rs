@@ -5,7 +5,7 @@
 
 use super::*;
 use super::answer::key;
-use crate::{crew::each, lang, related::abroad::Letters, text::plain};
+use crate::{crew::each, lang, related::{abroad::Letters, elsewhere::asked_from}, text::plain};
 use std::collections::BTreeMap;
 
 /// A phrase of more words has nothing to do with the origin of a single one.
@@ -23,6 +23,8 @@ const ALIKE: f32 = -4.0;
 /// How much a word that is less alike than that says for an article on origins and against a list of translations, one that is a little, and
 /// one that is very much: logarithms of how many times more often the one has it than the other.
 const ORIGINS: [f32; 3] = [-1.5, -0.2, 1.2];
+/// Where an article tells of the origin of its word the names of several languages stand so near each other, counted in words.
+const ROUND: usize = 20;
 /// A word that so many dictionaries of the article's language have is one of it: "the Old English word".
 const USUAL: f32 = 0.1;
 const COMMON: f32 = 0.3;
@@ -39,11 +41,18 @@ const SAME: usize = 8;
 const ASKED: usize = 5;
 /// What all dictionaries of a language lack is no word of it if they have so many together. Of less they say nothing: "авантюрист" is not
 /// among some thousand Bulgarian words of a Wiktionary. Measured in research/shared/abroad.
-const RICH: usize = 500_000;
+pub(super) const RICH: usize = 500_000;
 /// A word that the language of the article has so many times more often stands there by its own right: "Züge" beside "trains". If those of the
 /// other language say nothing, so many of its own dictionaries are enough: "structured" in a small Turkish one.
 const FOREIGN: f32 = 4.0;
 const OWN: f32 = 0.1;
+
+/// From here on two words of another language are akin, and below that they are not. So many languages are told.
+const AKIN: f32 = 0.8;
+const APART: f32 = 0.2;
+const BESIDE: usize = 4;
+/// A word that so many dictionaries have would have relatives if there were some.
+const KNOWN: usize = 3;
 
 /// A word of another language, and who says something of it.
 #[derive(Default)]
@@ -98,12 +107,26 @@ enum Name {
     /// `letter`: one letter stands for far too much, "C." also for Cervus.
     Short { all: Vec<&'static str>, letter: bool },
 }
-/// A word that a text names: its letters, how it is written, what the letters say, and the names of languages before it.
+/// A word that a text names: its letters, how it is written, what the letters say, and the names of languages before it. `label`: more than a space parts it
+/// from these, "Danish: [1] magnet". `at`: the text and the place in it, counted in words.
 struct Token {
     key: String,
     way: String,
     odds: f32,
     names: Vec<Name>,
+    label: bool,
+    at: (usize, usize),
+}
+impl Token {
+    /// "Dutch hand, Old Norse hond": another language's word that is written in another way and goes with the letters stands near it.
+    fn beside(&self, other: &Token, lang: &str) -> bool {
+        let of = |t: &Token| t.names.first().and_then(|n| match n {
+            Name::Whole(l) => Some(*l),
+            Name::Short { all, .. } => all.first().copied(),
+        });
+        let near = self.at.0 == other.at.0 && self.at.1.abs_diff(other.at.1) <= ROUND;
+        near && other.key != self.key && other.odds >= 0.0 && of(other).is_some_and(|l| l != lang && Some(l) != of(self))
+    }
 }
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
@@ -213,10 +236,10 @@ impl Engine {
         let texts = each(asked.to_vec(), |a: &Asked| {
             let near = Near::new(&a.live, a.open.as_deref(), fold(word));
             let mut out: Vec<Token> = Vec::new();
-            for text in near.own(word).map(|o| o.html).unwrap_or_default().iter().map(|h| plain(h)) {
+            for (n, text) in near.own(word).map(|o| o.html).unwrap_or_default().iter().map(|h| plain(h)).enumerate() {
                 let mut before: Vec<Before> = Vec::new();
                 let at = |w: &str| w.as_ptr() as usize - text.as_ptr() as usize;
-                for w in words(&text).take(TOKENS) {
+                for (i, w) in words(&text).take(TOKENS).enumerate() {
                     if let Some(last) = before.last_mut() {
                         last.1 = &text[at(last.0) + last.0.len()..at(w)];
                     }
@@ -225,7 +248,9 @@ impl Engine {
                     let names = if cut || w.contains(char::is_numeric) || is_loud(w) || lang::in_text(&[w]).is_some() { vec![] } else { languages(&before) };
                     if !names.is_empty() {
                         let key = letters("", w);
-                        out.extend(table.odds(x, &key).map(|odds| Token { key, way: w.to_string(), odds, names }));
+                        let marks = before.iter().rev().take_while(|b| b.0.contains(char::is_numeric)).chain(before.iter().rfind(|b| !b.0.contains(char::is_numeric)));
+                        let label = marks.into_iter().any(|b| b.1.contains(|c: char| !matches!(c, '.' | ',') && !c.is_whitespace()));
+                        out.extend(table.odds(x, &key).map(|odds| Token { key, way: w.to_string(), odds, names, label, at: (n, i) }));
                     }
                     before.push((w, ""));
                     if before.len() > BEFORE {
@@ -254,41 +279,46 @@ impl Engine {
             };
             (info.id.clone(), keys.iter().map(of).collect::<Vec<Option<Option<Vec<String>>>>>())
         });
-        let mut found: BTreeMap<&str, Vec<(String, &'static str, Token)>> = BTreeMap::new();
-        for (i, (y, by)) in tokens.into_iter().enumerate() {
-            let have: Vec<(&str, &Option<Vec<String>>)> = has.iter().filter_map(|h| Some((&h.0[..], h.1[i].as_ref()?))).collect();
-            // How usual it is in the dictionaries of a language.
-            let share = |of: &str| {
-                let ids: Vec<&str> = have.iter().filter(|h| h.1.as_ref().is_none_or(|langs| langs.iter().any(|l| l == of))).map(|h| h.0).collect();
-                notes.share(of, &ids)
-            };
-            for (a, mut t) in by {
-                let home = share(lang).max(share(&a.to));
-                for name in std::mem::take(&mut t.names) {
+        // How usual one of them is in the dictionaries of a language, and in those of the article's own.
+        let share = |i: usize, of: &str| {
+            let is = |h: &Option<Vec<String>>| h.as_ref().is_none_or(|langs| langs.iter().any(|l| l == of));
+            let ids: Vec<&str> = has.iter().filter(|h| h.1[i].as_ref().is_some_and(is)).map(|h| &h.0[..]).collect();
+            notes.share(of, &ids)
+        };
+        let home = |i: usize, a: &Asked| share(i, lang).max(share(i, &a.to));
+        // "Italienische Musik" is no word of Italian, but "Italian: Musik" would be, as would be "musik", and "Dutch hand, Old Norse hond" tells of the origin of "hand".
+        let capital = |w: &str| w.starts_with(char::is_uppercase);
+        let differs = |way: &str| way.to_lowercase() != word.to_lowercase() || capital(word) && !capital(way);
+        let akin = |a: &Asked, t: &Token| tokens.iter().enumerate().any(|(i, (_, by))| by.iter().any(|(b, o)| b.id == a.id && t.beside(o, lang)) && home(i, a) < USUAL);
+        let another = |a: &Asked, t: &Token| t.label || differs(&t.way) || akin(a, t);
+        let mut found: BTreeMap<&str, Vec<(&str, &'static str, &Token)>> = BTreeMap::new();
+        for (i, (y, by)) in tokens.iter().enumerate() {
+            for (a, t) in by {
+                let home = home(i, a);
+                for name in &t.names {
                     let of: Vec<&str> = match name {
                         // Nobody has a dictionary of Gothic, but the book knows what is Gothic.
-                        Name::Whole(l) if !rich.contains(l) && (home < USUAL || y == x && fits(l, &t.way)) => vec![l],
-                        Name::Whole(l) => Some(l).filter(|l| if y == x { share(l) > home / 2.0 } else { share(l) > home && home < COMMON }).into_iter().collect(),
+                        Name::Whole(l) if !rich.contains(*l) && (home < USUAL || y == x && fits(l, &t.way) && another(a, t)) => vec![*l],
+                        Name::Whole(l) => Some(*l).filter(|l| if y == x { share(i, l) > home / 2.0 } else { share(i, l) > home && home < COMMON }).into_iter().collect(),
                         // "D." is Dutch before a word that German dictionaries hardly have. "Prov. et fig., qui" is no word of Provençal.
                         Name::Short { all, letter } => {
-                            let least = all.iter().map(|l| share(l) / 2.0).fold(2.0 * home, f32::max);
-                            all.into_iter().filter(|l| share(l) > least && (!letter || t.odds >= 0.0)).collect()
+                            let least = all.iter().map(|l| share(i, l) / 2.0).fold(2.0 * home, f32::max);
+                            all.iter().copied().filter(|l| share(i, l) > least && (!letter || t.odds >= 0.0)).collect()
                         }
                     };
-                    let one = |to| (y.clone(), to, Token { key: String::new(), way: t.way.clone(), odds: t.odds, names: vec![] });
-                    found.entry(&a.id).or_default().extend(of.into_iter().filter(|l| *l != lang).map(one));
+                    found.entry(&a.id).or_default().extend(of.into_iter().filter(|l| *l != lang).map(|to| (&y[..], to, t)));
                 }
             }
         }
         for (id, words) in found {
             // What an article tells of the origin of its word is mostly alike. A list of translations by languages is not.
-            let mut each_once: Vec<_> = words.iter().map(|w| (w.1, &w.0, w.2.odds)).collect();
+            let mut each_once: Vec<_> = words.iter().map(|w| (w.1, w.0, w.2.odds)).collect();
             each_once.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
             each_once.dedup_by(|a, b| (a.0, a.1) == (b.0, b.1));
             let speaks: f32 = each_once.iter().map(|w| ORIGINS[(w.2 >= 0.0) as usize + (w.2 >= ALIKE) as usize]).sum();
             let translates = speaks < 0.0;
             for (y, to, t) in words.into_iter().filter(|w| w.2.odds >= if translates || !rich.contains(w.1) { 0.0 } else { ALIKE }) {
-                let f = all.entry((to.to_string(), y)).or_default();
+                let f = all.entry((to.to_string(), y.to_string())).or_default();
                 if translates { &mut f.said } else { &mut f.named }.insert(id.to_string());
                 f.add(&t.way, t.odds);
             }
@@ -388,6 +418,14 @@ impl Engine {
             many.into_iter().filter(|_| 2 * all.len() > by.len()).max_by_key(|m| m.1).map(|m| m.0.clone())
         }).collect()
     }
+    /// The relatives of a word of a language in others, up to [`EACH`] of each, and whether any dictionary has them.
+    fn far(&self, notes: &steps::Notes, rich: &BTreeSet<String>, asked: &[Asked], lang: &str, word: &str) -> Vec<(String, Found, bool)> {
+        let (own, x) = (asked.iter().filter(|a| notes.has(lang, &a.id)).collect::<Vec<_>>(), letters(lang, word));
+        let mut all = All::new();
+        self.said_abroad(&own, lang, word, &x, &mut all);
+        self.named_abroad(notes, rich, &own, lang, word, &x, &mut all);
+        self.best_abroad(notes, rich, lang, &x, all)
+    }
     /// `of`: the dictionaries that have a word, as [`Engine::related_all`] gets them. For each language of the word those of other languages
     /// that are most likely of its origin, with how likely each is, and the dictionaries that translate the one by the other or name it.
     pub(in crate::engine) fn related_abroad(&self, of: &Value) -> Result<Value> {
@@ -401,12 +439,8 @@ impl Engine {
         }
         let (mut out, rich) = (Vec::new(), self.rich(&notes));
         for lang in langs {
-            let (own, x) = (asked.iter().filter(|a| notes.has(&lang, &a.id)).collect::<Vec<_>>(), letters(&lang, &word));
-            let mut all = All::new();
-            self.said_abroad(&own, &lang, &word, &x, &mut all);
-            self.named_abroad(&notes, &rich, &own, &lang, &word, &x, &mut all);
             let mut words: Vec<Shown> = Vec::new();
-            for (to, f, open) in self.best_abroad(&notes, &rich, &lang, &x, all) {
+            for (to, f, open) in self.far(&notes, &rich, &asked, &lang, &word) {
                 let (word, likely) = (f.written(), f.likely());
                 match words.iter_mut().find(|w| w.word == word) {
                     Some(w) => {
@@ -423,5 +457,46 @@ impl Engine {
             out.push(json!({ "lang": lang, "words": words }));
         }
         Ok(out.into())
+    }
+    /// What became of two words of a language in others, see [`crate::related::elsewhere`]: for each one that has relatives of both, the two that say the
+    /// most, and whether they are akin there. "Homem" and "ombro" for "hombre" and "hombro".
+    pub(in crate::engine) fn related_beside(&self, of: &Value, with: &Value, lang: &str) -> Result<Value> {
+        let [one, other] = [of, with].map(|of| self.asked(of).into_iter().map(|a| a.0).collect::<Vec<_>>());
+        let [Some(x), Some(y)] = [&one, &other].map(|all| all.first().and_then(|a| a.shown.clone())) else { return Ok(json!([])) };
+        let notes = self.notes();
+        let (rich, table) = (self.rich(&notes), Letters::own());
+        let [a, b] = [letters(lang, &x), letters(lang, &y)];
+        let from = asked_from(&a, &b);
+        let [one, other] = [(&one, &x, &a, from[0]), (&other, &y, &b, from[1])].map(|(asked, word, own, from)| {
+            let mut all = self.far(&notes, &rich, asked, lang, word);
+            let reach = |to: &str, f: &Found| Some(table.reach(&table.word(own)?, &table.word(&letters(to, &f.written()))?));
+            all.retain(|(to, f, _)| from == 0 || reach(to, f).is_some_and(|r| r.round() as usize >= from));
+            all
+        });
+        let mut out: Vec<(f32, Value)> = Vec::new();
+        for to in one.iter().map(|w| &w.0).collect::<BTreeSet<_>>() {
+            let Some(web) = self.web_of(to) else { continue };
+            // How akin they are there, and how sure it is that they are relatives of the two at all.
+            let mut best: Option<(f32, f32, String, String)> = None;
+            for (f, g) in one.iter().filter(|w| w.0 == *to).flat_map(|f| other.iter().filter(|w| w.0 == *to).map(move |g| (&f.1, &g.1))) {
+                let (a, b) = (f.written(), g.written());
+                let Some((m, n)) = web.number(&key(to, &a)).zip(web.number(&key(to, &b))) else { continue };
+                let Some((kin, theirs)) = web.kin(m).zip(web.kin(n)) else { continue };
+                let akin = if m == n { 1.0 } else { kin.iter().find(|k| k.0 == n).map_or(0.0, |k| k.1) };
+                // That a word of one dictionary has no relatives at all only tells that little is known of it.
+                let known = |w: u32, kin: &[(u32, f32)]| !kin.is_empty() || web.books(w).is_some_and(|n| n >= KNOWN);
+                if akin < AKIN && (akin >= APART || !known(m, &kin) || !known(n, &theirs)) {
+                    continue;
+                }
+                let sure = f.likely() * g.likely();
+                let akin = if akin < AKIN { 0.0 } else { akin };
+                if best.as_ref().is_none_or(|b| (akin, sure) > (b.0, b.1)) {
+                    best = Some((akin, sure, a, b));
+                }
+            }
+            out.extend(best.map(|(akin, sure, a, b)| (sure, json!({ "lang": to, "one": a, "other": b, "akin": akin > 0.0 }))));
+        }
+        out.sort_by(|a, b| b.0.total_cmp(&a.0));
+        Ok(out.into_iter().map(|o| o.1).take(BESIDE).collect())
     }
 }
