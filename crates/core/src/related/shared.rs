@@ -877,7 +877,7 @@ impl Letters {
         self.chance[((score * 10.0) as usize).min(self.chance.len() - 1)]
     }
     fn learn(t: &Tongue, threads: usize) -> Letters {
-        const LETTERS: usize = 50;
+        const LETTERS: usize = 100;
         const ROUNDS: usize = 5;
         const SAMPLE: usize = 30_000;
         let words = &t.words;

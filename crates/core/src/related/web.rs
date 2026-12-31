@@ -369,8 +369,8 @@ const POP: usize = 10;
 const VOP: usize = 11;
 /// So much less each further relative of a kind counts in the order.
 const AGAIN: f32 = 0.85;
-/// From here on hardly one relative of twenty is a stranger.
-pub const SURE: f32 = 0.9;
+/// From here on one relative of eighty is a stranger.
+pub const SURE: f32 = 0.95;
 /// The word is in it ("abfliegen" at "fliegen"), its beginning is ("flieger"), it is in the word, or it has another form of
 /// the root ("Flug"). German verbs have dozens of the first kind, and these would fill the front of the list.
 fn kind(word: &[u16], other: &[u16]) -> usize {

@@ -1300,7 +1300,7 @@ fn letters_that_are_written_as_marks() {
     let ask = |word: &str| {
         let all = call("related_all", json!({ "of": ids.iter().map(|id| json!({ "id": id, "word": word })).collect::<Vec<_>>(), "web": true }));
         let family = all["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "family").unwrap().clone();
-        family["parts"][0]["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect::<BTreeSet<_>>()
+        family["parts"].as_array().unwrap().iter().flat_map(|p| p["words"].as_array().unwrap()).map(|w| w.as_str().unwrap().to_string()).collect::<BTreeSet<_>>()
     };
     for root in ["कटना", "काटना", "किटना", "कोटना"] {
         assert_eq!(ask(root), ["अनु", "प्रति", "उप"].map(|s| format!("{s}{root}")).into(), "{root}");

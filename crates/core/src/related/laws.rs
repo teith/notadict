@@ -5,7 +5,8 @@
 //! vowel, the consonants after it, an ending. What changes between two words with the same consonants before the vowel is
 //! counted by roots: of so many roots that have both forms the first look believes in so many. A pair is judged by the other roots alone.
 //! Which beginnings and endings there are is learned from the list of words. Nothing here belongs to a certain language, but for
-//! the letters that are vowels in the Latin, Greek and Cyrillic alphabets.
+//! the letters that are vowels in the Latin, Greek and Cyrillic alphabets and in the scripts of India and Southeast Asia, where an "a"
+//! that nobody writes is one too.
 
 use super::{
     family::{mix, sum, Quick, Texts},
@@ -89,7 +90,42 @@ pub struct Laws {
 }
 
 fn vowel(c: u16) -> bool {
-    char::from_u32(c as u32).is_some_and(|c| VOWELS.contains(c))
+    match c {
+        // The scripts of India from Devanagari to Malayalam are laid out alike: vowels by themselves, and their signs behind a consonant.
+        0x900..=0xd7f => matches!(c & 0x7f, 0x05..=0x14 | 0x3e..=0x4c | 0x55..=0x57 | 0x60..=0x63),
+        // Sinhala, Thai, Lao, Tibetan, Burmese, Khmer.
+        0xd80..=0xdff => matches!(c, 0xd85..=0xd96 | 0xdcf..=0xddf | 0xdf2..=0xdf3),
+        0xe00..=0xe7f => matches!(c, 0xe30..=0xe3a | 0xe40..=0xe45 | 0xe47),
+        0xe80..=0xeff => matches!(c, 0xeb0..=0xebb | 0xec0..=0xec4),
+        0xf00..=0xfff => matches!(c, 0xf71..=0xf7d | 0xf80..=0xf81),
+        0x1000..=0x109f => matches!(c, 0x1023..=0x1032 | 0x1056..=0x1059),
+        0x1780..=0x17ff => matches!(c, 0x17a3..=0x17b3 | 0x17b6..=0x17c5),
+        _ => char::from_u32(c as u32).is_some_and(|c| VOWELS.contains(c)),
+    }
+}
+/// Whether a vowel stands between two letters that nobody writes: in the scripts of India, of Burma and Cambodia "a" behind each consonant
+/// that has no other sign.
+fn unwritten(a: u16, b: u16) -> bool {
+    let consonant = |c: u16| match c {
+        0x900..=0xd7f => matches!(c & 0x7f, 0x15..=0x39),
+        0xd80..=0xdff => matches!(c, 0xd9a..=0xdc6),
+        0x1000..=0x109f => matches!(c, 0x1000..=0x1021),
+        0x1780..=0x17ff => matches!(c, 0x1780..=0x17a2),
+        _ => false,
+    };
+    let after = |c: u16| consonant(c) || (0x900..=0xdff).contains(&c) && matches!(c & 0x7f, 0x01..=0x03);
+    consonant(a) && after(b)
+}
+/// A vowel by itself: the letter for a sign of the scripts of India, and "a" for what is not written. `after`: the letter before it.
+fn letter(vowel: Letters, after: u16) -> String {
+    let a = match after {
+        0x900..=0xd7f => after & 0xff80 | 5,
+        0xd80..=0xdff => 0xd85,
+        0x1000..=0x109f => 0x1021,
+        _ => 0x17a2,
+    };
+    let of = |c: u16| if (0x900..=0xd7f).contains(&c) && matches!(c & 0x7f, 0x3e..=0x43 | 0x46..=0x48 | 0x4a..=0x4c) { c - 0x38 } else { c };
+    String::from_utf16_lossy(&if vowel.is_empty() { vec![a] } else { vowel.iter().map(|c| of(*c)).collect() })
 }
 /// A place where the root of a word may stand: from where on its consonants are, the vowel, the consonants after it, and the ending.
 #[derive(Clone, Copy)]
@@ -212,7 +248,7 @@ impl Laws {
         let mut stems: HashMap<Letters, Vec<Letters>> = HashMap::new();
         let mut starts: HashMap<Letters, usize> = HashMap::new();
         for w in &words {
-            for at in (w.len().saturating_sub(ENDS.2).max(3)..=w.len()).filter(|at| w[..*at].iter().any(|c| vowel(*c))) {
+            for at in (w.len().saturating_sub(ENDS.2).max(3)..=w.len()).filter(|at| w[..*at].iter().any(|c| vowel(*c)) || w[..*at].windows(2).any(|c| unwritten(c[0], c[1]))) {
                 stems.entry(&w[..at]).or_default().push(&w[at..]);
             }
             for at in (1..=STARTS.2).take_while(|at| at + 4 <= w.len()).filter(|at| words.contains(&w[*at..])) {
@@ -232,7 +268,7 @@ impl Laws {
     }
     fn parts<'a>(&self, w: Letters<'a>) -> Vec<Part<'a>> {
         let mut out = Vec::new();
-        let run = |from: usize, of: bool| from + w[from..].iter().take_while(|c| vowel(**c) == of).count();
+        let run = |from: usize, of: bool| from + (from..w.len()).take_while(|i| vowel(w[*i]) == of && (of || *i == from || !unwritten(w[*i - 1], w[*i]))).count();
         let mut from = 0;
         while from < w.len() {
             let at = run(from, false);
@@ -289,7 +325,8 @@ impl Laws {
             let l = self.all.get(key)?;
             let own = l.roots.iter().any(|r| r.0 == k.root && r.1) || l.like.iter().any(|e| e.0 == k.root);
             let pairs: Vec<[String; 2]> = l.like.iter().filter(|e| e.0 != k.root).map(|e| { let [a, b] = e.1.clone(); if turned { [b, a] } else { [a, b] } }).collect();
-            (pairs.len() > 1).then(|| Like { turn: [t.one[at], t.two[at]].map(String::from_utf16_lossy), pairs, many: l.yes - own as u32 })
+            let turn = [t.one[at], t.two[at]].map(|v| if at == 0 { letter(v, t.before[t.before.len() - 1]) } else { String::from_utf16_lossy(v) });
+            (pairs.len() > 1).then(|| Like { turn, pairs, many: l.yes - own as u32 })
         };
         let vowels = k.vowels.as_ref().and_then(|v| of(&v[0], ends, 0).or_else(|| of(&v[1], alone, 0)));
         vowels.into_iter().chain(k.after.as_ref().and_then(|a| of(a, after, 1))).collect()
@@ -393,5 +430,21 @@ mod tests {
         let plain = |x: &str, y: &str| turn(&laws.starts, (&of(x), &laws.parts(&of(x))), (&of(y), &laws.parts(&of(y)))).and_then(|t| t.plain(&laws.starts, &of(x), &of(y)));
         assert_eq!([("fliegen", "flug"), ("ziehen", "zug"), ("fliegen", "abflug"), ("gebiert", "geburt"), ("ab", "abfliegen"), ("datieren", "datum")].map(|(x, y)| plain(x, y)), [Some(0), Some(2), Some(4), Some(1), None, None]);
         assert_eq!(Laws::read(&laws.write()).unwrap(), laws);
+    }
+
+    #[test]
+    fn vowels_may_be_marks_or_not_written_at_all() {
+        let of = |w: &str| w.encode_utf16().collect::<Vec<u16>>();
+        let mut laws = Laws { ends: ["", "\u{94d}", "ति"].iter().map(|w| of(w)).collect(), ..Laws::default() };
+        let mut all = Changes::new();
+        for (x, y) in [("द्रोह", "द्रुह्"), ("रोद", "रुद्"), ("योग", "युज्"), ("शम्", "शाम"), ("मरति", "मार"), ("चल", "चाल")] {
+            laws.see((&of(x), &laws.parts(&of(x))), &of(y), true, Some(9), &mut all);
+        }
+        laws.all = laws_of(all);
+        let like = |x: &str, y: &str| laws.like(&laws.take(&of(x)), &laws.take(&of(y)), |_| true).into_iter().map(|l| (l.turn.join(">"), l.pairs.iter().map(|p| p.join(" ")).collect::<Vec<_>>().join(", "))).collect::<Vec<_>>();
+        assert_eq!(like("बोध", "बुध्"), [("ओ>उ".into(), "द्रोह द्रुह्, रोद रुद्".into())]);
+        assert_eq!(like("छल", "छाल"), [("अ>आ".into(), "चल चाल, मरति मार, शम् शाम".into())]);
+        // The ending "ल" is not known, so the root is not at the beginning.
+        assert_eq!(laws.parts(&of("कमल")).iter().map(|p| [p.from, p.at, p.after.len()]).collect::<Vec<_>>(), [[1, 2, 1]]);
     }
 }

@@ -4,19 +4,18 @@
 use super::*;
 use crate::{fold_marks, has_letter_marks, related::web::{Alike, Near, SURE}};
 
-/// Words that are [`SURE`] stand in the list. If there are enough of them, one of the first needs to be less likely only.
+/// Words that are [`SURE`] stand in the list. With so many of them there is enough to read.
 const ENOUGH: usize = 10;
-const LESS: f32 = 0.8;
 /// This is enough for a word that the dictionaries themselves have in their lists.
-const AGREED: f32 = 0.5;
+const AGREED: f32 = 0.8;
 /// What a list of the dictionaries themselves has and no web can judge: phrases, words of a new dictionary.
 const UNKNOWN: f32 = 0.7;
 /// How much the place in the list of the web counts, and that in the list of the dictionaries.
 const PLACES: [f32; 2] = [1.0, 0.5];
 const AT: f32 = 10.0;
-/// Of what is only possible every third word is a stranger, so little of it is shown: of one root those that are this likely and no
-/// more than so many, and so many of the same meaning.
-const POSSIBLE: f32 = 0.65;
+/// Of what is only possible every fifth word is a stranger, so little of it is shown: of one root those that are this likely, more so
+/// where there is enough without them, and no more than so many, and so many of the same meaning.
+const POSSIBLE: [f32; 2] = [0.65, 0.8];
 const FAMILY: usize = 10;
 const NEAR: usize = 20;
 /// So many relatives are looked at beyond those that are shown, for some have no article.
@@ -95,16 +94,12 @@ pub(super) fn written(answers: &[&Asked], word: &str, ways: &[Marks], large: boo
 fn score(set: usize, at: usize) -> f32 {
     PLACES[set] / (AT + at as f32)
 }
-/// Both lists as one: those that are sure, and those that are only possible.
-fn parted(mut all: Vec<Word>, least: f32, some: usize) -> [Vec<Word>; 2] {
+/// Both lists as one: those that are sure, and those that are only possible. `least`: how likely these have to be below a few sure ones,
+/// and beside enough of them.
+fn parted(mut all: Vec<Word>, least: [f32; 2], some: usize) -> [Vec<Word>; 2] {
     all.sort_by(|a, b| b.score.total_cmp(&a.score));
-    let many = all.iter().filter(|w| w.likely >= SURE).count() >= ENOUGH;
-    let mut at = 0..;
-    let (sure, mut maybe): (Vec<Word>, Vec<Word>) = all.into_iter().partition(|w| {
-        let i = at.next().unwrap();
-        w.likely >= SURE || many && i < ENOUGH && w.likely >= LESS
-    });
-    let mut left = some;
+    let (sure, mut maybe): (Vec<Word>, Vec<Word>) = all.into_iter().partition(|w| w.likely >= SURE);
+    let (least, mut left) = (least[(sure.len() >= ENOUGH) as usize], some);
     maybe.retain(|w| {
         let there = !w.judged || w.likely >= least && left > 0;
         left -= (w.judged && there) as usize;
@@ -280,7 +275,7 @@ impl Engine {
             }
         }
         let meanings: HashMap<String, usize> = at.into_iter().map(|(k, i)| (k, all[i].sense)).collect();
-        let [sure, near] = parted(all, 0.0, NEAR);
+        let [sure, near] = parted(all, [0.0; 2], NEAR);
         let mut senses: Vec<(usize, Vec<String>)> = Vec::new();
         for w in sure {
             match senses.iter_mut().find(|s| s.0 == w.sense) {
