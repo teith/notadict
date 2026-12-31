@@ -592,6 +592,9 @@ impl Stated {
     fn marks(line: &str) -> impl Iterator<Item = (&str, f32)> {
         line.split(' ').filter_map(|m| Some((m.get(1..)?, (m.as_bytes()[0].checked_sub(FROM)?) as f32 / STEPS)))
     }
+    pub fn lists_forms(&self) -> bool {
+        self.chance >= FORMS
+    }
     /// What the article of a folded word states: words of its origin, and how likely others with these are relatives. The best first.
     pub fn of(&self, word: &str) -> Vec<(String, f32)> {
         let first = |i: usize| &self.firsts[self.table[i].0 as usize..self.table.get(i + 1).map_or(self.firsts.len(), |t| t.0 as usize)];
@@ -677,7 +680,7 @@ impl Told {
         self.all.is_empty()
     }
     pub fn add(&mut self, t: &Tongue, s: &Stated) {
-        if s.chance >= FORMS {
+        if s.lists_forms() {
             return;
         }
         let mut last = (String::new(), None);
@@ -1061,7 +1064,7 @@ mod tests {
         // So small a book looks like one of forms, which is not asked.
         let mut told = Told::default();
         told.add(&t, &s);
-        assert!(told.is_empty() && s.chance > FORMS);
+        assert!(told.is_empty() && s.lists_forms());
         s.chance = 0.1;
         told.add(&t, &s);
         assert_eq!(told.all.len(), m.all.len());

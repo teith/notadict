@@ -156,7 +156,7 @@ impl Engine {
         let words: Vec<&str> = words.as_array().into_iter().flatten().filter_map(Value::as_str).take(WORDS).collect();
         let Some(word) = of.first().map(|d| d.1.to_string()) else { return Ok(json!({})) };
         let to: Vec<String> = of.iter().map(|d| d.0 .0.meta.to.clone()).collect();
-        let stated: Vec<Option<Stated>> = of.iter().map(|d| self.stated(&d.0 .0).filter(|_| !meaning)).collect();
+        let stated: Vec<Option<Stated>> = of.iter().map(|d| self.stated(&d.0 .0).filter(|s| !meaning && !s.lists_forms())).collect();
         let asked: Vec<Asked> = each(of, |((info, live), word)| {
             let open = self.open_related(&info, &live);
             Asked { id: info.id, keys: [fold(word), fold(word)], shown: Some(word.to_string()), live, open, groups: vec![] }

@@ -7,7 +7,7 @@
 #   origins the first state with what dictionaries of one language state of origins: each is read once, and the cache keeps what it states
 #   second  the same after another look, and what comes of origins there (models: <name>/second)
 #   pack    the numbers of the sheets without their words, to be taught with elsewhere
-# Everything stays in $W/<name>. What is there already is not made again.
+# KNOBS=<name>:<number>,… tries other settings. Everything stays in $W/<name>. What is there already is not made again.
 set -u
 W=${W:-/Users/art42/work/notadict-shared}
 R=$W/src/research/shared
@@ -50,8 +50,8 @@ for step in "$@"; do
         python3 "$R/deep/sample.py" "$G" "$W/gold2" "$N/bare" "$N/pairs.tsv"
         ;;
     first) sheets first first ;;
-    second) sheets second second origins:1 ;;
-    origins) sheets origins first origins:1 ;;
+    second) sheets second second "origins:1${KNOBS:+,$KNOBS}" ;;
+    origins) sheets origins first "origins:1${KNOBS:+,$KNOBS}" ;;
     pack)
         for s in "$N"/*-teach "$N"/*-test; do
             [ -f "$s/done" ] || continue
