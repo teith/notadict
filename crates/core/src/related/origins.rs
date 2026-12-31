@@ -653,7 +653,17 @@ fn value(log: f32) -> f32 {
     1.0 - log.exp()
 }
 
-/// What all dictionaries of a language state, before it is laid on families.
+/// Where the words that two articles share mostly go with look-alikes, whatever stands around them, the book lists forms, and two words may
+/// have one in common by accident: "лечу" is one of "лететь" (to fly) and of "лечить" (to heal). Etymological dictionaries have 0.2 at most.
+const FORMS: f32 = 0.25;
+/// Whether a word is most likely a form of the headword.
+fn begins_like(head: &str, name: &str) -> bool {
+    let same = head.chars().zip(name.chars()).take_while(|(a, b)| a == b).count();
+    same >= 3 && same * 10 >= 6 * head.chars().count().min(name.chars().count())
+}
+
+/// What all dictionaries of a language state, before it is laid on families. A word that begins like its headword and stands in no other
+/// article of the book is a form of it rather than its origin.
 #[derive(Default)]
 pub struct Told {
     names: Names,
@@ -667,15 +677,26 @@ impl Told {
         self.all.is_empty()
     }
     pub fn add(&mut self, t: &Tongue, s: &Stated) {
+        if s.chance >= FORMS {
+            return;
+        }
         let mut last = (String::new(), None);
+        // How many articles of the book have it, and what is stated of words of the language.
+        let mut many: HashMap<u32, u32> = HashMap::new();
+        let mut all = Vec::new();
         s.each(|head, name, rate| {
             if last.0 != head {
                 last = (head.to_string(), t.find(&coded(head).collect::<Vec<_>>()));
             }
+            let item = self.names.id(name);
+            *many.entry(item).or_default() += 1;
             if let Some(w) = last.1 {
-                self.all.push((w, self.names.id(name), (1.0 - rate.min(0.98)).ln()));
+                all.push((w, item, (1.0 - rate.min(0.98)).ln(), begins_like(head, name)));
             }
         });
+        let how = super::shared::knob("forms", 1.0);
+        let kept = |x: &(u32, u32, f32, bool)| !x.3 || many[&x.1] > 1 || how == 0.0 || how == 2.0 && t.find(&coded(self.names.get(x.1)).collect::<Vec<_>>()).is_some();
+        self.all.extend(all.iter().filter(|x| kept(x)).map(|x| (x.0, x.1, x.2)));
         if self.all.len() > 2 * self.tidy + (1 << 20) {
             self.tidy();
         }
@@ -1030,14 +1051,18 @@ mod tests {
         assert!(right >= 298, "{right}");
         assert!(m.best > 1.3 * m.chance, "{} {}", m.chance, m.best);
         // Its file says the same.
-        let s = Stated::open(std::sync::Arc::new(m.write())).unwrap();
+        let mut s = Stated::open(std::sync::Arc::new(m.write())).unwrap();
         for w in all.iter().map(|x| &x.0[..]).chain(["", "aaa", "basa", "zzz"]) {
             let own: Vec<_> = m.all.iter().filter(|x| m.heads.get(x.of) == w).map(|x| (m.names.get(x.item), x.rate)).collect();
             let kept = s.of(w);
             assert_eq!(kept.len(), own.len(), "{w}");
             kept.iter().zip(own).for_each(|(a, b)| assert!(a.0 == b.0 && (a.1 - b.1).abs() < 0.01, "{w}: {a:?} {b:?}"));
         }
+        // So small a book looks like one of forms, which is not asked.
         let mut told = Told::default();
+        told.add(&t, &s);
+        assert!(told.is_empty() && s.chance > FORMS);
+        s.chance = 0.1;
         told.add(&t, &s);
         assert_eq!(told.all.len(), m.all.len());
         let close = Families::find(&t, &rows, 0.35, 0.45, 1.0, 1);
@@ -1053,6 +1078,23 @@ mod tests {
         assert!(same[at("offcos")] == -1.0 && same[at("ocos")] > 0.8 && same[at("owfmin")] > 0.8, "{same:?}");
         assert_eq!(o.shared(id("basar"), id("basarist"))[0].0, format!("x{}um", two(99)));
         assert!(o.shared(id("basar"), id("batenist")).is_empty());
+    }
+
+    #[test]
+    fn forms_are_no_origins() {
+        let of = |w: &str| w.encode_utf16().collect::<Vec<u16>>();
+        let mut words = super::super::family::Words::default();
+        ["leaf", "leave", "sheaf"].iter().for_each(|w| _ = words.push(&of(w)));
+        let t = Tongue::new(words, vec![1; 3], 1, 1);
+        let mut m = Marks { chance: 0.1, ..Marks::default() };
+        for (w, from) in [("leaf", "leafs"), ("leaf", "loub"), ("leaf", "leavum"), ("leave", "leavum"), ("sheaf", "schaub")] {
+            m.all.push(Mark { of: m.heads.id(w), item: m.names.id(from), rate: 0.9 });
+        }
+        let mut told = Told::default();
+        told.add(&t, &Stated::open(std::sync::Arc::new(m.write())).unwrap());
+        let mut kept: Vec<_> = told.all.iter().map(|x| (t.text(x.0), told.names.get(x.1))).collect();
+        kept.sort();
+        assert_eq!(kept.iter().map(|x| (&x.0[..], x.1)).collect::<Vec<_>>(), [("leaf", "leavum"), ("leaf", "loub"), ("leave", "leavum"), ("sheaf", "schaub")]);
     }
 
     #[test]
