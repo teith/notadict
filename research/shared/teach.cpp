@@ -13,6 +13,7 @@
 // and half1.<step>.txt are taught by all languages, but without the words of that half: so it is for words that no list has. all.<step>.txt is
 // taught by everything. Boosting by histograms with trees that grow where the gain is greatest and constraints that hold them monotone, as in
 // LightGBM and scikit-learn.
+#include "trees.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -79,50 +80,6 @@ static size_t at(const Strings& all, const string& x) {
     if (i == all.end()) throw runtime_error("no number " + x);
     return i - all.begin();
 }
-/// Everything at once, each in a thread.
-static void each(size_t n, const function<void(size_t)>& f) {
-    vector<thread> all;
-    for (size_t i = 0; i < n; i++) all.emplace_back([&, i] { f(i); });
-    for (auto& t : all) t.join();
-}
-
-// Trees.
-
-struct Node {
-    int of = -1;
-    float to = 0;
-    int left = 0, right = 0;
-    double value = 0;
-};
-struct Model {
-    double base = 0;
-    vector<vector<Node>> trees;
-    double odds(const function<float(int)>& x) const {
-        double z = base;
-        for (auto& t : trees) {
-            int i = 0;
-            while (t[i].of >= 0) i = x(t[i].of) <= t[i].to ? t[i].left : t[i].right;
-            z += t[i].value;
-        }
-        return z;
-    }
-    /// As `Trees::read` reads them. `numbers`: where the values stand that they ask for.
-    void save(const string& path, const vector<int>& numbers) const {
-        FILE* f = fopen(path.c_str(), "w");
-        fprintf(f, "%.6f %zu\n", base, trees.size());
-        for (auto& t : trees) {
-            fprintf(f, "%zu\n", t.size());
-            for (auto& n : t) n.of < 0 ? fprintf(f, "-1 0 0 0 %.6f\n", n.value) : fprintf(f, "%d %.7g %d %d 0\n", numbers[n.of], n.to, n.left, n.right);
-        }
-        fclose(f);
-    }
-};
-struct How {
-    int trees, leaves;
-    double rate, calm;
-    uint32_t least;
-    vector<int> way;  // 1: may only go up with this number, -1: only down
-};
 /// What is learned from: a line for each example. If several questions were asked about one, `y` is the part of their weight that says yes:
 /// to learn from that is the same as to learn from each of them.
 struct Examples {
@@ -133,140 +90,13 @@ struct Examples {
         y.insert(y.end(), o.y.begin(), o.y.end());
         weight.insert(weight.end(), o.weight.begin(), o.weight.end());
     }
-};
-
-struct Bin {
-    double g = 0, h = 0;
-    uint32_t n = 0;
-};
-class Learner {
-    static constexpr int BINS = 255;
-    struct Leaf {
-        int node;
-        uint32_t from, to;
-        vector<Bin> bins;
-        double g, h, low, high, value;
-        // The best way to part it.
-        double gain = 0;
-        int of = -1, bin = 0;
-        Bin left;
-    };
-    const How& how;
-    size_t n, k;
-    vector<vector<uint8_t>> bins;
-    vector<vector<float>> cuts;
-    vector<uint32_t> order;
-    vector<double> g, h;
-
-    double best(double sg, double sh, double low, double high) const { return min(high, max(low, -sg / (sh + how.calm + 1e-15))); }
-    vector<Bin> count(uint32_t from, uint32_t to) const {
-        vector<Bin> out(k * 256);
-        for (size_t f = 0; f < k; f++) {
-            const uint8_t* b = bins[f].data();
-            Bin* at = &out[f * 256];
-            for (uint32_t i = from; i < to; i++) {
-                uint32_t r = order[i];
-                Bin& x = at[b[r]];
-                x.g += g[r], x.h += h[r], x.n++;
-            }
-        }
-        return out;
-    }
-    void look(Leaf& l) const {
-        l.gain = 0, l.of = -1;
-        uint32_t size = l.to - l.from;
-        if (size < 2 * how.least || l.h < 1e-3) return;
-        double now = l.g * l.value;
-        for (size_t f = 0; f < k; f++) {
-            Bin left;
-            const Bin* at = &l.bins[f * 256];
-            for (size_t b = 0; b < cuts[f].size(); b++) {
-                left.g += at[b].g, left.h += at[b].h, left.n += at[b].n;
-                if (left.n < how.least) continue;
-                if (size - left.n < how.least) break;
-                double rg = l.g - left.g, rh = l.h - left.h;
-                if (left.h < 1e-3) continue;
-                if (rh < 1e-3) break;
-                double x = best(left.g, left.h, l.low, l.high), y = best(rg, rh, l.low, l.high);
-                if ((how.way[f] > 0 && x > y) || (how.way[f] < 0 && x < y)) continue;
-                double gain = now - left.g * x - rg * y;
-                if (gain > l.gain) l.gain = gain, l.of = f, l.bin = b, l.left = left;
-            }
-        }
-    }
-
-public:
-    Learner(const Examples& e, const How& how) : how(how), n(e.y.size()), k(how.way.size()), bins(k), cuts(k), order(n), g(n), h(n) {
-        for (size_t f = 0; f < k; f++) {
-            vector<float> all(n);
-            for (size_t i = 0; i < n; i++) all[i] = e.x[i * k + f];
-            sort(all.begin(), all.end());
-            vector<float> one = all;
-            one.erase(unique(one.begin(), one.end()), one.end());
-            auto& c = cuts[f];
-            if (one.size() <= BINS) {
-                for (size_t i = 1; i < one.size(); i++) c.push_back((one[i - 1] + one[i]) / 2);
-            } else {
-                for (int i = 1; i < BINS; i++) {
-                    double at = double(i) / BINS * (n - 1);
-                    c.push_back((all[size_t(floor(at))] + all[size_t(ceil(at))]) / 2);
-                }
-                c.erase(unique(c.begin(), c.end()), c.end());
-            }
-            bins[f].resize(n);
-            for (size_t i = 0; i < n; i++) bins[f][i] = lower_bound(c.begin(), c.end(), e.x[i * k + f]) - c.begin();
-        }
-    }
-    Model learn(const Examples& e) {
-        double all = 0, right = 0;
-        for (size_t i = 0; i < n; i++) all += e.weight[i], right += e.weight[i] * e.y[i];
-        Model m;
-        m.base = log(right / (all - right));
-        vector<double> z(n, m.base);
-        for (int round = 0; round < how.trees; round++) {
-            for (size_t i = 0; i < n; i++) {
-                double p = 1 / (1 + exp(-z[i]));
-                g[i] = (p - e.y[i]) * e.weight[i], h[i] = p * (1 - p) * e.weight[i];
-            }
-            iota(order.begin(), order.end(), 0);
-            vector<Node> t(1);
-            vector<Leaf> leaves(1);
-            Leaf& top = leaves[0];
-            top = {0, 0, uint32_t(n), count(0, n), 0, 0, -1e300, 1e300, 0};
-            for (int b = 0; b < 256; b++) top.g += top.bins[b].g, top.h += top.bins[b].h;
-            top.value = best(top.g, top.h, top.low, top.high);
-            look(top);
-            while (int(leaves.size()) < how.leaves) {
-                size_t i = max_element(leaves.begin(), leaves.end(), [](auto& a, auto& b) { return a.gain < b.gain; }) - leaves.begin();
-                if (leaves[i].of < 0) break;
-                Leaf from = std::move(leaves[i]);
-                const uint8_t* b = bins[from.of].data();
-                uint32_t middle = stable_partition(order.begin() + from.from, order.begin() + from.to, [&](uint32_t r) { return b[r] <= from.bin; }) - order.begin();
-                Leaf left{int(t.size()), from.from, middle, {}, from.left.g, from.left.h, from.low, from.high, 0}, right{int(t.size()) + 1, middle, from.to, {}, from.g - from.left.g, from.h - from.left.h, from.low, from.high, 0};
-                left.value = best(left.g, left.h, from.low, from.high), right.value = best(right.g, right.h, from.low, from.high);
-                if (int way = how.way[from.of]) {
-                    double half = (left.value + right.value) / 2;
-                    (way > 0 ? left.high : left.low) = half, (way > 0 ? right.low : right.high) = half;
-                }
-                Node& node = t[from.node];
-                node.of = from.of, node.to = cuts[from.of][from.bin], node.left = left.node, node.right = right.node;
-                t.resize(t.size() + 2);
-                // The lesser one is counted, the other one is what is left.
-                Leaf &less = middle - from.from < from.to - middle ? left : right, &more = &less == &left ? right : left;
-                less.bins = count(less.from, less.to);
-                more.bins = std::move(from.bins);
-                for (size_t j = 0; j < more.bins.size(); j++) more.bins[j].g -= less.bins[j].g, more.bins[j].h -= less.bins[j].h, more.bins[j].n -= less.bins[j].n;
-                look(left), look(right);
-                leaves[i] = std::move(left);
-                leaves.push_back(std::move(right));
-            }
-            for (auto& l : leaves) {
-                t[l.node].value = l.value * how.rate;
-                for (uint32_t i = l.from; i < l.to; i++) z[order[i]] += t[l.node].value;
-            }
-            m.trees.push_back(std::move(t));
-        }
-        return m;
+    /// The numbers are gone after that, for the learner has them in a way of its own.
+    Model teach(const How& how) {
+        Steps steps(x, how.way.size());
+        vector<float>().swap(x);
+        vector<uint32_t> rows(y.size());
+        iota(rows.begin(), rows.end(), 0);
+        return Learner(steps, how).learn(rows, y, weight);
     }
 };
 
@@ -440,8 +270,7 @@ static void decide(int step, const string& lists, const string& judged, const st
     auto fit = [&](const function<void(Examples&)>& gather) {
         Examples e;
         gather(e);
-        Learner l(e, how);
-        return l.learn(e);
+        return e.teach(how);
     };
     // What the pairs stand for depends on what is believed of them, so that is learned in turns.
     for (auto& [_, t] : all) {
@@ -589,10 +418,7 @@ static void order(const string& lists, const string& out, const Strings& folders
             for (auto& l : all)
                 for (int h = 0; h < 2; h++)
                     if (l.lang != lang && h != without(lang)) e.add(l.e[h]);
-            Learner learner(e, how);
-            // It has them in its own way now.
-            vector<float>().swap(e.x);
-            learner.learn(e).save(out + "/" + lang + ".3.txt", numbers);
+            e.teach(how).save(out + "/" + lang + ".3.txt", numbers);
         });
 }
 

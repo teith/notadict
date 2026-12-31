@@ -1072,7 +1072,7 @@ mod tests {
         s.chance = 0.1;
         told.add(&t, &s);
         assert_eq!(told.all.len(), m.all.len());
-        let close = Families::find(&t, &rows, 0.35, 0.45, 1.0, 1);
+        let close = Families::find(&t, &rows, [0.35, 0.45, 1.0, 0.0], 1);
         let o = Origins::new(&t, told, [&close, &close], 1);
         let mut side = Side::default();
         o.turn(&mut side, id("basar"));

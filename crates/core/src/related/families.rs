@@ -100,19 +100,30 @@ impl Net for Joined {
         self.to[self.at[thing] as usize..self.at[thing + 1] as usize].iter().copied()
     }
 }
-/// Words with those of their relatives that count: a bit for each by its place, for there are too many of them to be kept once more.
+/// Words with those of their relatives that count, and with those that should rather be in another family: a bit for each by its place, for
+/// there are too many of them to be kept once more.
 struct Links<'a> {
     rows: &'a Rows,
     count: Vec<AtomicU64>,
+    apart: Vec<AtomicU64>,
+    /// How much speaks against a family with two of the latter.
+    dear: f32,
 }
 impl<'a> Links<'a> {
-    fn new(rows: &'a Rows, threads: usize, counts: impl Fn(u32, u32, f32, Hints) -> bool + Sync) -> Self {
-        let links = Links { rows, count: (0..rows.len().div_ceil(64)).map(|_| AtomicU64::new(0)).collect() };
+    /// `counts`: whether a relative counts, or should be apart.
+    fn new(rows: &'a Rows, dear: f32, threads: usize, counts: impl Fn(u32, u32, f32, Hints) -> Option<bool> + Sync) -> Self {
+        let none = || (0..rows.len().div_ceil(64)).map(|_| AtomicU64::new(0)).collect::<Vec<_>>();
+        let links = Links { rows, count: none(), apart: if dear > 0.0 { none() } else { vec![] }, dear };
         share(threads, rows.words(), 256, || (), |_, w| {
             let w = w as u32;
-            for (i, _) in rows.of(w).zip(rows.hints(w)).enumerate().filter(|(_, ((c, p), h))| counts(w, *c, *p, *h)) {
+            for (i, ((c, p), h)) in rows.of(w).zip(rows.hints(w)).enumerate() {
                 let at = rows.first(w) + i;
-                links.count[at / 64].fetch_or(1 << (at % 64), Relaxed);
+                let bits = match counts(w, c, p, h) {
+                    Some(true) => &links.count,
+                    Some(false) if dear > 0.0 => &links.apart,
+                    _ => continue,
+                };
+                bits[at / 64].fetch_or(1 << (at % 64), Relaxed);
             }
         });
         links
@@ -120,7 +131,8 @@ impl<'a> Links<'a> {
 }
 impl Net for Links<'_> {
     fn near(&self, thing: usize) -> impl Iterator<Item = (u32, f32)> {
-        self.rows.counted(thing as u32, &self.count)
+        let apart = (!self.apart.is_empty()).then(|| self.rows.counted(thing as u32, &self.apart));
+        self.rows.counted(thing as u32, &self.count).chain(apart.into_iter().flatten().map(|(c, _)| (c, -self.dear)))
     }
 }
 /// The things of each group, one after another: where each begins, and all.
@@ -153,18 +165,24 @@ fn close(of: &mut [u32]) -> usize {
 impl Families {
     /// Close families, and those that hold together by what is believed alone.
     pub fn both(t: &Tongue, rows: &Rows, threads: usize) -> [Families; 2] {
-        [("tested", 1.0), ("wide", 1000.0)].map(|(name, tested)| {
-            let f = Families::find(t, rows, knob("fleast", 0.35), knob("dear", 0.45), knob(name, tested), threads);
+        [("tested", 1.0, "apart", 2.0), ("wide", 1000.0, "wideapart", 0.0)].map(|(name, tested, other, apart)| {
+            let f = Families::find(t, rows, [knob("fleast", 0.35), knob("dear", 0.45), knob(name, tested), knob(other, apart)], threads);
             done(&format!("{} families", f.len()));
             f
         })
     }
     /// `least`: how likely relatives are that count, `dear`: see [`Net::settle`]. Two that so many dictionaries (`tested`) tell of
-    /// and have nothing in common for do not hold a family together, however much they look alike.
-    pub fn find(t: &Tongue, rows: &Rows, least: f32, dear: f32, tested: f32, threads: usize) -> Families {
+    /// and have nothing in common for do not hold a family together, however much they look alike. And if it is as many as `tried`, they
+    /// hold it apart (by `apart`): everybody has "fat" and "fate", and nobody has anything in common for them, but "fatest", which
+    /// a single list has, goes with both of them, and so do "infat" and "unfated".
+    pub fn find(t: &Tongue, rows: &Rows, [least, dear, tested, apart]: [f32; 4], threads: usize) -> Families {
         let words = t.words.len();
+        let tried = knob("tried", 2.0);
         // Words first, and then families for as long as some of them go together.
-        let links = Links::new(rows, threads, |w, c, p, h| p >= least && (h.numbers()[0] > 0.0 || t.masks.weight(w, c) < tested));
+        let links = Links::new(rows, apart, threads, |w, c, p, h| {
+            let both = if h.numbers()[0] > 0.0 { 0.0 } else { t.masks.weight(w, c) };
+            if apart > 0.0 && both >= tried { Some(false) } else { (p >= least && both < tested).then_some(true) }
+        });
         let mut size = vec![1.0; words];
         let mut of = links.settle(&size, dear);
         let mut n = close(&mut of);
@@ -588,4 +606,25 @@ fn hear(families: &Families, links: &Pairs<Link>, s: &Voice, kins: &[&Kins]) -> 
     let mut counts: Vec<(u32, f32)> = counts.into_iter().collect();
     counts.sort_unstable_by_key(|x| x.0);
     (heard, counts, seen)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::family::Words, *};
+
+    #[test]
+    fn known_words_with_nothing_in_common_keep_families_apart() {
+        let all = ["fat", "fate", "fatest", "infat"];
+        let mut words = Words::default();
+        all.iter().for_each(|w| _ = words.push(&w.encode_utf16().collect::<Vec<_>>()));
+        let mut t = Tongue::new(words, vec![3, 3, 1, 1], 3, 1);
+        // Each has something of its own to say of the first two.
+        t.masks = Masks::new(4, &[(1.0, &[3]), (1.0, &[3]), (1.0, &[3])]);
+        let pairs = [(0, 1), (0, 2), (1, 2), (0, 3), (1, 3), (2, 3)].map(|(a, b)| Rows::pack(a, b, 0.7, Hints::default()));
+        let rows = Rows::new(&t, pairs.to_vec(), 10, 1);
+        let of = |apart: f32| Families::find(&t, &rows, [0.35, 0.45, 1.0, apart], 1).of;
+        assert_eq!(of(0.0), [0; 4]);
+        let two = of(2.0);
+        assert!(two[0] != two[1] && two[2..].iter().all(|f| two[..2].contains(f)), "{two:?}");
+    }
 }
