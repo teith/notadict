@@ -960,18 +960,27 @@ impl Engine {
             let ready = live.words().count >= MOST || is_bank(&info) || open.as_ref().is_some_and(|o| o.ties.is_some());
             // One damaged dictionary is no reason to show nothing of the others.
             let (shown, about, groups) = self.near(&info, &live, open.as_deref(), word).unwrap_or_default();
-            (Asked { id: info.id, to: info.meta.to, keys: [fold(word), about], shown, live, open, groups }, ready)
+            (Asked { id: info.id, from: info.meta.from, to: info.meta.to, keys: [fold(word), about], shown, live, open, groups }, ready)
         });
         let left = answers.iter().filter(|a| !a.1).count();
-        let mut answers: Vec<Asked> = answers.into_iter().map(|a| a.0).collect();
+        let answers: Vec<Asked> = answers.into_iter().map(|a| a.0).collect();
         let word = answers.iter().find_map(|a| a.shown.clone());
-        alike::without_forms(&mut answers);
-        alike::without_outvoted(&mut answers);
-        let part = |(by, words): (String, Vec<String>)| json!({ "by": by, "words": words });
-        let names = if web { shared::names_of_meanings(&answers) } else { vec![] };
-        let list = joined(answers.iter_mut().map(|a| std::mem::take(&mut a.groups)).collect());
-        let list = if web { self.with_webs(&answers, list, &names, reads) } else { list };
-        let groups: Vec<_> = list.into_iter().map(|g| json!({ "kind": g.kind, "parts": g.parts.into_iter().map(part).collect::<Vec<_>>() })).collect();
+        // "Kind" is a word of several languages, and each has relatives and meanings of its own for it.
+        let langs = if web { self.by_language(answers) } else { vec![(String::new(), answers)] };
+        let several = langs.len() > 1;
+        let mut parts: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
+        for (i, (lang, mut answers)) in langs.into_iter().enumerate() {
+            alike::without_forms(&mut answers);
+            alike::without_outvoted(&mut answers);
+            let names = if web { shared::names_of_meanings(&answers) } else { vec![] };
+            let list = joined(answers.iter_mut().map(|a| std::mem::take(&mut a.groups)).collect());
+            let list = if web { self.with_webs(&lang, i == 0, &answers, list, &names, reads) } else { list };
+            for g in list {
+                let part = |(by, words)| if several { json!({ "by": by, "lang": lang, "words": words }) } else { json!({ "by": by, "words": words }) };
+                parts.entry(ORDER.iter().position(|k| *k == g.kind).unwrap_or(ORDER.len() - 1)).or_default().extend(g.parts.into_iter().map(part));
+            }
+        }
+        let groups: Vec<_> = parts.into_iter().map(|(kind, parts)| json!({ "kind": ORDER[kind], "parts": parts })).collect();
         Ok(json!({ "word": word, "groups": groups, "left": left }))
     }
 
@@ -1016,7 +1025,8 @@ impl Engine {
 /// What one of several dictionaries answers.
 pub(super) struct Asked {
     id: String,
-    /// The language of its translations.
+    /// The languages of its words and of its translations.
+    from: String,
     to: String,
     /// The folded word, and the one that its article is about: "befinden" for "befindet".
     keys: [String; 2],

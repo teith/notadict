@@ -40,8 +40,9 @@ export async function learnRead() {
   for (const id of read) if (!ids.includes(id)) read.delete(id);
   ids.forEach((id) => read.add(id));
 }
-/** Nothing is left to do, though some dictionaries may not be ready. */
-export const over = $state({ related: false, web: false });
+/** Nothing is left to do, though some dictionaries may not be ready. `later`: what all of them know together waits for memory, and
+    `short` has the languages that there was too little for. */
+export const over = $state({ related: false, web: false, later: false, short: [] as string[] });
 const unreadable = new SvelteSet<string>();
 
 /** What the rest of the app has to say here. */
@@ -64,6 +65,8 @@ const SOON = 10;
 const QUIET = 2000;
 /** So many dictionaries that fail one after another tell that no other will do better: there is no room, or the card is gone. */
 const WRONG = 3;
+/** In ms. After so long there may be more memory. */
+const LATER = 600_000;
 
 /** Dictionaries whose related words somebody looks at, whose turn it is. */
 let turns: string[] = [];
@@ -166,7 +169,7 @@ export function refuse(id: string) {
 }
 /** Dictionaries may have come, or there is time for them. */
 export function goOn() {
-  [ahead, webAhead, over.related, over.web, wrong] = [true, true, false, false, 0];
+  [ahead, webAhead, over.related, over.web, over.later, wrong] = [true, true, false, false, false, 0];
   go();
 }
 function go() {
@@ -269,10 +272,10 @@ async function weave() {
   const step = await backend.call('weave', { again: webAgain }).catch((e) => void host?.fail(e));
   webAgain = false;
   if (step?.stage === 'web') return void Object.assign(now, { id: step.lang ?? '', part: step.done });
-  // Without memory for it there is a next time.
   webAhead = false;
-  over.web = step?.stage === 'ready';
+  Object.assign(over, { web: step?.stage === 'ready', later: step?.stage === 'later', short: step?.short ?? [] });
   if (over.web) [...read].forEach(more);
+  else if (over.later) setTimeout(() => over.later && ((webAhead = true), go()), LATER);
 }
 
 /** One step of the reading for related words, of the dictionary that somebody looks at or of any other. */

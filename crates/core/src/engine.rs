@@ -93,6 +93,8 @@ pub trait Store: Send + Sync {
     fn free(&self) -> Option<u64> {
         None
     }
+    /// Memory that was freed goes back to the system, which `free` does not see otherwise.
+    fn give_back(&self) {}
     /// Asked for only when `free` tells of too little.
     fn scratch(&self) -> std::io::Result<Arc<dyn Scratch>> {
         Err(std::io::ErrorKind::Unsupported.into())

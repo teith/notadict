@@ -8,6 +8,7 @@ use super::{
     family::{self, common, grown, is_vowel, mix, sum, turned, weighed, Map, Rules, Texts, Seen, Way, Words, AFTER, BASE, BEFORE, LONG, PART, SHORT},
     laws::{Laws, Taken},
     radicals::Radicals,
+    syllables,
     twins::Twins,
 };
 use std::{
@@ -153,14 +154,21 @@ pub fn letters(fold: &str) -> Option<Vec<u16>> {
     if fold.contains('ß') {
         return family::letters(&fold.replace('ß', "ss"));
     }
-    if fold.is_ascii() || !fold.encode_utf16().any(|c| is_sign(c) || is_jamo(c)) {
+    if fold.is_ascii() || !fold.encode_utf16().any(|c| is_sign(c) || is_jamo(c) || syllables::is_unit(c)) {
         return family::letters(fold);
+    }
+    if fold.encode_utf16().all(syllables::is_unit) {
+        return Some(fold.encode_utf16().collect()).filter(|all: &Vec<u16>| all.len() <= LONG);
     }
     let all: Vec<u16> = coded(fold).collect();
     ((SHORT..=LONG).contains(&all.len()) && fold.chars().all(|c| (c.is_alphabetic() || crate::is_letter_mark(c)) && c as u32 <= 0xffff) && !is_torn(&all)).then_some(all)
 }
-/// A headword as the webs have it: `fold`, but where a script writes letters as marks with these.
-pub fn headword<'a>(word: &str, fold: &'a str) -> Cow<'a, str> {
+/// A headword as the webs of a language have it: `fold`, but where a script writes letters as marks with these, and the syllables of
+/// Vietnamese as signs.
+pub fn headword<'a>(lang: &str, word: &str, fold: &'a str) -> Cow<'a, str> {
+    if let Some(signs) = syllables::apart(lang).then(|| syllables::signs(word)).flatten() {
+        return signs.into();
+    }
     if crate::has_letter_marks(word) { crate::fold_marks(word).into() } else { fold.into() }
 }
 /// A sign of Chinese or Korean between letters of an alphabet: "gro괞ziehen" is "großziehen" in a file that was taken for a Korean one.
@@ -202,6 +210,9 @@ pub fn coded(fold: &str) -> impl Iterator<Item = u16> + '_ {
 }
 /// The way back.
 pub fn plain(letters: &[u16]) -> String {
+    if letters.first().is_some_and(|c| syllables::is_unit(*c)) {
+        return syllables::text(letters);
+    }
     if !letters.iter().any(|c| is_sign(*c)) {
         return String::from_utf16_lossy(letters);
     }
@@ -222,6 +233,9 @@ pub fn plain(letters: &[u16]) -> String {
 /// Whether a word may be one of a language by its signs. In files that were read with a wrong encoding once, Japanese and Chinese words
 /// consist of Korean syllables, or of these and other signs together.
 pub fn fits(lang: &str, word: &[u16]) -> bool {
+    if word.iter().any(|c| syllables::is_unit(*c)) {
+        return syllables::apart(lang);
+    }
     let has = |is: fn(u16) -> bool| word.iter().any(|c| is(*c));
     let (han, korean, kana) = (has(is_han), has(|c| is_syllable(c) || is_jamo(c)), has(|c| matches!(c, 0x3040..=0x30ff)));
     // Greek, Cyrillic, Arabic and so on.
@@ -232,6 +246,11 @@ pub fn fits(lang: &str, word: &[u16]) -> bool {
         "ko" | "kor" => !other && !kana && !(han && korean),
         _ => !han && !korean && !kana,
     }
+}
+/// Whether a word is another one in the files of the dictionaries, which know neither the marks that are letters nor those of Vietnamese.
+/// `text`: what [`plain`] makes of it.
+pub fn is_marked(word: &[u16], text: &str) -> bool {
+    word.first().is_some_and(|c| syllables::is_unit(*c)) || crate::has_letter_marks(text)
 }
 /// The same of a word of a [`super::web::Web`].
 pub fn plain_text(word: &str) -> String {
@@ -1264,7 +1283,7 @@ impl Tongue {
         let marked = AtomicBool::new(false);
         let mut keys = fill(threads, self.words.len(), |w| {
             let text = self.text(w as u32);
-            if !crate::has_letter_marks(&text) {
+            if !is_marked(self.words.get(w), &text) {
                 return key(&text);
             }
             marked.store(true, Relaxed);
@@ -1357,8 +1376,58 @@ impl Tongue {
     }
 }
 
-/// Pairs of texts whose words are akin in their own language, in order.
-pub type Kins = Vec<(u64, u64, f32)>;
+/// Texts whose words are akin in their own language. Those of forty languages stay in memory while webs are made, so a pair has four
+/// bytes: it stands with the lesser one of its texts.
+#[derive(Default)]
+pub struct Kins {
+    /// All of them, in order.
+    pub texts: Vec<u64>,
+    /// Where the others of each begin.
+    from: Vec<u32>,
+    /// The place of the other one, and in the last byte how likely they are akin.
+    to: Vec<u32>,
+}
+impl Kins {
+    pub fn new(mut all: Vec<(u64, u64, f32)>) -> Kins {
+        all.iter_mut().filter(|k| k.0 > k.1).for_each(|k| *k = (k.1, k.0, k.2));
+        all.sort_unstable_by_key(|k| (k.0, k.1));
+        let mut texts: Vec<u64> = all.iter().flat_map(|k| [k.0, k.1]).collect();
+        texts.sort_unstable();
+        texts.dedup();
+        texts.shrink_to_fit();
+        // There are fewer words than that.
+        debug_assert!(texts.len() < 1 << 24);
+        let (mut from, mut to) = (Vec::with_capacity(texts.len() + 1), Vec::with_capacity(all.len()));
+        let mut rest = all.iter().peekable();
+        for text in &texts {
+            from.push(to.len() as u32);
+            while let Some(k) = rest.next_if(|k| k.0 == *text) {
+                let at = texts.binary_search(&k.1).unwrap_or_default();
+                to.push((at as u32) << 8 | (k.2 * 255.0).round() as u32);
+            }
+        }
+        from.push(to.len() as u32);
+        Kins { texts, from, to }
+    }
+    pub fn len(&self) -> usize {
+        self.to.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.to.is_empty()
+    }
+    fn others(&self, at: usize) -> impl Iterator<Item = (u64, f32)> + '_ {
+        self.to[self.from[at] as usize..self.from[at + 1] as usize].iter().map(|x| (self.texts[(x >> 8) as usize], (x & 255) as f32 / 255.0))
+    }
+    /// Each text with those that it is akin to.
+    pub fn runs(&self) -> impl Iterator<Item = (u64, impl Iterator<Item = (u64, f32)> + '_)> + '_ {
+        (0..self.texts.len()).filter(|i| self.from[*i] < self.from[i + 1]).map(|i| (self.texts[i], self.others(i)))
+    }
+    /// How likely two of them are akin.
+    pub fn get(&self, a: u64, b: u64) -> f32 {
+        let at = self.texts.binary_search(&a.min(b)).ok();
+        at.and_then(|i| self.others(i).find(|o| o.0 == a.max(b))).map_or(0.0, |o| o.1)
+    }
+}
 
 /// What one dictionary has for a pair of words, in tenths.
 #[derive(Clone, Copy)]
@@ -1390,19 +1459,19 @@ pub fn hints(t: &Tongue, s: &Voice, number: usize, kins: &[&Kins], among: &Range
         }
     }
     let (mut one, mut other) = (Vec::new(), Vec::new());
-    for run in kins.iter().flat_map(|k| k.chunk_by(|a, b| a.0 == b.0)) {
-        s.group(run[0].0, &mut one);
+    for (text, others) in kins.iter().flat_map(|k| k.runs()) {
+        s.group(text, &mut one);
         if one.is_empty() || one.len() > beside {
             continue;
         }
-        for (_, text, likely) in run {
-            s.group(*text, &mut other);
+        for (text, likely) in others {
+            s.group(text, &mut other);
             let rare = (s.n / (one.len() + other.len()) as f32).ln() * likely;
             if other.is_empty() || other.len() > beside || rare < 1.0 {
                 continue;
             }
             for a in one.iter().filter(|a| other.binary_search(a).is_err()) {
-                all.extend(other.iter().filter(|b| near(*a, **b) && one.binary_search(b).is_err()).map(|b| (pair(*a, *b), rare, *likely)));
+                all.extend(other.iter().filter(|b| near(*a, **b) && one.binary_search(b).is_err()).map(|b| (pair(*a, *b), rare, likely)));
             }
         }
     }

@@ -25,12 +25,6 @@ struct Reason {
     many: usize,
 }
 
-/// How likely the words of two texts are akin in their own language.
-fn kin(kins: &[(u64, u64, f32)], a: u64, b: u64) -> f32 {
-    let key = (a.min(b), a.max(b));
-    kins.binary_search_by(|k| (k.0, k.1).cmp(&key)).map_or(0.0, |i| kins[i].2)
-}
-
 impl Engine {
     /// `pairs`: a word that is asked for and one of its list. Lines with both, a language, what stands for the first one
     /// and for the second one there, and how many dictionaries say so. What says the most comes first.
@@ -62,12 +56,12 @@ impl Engine {
             let mut all = Vec::new();
             for (l, name) in names.iter().enumerate() {
                 let (Some(one), Some(other)) = (called.get(&(w, l)), called.get(&(c, l))) else { continue };
-                let kins = akin.get(*name).map_or(&[][..], |a| &a.said[..]);
+                let kins = akin.get(*name).map(|a| &a.said);
                 // The best one of each kind.
                 let mut best: [Option<Reason>; 2] = [None, None];
                 for (x, y) in one.iter().flat_map(|x| other.iter().map(move |y| (x, y))) {
                     let same = x.text == y.text;
-                    let part = if same { 1.0 } else { kin(kins, x.text, y.text) };
+                    let part = if same { 1.0 } else { kins.map_or(0.0, |k| k.get(x.text, y.text)) };
                     let many = x.many.min(y.many);
                     let much = part * x.rare.min(y.rare) * (1.0 + (many as f32).ln());
                     let best = &mut best[same as usize];

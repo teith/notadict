@@ -4,7 +4,7 @@ use dict_core::{Engine, Error, Look, ReadAt, Result, Source, Store, Vfs};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeSet, HashMap},
-    sync::{atomic::{AtomicBool, Ordering::Relaxed}, Arc, Mutex},
+    sync::{atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, Arc, Mutex},
 };
 
 /// Files and caches in memory.
@@ -1240,6 +1240,132 @@ fn one_web_of_all_dictionaries() {
         assert!(left < 9);
     }
     assert_eq!(left, 5);
+}
+
+/// A phone that tells how much memory it has left. With none told there is as much as anybody wants.
+struct Phone(Mem, AtomicU64);
+impl Store for Phone {
+    fn get(&self, name: &str) -> Option<Source> {
+        self.0.get(name)
+    }
+    fn put(&self, name: &str, data: &[u8]) -> Result<()> {
+        self.0.put(name, data)
+    }
+    fn remove(&self, name: &str) {
+        self.0.remove(name)
+    }
+    fn names(&self) -> Vec<String> {
+        self.0.names()
+    }
+    fn free(&self) -> Option<u64> {
+        Some(self.1.load(Relaxed)).filter(|n| *n > 0)
+    }
+    fn scratch(&self) -> std::io::Result<Arc<dyn dict_core::Scratch>> {
+        Ok(Arc::new(tempfile::tempfile()?))
+    }
+}
+/// Many roots with four beginnings and an ending, each word with a meaning of its own and one that the root has.
+fn made_up(from: &str, starts: [&str; 4], ending: &str) -> String {
+    let roots = "bl br d f fl g gr h k kl kr l m n p pf r s schl schn schr st str t tr w z".split(' ').flat_map(|a| "acht eld ing ock und ehr irb olf ust att".split(' ').map(move |b| format!("{a}{b}")));
+    let words = roots.enumerate().flat_map(|(i, root)| starts.iter().enumerate().map(|(j, start)| format!("{start}{root}{ending}\n\t[m1]1) [trn]meaning{i}x{j}[/trn][/m]\n\t[m1]2) [trn]other{i}[/trn][/m]\n")).collect::<Vec<_>>());
+    dsl(from, "English", &words.collect::<String>())
+}
+fn prepared(engine: &Engine) -> Vec<Value> {
+    let ids: Vec<Value> = engine.call("refresh", &Value::Null).unwrap().as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+    for id in &ids {
+        engine.call("index", &json!({ "id": id })).unwrap();
+        while engine.call("relate", &json!({ "id": id })).unwrap()["stage"] != "ready" {}
+    }
+    ids
+}
+fn woven(engine: &Engine) -> Value {
+    loop {
+        let step = engine.call("weave", &json!({})).unwrap();
+        if step["stage"] != "web" {
+            return step;
+        }
+    }
+}
+
+/// A language that there is too little memory for keeps no other one from its web, and gets its own as soon as there is more.
+#[test]
+fn webs_within_the_memory() {
+    let files = Mem::default();
+    for name in ["a.dsl", "b.dsl"] {
+        files.put(name, made_up("German", ["", "be", "ver", "aus"], "en").as_bytes()).unwrap();
+        // These words are few.
+        let latin = made_up("Latin", ["", "re", "con", "de"], "are");
+        let [head, body] = [0, 1].map(|i| latin.split("\n\n").nth(i).unwrap());
+        let some: String = body.split_inclusive("[/m]\n").take(800).collect();
+        files.put(&name.replace('.', "-la."), format!("{head}\n\n{some}").as_bytes()).unwrap();
+    }
+    let store = Arc::new(Phone(Mem::default(), AtomicU64::new(0)));
+    let engine = Engine::new(Arc::new(files), store.clone());
+    prepared(&engine);
+    let webs = || ["de", "la"].map(|l| store.get(&format!("web-{l}.web")).is_some());
+    let rest = 400 << 20;
+    store.1.store(rest, Relaxed);
+    assert_eq!((&woven(&engine)["stage"], webs()), (&json!("later"), [false; 2]));
+    store.1.store(rest + (400 << 10), Relaxed);
+    let some = woven(&engine);
+    assert_eq!((&some["stage"], &some["short"], webs()), (&json!("ready"), &json!(["de"]), [false, true]));
+    // As long as there is no more it is not even tried.
+    assert_eq!(engine.call("weave", &json!({})).unwrap(), some);
+    store.1.store(rest + (9 << 20), Relaxed);
+    let all = woven(&engine);
+    assert_eq!((&all["stage"], &all["short"], webs()), (&json!("ready"), &json!([]), [true; 2]));
+}
+
+/// Of a dictionary that does not say its language and that no other one can tell it of a web is made too. It goes when one comes that knows.
+#[test]
+fn a_web_of_a_language_nobody_can_name() {
+    let text = made_up("German", ["", "be", "ver", "aus"], "en");
+    let files = Mem::default();
+    files.put("a.dsl", text.replace("#INDEX_LANGUAGE \"German\"", "#INDEX_LANGUAGE \"\"").as_bytes()).unwrap();
+    let (files, store) = (Arc::new(files), Arc::new(Mem::default()));
+    let engine = Engine::new(files.clone(), store.clone());
+    let ids = prepared(&engine);
+    let webs = || store.names().into_iter().filter(|n| n.starts_with("web-")).collect::<Vec<_>>();
+    let ask = || {
+        let all = engine.call("related_all", &json!({ "of": [{ "id": ids[0], "word": "blachten" }], "web": true })).unwrap();
+        all["groups"].as_array().unwrap().iter().filter(|g| g["kind"] == "family").flat_map(|g| g["parts"].as_array().unwrap()).flat_map(|p| p["words"].as_array().unwrap()).any(|w| w == "beblachten")
+    };
+    let step = woven(&engine);
+    assert_eq!((&step["stage"], &step["short"]), (&json!("ready"), &json!([])));
+    assert_eq!(webs(), [format!("web-x_{}.web", ids[0].as_str().unwrap())]);
+    assert!(ask());
+    files.put("b.dsl", text.as_bytes()).unwrap();
+    prepared(&engine);
+    woven(&engine);
+    assert_eq!(webs(), ["web-de.web"]);
+    assert!(ask());
+}
+
+/// "Blachten" is a word of two languages, and each has relatives of its own for it.
+#[test]
+fn a_word_of_several_languages() {
+    let files = Mem::default();
+    for name in ["a", "b"] {
+        files.put(&format!("{name}-de.dsl"), made_up("German", ["", "be", "ver", "aus"], "en").as_bytes()).unwrap();
+        files.put(&format!("{name}-da.dsl"), made_up("Danish", ["", "be", "for", "ud"], "en").as_bytes()).unwrap();
+    }
+    files.put("c-de.dsl", made_up("German", ["", "be", "ver", "aus"], "en").as_bytes()).unwrap();
+    let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+    prepared(&engine);
+    woven(&engine);
+    let ask = |word: &str| {
+        let found = engine.call("lookup", &json!({ "word": word })).unwrap();
+        let of: Vec<Value> = found["dicts"].as_array().unwrap().iter().map(|d| json!({ "id": d["id"], "word": word })).collect();
+        let all = engine.call("related_all", &json!({ "of": of, "web": true })).unwrap();
+        let family = all["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "family").unwrap();
+        family["parts"].as_array().unwrap().iter().filter(|p| p["by"] == "").map(|p| {
+            let words: BTreeSet<String> = p["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).filter(|w| w.ends_with("blachten")).collect();
+            (p["lang"].as_str().unwrap_or("-").to_string(), words.into_iter().collect::<Vec<_>>().join(" "))
+        }).collect::<Vec<_>>()
+    };
+    let of = |lang: &str, words: &str| (lang.to_string(), words.to_string());
+    assert_eq!(ask("blachten"), [of("de", "ausblachten beblachten verblachten"), of("da", "beblachten forblachten udblachten")]);
+    assert_eq!(ask("verblachten"), [of("-", "ausblachten beblachten blachten")]);
 }
 
 /// "Beblachten (1)" and "beblachten (2)" are one word for the web, and it stands in the list once, as a dictionary has it.

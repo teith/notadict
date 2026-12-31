@@ -567,13 +567,13 @@ fn hear(families: &Families, links: &Pairs<Link>, s: &Voice, kins: &[&Kins]) -> 
         out.sort_unstable();
         out.dedup();
     };
-    for run in kins.iter().flat_map(|k| k.chunk_by(|a, b| a.0 == b.0)) {
-        group(run[0].0, &mut one);
+    for (text, others) in kins.iter().flat_map(|k| k.runs()) {
+        group(text, &mut one);
         if one.is_empty() || one.len() > crowd {
             continue;
         }
-        for (_, text, likely) in run {
-            group(*text, &mut other);
+        for (text, likely) in others {
+            group(text, &mut other);
             let rare = (n / (one.len() + other.len()) as f32).ln() * likely;
             if other.is_empty() || other.len() > crowd || rare < 1.0 {
                 continue;

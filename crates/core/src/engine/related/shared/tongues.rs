@@ -26,6 +26,13 @@ const HOLDS: [f32; 2] = [0.1, 0.25];
 /// has at least this part of its words from the one that it gets.
 const TWO: f32 = 0.85;
 const HEARD: f32 = 0.3;
+/// Where no dictionary of a language is there, its words are those that others translate to. This part of them is among the headwords of a
+/// dictionary of it, for the rest are phrases, and of no other language are half as many.
+const SPOKEN: f32 = 0.3;
+/// Two dictionaries whose language nobody tells are of the same one if the lesser has this part of its words from the larger.
+const SAME: f32 = 0.3;
+/// With fewer words a dictionary of an unknown language gets no web.
+const LEAST: u32 = 1000;
 
 /// What words others know: a key, the language, and how many dictionaries have it.
 struct Known {
@@ -249,6 +256,47 @@ impl Engine {
         said.resize(dicts.len(), vec![]);
         self.names_of(dicts, &words, &said, &mut both, &more, false, threads);
         self.many(dicts, &words, &both, &more, threads);
+        self.unnamed(dicts, threads);
+    }
+    /// A web needs no name of its language: what nobody can tell gets one of its own. Dictionaries that have many words in common share it.
+    fn unnamed(&self, dicts: &mut [Of], threads: usize) {
+        let open: Vec<usize> = (0..dicts.len()).filter(|i| dicts[*i].from.is_empty() && dicts[*i].live.words().count >= LEAST).collect();
+        let words = each(threads, open.len(), |i| {
+            // The keys of its words, and how many words have signs of Chinese, Japanese and Korean.
+            let (mut keys, mut signs, mut all) = (Vec::new(), [0usize; 3], 0);
+            let _ = dicts[open[i]].live.words().walk(0, |_, e| {
+                keys.extend(key(e.fold).filter(|k| k % PART == 0));
+                let has = |is: fn(char) -> bool| e.word.chars().any(is) as usize;
+                let some = [has(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), has(|c| ('\u{3040}'..='\u{30ff}').contains(&c)), has(|c| ('\u{ac00}'..='\u{d7a3}').contains(&c))];
+                signs.iter_mut().zip(some).for_each(|(s, n)| *s += n);
+                all += 1;
+                true
+            });
+            let lang = match signs {
+                [_, kana, _] if kana * 10 > all => "ja",
+                [_, _, korean] if korean * 2 > all => "ko",
+                [han, ..] if han * 2 > all => "zh",
+                _ => "",
+            };
+            (once(keys), lang)
+        });
+        let mut by: Vec<usize> = (0..open.len()).collect();
+        by.sort_by_key(|i| std::cmp::Reverse(words[*i].0.len()));
+        let mut first: Vec<usize> = Vec::new();
+        for i in by {
+            let (keys, lang) = &words[i];
+            let like = first.iter().copied().find(|f| shared(keys, &words[*f].0) as f32 >= SAME * keys.len() as f32);
+            let lang = match like {
+                _ if !lang.is_empty() => lang.to_string(),
+                Some(f) => dicts[open[f]].from.clone(),
+                None => format!("{OWN}{}", dicts[open[i]].info.id),
+            };
+            if like.is_none() {
+                first.push(i);
+            }
+            dicts[open[i]].from = lang;
+        }
+        done(&format!("{} dictionaries of unknown languages have webs of their own", open.len()));
     }
 
     /// Puts down the languages that were not known, as long as some are found. `more`: words of parts of dictionaries.
@@ -259,6 +307,14 @@ impl Engine {
         let [mut found, mut right, mut wrong] = [0; 3];
         loop {
             let known = known_of(&names, dicts, words, both, more);
+            // What others translate to, in languages that no dictionary explains.
+            let mut spoken: Vec<Vec<u64>> = vec![vec![]; names.len()];
+            if dicts.iter().any(|d| d.from.is_empty()) {
+                for (d, said) in dicts.iter().zip(said).filter(|d| !d.0.to.is_empty()) {
+                    number(&d.to).filter(|l| known.many[*l] == 0).into_iter().for_each(|l| spoken[l].extend(said));
+                }
+                spoken.iter_mut().for_each(|s| *s = once(std::mem::take(s)));
+            }
             let told: Vec<Option<(usize, Option<usize>)>> = each(threads, dicts.len(), |i| {
                 let (d, keys) = (&dicts[i], &words[i]);
                 if keys.len() < 20 || !(all || d.from.is_empty()) {
@@ -279,9 +335,15 @@ impl Engine {
                     return Some((one, None));
                 }
                 // Half of its words are known, or it has half of all that are known of a language with few dictionaries.
-                let (first, found, next) = best(&votes, None, 0)?;
-                let enough = found * 2 >= keys.len() || known.sizes[first] >= SOME && found * 2 >= known.sizes[first] && found >= 2 * next;
-                enough.then_some((first, None))
+                let (first, found, next) = best(&votes, None, 0).unwrap_or_default();
+                let enough = found * 2 >= keys.len().max(1) || known.sizes.get(first).is_some_and(|s| *s >= SOME) && found * 2 >= known.sizes[first] && found >= 2 * next;
+                if enough {
+                    return Some((first, None));
+                }
+                let mut heard: Vec<(f32, usize)> = spoken.iter().map(|s| if s.len() < SOME { 0.0 } else { shared(keys, s) as f32 / s.len() as f32 }).zip(0..).collect();
+                heard.sort_by(|a, b| b.0.total_cmp(&a.0));
+                let sure = heard.first().is_some_and(|h| h.0 >= SPOKEN && heard.get(1).is_none_or(|n| n.0 * 2.0 < h.0));
+                sure.then(|| (heard[0].1, None))
             });
             let before = found;
             for ((d, told), both) in dicts.iter_mut().zip(told).zip(&mut *both) {

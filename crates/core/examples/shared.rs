@@ -64,6 +64,11 @@ impl Store for Dir {
     fn remove(&self, name: &str) {
         let _ = std::fs::remove_file(self.0.join(name));
     }
+    /// `FREE=900` makes a phone of it that has so many MB for us.
+    fn free(&self) -> Option<u64> {
+        let all = std::env::var("FREE").ok()?.parse::<u64>().ok()? << 20;
+        Some(all.saturating_sub(NOW.load(Ordering::Relaxed) as u64))
+    }
 }
 
 /// Counts the memory that is taken: how much there is now, and the most there was since the last look.
@@ -487,7 +492,7 @@ fn weave(dir: &str, cache: &str, words: &[&str], make: bool) {
         for g in all["groups"].as_array().into_iter().flatten().filter(|g| web || ["near", "same", "family"].iter().any(|k| g["kind"] == *k)) {
             for p in g["parts"].as_array().unwrap() {
                 let words: Vec<&str> = p["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap()).collect();
-                println!("  {} [{}] {}: {}", g["kind"].as_str().unwrap(), p["by"].as_str().unwrap(), words.len(), words[..words.len().min(30)].join(", "));
+                println!("  {} {}[{}] {}: {}", g["kind"].as_str().unwrap(), p["lang"].as_str().unwrap_or(""), p["by"].as_str().unwrap(), words.len(), words[..words.len().min(30)].join(", "));
                 if web && g["kind"] == "family" {
                     why(word, &of, &words[..words.len().min(12)]);
                 }
@@ -531,7 +536,7 @@ fn shown(dir: &str, cache: &str, words: &str, out: &Path) {
     let text = std::fs::read_to_string(words).unwrap();
     let asked: Vec<(&str, &str)> = text.lines().filter_map(|l| l.split_once('\t')).map(|(l, w)| (l, w.split('\t').next().unwrap())).collect();
     let (next, to) = (AtomicUsize::new(0), Mutex::new(BufWriter::new(File::create(out).unwrap())));
-    let key = |w: &str| shared::letters(&dict_core::fold_marks(w)).map_or_else(|| dict_core::fold(w), |l| shared::plain_text(&String::from_utf16_lossy(&l)));
+    let key = |lang: &str, w: &str| shared::letters(&shared::headword(lang, w, &dict_core::fold_marks(w))).map_or_else(|| dict_core::fold(w), |l| shared::plain_text(&String::from_utf16_lossy(&l)));
     std::thread::scope(|s| {
         for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
             s.spawn(|| {
@@ -556,13 +561,13 @@ fn shown(dir: &str, cache: &str, words: &str, out: &Path) {
                                         likely = call(&e, "related_why", json!({ "of": of, "words": words[i..].iter().take(60).collect::<Vec<_>>(), "meaning": true }));
                                     }
                                     let p = likely[w]["likely"].as_f64().unwrap_or(-1.0);
-                                    lines += &format!("{lang}\t{}\t{}\t{p:.3}\t{place}\t{i}\t{w}\n", key(word), key(w));
+                                    lines += &format!("{lang}\t{}\t{}\t{p:.3}\t{place}\t{i}\t{w}\n", key(lang, word), key(lang, w));
                                 }
                             }
                         }
                     }
                     if lines.is_empty() {
-                        lines = format!("{lang}\t{}\t\t-1\tnone\t0\t{} dictionaries\n", key(word), of.len());
+                        lines = format!("{lang}\t{}\t\t-1\tnone\t0\t{} dictionaries\n", key(lang, word), of.len());
                     }
                     to.lock().unwrap().write_all(lines.as_bytes()).unwrap();
                 }
@@ -613,7 +618,7 @@ fn near(file: &str, models: &str, words: &[&str]) {
         let since = Instant::now();
         let key = dict_core::fold(word);
         let marks = twins::marks(word, &key.encode_utf16().collect::<Vec<_>>());
-        let key = shared::headword(word, &key);
+        let key = shared::headword(if file.ends_with("-vi.web") { "vi" } else { "" }, word, &key);
         let row = web.near(&key, marks, &two, three.as_ref(), 0.25);
         let took = since.elapsed();
         let under = |forms: &[String]| if forms.is_empty() { String::new() } else { format!(" ({})", forms.join(" ")) };

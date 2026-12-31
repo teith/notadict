@@ -11,14 +11,19 @@ use std::collections::{BTreeMap, VecDeque};
 /// What is known of the webs, as JSON.
 const NOTES: &str = "webs.json";
 /// Webs of another version are made anew. Nothing has to be read again for that.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 /// When the app has gone away so many times at the same piece of work, that is left out until something new comes.
 const TRIES: u32 = 5;
 /// So many words are looked at in one step, and so many where memory is short.
 const SOME: [usize; 2] = [60_000, 20_000];
-/// In bytes. With less than the first one nothing is begun and what was begun is given up, so that the system does not close
-/// the app, and with less than the second one memory is short.
-const FREE: [u64; 2] = [400 << 20, 1500 << 20];
+/// In bytes. The first one stays free, so that the system does not close the app, and with less than the second one memory is short. With
+/// less than the third one a step that goes on is given up.
+const FREE: [u64; 3] = [400 << 20, 1500 << 20, 200 << 20];
+/// What a language takes at most while its web is made, in bytes: for each word, for each fact, and for each pair of words that
+/// dictionaries link. Then the same where others only learn from it. Measured with 287 dictionaries, see docs/SHARED.md.
+const TAKES: [[u64; 3]; 2] = [[510, 45, 0], [60, 20, 30]];
+/// The same before it is read: for each word with an article, and for each byte of what a dictionary says.
+const GUESS: [[u64; 2]; 2] = [[250, 8], [60, 4]];
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Lang {
@@ -38,6 +43,8 @@ pub(super) struct Notes {
     /// The piece of work that was begun last and how many times, and those that are left out.
     at: (String, u32),
     skip: BTreeSet<String>,
+    /// Languages that there was too little memory for, and how much they need.
+    short: BTreeMap<String, u64>,
 }
 impl Notes {
     /// Languages with a web that some of these dictionaries have words of, with the most of them first, and how many.
@@ -131,6 +138,14 @@ impl Engine {
         }
         webs.last().map(|w| w.1.clone())
     }
+    /// How much memory webs may take now. None where nobody has to care.
+    pub(super) fn spare(&self) -> Option<u64> {
+        self.store.free().map(|free| free.saturating_sub(FREE[0]))
+    }
+    /// Whether a step that takes much has to stop.
+    pub(super) fn tight(&self) -> bool {
+        self.store.free().is_some_and(|free| free < FREE[2])
+    }
     fn web_files(&self) -> Vec<String> {
         self.store.names().into_iter().filter(|n| n.starts_with("web-") && n.ends_with(".web")).collect()
     }
@@ -175,28 +190,43 @@ impl Engine {
         let answer = |w: &Work| {
             let part = w.now.as_ref().map_or(0.0, |n| (n.at + 1 + (n.parts + 1) * n.first.is_some() as usize) as f64 / (2 * n.parts + 3) as f64)
                 + w.book.as_ref().map_or(0.0, |(_, b)| BOOK * b.part());
-            let lang = w.now.as_ref().map(|n| &n.lang).or(w.first.front()).or(w.langs.front());
+            let lang = w.now.as_ref().map(|n| &n.lang).or(w.first.front()).or(w.langs.front()).filter(|l| !l.starts_with(OWN));
             json!({ "stage": "web", "done": ((w.done + part) / w.all).min(0.99), "lang": lang })
         };
-        let short = self.store.free().map(|free| FREE.map(|least| free < least));
-        if short.is_some_and(|s| s[0]) && work.is_some() {
-            // The webs that are done stay.
-            *work = None;
-            return Ok(json!({ "stage": "later", "done": 0 }));
+        let ready = || {
+            let notes = self.notes();
+            json!({ "stage": "ready", "done": 1, "short": notes.short.keys().chain(notes.skip.iter().filter(|s| notes.langs.contains_key(*s))).filter(|l| !l.starts_with(OWN)).collect::<BTreeSet<_>>() })
+        };
+        let later = || Ok(json!({ "stage": "later", "done": 0 }));
+        let mut room = self.spare();
+        if room == Some(0) {
+            self.store.give_back();
+            room = self.spare();
         }
         let Some(w) = &mut *work else {
-            if names.is_subset(&self.notes().seen) {
-                return Ok(json!({ "stage": "ready", "done": 1 }));
+            let notes = self.notes();
+            if names.is_subset(&notes.seen) && !notes.short.values().any(|need| fits(*need, room)) {
+                return Ok(ready());
             }
-            if short.is_some_and(|s| s[0]) {
-                return Ok(json!({ "stage": "later", "done": 0 }));
+            if room == Some(0) {
+                return later();
             }
-            let new = self.weave_begin(active, names)?;
+            let new = self.weave_begin(active, names, room)?;
             let told = answer(&new);
             *work = Some(Box::new(new));
             return Ok(told);
         };
-        match self.weave_on(w, short.is_some_and(|s| s[1])) {
+        if room == Some(0) {
+            // One language less may be enough. The webs that are done stay.
+            let Some(now) = w.now.take() else {
+                *work = None;
+                self.store.give_back();
+                return later();
+            };
+            self.gives_up(w, &now.lang, takes(&now.ready, true))?;
+            return Ok(answer(w));
+        }
+        match self.weave_on(w, room.is_some_and(|r| r + FREE[0] < FREE[1])) {
             Ok(true) => {
                 let told = answer(w);
                 Ok(told)
@@ -204,12 +234,84 @@ impl Engine {
             other => {
                 // Everything is there, or it cannot go on.
                 *work = None;
-                other.map(|_| json!({ "stage": "ready", "done": 1 }))
+                self.store.give_back();
+                other.map(|_| ready())
             }
         }
     }
+    /// A language that there is too little memory for. An old web is better than none.
+    fn gives_up(&self, w: &mut Work, lang: &str, need: u64) -> Result<()> {
+        self.store.give_back();
+        let (made, before) = (self.notes().langs.get(lang).is_some_and(|l| l.made), self.notes().short.get(lang).copied());
+        self.woven(w, lang, made)?;
+        // It was not enough for it the last time either.
+        self.note(|n| _ = n.short.insert(lang.into(), need.max(before.unwrap_or(0) / 2 * 3)))?;
+        w.done += 2.0;
+        Ok(())
+    }
 
-    fn weave_begin(&self, active: Vec<(Info, Arc<Live>)>, names: BTreeSet<String>) -> Result<Work> {
+    /// What is known of a language out of as many of its dictionaries as there is memory for, those first that have the most to say. An
+    /// error is how much memory it needs, or 0 if there are too few words.
+    fn as_fits(&self, dicts: &[Of], lang: &str, akin: &Akins, whole: bool, threads: usize) -> std::result::Result<Ready, u64> {
+        let Some(room) = self.spare() else { return self.prepare(dicts, lang, akin, whole, threads).ok_or(0) };
+        // The app has gone away in the middle of it: it took too much, or too long. With half of the room it takes less of both.
+        let room = room >> self.notes().at.1.saturating_sub(1).min(8);
+        let mut all: Vec<(u64, u64, &Of)> = dicts.iter().filter(|d| d.from == lang || d.to == lang).map(|d| {
+            let size = |kind: &str| self.store.size(&Self::cache_name(&d.info, kind));
+            let texts = Some(size("says")).filter(|s| *s > 0).unwrap_or_else(|| (0..).map(|i| size(&format!("ties{i}"))).take_while(|s| *s > 0).sum());
+            let words = if d.from == lang { self.open_files(&d.info, &d.live).map_or(0, |o| o.count as u64) } else { 0 };
+            let [word, byte] = GUESS[!whole as usize];
+            (texts, words * word + texts * byte, d)
+        }).collect();
+        all.sort_by_key(|a| std::cmp::Reverse(a.0));
+        // The next one of the same other language has less to add.
+        let mut many: HashMap<&str, u64> = HashMap::new();
+        for (worth, _, d) in &mut all {
+            let n = many.entry(if d.from == lang { &d.to } else { &d.from }).or_default();
+            *n += 1;
+            *worth /= *n;
+        }
+        all.sort_by_key(|a| std::cmp::Reverse(a.0));
+        // How much more or less it takes than it seemed, and the most that has turned out to fit.
+        let (mut more, mut best): (f64, Option<(u64, Vec<bool>)>) = (1.0, None);
+        for last in [false, false, false, true] {
+            let (mut rest, mut some) = (room as f64 / more, vec![false; all.len()]);
+            // The words are those of its own dictionaries, so most of the room is for them.
+            for (own, keep) in [(true, 0.3 * rest), (false, 0.0), (true, 0.0)] {
+                for (a, there) in all.iter().zip(&mut some).filter(|(a, there)| !**there && (a.2.from == lang) == own) {
+                    *there = a.1 as f64 <= rest - keep;
+                    rest -= if *there { a.1 as f64 } else { 0.0 };
+                }
+            }
+            if let Some(b) = best.take_if(|_| last) {
+                some = b.1;
+            }
+            let again = best.as_ref().is_some_and(|b| b.1 == some);
+            let of: Vec<Of> = all.iter().zip(&some).filter(|a| *a.1).map(|a| a.0.2.clone()).collect();
+            let guess: u64 = all.iter().zip(&some).filter(|a| *a.1).map(|a| a.0.1).sum();
+            if !of.iter().any(|d| d.from == lang) {
+                break;
+            }
+            let Some(r) = self.prepare(&of, lang, akin, whole, threads) else {
+                if of.len() == all.len() { return Err(0) } else { break }
+            };
+            let need = takes(&r, whole);
+            done(&format!("{lang}: {} of {} dictionaries need {} MB, there are {}", of.len(), all.len(), need >> 20, room >> 20));
+            if need <= room && (last || again || of.len() == all.len() || need * 2 >= room) {
+                return Ok(r);
+            }
+            drop(r);
+            self.store.give_back();
+            if need <= room && best.as_ref().is_none_or(|b| need > b.0) {
+                best = Some((need, some));
+            }
+            more = if need > room { 1.1 } else { 1.0 } * need as f64 / guess.max(1) as f64;
+        }
+        let least = all.iter().filter(|a| a.2.from == lang).map(|a| a.1).min().unwrap_or(0);
+        Err(((least as f64 * more) as u64).max(room + 1))
+    }
+
+    fn weave_begin(&self, active: Vec<(Info, Arc<Live>)>, names: BTreeSet<String>, room: Option<u64>) -> Result<Work> {
         let of = |(info, live): (Info, Arc<Live>)| {
             let (from, to) = (info.meta.from.clone(), info.meta.to.clone());
             Of { told: from.is_empty(), info, live, from, to, weight: 1.0, shift: 0, only: None }
@@ -225,7 +327,8 @@ impl Engine {
         let all: BTreeSet<&str> = dicts.iter().map(|d| &d.from[..]).filter(|l| !l.is_empty()).collect();
         for lang in all {
             let old = notes.langs.get(lang);
-            if !with(&dicts, lang).with.iter().all(|d| old.is_some_and(|o| o.with.contains(d))) {
+            let more = notes.short.get(lang).is_some_and(|need| fits(*need, room));
+            if more || !with(&dicts, lang).with.iter().all(|d| old.is_some_and(|o| o.with.contains(d))) {
                 need.push((dicts.iter().filter(|d| d.from == lang).count(), lang.to_string()));
             }
         }
@@ -277,18 +380,26 @@ impl Engine {
             }
             let Some(now) = w.now.take() else { return Ok(true) };
             let told = self.told_by(&w.dicts, &now.lang, &now.ready.tongue);
-            let file = self.file(&now.ready, &now.lang, &w.akin, &w.dicts, &rows, told, six, threads);
+            let Some(file) = self.file(&now.ready, &now.lang, &w.akin, &rows, told, six, threads) else {
+                let need = takes(&now.ready, true);
+                drop((now.ready, rows));
+                self.gives_up(w, &now.lang, need)?;
+                return Ok(true);
+            };
             self.store.put(&name_of(&now.lang), &file)?;
             self.woven(w, &now.lang, true)?;
             w.done += 2.0;
+            drop((now.ready, rows, file));
+            self.store.give_back();
             return Ok(true);
         }
         if let Some(lang) = w.first.pop_front() {
             if self.begins(&format!("{lang} for others"))? {
-                if let Some(r) = self.prepare(&w.dicts, &lang, &Akins::new(), false, threads) {
+                if let Ok(r) = self.as_fits(&w.dicts, &lang, &Akins::new(), false, threads) {
                     let akin = self.akin(&r, threads);
                     w.akin.insert(lang, akin);
                 }
+                self.store.give_back();
             }
             w.done += 1.0;
             return Ok(true);
@@ -318,13 +429,14 @@ impl Engine {
             return Ok(true);
         }
         if let Some(lang) = w.langs.pop_front() {
-            let ready = if self.begins(&lang)? { self.prepare(&w.dicts, &lang, &w.akin, true, threads) } else { None };
+            let ready = if self.begins(&lang)? { self.as_fits(&w.dicts, &lang, &w.akin, true, threads) } else { Err(0) };
             match ready {
-                Some(ready) => {
+                Ok(ready) => {
                     let parts = ready.tongue.words.len().div_ceil(SOME[short as usize]).clamp(1, 64);
                     w.now = Some(Now { lang, ready, parts, at: 0, pairs: vec![], first: None });
                 }
-                None => {
+                Err(need) if need > 0 => self.gives_up(w, &lang, need)?,
+                Err(_) => {
                     // An old one is better than none.
                     let made = self.notes().skip.contains(&lang) && self.notes().langs.get(&lang).is_some_and(|l| l.made);
                     self.woven(w, &lang, made)?;
@@ -333,8 +445,13 @@ impl Engine {
             }
             return Ok(true);
         }
+        // A language that all of its dictionaries have left, for now it is known which one they are of.
+        let gone = |l: &Lang| !l.own.is_empty() && l.own.iter().all(|id| w.dicts.iter().any(|d| d.info.id == *id));
+        let gone: Vec<String> = self.notes().langs.iter().filter(|(name, l)| w.dicts.iter().all(|d| d.from != **name) && gone(l)).map(|l| l.0.clone()).collect();
+        gone.iter().for_each(|lang| self.store.remove(&name_of(lang)));
         let names = std::mem::take(&mut w.names);
         self.note(|n| {
+            gone.iter().for_each(|lang| _ = (n.langs.remove(lang), n.short.remove(lang)));
             n.seen.extend(names);
             n.at = Default::default();
         })?;
@@ -347,6 +464,7 @@ impl Engine {
             let old = n.langs.insert(lang.into(), new.clone()).unwrap_or_default();
             // When one that was off meanwhile comes back, this web lacks it.
             old.with.difference(&new.with).for_each(|d| _ = n.seen.remove(d));
+            n.short.remove(lang);
             n.at = Default::default();
         })?;
         lock(&self.related.web.webs).retain(|w| w.0 != lang);
@@ -354,6 +472,14 @@ impl Engine {
     }
 }
 
+fn fits(need: u64, room: Option<u64>) -> bool {
+    room.is_none_or(|r| need <= r)
+}
+/// What a language takes at most until its web is there, or, not `whole`, until others can learn from it.
+fn takes(r: &Ready, whole: bool) -> u64 {
+    let facts: usize = r.all.iter().map(|a| a.voice.facts.len()).sum();
+    [r.tongue.words.len(), facts, r.tongue.links.len()].iter().zip(TAKES[!whole as usize]).map(|(n, each)| *n as u64 * each).sum()
+}
 /// One core is left for the reader.
 fn threads() -> usize {
     cores().saturating_sub(1).clamp(1, 4)

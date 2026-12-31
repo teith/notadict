@@ -49,7 +49,7 @@ impl Engine {
         b.readers = share(threads, places.len(), 32, || lock(&left).pop().unwrap_or_default(), |r, i| {
             let (loc, n) = places[i];
             let Ok(Some(e)) = words.get(n) else { return };
-            let Some(head) = net::letters(bare(&net::headword(&e.word, &e.fold))) else { return };
+            let Some(head) = net::letters(bare(&net::headword(&d.from, &e.word, &e.fold))) else { return };
             if let Ok(Article::Html(html)) = dict.article(&e.word, loc) {
                 r.read((some.start + i) as u32, long, &net::plain(&head), &crate::text::plain(&html));
             }

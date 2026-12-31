@@ -79,8 +79,9 @@ export interface TextHit {
 export interface Related {
   /** As the dictionary writes it; null when the word is not there. */
   word: string | null;
-  /** `kind` as in the core, `by` is what the words of a part have in common: a translation, a subject. */
-  groups: { kind: string; parts: { by: string; words: string[] }[] }[];
+  /** `kind` as in the core, `by` is what the words of a part have in common: a translation, a subject. `lang`: the language
+      that all of a part are of, where there are several. */
+  groups: { kind: string; parts: { by: string; lang?: string; words: string[] }[] }[];
   /** Whether words of one root, and what other articles say, are among them already. */
   roots: boolean;
   ties: boolean;
@@ -148,8 +149,8 @@ interface Methods {
   leaf: [{ ids: string[]; word?: string; middle?: number; from?: number; to?: number; limit: number }, Methods['neighbours'][1]];
   /** Words that belong together with a word, as several dictionaries have them. `left` of them are not read yet. With `web`
       also what all dictionaries of its language know together: a part named "?", or the group "maybe" with the names of
-      groups for its parts, has words that are only possible. `reads`: the language for the names of meanings, if there
-      are some in it. */
+      groups for its parts, has words that are only possible. A word of several languages has parts for each of them,
+      with its `lang`. `reads`: the language for the names of meanings, if there are some in it. */
   related_all: [{ of: Book[]; web?: boolean; reads?: string }, Pick<Related, 'word' | 'groups'> & { left: number }];
   /** What speaks for some words of that list, by each of them. It is read out of the articles then. `meaning`: they are
       there for what they mean, not for their root. */
@@ -163,8 +164,9 @@ interface Methods {
   related_ready: [{}, string[]];
   relate: [{ id?: string; keep?: boolean }, { id?: string; stage: 'list' | 'read' | 'ready' | 'failed'; done: number }];
   /** One step of what all dictionaries know together, when each of them is ready. "later": there is no memory for it now.
-      `lang` is the language whose turn it is, `again` tries once more what has failed. */
-  weave: [{ again?: boolean }, { stage: 'web' | 'ready' | 'later'; done: number; lang?: string }];
+      `lang` is the language whose turn it is, `again` tries once more what has failed, `short` has the languages that there was too
+      little memory for. */
+  weave: [{ again?: boolean }, { stage: 'web' | 'ready' | 'later'; done: number; lang?: string; short?: string[] }];
   codes: [{}, string[]];
   /** Hunspell dictionaries; one without words could not be read. */
   morphology: [{}, { path: string; words: number }[]];

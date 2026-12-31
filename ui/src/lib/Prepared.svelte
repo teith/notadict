@@ -58,8 +58,9 @@
   function web() {
     const on = webOn(), part = now.kind === 'web' ? now.part : undefined;
     const line = part !== undefined ? t('prepNow', `${Math.round(part * 100)}%${now.id ? `: ${languageName(now.id)}` : ''}`)
-      : !on ? t('prepWebAbout') : over.web ? t('prepAll') : t('prepWaits');
-    return { kind: 'web' as Kind, name: t('prepWeb'), on, part, lines: [line] };
+      : !on ? t('prepWebAbout') : over.web ? t('prepAll') : t(over.later ? 'prepLater' : 'prepWaits');
+    const short = on && over.web && over.short.length ? [t('prepShort', over.short.map(languageName).join(', '))] : [];
+    return { kind: 'web' as Kind, name: t('prepWeb'), on, part, lines: [line, ...short] };
   }
   /** `over`: nothing more will come. */
   function row(kind: Kind, name: string, about: string, on: boolean, all: Dict[], has: (d: Dict) => boolean, over: boolean) {

@@ -274,13 +274,14 @@ pub fn votes(twins: &Twins, heard: &Heard, to: u16, s: &Voice, kins: &[&Kins], w
     }
     let mine: HashSet<u64> = heard.0.iter().filter(|x| x.0 & 31 == to as u64 & 31).map(|x| text_of(x.0)).collect();
     let (mut one, mut other) = (Vec::new(), Vec::new());
-    for (x, y, _) in kins.iter().flat_map(|k| k.iter()).filter(|k| k.2 >= LIKELY && (mine.contains(&k.0) || mine.contains(&k.1))) {
-        s.group(*x, &mut one);
-        s.group(*y, &mut other);
+    let all = kins.iter().flat_map(|k| k.runs()).flat_map(|(x, others)| others.map(move |(y, likely)| (x, y, likely)));
+    for (x, y, _) in all.filter(|k| k.2 >= LIKELY && (mine.contains(&k.0) || mine.contains(&k.1))) {
+        s.group(x, &mut one);
+        s.group(y, &mut other);
         if one.is_empty() || other.is_empty() || one.len() + other.len() > CROWD {
             continue;
         }
-        for (these, text, those, akin) in [(&one, *x, &other, *y), (&other, *y, &one, *x)] {
+        for (these, text, those, akin) in [(&one, x, &other, y), (&other, y, &one, x)] {
             for w in these.iter().copied().filter(|w| several(*w)) {
                 let a = way(text, w);
                 those.iter().copied().filter(|c| *c != w).for_each(|c| say(w, a, c, way(akin, c)));
@@ -484,7 +485,7 @@ mod tests {
         let heard = Heard::new(vec![one("schutz", 7), one("schütz", 9), one("fordern", 20), one("forderung", 20), one("fördern", 21), one("förderung", 21)]);
         let facts = [("schutz", 7), ("schutz", 9), ("schützen", 8), ("fordern", 20), ("forderung", 20), ("fordern", 21), ("forderung", 21)].map(|(w, text)| fact(text, id(w), 0));
         let voice = Voice::new(facts.to_vec(), vec![], words.len());
-        let akin: Kins = vec![(7, 8, 0.9)];
+        let akin = Kins::new(vec![(8, 7, 0.9)]);
         let near = |w: u32| (0..words.len() as u32).filter(|c| *c != w).collect::<Vec<_>>();
         let wanted = t.all().flat_map(|w| near(w).into_iter().map(move |c| pair(w, c))).collect();
         let said = votes(&t, &heard, 3, &voice, &[&akin], &wanted);

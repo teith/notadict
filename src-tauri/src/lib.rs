@@ -67,6 +67,10 @@ impl Store for Cache {
         Some(std::fs::read_to_string("/proc/meminfo").map_or(0, |text| free_memory(&text)))
     }
     #[cfg(target_os = "android")]
+    fn give_back(&self) {
+        android::give_back();
+    }
+    #[cfg(target_os = "android")]
     fn scratch(&self) -> std::io::Result<Arc<dyn dict_core::Scratch>> {
         static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let path = self.0.join(format!("sort{}.tmp", MADE.fetch_add(1, Ordering::Relaxed)));

@@ -6,6 +6,7 @@
   import { backend, type Book, type Related, type Why } from './backend';
   import { number, percent, reads, t } from './i18n';
   import Icon from './Icon.svelte';
+  import { languageName } from './lang';
   import { grown, met } from './prepare.svelte.ts';
   import { groupNames, MAYBE, reasons, TOLD } from './related.svelte.ts';
   import { prefs, webOn } from './settings.svelte.ts';
@@ -58,7 +59,8 @@
   const TOGETHER = 10;
 
   const isOpen = (kind: string) => prefs.panelOpened.includes(kind);
-  const size = (parts: { words: string[] }[]) => parts.reduce((n, p) => n + p.words.length, 0);
+  type Part = Related['groups'][number]['parts'][number];
+  const size = (parts: Part[]) => parts.reduce((n, p) => n + p.words.length, 0);
   const total = (all?: All) => (all ? all.groups.reduce((n, g) => n + size(g.parts), 0) : 0);
   let groups = $derived((got?.groups ?? []).filter((g) => !prefs.relatedOff.includes(g.kind)).map(({ kind, parts: all }) => {
     const parts = all.filter((p) => p.by !== MAYBE || !prefs.relatedOff.includes('maybe'));
@@ -66,12 +68,19 @@
     let room = open ? (more[kind] ?? SOME) : 0;
     // One or two more rather than a button for them.
     if (open && count - room <= 2) room = count;
-    const seen = [];
-    for (const p of parts) {
-      if (room <= 0) break;
-      seen.push({ by: p.by, words: p.words.slice(0, room) });
-      room -= p.words.length;
-    }
+    const seen: Part[] = [];
+    const langs = [...new Set(parts.map((p) => p.lang))];
+    langs.forEach((lang, i) => {
+      // Each language gets a share of it, and what one does not need is for the next ones.
+      let some = Math.ceil(room / (langs.length - i));
+      for (const p of parts) {
+        if (p.lang !== lang || some <= 0) continue;
+        const words = p.words.slice(0, some);
+        seen.push({ ...p, words });
+        some -= words.length;
+        room -= words.length;
+      }
+    });
     return { kind, count, open, parts: seen, rest: open ? count - size(seen) : 0 };
   }).filter((g) => g.count));
   const kindOf = (kind: string, by: string) => (kind === 'maybe' && by && by !== MAYBE ? by : kind);
@@ -92,6 +101,10 @@
       if (list === got) whys = { ...whys, ...Object.fromEntries(ask.words.map((w) => [`${ask.meaning} ${w}`, r[w] ?? NONE])) };
     }).catch(onfail);
   });
+  /** Nothing but some room tells that another meaning begins. */
+  const isNext = (parts: Part[], i: number) => i > 0 && !parts[i].by && parts[i].lang === parts[i - 1].lang;
+  /** Languages that nobody could name begin like this. */
+  const OWN = 'x-';
   /** What stands above the words of a part. */
   const title = (kind: string, by: string) => (by === MAYBE ? t('relMaybe') : kind === 'maybe' && groupNames[by] ? t(groupNames[by]) : by);
 
@@ -167,9 +180,10 @@
             {const kind = $derived(kindOf(g.kind, p.by))}
             <!-- From the first word on, so that nothing moves but what stands below. -->
             {const told = $derived(prefs.relatedWhy && TOLD.includes(g.kind) ? (p.words.findIndex((w) => !whyOf(kind, w)) + 1 || p.words.length + 1) - 1 : 0)}
+            {#if p.lang && p.lang !== g.parts[i - 1]?.lang}<h3 class="lang">{languageName(p.lang.startsWith(OWN) ? '' : p.lang)}</h3>{/if}
             {#if p.by}<h3 dir="auto">{title(g.kind, p.by)}</h3>{/if}
             {#if told}
-              <div class={['words', 'told', { next: i && !p.by }]}>
+              <div class={['words', 'told', { next: isNext(g.parts, i) }]}>
                 {#each p.words.slice(0, told) as w (w)}
                   {const why = $derived(whyOf(kind, w)!)}
                   {#snippet reason()}
@@ -180,7 +194,7 @@
               </div>
             {/if}
             {#if told < p.words.length}
-              <div class={['words', { next: i && !p.by && !told }]}>
+              <div class={['words', { next: isNext(g.parts, i) && !told }]}>
                 {#each p.words.slice(told) as w (w)}{@render button(w)}{/each}
               </div>
             {/if}
@@ -292,6 +306,11 @@
     font-weight: 400;
     line-height: 1.3;
     overflow-wrap: anywhere;
+  }
+  .lang {
+    margin-top: 10px;
+    color: inherit;
+    font-weight: 500;
   }
   .words {
     display: flex;

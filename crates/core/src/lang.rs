@@ -232,6 +232,11 @@ fn named(title: &str) -> Vec<Named> {
             told(&whole).filter(|t| !apart && (n == 1 || t.code != "?" && needs(t.by))).map(|t| (n, t))
         });
         let (mut n, mut code, alone) = found.map_or((1, "", false), |(n, t)| (n, t.code, t.alone));
+        // "American" is English, but not in "American Spanish".
+        let next = || folded.get(i + n).filter(|_| words[i + n].0 == " ").and_then(|w| told(w));
+        if code == "-" && ["ameri", "амери"].iter().any(|a| folded[i].starts_with(a)) && !next().is_some_and(|t| known(t.code)) {
+            code = "en";
+        }
         // "Persa antiguo"
         if known(code) && !code.is_empty() {
             let age = folded.get(i + n).filter(|_| words[i + n].0 == " ").and_then(|w| AGES.iter().position(|a| a.contains(&&**w)));
@@ -256,7 +261,17 @@ pub fn guess(name: &str) -> Option<(&'static str, &'static str)> {
         let (before, rest) = name.split_once('(')?;
         let (_, after) = rest.split_once(')')?;
         pair(&format!("{}{}", before.trim_end(), after.trim_start()))
-    })
+    }).or_else(|| sides(name))
+}
+/// "Anglais de l'hydrologie - Français": one language on each side, with other words beside it.
+fn sides(name: &str) -> Option<(&'static str, &'static str)> {
+    let (a, b) = [" - ", " – ", " — ", " → ", " -> "].iter().find_map(|by| name.split_once(by))?;
+    let only = |side: &str| {
+        let mut all: Vec<&str> = named(side).iter().filter(|w| w.alone && !w.code.is_empty()).map(|w| w.code).collect();
+        all.dedup();
+        (all.len() == 1).then(|| all[0])
+    };
+    only(a).zip(only(b)).filter(|(a, b)| a != b)
 }
 
 /// Of files of wikis: `dewiki-20170825`, `enwiktionary`. A wiktionary explains words of all languages in its own.
@@ -279,8 +294,16 @@ fn alone(name: &str) -> Option<&'static str> {
         }
         found = Some(w.code);
     }
-    found
+    found.or_else(|| {
+        // "reader.dict RU", but not "Collins IT" or "Oxford UK".
+        let last = name.split_whitespace().last().filter(|l| name.chars().any(char::is_lowercase) && LAST.contains(l))?;
+        Some(code(last)).filter(|c| !c.is_empty())
+    })
 }
+/// Codes at the end of a title that mean nothing else.
+const LAST: &[&str] = &[
+    "EN", "DE", "FR", "ES", "RU", "PL", "PT", "NL", "CS", "CZ", "SK", "HU", "RO", "BG", "UA", "SV", "FI", "DA", "EL", "TR", "HE", "AR", "FA", "HI", "JA", "JP", "ZH", "CN", "KO", "KR", "VI", "LT", "LV", "ET",
+];
 
 /// Languages of a dictionary that does not tell them itself, by its name or its file. Either may stay empty.
 pub fn of_names(name: &str, file: &str) -> Option<(&'static str, &'static str)> {
@@ -354,6 +377,14 @@ mod tests {
             ("Eurfa Cymraeg, Welsh-English", Some(("cy", "en"))),
             ("Latin American Spanish-English", Some(("es", "en"))),
             ("Slavic-Germanic parallels", None),
+            ("Americain (US) - Français", Some(("en", "fr"))),
+            ("Français - Americain (US)", Some(("fr", "en"))),
+            ("Freelang Américain des affaires - Français", Some(("en", "fr"))),
+            ("Anglais de l'hydrologie - Français", Some(("en", "fr"))),
+            ("Espagnol de l'astronomie - Français", Some(("es", "fr"))),
+            ("American Spanish-English", Some(("es", "en"))),
+            ("Duden - Deutsches Universalwörterbuch", None),
+            ("Longman - English - a history", None),
         ] {
             assert_eq!(guess(n), p, "{n}");
         }
@@ -381,6 +412,11 @@ mod tests {
             ("Duden - Deutsches Universalwörterbuch", "", Some(("de", ""))),
             ("English for Germans", "", None),
             ("Roman mythology", "", None),
+            ("American Heritage Dictionary", "", Some(("en", ""))),
+            ("reader.dict RU", "", Some(("ru", ""))),
+            ("Collins IT", "", None),
+            ("Oxford Collocations UK", "", None),
+            ("DWDS - Artikel", "", None),
             ("Longman 6", "longman.mdx", None),
         ] {
             assert_eq!(of_names(n, f), p, "{n} {f}");

@@ -24,6 +24,7 @@ pub mod same;
 pub mod says;
 pub mod shared;
 pub mod stretch;
+pub mod syllables;
 pub mod ties;
 pub mod twins;
 pub mod web;
