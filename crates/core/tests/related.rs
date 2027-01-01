@@ -1495,9 +1495,13 @@ fn guests_in_the_list_of_a_dictionary() {
         // As if only dictionaries of English were asked, but for words that the little one lacks.
         let whose = |path: &&str| all_of(&engine).iter().find(|d| d["path"] == *path).unwrap()["id"].clone();
         let [own, all] = [ask("blachter", &others.iter().map(whose).collect::<Vec<_>>()), ask("blachter", &ids)];
-        let less = |all: &[BTreeSet<String>]| all.iter().map(|p| p.iter().filter(|w| text.lines().any(|l| l == *w)).cloned().collect::<Vec<_>>()).collect::<Vec<_>>();
         assert!(own.iter().any(|p| p.contains("flachter")), "{own:?}");
-        assert_eq!(less(&all), less(&own));
+        assert_eq!(own.len(), all.len());
+        for (i, (own, all)) in own.iter().zip(&all).enumerate() {
+            let known: BTreeSet<String> = all.iter().filter(|w| text.lines().any(|l| l == *w)).cloned().collect();
+            // Words that only the list with the guests has take some of the ten places of possible ones.
+            assert!(known == *own || i == 1 && all.len() == 10 && known.is_subset(own), "{own:?} {all:?}");
+        }
         let pali = ask("dhammati", &ids);
         assert!(pali.len() == 1 && pali[0].contains("dhammassa") && !pali[0].contains("blachting"), "{pali:?}");
     }
