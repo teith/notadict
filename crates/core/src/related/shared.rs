@@ -237,6 +237,13 @@ pub fn plain(letters: &[u16]) -> String {
 pub fn is_page(word: &str) -> bool {
     word.split_once(':').is_some_and(|(kind, name)| kind.chars().count() > 3 && kind.chars().all(char::is_alphabetic) && name.starts_with(|c: char| c.is_alphanumeric() || c == '-'))
 }
+/// "Fly;flyvemaskine", "забывАть\\забЫть" and "новини<новина" are two words each under one headword. Folded they would be a long one that is akin to
+/// both, and the bridge between them. In Chinese proverbs have commas.
+pub fn is_joined(word: &str) -> bool {
+    const BETWEEN: [char; 5] = [';', ',', '\\', '<', '>'];
+    let has_letters = |part: &str| part.chars().any(|c| c.is_alphabetic() && c < '\u{2e80}');
+    word.contains(BETWEEN) && word.split(BETWEEN).filter(|part| has_letters(part)).nth(1).is_some()
+}
 /// "Забытьtransitive": a note of the dictionary that was glued to its word. Single letters of another alphabet are there on purpose.
 fn is_glued(word: &[u16]) -> bool {
     const NOTE: usize = 4;
@@ -2424,6 +2431,16 @@ mod tests {
         // Letters of two scripts stand beside one another, but one is not inside the other.
         assert_eq!(["gro괞ziehen", "tv방송", "卡拉ok", "tシャツ", "großziehen"].map(|w| is_torn(&coded(&crate::fold(w)).collect::<Vec<_>>())), [true, false, false, false, false]);
         assert_eq!((letters(&crate::fold("gro괞ziehen")), letters("卡拉ok").map(|l| l.len())), (None, Some(8)));
+    }
+
+    #[test]
+    fn two_words_under_one_headword() {
+        for word in ["fly;flyvemaskine", "забывАть\\забЫть", "новини<новина", "umblicken,sich", "Angel\\sup{1}", "a; b"] {
+            assert!(is_joined(word), "{word}");
+        }
+        for word in ["fly", "fly;", "an|fangen", "Abend=Essen", "col·legi", "1,000", "don't", "arzh(ed)", "不入虎穴,焉得虎子", "<", ""] {
+            assert!(!is_joined(word), "{word}");
+        }
     }
 
     /// The teaching finds its columns by these names.

@@ -202,7 +202,7 @@ fn is_affix(word: &str) -> bool {
 }
 /// The letters of a headword as the web of a language has them, if it may be a word of that. `fold`: the same word folded.
 fn headword(lang: &str, word: &str, fold: &str) -> Option<Vec<u16>> {
-    net::letters(bare(&net::headword(lang, word, fold))).filter(|w| net::fits(lang, w) && !net::is_page(word))
+    net::letters(bare(&net::headword(lang, word, fold))).filter(|w| net::fits(lang, w) && !net::is_page(word) && !net::is_joined(word))
 }
 
 impl Engine {
@@ -1210,6 +1210,12 @@ mod tests {
         t.forms = stems::links(names.len(), &[(0, 2)]);
         t.main = vec![2, forms::NONE, forms::NONE, forms::NONE];
         assert_eq!(pairs(&t), [["geruch", "riechen"], ["riechen", "riecher"]]);
+    }
+
+    #[test]
+    fn two_words_under_one_headword_are_none() {
+        let of = |word: &str| headword("da", word, &crate::fold(word)).map(|w| String::from_utf16_lossy(&w));
+        assert_eq!(["flyvemaskine", "fly;flyvemaskine", "забывАть\\забЫть", "Bruger:fly"].map(of), [Some("flyvemaskine".to_string()), None, None, None]);
     }
 
     #[test]

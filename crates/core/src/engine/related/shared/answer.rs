@@ -44,6 +44,11 @@ pub(super) fn key(lang: &str, word: &str) -> String {
     net::letters(word).map_or_else(|| word.to_string(), |l| String::from_utf16_lossy(&l))
 }
 
+/// Whether what no web knows may be a word at all, or a phrase: not two in one, nor a damaged one. `key`: as the webs would have it.
+fn is_whole(word: &str, key: &str) -> bool {
+    !net::is_joined(word) && !net::is_torn(&net::coded(key).collect::<Vec<_>>())
+}
+
 impl Asked {
     /// The same as a dictionary of this language, which may be that of its translations. `page`: what one of all languages has for the word.
     fn of_language(&self, lang: &str, page: Option<&Page>) -> Asked {
@@ -313,7 +318,7 @@ impl Engine {
                     let (likely, judged) = match unwritten.get(&k[..]) {
                         Some(likely) => (*likely, true),
                         None if alone => (LAST, false),
-                        None if unknown(&k) && !net::is_torn(&k.encode_utf16().collect::<Vec<_>>()) => (UNKNOWN, false),
+                        None if unknown(&k) && is_whole(&w, &k) => (UNKNOWN, false),
                         None => continue,
                     };
                     at.insert(k, all.len());
@@ -391,6 +396,12 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_no_web_knows_has_to_be_a_word() {
+        let is_whole = |word: &str| is_whole(word, &key("de", word));
+        assert_eq!(["Zugluft", "Zug um Zug", "fly;flyvemaskine", "новини<новина", "gro괞ziehen"].map(is_whole), [true, true, false, false, false]);
+    }
 
     #[test]
     fn meanings_have_names_in_one_language() {
