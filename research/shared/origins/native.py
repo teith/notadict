@@ -1,15 +1,13 @@
-"""native.py <folder> <edition> <part> <parquet files>: what the German and the French Wiktionary say of origins, for words of which the English one
-says nothing. Writes native/<edition>.<part>.gz with lines as parents.py has them, and editors.else.<edition>.<part>.tsv like extract.py; origins.cpp takes a line
-only if the word has no origin else.
+"""native.py <folder> <edition> <part> <files>: what the German, French, Russian or Spanish Wiktionary says of origins, for words of which the English one says
+nothing. Writes native/<edition>.<part>.gz with lines as parents.py has them, and editors.else.<edition>.<part>.tsv like extract.py; origins.cpp takes a line
+only if the word has no origin else. The first two are read out of parquet files (needs pyarrow), the others out of the StarDict files of reader-dict.com.
 
-Both write origins as sentences, nearly always the same ones: "Determinativkompositum aus den Substantiven Weste und Tasche sowie dem Fugenelement -n",
-"Dérivé de roder, avec le suffixe -oir". A sentence is taken only if nothing in it is left over when words of grammar, affixes, and names of words are taken
-out. So the rest stays not known, and little is wrong."""
-import glob, gzip, re, sys, unicodedata
+They write origins as sentences, nearly always the same ones: "Determinativkompositum aus den Substantiven Weste und Tasche sowie dem Fugenelement -n",
+"Dérivé de roder, avec le suffixe -oir", "Происходит от гл. рисовать, далее от …", "De titular y el sufijo -ción". A sentence is taken only if nothing in it is
+left over when words of grammar, affixes, and names of words are taken out. So the rest stays not known, and little is wrong."""
+import gzip, html, re, struct, sys, unicodedata
 
-import pyarrow.parquet as pq
-
-from names import fold, lang, norm
+from names import fold, lang, norm, without
 
 folder, edition, part, files = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 names = lambda text: set(text.split())
@@ -195,8 +193,212 @@ def of_french(l, w, text):
     return out if any(p[0] != "x" for p in out) else None
 
 
+RUSSIAN = names(
+    "происходит произошло происходят от из с со и а также образовано образован образована образовались образование образованное образованный суффиксное префиксальное префиксально-суффиксальное суффиксально-префиксальное бессуффиксное приставочное нулевое производное производная"
+    " сложение сложения сложением слияние слияния слиянием соединение соединения сращение сращения сложносоставное сложное составное путём помощью помощи добавлением добавления присоединением присоединения прибавлением посредством использованием использования к ко на в во по"
+    " суффикса суффиксов суффикс суффиксом приставки приставка приставкой приставок префикса префиксов префикс префиксом постфикса постфикс частицы частица частицей окончания интерфикса корня корней корень корни основы основ основа основе формы форма слова слово слов слову словосочетания сочетания"
+    " глагола глагол глаголу глаголов существительного существительное существительному существительных прилагательного прилагательное прилагательному прилагательных наречия наречие наречию числительного числительное местоимения местоимение причастия причастие причастию деепричастия деепричастие междометия междометие"
+    " предлога предлог союза союз собственного собственное собств имени имя имён имен мужского женского личного крестильного фамилии отчества прозвища уменьшительного уменьшительное ласкательного уменьшительно-ласкательное уменьшительно-ласкательного уменьшительной"
+    " субстантивация субстантивированного субстантивированное субстантивированная субстантивированный субстантивир субстантив страдательного действительного настоящего прошедшего времени совершенного несовершенного вида возвратной общего нарицательного притяжательного относительного"
+    " русского русск рус того же этого сокращение сокращения сокр усечение усечения усечением мн ч ед ж м ср род рода уменьш ласк разг прост устар страд действ наст прош вр сов несов притяж относ превосх сравн степени степень звательный"
+)
+# What stands before a word in this edition, cut short.
+SHORT_RU = re.compile(r"(?<![\w-])(?:глаг|гл|сущ|прил|прилаг|нареч|числ|мест|местоим|прич|деепр|дееприч|межд|междом|собств|предл|част|приставк|суфф?|преф)\.")
+CATEGORY_RU = re.compile(r"(?i)^(?:глагол|существительн|прилагательн|наречи|числительн|местоимени|причасти|деепричасти|междомети|имён|имени|слов)\w*$")
+TONGUES_RU = {
+    "праслав.": "sla-pro", "общеслав.": "sla-pro", "прагерм.": "gem-pro", "др.-русск.": "orv", "др.-рус.": "orv", "древнерусск.": "orv", "ст.-слав.": "cu", "церк.-слав.": "cu", "старослав.": "cu", "др.-греч.": "grc", "греч.": "grc", "нов.-греч.": "el", "новогреч.": "el",
+    "ср.-лат.": "la", "средневек. лат.": "la", "средневек.-лат.": "la", "поздн. лат.": "la", "поздн.-лат.": "la", "позднелат.": "la", "нов.-лат.": "la", "новолат.": "la", "вульг. лат.": "la", "вульг.-лат.": "la", "нар.-лат.": "la", "научн. лат.": "la", "лат.": "la",
+    "ст.-франц.": "fro", "ср.-франц.": "frm", "франц.": "fr", "фр.": "fr", "ср.-англ.": "enm", "др.-англ.": "ang", "англ.": "en", "др.-в.-нем.": "goh", "ср.-в.-нем.": "gmh", "ср.-нж.-нем.": "gml", "ср.-н.-нем.": "gml", "нж.-нем.": "nds", "нем.": "de", "итал.": "it", "исп.": "es", "порт.": "pt", "польск.": "pl", "ст.-польск.": "zlw-opl",
+    "ср.-нидерл.": "dum", "нидерл.": "nl", "голл.": "nl", "голландск.": "nl", "укр.": "uk", "белор.": "be", "бел.": "be", "болг.": "bg", "чешск.": "cs", "словацк.": "sk", "сербохорв.": "sh", "сербск.": "sh", "хорватск.": "sh", "словенск.": "sl", "макед.": "mk", "др.-сканд.": "non", "др.-исл.": "non", "шведск.": "sv", "швед.": "sv", "датск.": "da",
+    "норв.": "nb", "норвежск.": "nb", "исл.": "is", "финск.": "fi", "эст.": "et", "эстонск.": "et", "венг.": "hu", "румынск.": "ro", "рум.": "ro", "тур.": "tr", "турецк.": "tr", "османск.": "ota", "тат.": "tt", "татарск.": "tt", "казахск.": "kk", "казах.": "kk", "узб.": "uz", "узбекск.": "uz", "азерб.": "az", "перс.": "fa", "персидск.": "fa", "араб.": "ar",
+    "арабск.": "ar", "ивр.": "he", "иврит": "he", "др.-еврейск.": "hbo", "др.-евр.": "hbo", "идиш": "yi", "груз.": "ka", "арм.": "hy", "армянск.": "hy", "лит.": "lt", "латышск.": "lv", "санскр.": "sa", "санскритск.": "sa", "хинди": "hi", "кит.": "zh", "китайск.": "zh", "яп.": "ja", "японск.": "ja", "корейск.": "ko", "каталанск.": "ca", "окситанск.": "oc",
+}
+TONGUE_RU = re.compile(r"(?<![\w.-])(" + "|".join(sorted(map(re.escape, TONGUES_RU), key=len, reverse=True)) + r")(?![\w-])")
+STOP_RU = re.compile(
+    r"(?i)(?<!\w)(?:неясн\w*|неизвестн\w*|возможно|вероятно|видимо|предположительно|по-видимому|очевидно|спорн\w*|сравн\w*|ср|связ\w*|родств\w*|влияни\w*|калька|кальк\w*|перевод\w*|звукоподр\w*|звукоподражат\w*|или|либо|неустановленн\w*|контаминаци\w*|скрещени\w*|этимологи\w*|аналоги\w*"
+    r"|образцу|переосмысл\w*|назван\w*|не|вместо|аббревиатур\w*|относ\w* к|по версии|мнени\w*|считается|гипотез\w*|якобы|искаж\w*)(?!\w)"
+)
+CUT_RU = re.compile(r"[;:]|\?|(?<=[^\s.]{3})\.(?:\s|$)|,?\s+(?:далее|затем|от котор\w+|от него|от неё|буквально|дословно|букв\.|откуда|восходящ\w*|восход\w*|который|которая|которое|где|что|первоначальн\w*|ср\.)(?!\w)|,\s+(?:от|из|в свою|с тем|со знач|т\.)\s")
+VOWELS = "aeiouyаеиоуыэюяіїєьъ"
+CLASSES = str.maketrans("чцтщжздшс", "ккккгггхх")
+
+
+def kept(a, w, ends):
+    """Like changed(), for words of Russian and Spanish, where consonants change too: most of those of the one are in the other."""
+    bones = lambda t: re.sub("[" + VOWELS + "]", "", loose(t)).translate(CLASSES)
+    a, w = bones(re.sub(ends, "", a)), bones(w)
+    best = [0] * (len(w) + 1)
+    for c in a:
+        last, best = best, [0]
+        for j, d in enumerate(w):
+            best.append(last[j] + 1 if c == d else max(last[j + 1], best[j]))
+    return len(a) > 0 and best[-1] * 3 >= len(a) * 2
+
+
+ENDS_RU, ENDS_ES = r"(?:ться|тись|ть|ти|чь|ый|ий|ой|ая|ое|ые|ие|а|я|о|е|ы|и|ь|й)$", r"(?:arse|erse|irse|ar|er|ir|ír|os|as|es|o|a|e)$"
+
+
+def of_russian(w, text):
+    if re.search(r"(?:^|\s)[12][).]\s", text) or "**" in text:
+        return None
+    t = without(re.sub(r"</?i>", "", text).replace("\xa0", " "), {0x301, 0x300})
+    # "-родный (от род)": the word that a bound stem is of.
+    t = re.sub(r"(?<!\S)-([а-яё]{4,}) \((?:от |из )?(?:(?:гл|сущ|прил|нареч)\. |глагола |существительного |прилагательного )?([а-яё]{3,})\)", lambda m: "⟦⟧ " + m[2], t)
+    t = re.sub(r"«[^»]*»|“[^”]*”|\"[^\"]*\"|„[^“”]*[“”]|‘[^’]*’|'[^']*'", " ", t)
+    for _ in range(3):
+        t = re.sub(r"\([^()]*\)|\[[^\[\]]*\]", "", t)
+    t = TONGUE_RU.sub(lambda m: f"⟦{TONGUES_RU[m[1]]}⟧ ", t)
+    t = SHORT_RU.sub("⟦⟧ ", t)
+    s = re.split(CUT_RU, re.sub(r"\s+([,.;])", r"\1", re.sub(r"\s+", " ", t)).strip())[0].strip(" .,")
+    if not s or STOP_RU.search(s):
+        return None
+    h, out, of, marked, plus = loose(w), [], None, False, "+" in s or bool(re.search(r" и ", s))
+    words = [x for x in re.split(r"[\s,]+", s.replace("+", " + ")) if x]
+    for i, x in enumerate(words):
+        if x.startswith("⟦"):
+            of, marked = x[1:-1] or None, True
+            continue
+        low = x.lower().strip(".'’*")
+        if x in ("+", "и", "—", "-", "–", "="):
+            continue
+        if of:
+            x = x.strip(".'’*?")
+            if len(loose(x)) < 2 or affix(x) or re.search(r"[а-яё]", x.lower()) and of not in ("sla-pro", "orv", "cu", "uk", "be", "bg", "mk", "sh", "tt", "kk"):
+                return None
+            out.append(("i" if of in ("sla-pro", "orv") else "c", of, x))
+            # Further parts of a compound are of the same language, all else behind it is no part.
+            if i + 1 < len(words) and words[i + 1] != "+":
+                return None
+            continue
+        if affix(x):
+            out.append(("x", "ru", x))
+        elif low in RUSSIAN and not (len(low) > 3 and alike(low, h) and i and words[i - 1] in ("+", "⟦⟧")):
+            marked = marked or bool(CATEGORY_RU.match(low))
+            continue
+        elif re.fullmatch(r"[А-Яа-яЁё-]+", x) and len(loose(x)) > 1 and (alike(x, h) or kept(x, w, ENDS_RU) and (marked or not plus)):
+            out.append(("a", "ru", x))
+        else:
+            return None
+        marked = False
+    return out if any(p[0] != "x" for p in out) else None
+
+
+SPANISH = names(
+    "de del el la los las lo un una y e con por en a al su para prefijo prefijos sufijo sufijos interfijo infijo verbo sustantivo adjetivo adverbio pronombre preposición conjunción interjección participio gerundio infinitivo pasado presente irregular regular pasivo activo perfecto"
+    " femenino femenina masculino plural singular diminutivo aumentativo despectivo superlativo deverbal denominal denominativo postverbal posverbal forma formas variante derivado derivada deriv der compuesto compuesta formado formada acortamiento apócope aféresis síncopa contracción abreviación abreviatura"
+    " sustantivación sustantivado sustantivada adjetivación adjetivado flexivo flexiva átono reflexivo enclítico lexicalización palabra palabras voz vocablo término nombre propio apellido topónimo elemento elementos compositivo compositivos raíz tema regresiva derivación género combinación unión fusión yuxtaposición"
+    " español castellano verbal nominal adverbial adjetival primera segunda tercera persona imperativo antiguo antigua desusado vía adición composición parasíntesis parasintético prefijación sufijación más ver véase conversión conjugación desinencia terminación gentilicio personal común"
+)
+TONGUES_ES = {
+    "latín clásico": "la", "latín tardío": "la", "latín vulgar": "la", "latín medieval": "la", "latín científico": "la", "latín moderno": "la", "latín eclesiástico": "la", "latín cristiano": "la", "latín contemporáneo": "la", "latín renacentista": "la", "latín humanístico": "la", "latín medio": "la", "latín posclásico": "la", "latín popular": "la", "latín hispánico": "la", "bajo latín": "la", "neolatín": "la", "nuevo latín": "la", "latín": "la", "griego antiguo": "grc", "griego clásico": "grc", "griego bizantino": "grc", "griego helenístico": "grc", "griego medieval": "grc", "griego koiné": "grc",
+    "griego moderno": "el", "griego": "grc", "francés antiguo": "fro", "francés medio": "frm", "francés": "fr", "inglés antiguo": "ang", "inglés medio": "enm", "inglés estadounidense": "en", "inglés": "en", "italiano": "it", "portugués": "pt", "gallego": "gl", "catalán": "ca", "occitano antiguo": "pro", "provenzal antiguo": "pro", "occitano": "oc", "provenzal": "oc",
+    "árabe hispánico": "xaa", "árabe clásico": "ar", "árabe": "ar", "alemán": "de", "neerlandés": "nl", "castellano antiguo": "osp", "español antiguo": "osp", "náhuatl clásico": "nci", "náhuatl": "nci", "quechua": "qu", "japonés": "ja", "vasco": "eu", "euskera": "eu", "euskara": "eu", "hebreo": "he", "persa": "fa", "turco": "tr", "ruso": "ru", "sánscrito": "sa",
+    "gótico": "got", "protogermánico": "gem-pro", "fráncico": "frk", "franco": "frk", "guaraní": "gn", "taíno": "tnq", "mapuche": "arn", "bretón": "br", "galo": "cel-gau", "nórdico antiguo": "non", "islandés": "is", "sueco": "sv", "danés": "da", "noruego": "nb", "polaco": "pl", "checo": "cs", "chino": "zh", "coreano": "ko", "romaní": "rom",
+}
+TONGUE_ES = re.compile(r"(?i)(?<!\w)(" + "|".join(sorted(map(re.escape, TONGUES_ES), key=len, reverse=True)) + r")(?!\w),?")
+STOP_ES = re.compile(
+    r"(?i)(?<!\w)(?:origen|inciert\w*|desconocid\w*|quizás?|probable\w*|posible\w*|tal vez|acaso|discutid\w*|onomatop\w*|calco|influ\w*|cruce|compár\w*|comparar|cf|cognado|relacionad\w*|emparentad\w*|o|u|traducción|imitación|alteración|no|sigla|siglas|acrónimo|según|marca|alusión|creado|creada|confusión|metátesis|etimología|semejanza|analogía)(?!\w)"
+)
+CUT_ES = re.compile(r"[;:?]|(?<=[^\s.]{3})\.(?:\s|$)|,?\s+(?:y\s+(?:este|esta|estos|estas)|a\s+su\s+vez|que|cuyo|cuya|por\s+ser|por\s+su|por\s+la|por\s+el|porque|debido|a\s+través)(?!\w)|,\s+(?:de|del|participio|derivado|genitivo|acusativo|plural|forma|diminutivo|compuesto|femenino|infinitivo|frecuentativo|ver|véase|y\s+este|variante|en|literalmente|pronunciado|abreviatura|es\s+decir)\s")
+
+
+NO_ES = names("antiguo antigua medio medieval contemporáneo moderno clásico tardío popular vulgar dialectal coloquial regional jurídico litúrgico científico botánico médico común americano rioplatense mexicano andaluz")
+
+
+def of_spanish(w, text):
+    if re.search(r"(?:^|\s)[12][).]\s", text):
+        return None
+    t = text.replace("\xa0", " ").replace("\u200e", "")
+    t = re.sub(r"</i>\s*[\d¹²³⁴]+(?!\w)", "</i>", t)
+    t = re.sub(r"\('[^()]*'\)|'[^'<>]*'|\"[^\"<>]*\"|«[^»]*»|“[^”]*”|‘[^’]*’", " ", t)
+    for _ in range(3):
+        t = re.sub(r"\([^()]*\)|\[[^\[\]]*\]", " ", t)
+    # Words of other languages and of this one stand in italics, and may have a comma in them.
+    t = re.sub(r"<i>([^<>]*)</i>", lambda m: " " + " ".join("⟨" + x + "⟩" for x in re.split(r"[\s,]+", m[1].strip(" .,"))) + " ", t)
+    t = TONGUE_ES.sub(lambda m: f"⟦{TONGUES_ES[m[1].lower()]}⟧ ", re.sub(r"</?i>", " ", t))
+    s = re.split(CUT_ES, re.sub(r"\s+([,.;])", r"\1", re.sub(r"\s+", " ", t)).strip())[0].strip(" .,")
+    if not s or STOP_ES.search(s):
+        return None
+    h, out, of = loose(w), [], None
+    words = [x for x in re.split(r"[\s,+]+", s) if x]
+    together = re.search(r"(?i)compuest|uni[oó]n|fusi[oó]n|yuxtap", s)
+    for i, x in enumerate(words):
+        if x.startswith("⟦"):
+            of = x[1:-1]
+            continue
+        named = x.startswith("⟨")
+        x = x.strip("⟨⟩.'*?†")
+        low = x.lower()
+        if low in SPANISH and (not named or len(low) < 4) or low in ("tu", "mi"):
+            continue
+        if of:
+            # "del catalán antiguo", "del latín de los botánicos"
+            if len(loose(x)) < 2 or not named and low in NO_ES:
+                return None
+            if affix(x):
+                # "animal, -ālis" and "manu-factura"
+                continue
+            if any(p[0] != "x" for p in out) and words[i - 1].lower() not in ("y", "e"):
+                continue
+            out.append(("c", of, x))
+            continue
+        if affix(x):
+            out.append(("x", "es", x))
+        elif re.fullmatch(r"[^\W\d_]+(?:-[^\W\d_]+)*", x) and len(loose(x)) > 1 and (alike(x, h) or kept(x, w, ENDS_ES) and not together):
+            out.append(("a", "es", x))
+        else:
+            return None
+    return out if any(p[0] != "x" for p in out) else None
+
+
+KINDS_ES = {"Sustantivo": "noun", "Verbo": "verb", "Adjetivo": "adj", "Adverbio": "adv"}
+
+
+def articles(base):
+    """Words and articles of a StarDict dictionary."""
+    index, data = open(base + ".idx", "rb").read(), gzip.open(base + ".dict.dz", "rb").read()
+    i = 0
+    while i < len(index):
+        end = index.index(b"\0", i)
+        at, size = struct.unpack(">II", index[end + 1 : end + 9])
+        yield index[i:end].decode("utf-8"), data[at : at + size].decode("utf-8", "replace")
+        i = end + 9
+
+
+def paragraphs(article):
+    """Those paragraphs of an article of reader.dict that stand outside of its lists of meanings: first what kind of word it is, then where it comes from."""
+    depth, at, parts = 0, 0, []
+    for m in re.finditer(r"<(/?)[ou]l\b[^>]*>", article):
+        if not m[1]:
+            if not depth:
+                parts.append(article[at : m.start()])
+            depth += 1
+        else:
+            depth -= 1
+            at = m.end()
+    parts.append(article[at:] if not depth else "")
+    return [re.sub(r"\s+", " ", html.unescape(re.sub(r"<(?!/?[ib]>)[^>]+>", "", p))).strip() for part in parts for p in re.findall(r"<p>(.*?)</p>", part, re.S)]
+
+
 def rows():
-    """Language, word, kinds, the text of its origin, and words that editors name under it."""
+    """Language, word, kinds, the texts of its origin, and words that editors name under it."""
+    if edition in ("ru", "es"):
+        for path in files:
+            for w, article in articles(re.sub(r"\.(?:ifo|idx|dict\.dz)$", "", path)):
+                all_ = [p for p in paragraphs(article) if p]
+                heads, texts = [p for p in all_ if p.startswith("<b>")], [p for p in all_ if not p.startswith("<b>")]
+                if not texts:
+                    continue
+                if edition == "ru":
+                    kinds = ["noun" if any(re.search(r"<i>(?:м|ж|ср|мн)\.", h) for h in heads) else ""]
+                    # A homograph of which nothing is said.
+                    texts += [""] * (sum("Значение" in h for h in heads) - len(texts))
+                else:
+                    kinds = list(dict.fromkeys(k for h in heads for name, k in KINDS_ES.items() if name in h)) or [""]
+                yield edition, w, kinds, texts, []
+        return
+    import pyarrow.parquet as pq
+
     for path in files:
         if edition == "de":
             there = pq.ParquetFile(path)
@@ -228,6 +430,7 @@ def rows():
                             yield l, w, kinds, [text] if text and "manquante ou incomplète" not in text[:120] else [], under
 
 
+READERS = {"de": lambda l, w, t: of_german(w, t), "fr": of_french, "ru": lambda l, w, t: of_russian(w, t), "es": lambda l, w, t: of_spanish(w, t)}
 out = gzip.open(f"{folder}/native/{edition}.{part}.gz", "wt", encoding="utf-8", compresslevel=2)
 editors = open(f"{folder}/editors.else.{edition}.{part}.tsv", "w", encoding="utf-8")
 n = k = 0
@@ -238,14 +441,12 @@ for l, w, kinds, texts, under in rows():
     f = fold(l, w)
     if under and f and (others := sorted({x for x in (fold(l, y) for y in under) if x and x != f and " " not in x})):
         editors.write(f"{l}\t{f}\t{kinds[0]}\t\t{'|'.join(others)}\n")
-    if not texts or not f:
-        continue
-    n += 1
-    up = (of_german(w, texts[0]) if edition == "de" else of_french(l, w, texts[0])) or []
-    k += bool(up)
-    chain = "|".join("~".join((kind, lang(of), bare(norm(lang(of), t)), "", "", "")) for kind, of, t in dict.fromkeys(up) if norm(lang(of), t) != norm(l, w) or lang(of) != l)
-    for pos in kinds:
-        said.setdefault((l, norm(l, w), f), []).append((pos or "", chain))
+    for text in texts[:1] if edition == "de" else texts:
+        up = READERS[edition](l, w, text) or [] if f else []
+        n, k = n + bool(f), k + bool(up)
+        chain = "|".join("~".join((kind, lang(of), bare(norm(lang(of), t)), "", "", "")) for kind, of, t in dict.fromkeys(up) if norm(lang(of), t) != norm(l, w) or lang(of) != l)
+        for pos in kinds if f else ():
+            said.setdefault((l, norm(l, w), f), []).append((pos or "", chain))
 for (l, w, f), entries in said.items():
     # An entry that is not understood beside one that is may be another word.
     if any(chain for _, chain in entries):
