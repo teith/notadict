@@ -56,7 +56,7 @@ const LIKELY: f32 = 0.3;
 /// How the names of languages begin that nobody can tell. The rest is the dictionary that has the most words of it.
 const OWN: &str = "x-";
 /// What it takes to find out which headwords are forms, in bytes for each entry of a dictionary.
-const ENTRY: u64 = 100;
+const ENTRY: u64 = 150;
 /// A dictionary with more entries than that has every form that can be made, millions of which nobody else has.
 const ENDLESS: usize = 1 << 21;
 /// A word that a dictionary only leads to the article of another one is a form of it if no more dictionaries have it than

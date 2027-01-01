@@ -24,7 +24,9 @@ const SOME: [usize; 2] = [60_000, 20_000];
 const FREE: [u64; 3] = [400 << 20, 1500 << 20, 200 << 20];
 /// What a language takes at most while its web is made, in bytes: for each word, for each fact, and for each pair of words that
 /// dictionaries link. Then the same where others only learn from it. Measured with 287 dictionaries, see docs/SHARED.md.
-const TAKES: [[u64; 3]; 2] = [[510, 45, 0], [60, 20, 30]];
+const TAKES: [[u64; 3]; 2] = [[750, 45, 0], [60, 20, 30]];
+/// What a web takes however few words it has.
+const LEAST: u64 = 30 << 20;
 /// The same before it is read: for each word with an article, and for each byte of what a dictionary says.
 const GUESS: [[u64; 2]; 2] = [[250, 8], [60, 4]];
 
@@ -675,7 +677,8 @@ fn fits(need: u64, room: Option<u64>) -> bool {
 /// What a language takes at most until its web is there, or, not `whole`, until others can learn from it.
 fn takes(r: &Ready, whole: bool) -> u64 {
     let facts: usize = r.all.iter().map(|a| a.voice.facts.len()).sum();
-    [r.tongue.words.len(), facts, r.tongue.links.len()].iter().zip(TAKES[!whole as usize]).map(|(n, each)| *n as u64 * each).sum()
+    let each = [r.tongue.words.len(), facts, r.tongue.links.len()].into_iter().zip(TAKES[!whole as usize]).map(|(n, each)| n as u64 * each);
+    each.sum::<u64>() + if whole { LEAST } else { 0 }
 }
 /// One core is left for the reader.
 fn threads() -> usize {

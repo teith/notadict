@@ -20,7 +20,7 @@ pub(super) struct Settling {
 /// So many blocks of rows are written in one step.
 const BLOCKS: usize = 4096;
 /// What the work takes at most for each byte of the web. Measured with 287 dictionaries, see docs/SHARED.md.
-const TAKES: u64 = 5;
+const TAKES: u64 = 4;
 impl Settling {
     /// How much memory the web takes that it is at.
     pub(super) fn needs(&self) -> u64 {

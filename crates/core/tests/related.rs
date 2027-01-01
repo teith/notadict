@@ -1314,7 +1314,9 @@ fn webs_within_the_memory() {
     let rest = 400 << 20;
     store.1.store(rest, Relaxed);
     assert_eq!((&woven(&engine)["stage"], webs()), (&json!("later"), [false; 2]));
-    store.1.store(rest + (400 << 10), Relaxed);
+    // What each web takes comes to this.
+    let rest = rest + (30 << 20);
+    store.1.store(rest + (600 << 10), Relaxed);
     let some = woven(&engine);
     assert_eq!((&some["stage"], &some["short"], webs()), (&json!("ready"), &json!(["de"]), [false, true]));
     // As long as there is no more it is not even tried.
