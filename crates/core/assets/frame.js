@@ -447,12 +447,12 @@
     let want = '';
     for (const c of query) want += /\s/.test(c) ? ' ' : plain(c, want, exact, cased);
     if (!want) return;
-    let hay = '';
+    let hay = '', end = ''; // its last character: to take that from a long text again and again is slow
     const from = []; // where each character of `hay` came from
     for (const node of texts(document.body)) {
-      if (!node) { hay += '\n'; from.push(null); continue; }
+      if (!node) { hay += end = '\n'; from.push(null); continue; }
       for (let i = 0; i < node.length; i++) {
-        for (const c of /\s/.test(node.data[i]) ? ' ' : plain(node.data[i], hay.slice(-1), exact, cased)) { hay += c; from.push([node, i]); }
+        for (const c of /\s/.test(node.data[i]) ? ' ' : plain(node.data[i], end, exact, cased)) { hay += end = c; from.push([node, i]); }
       }
     }
     const hits = [];

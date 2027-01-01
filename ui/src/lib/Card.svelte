@@ -103,7 +103,7 @@
   let ready = $state(0);
   /** The beginning of a long article is there, and the rest is still being read. */
   let begun = $state(false);
-  /** The article has told of itself since the frame was loaded the last time. */
+  /** The article has told of itself, and the frame has not been loaded since. */
   let came = false;
   /** It came while nobody saw it, and is there at once. */
   let sudden = $state(false);
@@ -231,22 +231,26 @@
   // A script may take the frame to an address that is not an article, and the browser
   // shows an error there. Only an article answers; without it the article comes back.
   let asking = 0;
+  /** How often it is waited for a tenth of a second. */
+  let steps = 0;
+  const PATIENT = 50;
   function onload() {
     if (answered && Date.now() - answered > 3000) gone = 0;
     answered = 0;
     send({ type: 'there' });
     clearTimeout(asking);
+    asking = 0;
     if (failed) return;
     // A large article keeps the browser busy for seconds, and its answer stands behind a clock that has
     // run out meanwhile. So the time is taken in small steps: a long wait is one of them, and the answer
     // gets its turn before the next.
     // Where frames have a process of their own, only patience helps: what has just told of itself is an
     // article that is busy.
-    let steps = came ? 150 : 10;
+    steps = came ? PATIENT : 10;
     came = false;
     const step = () => {
       if (steps--) return void (asking = window.setTimeout(step, 100));
-      ready = 0;
+      asking = ready = 0;
       begun = false;
       if (++gone < 3) again++;
       else error = t('jsLeaves');
@@ -297,7 +301,9 @@
       onready();
     } else if (m.type === 'ready') {
       sudden = unseen || (begun && sudden);
-      came = true;
+      // Its word may come before the browser says that the frame is loaded, or after that.
+      if (asking) steps = PATIENT;
+      else came = true;
       ready++;
       onready();
       if (m.sound) onmessage({ type: 'voice', id, name: m.sound });
@@ -315,6 +321,7 @@
     else if (m.type === 'failed') [error, failed] = [problem(m.text), true];
     else if (m.type === 'here') {
       clearTimeout(asking);
+      asking = 0;
       answered = Date.now();
       // It was given up too early.
       if (gone >= 3 && !ready) [error, ready] = ['', 1];
