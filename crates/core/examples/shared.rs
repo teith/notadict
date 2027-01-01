@@ -359,7 +359,7 @@ fn heads(cache: &str, flag: &dyn Fn(&str) -> Option<String>) {
         if let Some(file) = trees.as_ref().and_then(|t| t.get(lang)) {
             let trees = shared::Trees::read(&std::fs::read_to_string(file).unwrap()).unwrap();
             heads.settle(0..web.len(), &trees, threads);
-            let rows = web.again(0..web.blocks(), threads, || (), |_, w, c, p| heads.settled(w, c).unwrap_or(p)).unwrap();
+            let rows = web.again(0..web.blocks(), threads, true, related::heads::Close::default, |near, w, c, _| heads.kept(w, c, near)).unwrap();
             (many, at) = (heads.len(), heads.bytes());
             // As the app does it.
             drop(heads);

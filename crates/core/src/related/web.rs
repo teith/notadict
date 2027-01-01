@@ -81,6 +81,21 @@ fn packed<T: AsRef<[u8]>>(parts: &[T]) -> Vec<u8> {
     parts.iter().for_each(|p| z.write_all(p.as_ref()).unwrap());
     z.finish().unwrap()
 }
+/// The rows of a block as the file has them.
+#[derive(Default)]
+struct Columns([Vec<u8>; 6]);
+impl Columns {
+    /// The row of a word: its relatives by their numbers, each with the step of how likely it is and [`NAMED`], its piece, and its [`Hints`].
+    fn add(&mut self, w: u32, row: &[(u32, u8, [u8; 2], u8)]) {
+        put_var(&mut self.0[0], row.len() as u32);
+        let mut last = None;
+        for (c, step, piece, hints) in row {
+            put_var(&mut self.0[1], last.map_or_else(|| zigzag(*c as i64 - w as i64), |l: u32| c - l - 1));
+            last = Some(*c);
+            [*step, piece[0], piece[1], *hints].iter().zip(&mut self.0[2..]).for_each(|(n, column)| column.push(*n));
+        }
+    }
+}
 /// Packed blocks one after another, and where each of them begins.
 #[derive(Default)]
 pub struct Blocks {
@@ -346,25 +361,16 @@ pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), (law
         out.out.write_all(part)?;
     }
     let kin = out.blocks(blocks, threads, |b| {
-        let mut columns: [Vec<u8>; 6] = Default::default();
+        let mut columns = Columns::default();
         for i in of(b) {
             let mut row: Vec<((u32, f32, Piece), Hints)> = rows.all_marked(i as u32).zip(rows.hints(i as u32)).collect();
             row.sort_unstable_by_key(|r| r.0.0);
-            put_var(&mut columns[0], row.len() as u32);
-            let mut last = None;
-            for ((c, p, piece), hints) in row {
-                put_var(&mut columns[1], last.map_or_else(|| zigzag(c as i64 - i as i64), |l: u32| c - l - 1));
-                last = Some(c);
-                let named = t.stated.get(i as u32, c).is_some_and(|s| s.says(FAMILY));
-                columns[2].push(step(p) | if named { NAMED } else { 0 });
-                // Nobody asks what speaks for a word that was refused.
-                let hints = if p >= AKIN { hints } else { Hints::default() };
-                columns[3].push(piece.from);
-                columns[4].push(piece.n);
-                columns[5].push(hints.0);
-            }
+            let named = |c: u32| t.stated.get(i as u32, c).is_some_and(|s| s.says(FAMILY));
+            // Nobody asks what speaks for a word that was refused.
+            let row = row.into_iter().map(|((c, p, piece), hints)| (c, step(p) | if named(c) { NAMED } else { 0 }, [piece.from, piece.n], if p >= AKIN { hints.0 } else { 0 }));
+            columns.add(i as u32, &row.collect::<Vec<_>>());
         }
-        columns
+        columns.0
     })?;
     let alike = out.blocks(blocks, threads, |b| {
         let mut columns: [Vec<u8>; 4] = Default::default();
@@ -869,11 +875,12 @@ impl Web {
         part.hints = steps[3 * n..4 * n].to_vec();
         Some(part)
     }
-    /// Some blocks of the rows once more, with something else as how likely two words are akin. `start`: what each thread needs for `f`.
-    pub fn again<S: Send>(&self, blocks: Range<usize>, threads: usize, start: impl Fn() -> S + Sync, f: impl Fn(&mut S, u32, u32, f32) -> f32 + Sync) -> Option<Blocks> {
+    /// Some blocks of the rows once more, with something else as how likely two words are akin, and without those that `f` has nothing for. `start`: what each
+    /// thread needs for `f`. `last`: nothing is done with them after this, so a word that was refused needs no piece any more.
+    pub fn again<S: Send>(&self, blocks: Range<usize>, threads: usize, last: bool, start: impl Fn() -> S + Sync, f: impl Fn(&mut S, u32, u32, f32) -> Option<f32> + Sync) -> Option<Blocks> {
         let done = share(threads, blocks.len(), 8, || (start(), Vec::new()), |(own, out), i| {
             let b = blocks.start + i;
-            out.push((b, self.block_again(b, &mut |w, c, p| f(own, w, c, p))));
+            out.push((b, self.block_again(b, last, &mut |w, c, p| f(own, w, c, p))));
         });
         let mut all: Vec<(usize, Option<Vec<u8>>)> = gather(done.into_iter().map(|d| d.1).collect());
         all.sort_unstable_by_key(|x| x.0);
@@ -885,23 +892,22 @@ impl Web {
         out.data.shrink_to_fit();
         Some(out)
     }
-    fn block_again(&self, block: usize, f: &mut dyn FnMut(u32, u32, f32) -> f32) -> Option<Vec<u8>> {
+    fn block_again(&self, block: usize, last: bool, f: &mut dyn FnMut(u32, u32, f32) -> Option<f32>) -> Option<Vec<u8>> {
         let before = self.kin.packed(&self.src, block)?;
-        let mut data = unpacked(&before)?;
+        let data = unpacked(&before)?;
         let part = self.part(&data, block)?;
-        let from = data.len() - 4 * part.all.len();
-        let mut changed = false;
+        let named = &data[data.len() - 4 * part.all.len()..];
+        let (mut columns, mut new) = (Columns::default(), Vec::new());
         for (w, row) in part.rows() {
+            new.clear();
             for (i, (c, s)) in row {
-                let now = step(f(w, *c, likely(*s)));
-                changed |= now != *s;
-                data[from + i] = data[from + i] & NAMED | now;
+                let Some(p) = f(w, *c, likely(*s)) else { continue };
+                let piece = if last && p < AKIN { [0; 2] } else { part.pieces[i] };
+                new.push((*c, named[i] & NAMED | step(p), piece, part.hints[i]));
             }
+            columns.add(w, &new);
         }
-        if !changed {
-            return Some(before);
-        }
-        Some(packed(&[data]))
+        Some(if columns.0.concat() == data { before } else { packed(&columns.0) })
     }
     /// The file once more with these rows, all of them. `by`: what was done with them.
     pub fn with(&self, rows: Vec<Blocks>, by: u32) -> Result<Vec<u8>> {
@@ -1178,19 +1184,22 @@ mod tests {
         assert!((0..names.len()).all(|i| String::from_utf16_lossy(words.get(i)) == names[i] && web.word(i as u32).unwrap() == names[i]));
         let id = |w: &str| names.iter().position(|n| *n == w).unwrap() as u32;
         // In two parts, as the app does it.
-        let once = |web: &Web, f: &(dyn Fn(u32, u32, f32) -> f32 + Sync)| {
-            let parts = [0..1, 1..3].map(|some| web.again(some, 2, || (), |_, w, c, p| f(w, c, p)).unwrap());
+        let once = |web: &Web, f: &(dyn Fn(u32, u32, f32) -> Option<f32> + Sync)| {
+            let parts = [0..1, 1..3].map(|some| web.again(some, 2, false, || (), |_, w, c, p| f(w, c, p)).unwrap());
             Web::open(Arc::new(web.with(parts.into(), BY_FAMILIES).unwrap())).unwrap()
         };
-        let same = once(&web, &|_, _, p| p);
+        let same = once(&web, &|_, _, p| Some(p));
         assert!(same.by == BY_FAMILIES && same.src.len() == web.src.len());
-        let other = once(&web, &|w, c, p| if (w.min(c), w.max(c)) == (id("aob"), id("aoc")) { 0.2 } else { p });
+        let other = once(&web, &|w, c, p| Some(if (w.min(c), w.max(c)) == (id("aob"), id("aoc")) { 0.2 } else { p }));
         for (a, b, was, now) in [("aob", "aoc", 0.9, 0.2), ("aoc", "aob", 0.9, 0.2), ("aob", "aod", 0.5, 0.5), ("aod", "aob", 0.5, 0.5), ("zoc", "zob", 0.95, 0.95)] {
             let likely = |w: &Web| w.kin(id(a)).unwrap().iter().find(|k| k.0 == id(b)).unwrap().1;
             assert!((likely(&web) - was).abs() < 0.03 && (likely(&same) - was).abs() < 0.03 && (likely(&other) - now).abs() < 0.03, "{a} {b}: {} {}", likely(&web), likely(&other));
         }
-        let rows: usize = other.parts(2, |p| p.rows().map(|r| r.1.count()).sum::<usize>()).unwrap().iter().sum();
-        assert_eq!(rows, 6);
+        assert_eq!(other.pairs(2), Some(6));
+        // Without one of them, which only one of the two words keeps.
+        let less = once(&web, &|w, c, p| (w != id("aod") || c != id("aob")).then_some(p));
+        let kin = |w: &str| less.kin(id(w)).unwrap().into_iter().map(|k| k.0).collect::<Vec<_>>();
+        assert_eq!((less.pairs(2), kin("aod"), kin("aob"), kin("zob")), (Some(5), vec![], vec![id("aoc"), id("aod")], vec![id("zoc")]));
     }
 
     #[test]

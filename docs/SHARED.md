@@ -283,11 +283,13 @@ A collection whose dictionaries all lead to one language gains nothing by the la
 
 - the scores of the letters, the rules of forms (to find the word of a form that has no article), and the changes of roots;
 - all words in blocks of 32 without what they share with the one before; beside each word how many dictionaries have it, which part of the sources tell something of it, and whose form it is;
-- the rows in packed blocks of 32 words: the relatives by their numbers in the list, a step of belief for each (64 of them, even in the logarithm of the odds), which piece of the word it has too, and why it is there (four bits);
+- the rows in packed blocks of 32 words, up to 1,000 relatives for each: their numbers in the list, a step of belief for each (64 of them, even in the logarithm of the odds), which piece of the word it has too, and why it is there (four bits). [Mere forms](#forms) have none;
 - up to 40 words of the same meaning for each, with the number of languages that say so, whether a dictionary calls them synonyms, and the number of the meaning;
 - the two families of each word, how much is stated of the origins of each, and for those pairs of families that have some origin in common what comes of it. For all other pairs a table of 32 × 32 says it: how much less likely two words are akin if so much is stated of both and nothing is the same. Only pairs that are not as the table says are written down, each once.
 
-Out of the 287 free dictionaries French has 19 MB with the origins and 14 without them, Spanish 7.7 and 7.2.
+Words that were refused are kept in a row to say that somebody looked at them: a question that comes upon one of them through a third word would judge it once more, knowing less. Every fourth to third relative in the rows is such a one, and no third word leads to most of these. They are left out when the web is written for the last time (`Heads::kept`), which makes the files smaller by a sixth and changes next to nothing: in 30,000 lists of nine languages 2 of 1.8 million words shown were not there before.
+
+Out of the 287 free dictionaries German has 84 MB, of which the rows are 57, the origins 12 and the meanings 8; French has 24, Spanish 11, and all 54 webs have 500.
 
 Beside it stands one small file for each dictionary of one language that states origins (`.from`): up to 22 marks for each headword, how likely each is an origin, and how the book behaves as a whole. It is made once and lasts as long as the dictionary.
 

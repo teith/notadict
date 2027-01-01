@@ -4,12 +4,13 @@
 use super::elsewhere::With;
 use super::*;
 use crate::related::{
-    heads::Heads,
+    heads::{Close, Heads},
     web::{self, Blocks, BY_FAMILIES},
 };
 use std::collections::VecDeque;
 
-/// Where the work is. It goes from web to web, and through the rows of each in several steps.
+/// Where the work is. It goes from web to web, and twice through the rows of each in several steps: first all of them are settled, then they are written,
+/// for what a row can do without hangs on the others.
 pub(super) struct Settling {
     left: VecDeque<String>,
     all: usize,
@@ -28,7 +29,7 @@ impl Settling {
     }
     /// How much of it is done.
     pub(super) fn part(&self) -> f64 {
-        let now = self.now.as_ref().map_or(0.0, |(_, web, _, _, at)| 1.0 - *at as f64 / web.blocks().max(1) as f64);
+        let now = self.now.as_ref().map_or(0.0, |(_, web, _, _, at)| 1.0 - *at as f64 / (2 * web.blocks()).max(1) as f64);
         1.0 - (self.left.len() as f64 + now) / self.all.max(1) as f64
     }
 }
@@ -55,16 +56,22 @@ impl Engine {
             return Ok(true);
         };
         let Some(trees) = (with.trees)(lang) else { return Ok(true) };
-        let some = *at..(*at + BLOCKS).min(web.blocks());
-        *at = some.end;
-        let words = |block: usize| (block * web::BLOCK).min(web.len());
-        heads.settle(words(some.start)..words(some.end), trees, with.threads);
-        let Some(new) = web.again(some, with.threads, || (), |_, w, c, p| heads.settled(w, c).unwrap_or(p)) else {
+        let all = web.blocks();
+        if *at < all {
+            let some = *at..(*at + BLOCKS).min(all);
+            *at = some.end;
+            let words = |block: usize| (block * web::BLOCK).min(web.len());
+            heads.settle(words(some.start)..words(some.end), trees, with.threads);
+            return Ok(true);
+        }
+        let some = *at - all..(*at - all + BLOCKS).min(all);
+        *at = all + some.end;
+        let Some(new) = web.again(some, with.threads, true, Close::default, |near, w, c, _| heads.kept(w, c, near)) else {
             s.now = None;
             return Ok(true);
         };
         rows.push(new);
-        if *at == web.blocks() {
+        if *at == 2 * all {
             // The new web takes as much room as the rest.
             let Some((lang, web, _, rows, _)) = s.now.take() else { return Ok(true) };
             (with.put)(&lang, &web.with(rows, web.by | BY_FAMILIES)?)?;

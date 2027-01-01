@@ -12,7 +12,7 @@
 //! [`Heads::numbers`] are what trees get to know of it. See docs/SHARED.md for what that is worth and what was tried and left out.
 
 use super::{
-    shared::{lists, likely, share, step, Trees},
+    shared::{lists, likely, share, step, Trees, AKIN, NEW},
     web::Web,
 };
 use std::{
@@ -30,6 +30,8 @@ const KEPT: usize = 24;
 const OVER: f32 = 0.5;
 /// So many blocks of the file are read at once.
 const BLOCKS: usize = 1024;
+/// A row may have been cut at so many relatives.
+const FULL: usize = 1000;
 /// The logarithm of the odds of a word and itself.
 const WHOLE: f32 = 6.0;
 
@@ -70,6 +72,26 @@ pub struct Heads {
 }
 /// Room for one thread.
 pub type Room = [Vec<u32>; 2];
+/// The relatives of one word that are asked for theirs: for each word of the list the step of how likely it is, or 0.
+#[derive(Default)]
+pub struct Close {
+    of: Option<u32>,
+    likely: Vec<u8>,
+}
+impl Close {
+    fn at(&mut self, h: &Heads, w: u32) {
+        if self.of == Some(w) {
+            return;
+        }
+        self.likely.resize(h.sizes.len(), 0);
+        if let Some(before) = self.of.replace(w) {
+            h.places(before).for_each(|i| self.likely[h.word[i] as usize] = 0);
+        }
+        for i in h.places(w).filter(|i| h.now(*i) >= NEW) {
+            self.likely[h.word[i] as usize] = h.now[i].load(Relaxed) & STEPS;
+        }
+    }
+}
 fn odds(p: f32) -> f32 {
     if p >= 1.0 { WHOLE } else { (p / (1.0 - p)).ln() }
 }
@@ -238,9 +260,29 @@ impl Heads {
             }
         });
     }
+    /// How likely the relative at a place is as it is settled.
+    fn now(&self, place: usize) -> f32 {
+        likely(self.now[place].load(Relaxed) & STEPS)
+    }
     /// How likely two words are akin as it is settled.
     pub fn settled(&self, w: u32, c: u32) -> Option<f32> {
-        self.place(w, c).map(|i| likely(self.now[i].load(Relaxed) & STEPS))
+        self.place(w, c).map(|i| self.now(i))
+    }
+    /// The same when all rows are settled, or nothing if the row of `w` can do without the other one.
+    ///
+    /// A word that was refused stands there to say that it was looked at, or a question about `w` would come upon it through a third word that both are akin to
+    /// and judge it knowing less. Most of them no third word leads to, and these only take room: a sixth to a quarter of all rows.
+    pub fn kept(&self, w: u32, c: u32, near: &mut Close) -> Option<f32> {
+        let p = self.settled(w, c)?;
+        (p >= AKIN || self.met(w, c, near)).then_some(p)
+    }
+    /// Whether a third word leads from the one word to the other.
+    fn met(&self, w: u32, c: u32, near: &mut Close) -> bool {
+        near.at(self, w);
+        let mine = |m: u32| Some(near.likely[m as usize]).filter(|step| *step > 0).map_or(0.0, likely);
+        // A row that is full may lack the third word, and then that one may still have it.
+        self.places(c).any(|i| mine(self.word[i]) * self.now(i) >= NEW)
+            || self.places(c).len() >= FULL && self.places(w).any(|i| self.now(i) >= NEW && self.settled(self.word[i], c).is_some_and(|q| self.now(i) * q >= NEW))
     }
     /// How many relatives all words have together.
     pub fn len(&self) -> usize {
@@ -257,7 +299,7 @@ impl Heads {
 
 #[cfg(test)]
 mod tests {
-    use super::super::web::small_known;
+    use super::super::{shared::REFUSED, web::small_known};
     use super::*;
 
     /// Four words of one family and one that only looks like them.
@@ -305,5 +347,19 @@ mod tests {
             assert!([("machen", "macher"), ("macher", "machen"), ("aufmachen", "kurzmachen")].iter().all(|(a, b)| now(a, b) > 0.98));
             assert_eq!((heads.settled(id("aufmachen"), id("machete")), heads.len(), web.pairs(threads)), (None, 14, Some(14)));
         }
+    }
+
+    #[test]
+    fn what_was_refused_is_kept_where_a_question_comes_upon_it() {
+        // "Rates" leads from "rat" to "rate", and hardly to "ratio". Nothing leads to "rats", and nothing at all to "zoo".
+        let names = ["rat", "rate", "rates", "ratio", "rats", "zoo"];
+        let web = small_known(&names.map(|w| (w, 1)), &[("rat", "rates", 0.96), ("rate", "rates", 0.9), ("ratio", "rates", 0.2), ("rat", "rate", 0.02), ("rat", "ratio", 0.02), ("rat", "rats", 0.02), ("rats", "zoo", 0.4)]);
+        let heads = Heads::read(&web, 1).unwrap();
+        let id = |w: &str| web.number(w).unwrap();
+        let mut near = Close::default();
+        let mut kept = |w: &str| names.into_iter().filter(|c| heads.kept(id(w), id(c), &mut near).is_some()).collect::<Vec<_>>();
+        assert_eq!(names.map(&mut kept), [vec!["rate", "rates"], vec!["rat", "rates"], vec!["rat", "rate", "ratio"], vec!["rates"], vec!["zoo"], vec!["rats"]]);
+        // As the looks left them.
+        assert_eq!((heads.kept(id("rat"), id("rate"), &mut Close::default()), web.pairs(1)), (Some(REFUSED), Some(14)));
     }
 }

@@ -374,9 +374,8 @@ impl Engine {
         let look = Look { order, abroad: &e.abroad, webs: &e.webs, lang: *lang, own };
         let some = *at..(*at + BLOCKS).min(web.blocks());
         *at = some.end;
-        let Some(new) = web.again(some, threads, Room::default, |room, w, c, p| match look.numbers(w, c, p, room) {
-            Some(x) => 1.0 / (1.0 + (-x[0] - trees.odds(&x)).exp()),
-            None => p,
+        let Some(new) = web.again(some, threads, false, Room::default, |room, w, c, p| {
+            Some(look.numbers(w, c, p, room).map_or(p, |x| 1.0 / (1.0 + (-x[0] - trees.odds(&x)).exp())))
         }) else { return gone() };
         rows.push(new);
         if *at == web.blocks() {
