@@ -1538,7 +1538,6 @@ impl Engine {
     }
 }
 
-/// How files should look, in their address.
 /// Folders with loose files of a dictionary, the most specific first and its own one last.
 fn dirs_of(path: &str) -> Vec<String> {
     let dir = path.rsplit_once('/').map_or(String::new(), |d| format!("{}/", d.0));
@@ -1547,6 +1546,7 @@ fn dirs_of(path: &str) -> Vec<String> {
     dirs
 }
 
+/// How files should look, in their address.
 fn letter(look: &render::Look) -> &'static str {
     match look.adapt() {
         Adapt::No if look.dark => "o",
