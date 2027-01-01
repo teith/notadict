@@ -1995,6 +1995,9 @@ impl Hints {
         [(self.0 & 3) as f32, (self.0 >> 2) as f32]
     }
 }
+/// From here on a pair is a relative that others learn from, and that the web has. Of less likely ones the rows of the first look have some, that
+/// another look may see more in them.
+pub const AKIN: f32 = 0.2;
 /// Relatives of each word, the likeliest first: their [`Hints`], how many [`step`]s are missing, and the number of the word.
 #[derive(Default)]
 pub struct Rows {
@@ -2136,6 +2139,9 @@ impl Rows {
     pub(super) fn marked(&self, w: u32) -> impl Iterator<Item = (u32, f32, Piece)> + '_ {
         self.of(w).zip(&self.marks[self.places(w)]).map(|((c, p), m)| (c, p, *m))
     }
+    pub(super) fn all_marked(&self, w: u32) -> impl Iterator<Item = (u32, f32, Piece)> + '_ {
+        self.all(w).zip(&self.marks[self.places(w)]).map(|((c, p), m)| (c, p, *m))
+    }
     /// Why each of them is there.
     pub(super) fn hints(&self, w: u32) -> impl Iterator<Item = Hints> + '_ {
         self.to[self.places(w)].iter().map(|x| Hints((x >> (ID + 6)) as u8))
@@ -2147,6 +2153,10 @@ impl Rows {
     }
     /// Words and how likely each is akin.
     pub fn of(&self, w: u32) -> impl Iterator<Item = (u32, f32)> + '_ {
+        self.all(w).take_while(|x| x.1 >= AKIN)
+    }
+    /// The same with those that are not likely.
+    pub fn all(&self, w: u32) -> impl Iterator<Item = (u32, f32)> + '_ {
         self.to[self.places(w)].iter().map(|x| (x & (WORDS as u32 - 1), likely(SURE - less(*x) as u8)))
     }
     pub fn len(&self) -> usize {
@@ -2331,7 +2341,7 @@ mod tests {
             let count: Vec<AtomicU64> = (0..rows.len().div_ceil(64)).map(|w| AtomicU64::new((0..64).filter(|b| so(w * 64 + b)).fold(0, |x, b| x | 1 << b))).collect();
             for w in 0..8 {
                 let found: Vec<(u32, f32)> = rows.counted(w, &count).collect();
-                assert_eq!(found, rows.of(w).enumerate().filter(|(i, _)| so(rows.first(w) + i)).map(|x| x.1).collect::<Vec<_>>(), "{w}");
+                assert_eq!(found, rows.all(w).enumerate().filter(|(i, _)| so(rows.first(w) + i)).map(|x| x.1).collect::<Vec<_>>(), "{w}");
             }
         }
     }
@@ -2379,11 +2389,13 @@ mod tests {
     fn hints_and_relatives_are_packed() {
         assert_eq!([Hints::new([0.0; 5], 0.1), Hints::new([0.0, 0.0, 0.0, 0.0, 1.0], 0.2), Hints::new([5.0, 1.0, 2.0, 0.0, 0.0], 0.6)].map(|h| h.numbers()), [[0.0, 0.0], [1.0, 1.0], [3.0, 3.0]]);
         let mut words = Words::default();
-        ["abflug", "flug", "zug"].iter().for_each(|w| _ = words.push(&w.encode_utf16().collect::<Vec<_>>()));
-        let t = Tongue::new(words, vec![1, 1, 1], 1, 1);
+        ["abflug", "flug", "fuge", "zug"].iter().for_each(|w| _ = words.push(&w.encode_utf16().collect::<Vec<_>>()));
+        let t = Tongue::new(words, vec![1, 1, 1, 1], 1, 1);
         // The likelier one of two that say something of the same words counts, with its hints.
-        let rows = Rows::new(&t, vec![Rows::pack(0, 1, 0.5, Hints(15)), Rows::pack(1, 0, 0.9, Hints(5)), Rows::pack(2, 1, 0.3, Hints(8))], 10, 1);
-        assert_eq!(rows.of(1).zip(rows.hints(1)).map(|((c, p), h)| (c, (p * 10.0).round(), h)).collect::<Vec<_>>(), [(0, 9.0, Hints(5)), (2, 3.0, Hints(8))]);
+        let rows = Rows::new(&t, vec![Rows::pack(0, 1, 0.5, Hints(15)), Rows::pack(1, 0, 0.9, Hints(5)), Rows::pack(1, 2, 0.06, Hints(1)), Rows::pack(3, 1, 0.3, Hints(8))], 10, 1);
+        assert_eq!(rows.of(1).zip(rows.hints(1)).map(|((c, p), h)| (c, (p * 10.0).round(), h)).collect::<Vec<_>>(), [(0, 9.0, Hints(5)), (3, 3.0, Hints(8))]);
+        // One that is hardly likely is only there to be looked at again.
+        assert_eq!((rows.all(1).map(|x| x.0).collect::<Vec<_>>(), rows.of(2).count(), rows.all(2).count()), (vec![0, 3, 2], 0, 1));
         let laws = Laws::default();
         let x = Ways::default().numbers(UNSEEN, 0, Hints(6), &laws.take(t.words.get(1)), &laws.take(t.words.get(0)), &laws);
         assert_eq!(x[7..15], [0.0, 1.0, 0.0, 4.0, 2.0, 1.0, -1.0, -1.0]);

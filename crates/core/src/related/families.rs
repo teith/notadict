@@ -463,7 +463,7 @@ pub const MATED: [&str; 16] = ["openmin", "openmax", "rivalmin", "rivalmax", "al
 pub struct Mates {
     of: u32,
     strong: Vec<(u32, u32)>,
-    /// One more than the place, up to 300.
+    /// One more than the place.
     at: Vec<u16>,
 }
 impl Mates {
@@ -471,9 +471,9 @@ impl Mates {
         Mates { of: 0, strong: vec![], at: vec![0; words] }
     }
     pub fn turn(&mut self, rows: &Rows, w: u32) {
-        rows.of(self.of).for_each(|(c, _)| self.at[c as usize] = 0);
+        rows.all(self.of).for_each(|(c, _)| self.at[c as usize] = 0);
         self.strong.clear();
-        for (i, (c, p, piece)) in rows.marked(w).enumerate() {
+        for (i, (c, p, piece)) in rows.all_marked(w).enumerate() {
             self.at[c as usize] = i as u16 + 1;
             if i < MATES && p >= STRONG {
                 self.strong.push((c, piece.bits()));
@@ -485,7 +485,7 @@ impl Mates {
     pub fn find(&self, rows: &Rows, c: u32) -> Option<(f32, u32)> {
         match self.at[c as usize] {
             0 => None,
-            i => rows.marked(self.of).nth(i as usize - 1).map(|x| (x.1, x.2.bits())),
+            i => rows.all_marked(self.of).nth(i as usize - 1).map(|x| (x.1, x.2.bits())),
         }
     }
     /// What two words share.

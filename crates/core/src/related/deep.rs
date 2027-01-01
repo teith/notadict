@@ -65,7 +65,7 @@ impl Learned {
             let (w, mut said) = (w as u32, Map::default());
             stems.about(t, rows, w, &mut said);
             let found = said.iter().filter(|s| s.1.found()).map(|s| *s.0 as u32);
-            rows.of(w).map(|x| x.0).chain(found).filter(|c| *c > w).map(|c| (w, c)).collect()
+            rows.all(w).map(|x| x.0).chain(found).filter(|c| *c > w).map(|c| (w, c)).collect()
         }, t.words.len(), threads);
         self.stems = stems;
     }

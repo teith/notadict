@@ -45,8 +45,10 @@ pub(super) use steps::State;
 
 /// Dictionaries that say what others say count for less, and from here on not at all.
 const COUNTS: f32 = 0.3;
-/// From here on the first look believes in a pair, and a list has a word.
-const FIRST: f32 = 0.2;
+/// From here on the first look keeps a pair for another one. It knows little: of the relatives of Spanish or Russian it holds 81 to 84 % for likely by
+/// [`net::AKIN`], and 93 to 94 % from here on.
+const FIRST: f32 = 0.05;
+/// From here on a list has a word.
 const LAST: f32 = 0.2;
 /// Relatives of a word that the first look keeps. With 80 the files are a tenth smaller, but roots with hundreds of compounds lose
 /// right ones.
@@ -1057,11 +1059,11 @@ fn learned(t: &Tongue, rows: &Rows, all: &[deep::Source], told: Told, threads: u
 fn again(t: &Tongue, rows: &Rows, learned: &Learned, told: &Pairs<net::Told>, [four, five]: [&Trees; 2], among: &Range<u32>, threads: usize) -> Vec<Vec<u64>> {
     let deep = Deep::new(t, rows, learned);
     let stated = learned.states();
-    let believed = net::knob("first", FIRST);
+    let believed = net::knob("akin", net::AKIN);
     let found = share(threads, among.len(), 64, || (Vec::new(), deep.sides(), Vec::<u32>::new()), |(pairs, sides, row), w| {
         let w = among.start + w as u32;
         row.clear();
-        row.extend(rows.of(w).map(|x| x.0));
+        row.extend(rows.all(w).map(|x| x.0));
         if row.is_empty() && t.forms.of(w).next().is_none() {
             return;
         }
