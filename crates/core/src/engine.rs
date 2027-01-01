@@ -24,6 +24,7 @@ use std::{
 };
 
 mod alike;
+mod fonts;
 mod leaf;
 mod card;
 mod packed;
@@ -349,6 +350,8 @@ pub struct Engine {
     pictures: Mutex<Vec<pictures::Kept>>,
     /// Whether there are recordings in files, as far as somebody has looked.
     sounds: OnceLock<Mutex<sounds::Known>>,
+    /// Those next to dictionaries, asked for when the first page is made.
+    fonts: Mutex<Option<Arc<Vec<fonts::Known>>>>,
 }
 
 /// Words inside a phrase that can lead to it.
@@ -538,6 +541,7 @@ impl Engine {
             served: Mutex::default(),
             pictures,
             sounds: OnceLock::new(),
+            fonts: Mutex::default(),
         }
     }
 
@@ -702,6 +706,7 @@ impl Engine {
             Slot { info, live }
         });
         let before = std::mem::replace(&mut *self.slots.write().unwrap(), slots);
+        self.meet_fonts(&files);
         self.served.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.start.forget();
         self.apply_settings();
@@ -875,9 +880,6 @@ impl Engine {
     }
     /// Everything about it can wait.
     fn live_as(&self, info: &Info, outlines: Option<Arc<start::Outlines>>) -> Live {
-        let dir = info.path.rsplit_once('/').map_or(String::new(), |d| format!("{}/", d.0));
-        let mut dirs = formats::beside(&info.path).map(|b| format!("{b}.files/")).to_vec();
-        dirs.extend([format!("{dir}res/"), dir]);
         Live {
             path: info.path.clone(),
             own: Self::cache_name(info, ""),
@@ -891,7 +893,7 @@ impl Engine {
             resources: OnceLock::new(),
             texts: OnceLock::new(),
             zips: OnceLock::new(),
-            dirs,
+            dirs: dirs_of(&info.path),
         }
     }
 
@@ -1405,6 +1407,10 @@ impl Engine {
         if info.meta.format == "MDX" {
             live.add_own_style(&files, &mut articles);
         }
+        // A page that has everything in itself would take them all in, needed or not.
+        if origin.is_some() {
+            self.add_own_fonts(&live, &mut articles);
+        }
         let resolve = |name: &str| live.resource(&files, name);
         let from = match origin {
             // With the origin, for an article that comes together with its word is a page without an address.
@@ -1533,6 +1539,14 @@ impl Engine {
 }
 
 /// How files should look, in their address.
+/// Folders with loose files of a dictionary, the most specific first and its own one last.
+fn dirs_of(path: &str) -> Vec<String> {
+    let dir = path.rsplit_once('/').map_or(String::new(), |d| format!("{}/", d.0));
+    let mut dirs = formats::beside(path).map(|b| format!("{b}.files/")).to_vec();
+    dirs.extend([format!("{dir}res/"), fonts::folder(&dir), dir]);
+    dirs
+}
+
 fn letter(look: &render::Look) -> &'static str {
     match look.adapt() {
         Adapt::No if look.dark => "o",

@@ -9,6 +9,7 @@ mod crew;
 mod defs;
 mod engine;
 mod fold;
+mod font;
 pub mod formats;
 mod fulltext;
 mod guess;

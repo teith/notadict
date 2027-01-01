@@ -186,6 +186,7 @@ pub fn mime(name: &str) -> &'static str {
         "woff2" => "font/woff2",
         "ttf" => "font/ttf",
         "otf" => "font/otf",
+        "ttc" => "font/collection",
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",
         "ogg" | "oga" | "spx" | "opus" => "audio/ogg",
