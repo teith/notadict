@@ -9,6 +9,7 @@ use super::{
     laws::{Laws, Taken},
     radicals::Radicals,
     signs::{guard, Roots},
+    stems::Link,
     syllables,
     twins::Twins,
 };
@@ -548,7 +549,11 @@ impl<T: Copy + Default> Pairs<T> {
         Pairs { at, to, with }
     }
     fn range(&self, w: u32) -> Range<usize> {
-        self.at[w as usize] as usize..self.at[w as usize + 1] as usize
+        match self.at.get(w as usize..w as usize + 2) {
+            Some(&[from, to]) => from as usize..to as usize,
+            // Nothing was told of any word.
+            _ => 0..0,
+        }
     }
     pub fn of(&self, w: u32) -> impl Iterator<Item = (u32, T)> + '_ {
         self.range(w).map(|i| (self.to[i], self.with[i]))
@@ -1215,6 +1220,8 @@ pub struct Tongue {
     next: Vec<u8>,
     pub masks: Masks,
     pub links: Pairs<u8>,
+    /// Words that are forms of others, as dictionaries lead from the ones to the articles of the others.
+    pub forms: Pairs<Link>,
     /// What articles state of two words: [`FORM`] and its neighbours.
     pub stated: Pairs<Stated>,
     pub turns: Turns,
@@ -1287,7 +1294,7 @@ impl Tongue {
         });
         let next = fill(threads, n, |i| if i == 0 { 0 } else { common(words.get(i - 1), words.get(i)) as u8 });
         let ends = ends.into_iter().map(|x| x.into_inner()).collect();
-        Tongue { words, sharp: vec![], known, dicts: dicts.max(1) as f32, back, rules, table, usual, strips, tails, ends, next, masks: Masks::default(), links: Pairs::default(), stated: Pairs::default(), turns: Turns::default(), radicals: None, twins: Twins::default(), roots: Roots::default(), letters: Letters::default(), heads: vec![], likes: vec![], wanted: [knob("clear", 1.6), knob("enough", 5.5)] }
+        Tongue { words, sharp: vec![], known, dicts: dicts.max(1) as f32, back, rules, table, usual, strips, tails, ends, next, masks: Masks::default(), links: Pairs::default(), forms: Pairs::default(), stated: Pairs::default(), turns: Turns::default(), radicals: None, twins: Twins::default(), roots: Roots::default(), letters: Letters::default(), heads: vec![], likes: vec![], wanted: [knob("clear", 1.6), knob("enough", 5.5)] }
     }
     /// The masks and the links have to be there.
     pub fn learn(&mut self, threads: usize) {

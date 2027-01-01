@@ -14,6 +14,7 @@ use crate::related::{
     same::{self, Same},
     says::Says,
     shared::{self as net, done, fact, fill, gather, share, text_of, Hint, Item, Keys, Kins, Masks, Pairs, Rows, Tongue, Trees, Voice},
+    stems,
     twins::{self, Goes, Marks, Spelled, Twins},
     web::{self, Turned, Web},
 };
@@ -362,6 +363,11 @@ impl Engine {
             (t.twins, spelled) = self.twins(&own, &t, threads);
             done(&format!("{lang}: {} words are several that only marks tell apart", t.twins.len()));
         }
+        if marks {
+            let led: Vec<(u32, u32)> = each(threads, own.len(), |i| self.led(own[i], &t)).into_iter().flatten().flatten().collect();
+            t.forms = stems::links(n, &led);
+            done(&format!("{lang}: {} words are led to others", t.forms.len()));
+        }
         let tongues: Vec<&str> = dicts.iter().flat_map(|d| [&d.from[..], &d.to[..]]).collect::<BTreeSet<_>>().into_iter().collect();
         let tongue = |l: &str| tongues.binary_search(&l).map_or(0, |i| i as u16);
         let turned: Vec<&Of> = dicts.iter().filter(|d| d.to == lang && d.from != lang).collect();
@@ -517,12 +523,10 @@ impl Engine {
             None => (vec![NONE; n], vec![]),
         };
         // What some dictionaries only lead to another word is a form of that, if few others have an article of its own.
-        let most = net::knob("led", LED);
-        let led = once(each(threads, own.len(), |i| self.led(own[i], t)).into_iter().flatten().flatten().collect());
-        for run in led.chunk_by(|a, b| a.0 == b.0) {
-            let known = |w: u32| t.known[w as usize];
-            let (w, main) = *run.iter().max_by_key(|p| known(p.1)).unwrap();
-            if of[w as usize] == NONE && known(w) as f32 <= most * known(main) as f32 {
+        let known = |w: u32| t.known[w as usize];
+        for w in (0..n as u32).filter(|w| of[*w as usize] == NONE).collect::<Vec<_>>() {
+            let main = t.forms.of(w).filter(|(c, l)| l.from[(w > *c) as usize]).map(|x| x.0).max_by_key(|c| known(*c));
+            if let Some(main) = main.filter(|main| known(w) as f32 <= LED * known(*main) as f32) {
                 of[w as usize] = main;
             }
         }
@@ -535,7 +539,7 @@ impl Engine {
                 }
             }
         }
-        done(&format!("{lang}: {} words are led to others, {} of the {n} words are forms", led.len(), count(&of)));
+        done(&format!("{lang}: {} of the {n} words are forms", count(&of)));
         (of, rules)
     }
 
@@ -1012,7 +1016,7 @@ fn goes(r: &Ready, lang: &str, rows: &Rows, same: &Same, akin: &Akins, threads: 
 /// What the relatives that a look has found teach.
 fn learned(t: &Tongue, rows: &Rows, all: &[deep::Source], told: Told, threads: usize) -> Learned {
     let mut learned = Learned::new(t, rows, all, told, threads);
-    learned.share(t, &|w| rows.of(w as u32).filter(|x| x.0 as usize > w).map(|x| (w as u32, x.0)).collect(), t.words.len(), threads);
+    learned.share(t, rows, threads);
     learned
 }
 /// Another look at these relatives of some words, now that it is known what families have in common. The second trees are for what is
@@ -1025,13 +1029,14 @@ fn again(t: &Tongue, rows: &Rows, learned: &Learned, told: &Pairs<net::Told>, [f
         let w = among.start + w as u32;
         row.clear();
         row.extend(rows.of(w).map(|x| x.0));
-        if row.is_empty() {
+        if row.is_empty() && t.forms.of(w).next().is_none() {
             return;
         }
         row.sort_unstable();
         let there = |c: u32| row.binary_search(&c).is_ok();
-        deep.turn(sides, w, there);
-        t.look(w, told, there, &mut |item| {
+        deep.turn(sides, w, there, true);
+        let found: Vec<u32> = deep.stems(sides).map(|x| x.0).filter(|c| !there(*c)).collect();
+        let mut judge = |item: Item| {
             let x = deep.numbers(sides, w, &item);
             let mut odds = four.odds(&x);
             if stated {
@@ -1042,7 +1047,10 @@ fn again(t: &Tongue, rows: &Rows, learned: &Learned, told: &Pairs<net::Told>, [f
             if p >= believed {
                 pairs.push(Rows::pack(w, item.word, p, item.hints));
             }
-        });
+        };
+        t.look(w, told, there, &mut judge);
+        // No look has found these, but another form of one of the two is akin to the other one.
+        found.into_iter().for_each(|c| judge(t.judge(w, c, told)));
     });
     found.into_iter().map(|f| trimmed(f.0)).collect()
 }
@@ -1078,8 +1086,10 @@ fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, rows: &Rows, mut lear
         let w = asked[i];
         let mut all: Vec<(u32, f32, f32)> = by.get(&w).into_iter().flatten().copied().filter(|c| wanted(w, *c)).map(|c| (c, 0.0, 0.0)).collect();
         if let Some((d, s)) = deep.as_ref().zip(sides.as_mut()) {
-            d.turn(s, w, |c| wanted(w, c));
+            d.turn(s, w, |c| wanted(w, c), false);
             all.extend(d.ways(s).filter(|x| x.1 > net::UNSEEN || x.2 >= net::NEW));
+            // More than one tells that forms have led there.
+            all.extend(d.stems(s).filter(|x| wanted(w, x.0)).map(|(c, p)| (c, d.likely(s, c), 1.0 + p)));
         }
         all.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.2.total_cmp(&a.2)));
         all.dedup_by_key(|x| x.0);
@@ -1087,7 +1097,7 @@ fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, rows: &Rows, mut lear
     }).into_iter().flat_map(|p| p.0).collect::<Vec<_>>();
     found.sort_by_key(|p| p.0);
     if let Some(l) = learned.as_mut().filter(|_| !bare) {
-        l.share(t, &|i| found[i].1.iter().map(|c| (asked[found[i].0], c.0)).collect(), found.len(), threads);
+        l.share_some(t, &|i| found[i].1.iter().map(|c| (asked[found[i].0], c.0)).collect(), found.len(), threads);
     }
     let deep = learned.as_ref().map(|l| Deep::new(t, rows, l));
     let parts = share(threads, found.len(), 1, || (Vec::new(), deep.as_ref().map(Deep::sides)), |(parts, sides), i| {
@@ -1095,7 +1105,7 @@ fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, rows: &Rows, mut lear
         let w = asked[*at];
         let (mut lines, mut numbers) = (String::new(), Vec::<u8>::new());
         if let Some((d, s)) = deep.as_ref().zip(sides.as_mut()).filter(|_| !bare) {
-            d.turn(s, w, |c| all.binary_search_by_key(&c, |x| x.0).is_ok());
+            d.turn(s, w, |c| all.binary_search_by_key(&c, |x| x.0).is_ok(), false);
         }
         for (c, p, best) in all.iter().copied() {
             if bare {

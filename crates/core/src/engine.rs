@@ -599,11 +599,11 @@ impl Engine {
             "headwords" => self.headwords(s("id"), s("filter"), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
             "neighbours" => self.neighbours(s("id"), args["word"].as_str(), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
             "leaf" => self.leaf(args),
-            "related_all" => self.related_all(&args["of"], args["web"] == true, args["reads"].as_str().unwrap_or("")),
-            "related_why" => self.related_why(&args["of"], &args["words"], args["meaning"] == true),
-            "related_two" => self.related_two(&args["of"], &args["with"], args["typed"].as_str()),
+            "related_all" => self.related_all(&args["of"], &self.among(args), args["web"] == true, args["reads"].as_str().unwrap_or("")),
+            "related_why" => self.related_why(&args["of"], &self.among(args), &args["words"], args["meaning"] == true),
+            "related_two" => self.related_two(&args["of"], &args["with"], &self.among(args), args["typed"].as_str()),
             "related_beside" => self.related_beside(&args["of"], &args["with"], s("lang")),
-            "related_abroad" => self.related_abroad(&args["of"]),
+            "related_abroad" => self.related_abroad(&args["of"], &self.among(args)),
             "related_nest" => self.related_nest(s("lang"), &args["words"]),
             "related" => self.related(s("id"), s("word")),
             "related_ready" => Ok(self.related_ready()),
@@ -1121,9 +1121,9 @@ impl Engine {
     fn chosen(&self, args: &Value) -> Dicts {
         let mut all = self.active();
         if let Some(ids) = args["dicts"].as_array() {
-            let place = |d: &(Info, Arc<Live>)| ids.iter().position(|id| *id == *d.0.id);
-            all.retain(|d| place(d).is_some());
-            all.sort_by_key(place);
+            let place: HashMap<&str, usize> = ids.iter().filter_map(Value::as_str).zip(0..).collect();
+            all.retain(|d| place.contains_key(&d.0.id[..]));
+            all.sort_by_key(|d| place[&d.0.id[..]]);
         }
         // The one whose list the word comes from, also when it is off or not among the others.
         if let Some(first) = args["first"].as_str().and_then(|id| self.live(id).ok()) {
@@ -1131,6 +1131,11 @@ impl Engine {
             all.insert(0, first);
         }
         all
+    }
+
+    /// The ids of these.
+    fn among(&self, args: &Value) -> HashSet<String> {
+        self.chosen(args).into_iter().map(|d| d.0.id).collect()
     }
 
     /// Hunspell dictionaries and how many words each has: none when it cannot be read.

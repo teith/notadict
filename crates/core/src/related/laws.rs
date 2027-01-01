@@ -292,6 +292,17 @@ impl Laws {
         let ([v, a], p) = (self.changes((x.word, &x.parts), (y.word, &y.parts)), self.pieces.numbers(&x.cut, &y.cut));
         [v, a, p[0], p[1], p[2], p[3], p[4], p[5]]
     }
+    /// How often other roots change like these two words do, see [`Laws::changes`].
+    pub fn turned(&self, x: &Taken, y: &Taken) -> [f32; 2] {
+        self.changes((x.word, &x.parts), (y.word, &y.parts))
+    }
+    /// The root of a form if that is another one than in its word: the vowel and the consonants after it, or all of it if the two have none in common.
+    pub fn root(&self, form: &Taken, word: &Taken) -> Option<Vec<u16>> {
+        match turn(&self.starts, (form.word, &form.parts), (word.word, &word.parts)) {
+            Some(t) => (!t.same()).then(|| [t.one[0], &[0], t.one[1]].concat()),
+            None => Some(form.word.to_vec()),
+        }
+    }
     /// How often the vowels of other roots change like that among relatives, and how often the consonants after them do. 1: they are the
     /// same, 2: both are, less than 0: these two are not one root in any way.
     fn changes(&self, x: (Letters, &[Part]), y: (Letters, &[Part])) -> [f32; 2] {

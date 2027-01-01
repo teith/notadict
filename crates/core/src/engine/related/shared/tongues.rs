@@ -1,7 +1,7 @@
 //! Of which languages the dictionaries are. Some do not say it, some name one language and have two in one list, and some
 //! have many. Their words tell it, as others know most of them. See docs/SHARED.md.
 
-use super::{abroad::RICH, *};
+use super::{abroad::{fits, RICH}, *};
 use crate::common;
 use crate::related::parted::{self, apart, sides, Heads, Looks};
 
@@ -49,7 +49,7 @@ const LOOKED: [u32; 2] = [400, 200];
 const BEGINS: usize = 2000;
 /// A dictionary explains words of a language in itself if so much of the words that it does that with are headwords.
 const EXPLAINS: f32 = 0.5;
-/// With fewer words a dictionary of an unknown language gets no web.
+/// With fewer words a dictionary of an unknown language gets no web, and words of another script are no guests.
 const LEAST: u32 = 1000;
 
 /// What words others know: a key, the language, and how many dictionaries have it.
@@ -604,7 +604,7 @@ impl Engine {
             look(&mut some);
             drop(some);
             let mine = own.and_then(|_| found.pop());
-            let all: Vec<Guests> = of.iter().zip(found).map(|((lang, part), words)| Guests { lang: *lang, words, part: *part, some: Sample::default() }).collect();
+            let all: Vec<Guests> = of.iter().zip(found).map(|((lang, part), words)| Guests { lang: *lang, words, part: *part, some: Sample::default(), script: own.is_some_and(|own| by_script(&names[*lang], &names[own])) }).collect();
             // From the language of its articles it goes back.
             let back = |lang: usize| if names[lang] == d.to && !d.from.is_empty() { &d.from } else { &d.to };
             let part = |g: Guests| d.part(&names[g.lang], back(g.lang), Some(Arc::new(g.words)));
@@ -672,6 +672,13 @@ struct Guests {
     words: Vec<u64>,
     part: f32,
     some: Sample,
+    /// One of the two languages is written with Latin letters and the other one is not.
+    script: bool,
+}
+/// Whether the script alone tells the words of two languages apart. Of a language without a name nobody knows it.
+fn by_script(one: &str, other: &str) -> bool {
+    let [a, b] = [one, other].map(|l| lang::writing(l) == lang::writing("la"));
+    a != b && ![one, other].iter().any(|l| l.starts_with(OWN))
 }
 /// Which of them letters tell from the rest of the list, and the entries that stay with the dictionary's `own` language: those that are no guests or that
 /// others know as its own (`mine`), and those that may be of both. Words that nobody else has are guests too if they surely look like them, others know
@@ -682,6 +689,10 @@ fn guests(d: &Of, mut all: Vec<Guests>, mine: &[u64], own: usize, rich: &[bool],
     let _ = d.live.words().walk(0, |i, e| {
         let mut known = false;
         for g in all.iter_mut().filter(|g| has(&g.words, i)) {
+            if g.script && !fits(&names[g.lang], bare(e.fold)) {
+                put(&mut g.words, i, false);
+                continue;
+            }
             known = true;
             if !has(mine, i) {
                 g.some.add(bare(e.fold));
@@ -697,8 +708,9 @@ fn guests(d: &Of, mut all: Vec<Guests>, mine: &[u64], own: usize, rich: &[bool],
     let (mut real, mut list): (Vec<Guests>, _) = (Vec::new(), String::new());
     for g in all {
         let told = g.some.apart(&rest);
-        let sure = d.told || told.iter().zip(GUESTS).all(|(a, least)| *a >= least) && real.iter().all(|r| g.some.apart(&r.some).iter().all(|a| *a >= APART[0]));
         let n: u32 = g.words.iter().map(|w| w.count_ones()).sum();
+        let looks = g.script && n >= LEAST || told.iter().zip(GUESTS).all(|(a, least)| *a >= least);
+        let sure = d.told || looks && real.iter().all(|r| g.some.apart(&r.some).iter().all(|a| *a >= APART[0]));
         let _ = write!(list, " {}{} {n} by {:.2} and {:.2},", if sure { "+" } else { "-" }, names[g.lang], told[0], told[1]);
         real.extend(Some(g).filter(|_| sure));
     }
@@ -731,7 +743,8 @@ fn guests(d: &Of, mut all: Vec<Guests>, mine: &[u64], own: usize, rich: &[bool],
             stays = best.is_none();
         } else {
             for (g, of) in real.iter_mut().zip(&looks).filter(|g| has(&g.0.words, i)) {
-                let look = look(of, word);
+                // "Windows" in a list of Russian words.
+                let look = if g.script { -f32::MAX } else { look(of, word) };
                 // Two of many may have it by chance.
                 put(&mut g.words, i, rich[own] || look < sure);
                 stays |= look > -leans;

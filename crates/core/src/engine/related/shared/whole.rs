@@ -2,7 +2,7 @@
 //! a file beside the others of the dictionary keeps of which languages each entry is. See [`sections`].
 
 use super::*;
-use super::steps::Notes;
+use super::steps::{claim, Notes};
 use crate::{common, io::Source, related::sections};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
@@ -299,7 +299,7 @@ impl Engine {
         Some(Page { whole, live, langs, about, entries: entries.into_iter().map(|(n, e)| (n, e.word, e.loc)).collect() })
     }
     /// What these dictionaries tell of the languages of the word that they have.
-    pub(super) fn tongues_of<'n>(&self, notes: &'n Notes, all: &[Asked]) -> Told<'n> {
+    pub(super) fn tongues_of<'n>(&self, notes: &'n Notes, all: &[Asked], among: &HashSet<String>) -> Told<'n> {
         let mut told = Told::default();
         for a in all {
             let (mut own, page) = (notes.of(&a.id), self.page_of(a));
@@ -308,12 +308,12 @@ impl Engine {
                 let same = page.as_ref().is_some_and(|p| p.langs.iter().any(|x| x.0 == *l && x.1)) as usize;
                 match told.langs.iter_mut().find(|x| x.0 == *l) {
                     Some(x) => x.1 = [x.1[0] + 1, x.1[1] + same, x.1[2]],
-                    None => told.langs.push((l, [1, same, notes.many(l)])),
+                    None => told.langs.push((l, [1, same, notes.among(l, among)])),
                 }
             }
             told.of.push((own, page));
         }
-        told.langs.sort_by_key(|l| (std::cmp::Reverse(l.1), l.0));
+        told.langs.sort_by(|a, b| claim(b.0, b.1[0] as f32, b.1[2]).total_cmp(&claim(a.0, a.1[0] as f32, a.1[2])).then(b.1[1].cmp(&a.1[1])).then(a.0.cmp(b.0)));
         told
     }
 }
@@ -364,8 +364,8 @@ impl Page {
 pub(super) struct Told<'n> {
     /// For each dictionary the languages with a web that it has the word in, and what it has for it if it is one of all languages.
     pub of: Vec<(Vec<&'n str>, Option<Page>)>,
-    /// All of them, those first that matter most: how many dictionaries these are, how many of all languages write the word in the same way there,
-    /// and how many dictionaries of the language the reader has.
+    /// All of them, those first that have the best claim to it: how many dictionaries these are, how many of all languages write the word in the same
+    /// way there, and how many dictionaries of the language the reader searches in.
     pub langs: Vec<(&'n str, [usize; 3])>,
 }
 

@@ -5,6 +5,8 @@
 //     what dictionaries state of origins, which begin with the odds of trees 4;
 // teach second <out> <sheets>: trees 2, for the ways through third words, out of sheets of the second
 //     state, and trees 6, which add to their odds what is stated of whole families.
+// teach look <out> <sheets> [<trees>]: trees 1, for the first look, out of sheets that were made without any trees: all pairs that it sees of some
+//     words. With other trees it is said what these make of the same pairs.
 //
 // Each language is judged by trees that saw neither it nor a near one: <lang>.<n>.txt. all.<n>.txt is taught by everything. Then it is said how
 // many strangers are among as many pairs as hold 50, 70, 85 and 95 % of the relatives, in each language, and how many are right by belief.
@@ -58,7 +60,7 @@ const string STATED = "owner", BOOKS = "obooks";
 /// hundred dictionaries, and the trees would learn the faults of its labels.
 const map<string, float> LARGE = {{"lists", 30}, {"voices", 30}, {BOOKS, 10}};
 /// Pairs of a language that teach, those of the test apart, and what all of them count for at most.
-const size_t PAIRS = 9000;
+const size_t PAIRS = getenv("PAIRS") ? atoi(getenv("PAIRS")) : 9000;
 const double WEIGHT = 8000;
 /// So many times as much all sheets of a few dictionaries teach together. 0: they teach nothing.
 const double SMALL = getenv("SMALL") ? atof(getenv("SMALL")) : 2;
@@ -117,6 +119,8 @@ struct All {
     /// How many sheets of a few dictionaries each language has, twice.
     map<string, size_t> small;
     vector<pair<size_t, float>> large;
+    /// Numbers that the trees do not get, to see what they are good for: WITHOUT=<name>,<name>…
+    vector<size_t> without;
     All(const string& all) {
         std::set<string> sets = {""};
         for (auto& e: fs::directory_iterator(all))
@@ -137,6 +141,8 @@ struct All {
         }
         for (size_t i = 0; i < names.size(); i++)
             if (auto l = LARGE.find(names[i]); l != LARGE.end()) large.emplace_back(i, l->second);
+        istringstream none(getenv("WITHOUT") ? getenv("WITHOUT") : "");
+        for (string name; getline(none, name, ',');) without.push_back(at(name));
         // Near languages go together, the largest first to where the least is.
         map<string, vector<string>> groups;
         map<string, size_t> size;
@@ -163,6 +169,7 @@ struct All {
     vector<float> row(const float* x) const {
         vector<float> out(x, x + names.size());
         for (auto& [i, most] : large) out[i] = min(out[i], most);
+        for (size_t i: without) out[i] = 0;
         return out;
     }
     size_t at(const string& name) const {
@@ -181,9 +188,9 @@ struct Step {
     const All& all;
     /// The odds of each known pair of each sheet by trees that saw no language near to it.
     vector<vector<float>> now;
-    Step(const All& all, size_t first) : all(all), now(all.sheets.size()) {
+    Step(const All& all, const function<double(const float*)>& first) : all(all), now(all.sheets.size()) {
         for (size_t s = 0; s < now.size(); s++)
-            for (uint32_t i: all.sheets[s].known) now[s].push_back(odds(all.sheets[s].row(i)[first]));
+            for (uint32_t i: all.sheets[s].known) now[s].push_back(first(all.sheets[s].row(i)));
     }
     /// `view`: what the trees get of a pair with such odds, or nothing if they are not asked. `adds`: they add to these odds.
     void teach(const string& out, int number, const How& how, bool adds, const function<bool(const float*, float, vector<float>&)>& view, const vector<int>& numbers) {
@@ -252,8 +259,8 @@ struct Step {
         const array<double, 7> bands = {.95, .9, .85, .8, .65, .5, .2};
         array<array<double, 2>, 7> right{};
         // What a reader would see: how many are right from a belief on, and how many of the relatives are there.
-        const array<double, 3> limits = {.95, .8, .65};
-        array<array<double, 3>, 3> seen_right{};
+        const array<double, 4> limits = {.95, .8, .65, .2};
+        array<array<double, 3>, 4> seen_right{};
         size_t n = 0;
         printf("%s, %s dictionaries: strangers in %% among as many pairs as hold 50/70/85/95 %% of the relatives\n  ", what,
                size.empty()  ? "all"
@@ -305,8 +312,20 @@ struct Step {
     }
 };
 
+static Model model(const string& path) {
+    ifstream f(path);
+    Model m;
+    size_t n, k;
+    if (!(f >> m.base >> n)) throw runtime_error("no trees in " + path);
+    while (n-- && f >> k) {
+        m.trees.emplace_back(k);
+        for (Node& x: m.trees.back()) f >> x.of >> x.to >> x.left >> x.right >> x.value;
+    }
+    return m;
+}
+
 int main(int n, char** v) {
-    if (n != 4) return fprintf(stderr, "teach first|second <out> <sheets>\n"), 2;
+    if (n != 4 && n != 5) return fprintf(stderr, "teach look|first|second <out> <sheets>\n"), 2;
     const string step = v[1], out = v[2];
     fs::create_directories(out);
     const All all(v[3]);
@@ -316,7 +335,19 @@ int main(int n, char** v) {
         iota(all.begin(), all.end(), int(from));
         return all;
     };
-    Step now(all, all.at("p1"));
+    if (step == "look") {
+        if (n == 5) {
+            const Model m = model(v[4]);
+            Step(all, [&](const float* x) { return m.odds([&](int i) { return x[i]; }); }).say("these trees");
+        }
+        Step now(all, [](const float*) { return 0; });
+        const int trees = getenv("TREES") ? atoi(getenv("TREES")) : 150, leaves = getenv("LEAVES") ? atoi(getenv("LEAVES")) : 15;
+        now.teach(
+            out, 1, {trees, leaves, .1, 5, 60, vector<int>(all.names.size())}, false,
+            [&](const float* x, float, vector<float>& to) { return to.insert(to.end(), x, x + all.names.size()), true; }, range(0, all.names.size()));
+        return 0;
+    }
+    Step now(all, [first = all.at("p1")](const float* x) { return odds(x[first]); });
     now.say("by itself");
     if (step == "first") {
         const size_t end = all.names.size(), stated = find(all.names.begin(), all.names.end(), STATED) - all.names.begin();

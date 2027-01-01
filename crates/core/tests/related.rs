@@ -1503,6 +1503,33 @@ fn guests_in_the_list_of_a_dictionary() {
     }
 }
 
+/// English words in a list of Russian ones: the script tells them, though most of what the list has in Latin letters nobody else knows.
+#[test]
+fn guests_in_another_script() {
+    let words = |text: String| text.split_once("\n\n").unwrap().1.to_string();
+    let english = made_up("English", ["", "over", "under", "out"], "ing");
+    let odd = words(made_up("English", ["qu", "xy", "jo", "ux"], "ix"));
+    let russian: String = made_up("Russian", ["", "be", "sa", "na"], "at").split_inclusive('\n').map(|line| {
+        let other = |c: char| c.is_ascii_lowercase().then(|| char::from_u32('а' as u32 + c as u32 - 'a' as u32).unwrap()).unwrap_or(c);
+        if line.starts_with(['\t', '#']) { line.to_string() } else { line.chars().map(other).collect() }
+    }).collect();
+    let files = Mem::default();
+    files.put("en.dsl", english.as_bytes()).unwrap();
+    files.put("ru.dsl", russian.as_bytes()).unwrap();
+    files.put("both.dsl", (russian + &words(english) + &odd).as_bytes()).unwrap();
+    let store = Arc::new(Mem::default());
+    let engine = Engine::new(Arc::new(files), store.clone());
+    prepared(&engine);
+    woven(&engine);
+    let file = store.get("webs.json").unwrap();
+    let mut notes = vec![0; file.len() as usize];
+    file.read_at(0, &mut notes).unwrap();
+    let notes: Value = serde_json::from_slice(&notes).unwrap();
+    let id = |path: &str| all_of(&engine).iter().find(|d| d["path"] == path).unwrap()["id"].clone();
+    let own = |lang: &str, path: &str| notes["langs"][lang]["own"].as_array().unwrap().contains(&id(path));
+    assert!([("en", "en.dsl"), ("en", "both.dsl"), ("ru", "ru.dsl"), ("ru", "both.dsl")].iter().all(|(lang, path)| own(lang, path)), "{notes}");
+}
+
 /// "Blachten" is a word of two languages, and each has relatives of its own for it.
 #[test]
 fn a_word_of_several_languages() {
@@ -1532,6 +1559,30 @@ fn a_word_of_several_languages() {
     assert_eq!(all("blachten")["langs"], json!([{ "lang": "de", "word": "blachten" }, { "lang": "da", "word": "blachten" }]));
     assert_eq!(ask("blachten"), [of("de", "ausblachten beblachten verblachten"), of("da", "beblachten forblachten udblachten")]);
     assert_eq!(ask("verblachten"), [of("-", "ausblachten beblachten blachten")]);
+}
+
+/// Not how many dictionaries have a word tells of which languages it is, but how many of those that a language has: of Danish there is only one here.
+#[test]
+fn a_word_of_a_language_with_few_dictionaries() {
+    let files = Mem::default();
+    let german = made_up("German", ["", "be", "ver", "aus"], "en");
+    files.put("a-de.dsl", german.as_bytes()).unwrap();
+    files.put("a-da.dsl", made_up("Danish", ["", "be", "for", "ud"], "en").as_bytes()).unwrap();
+    // Two lines of each word, and four words of each root.
+    let some: String = german.split_inclusive("[/m]\n").take(8 * 10).collect();
+    (0..11).for_each(|n| files.put(&format!("{n}-de.dsl"), some.as_bytes()).unwrap());
+    let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+    prepared(&engine);
+    woven(&engine);
+    let of = |word: &str| -> Vec<Value> {
+        let found = engine.call("lookup", &json!({ "word": word })).unwrap();
+        found["dicts"].as_array().unwrap().iter().map(|d| json!({ "id": d["id"], "word": word })).collect()
+    };
+    let langs = |word: &str| engine.call("related_all", &json!({ "of": of(word), "web": true })).unwrap()["langs"].clone();
+    assert_eq!((of("blachten").len(), langs("blachten")), (13, json!([{ "lang": "de", "word": "blachten" }, { "lang": "da", "word": "blachten" }])));
+    // One of twelve has this, and the only Danish one.
+    let two = engine.call("related_two", &json!({ "of": of("wachten"), "with": of("bewachten") })).unwrap();
+    assert_eq!((of("wachten").len(), &two["lang"]), (2, &json!("da")), "{two}");
 }
 
 /// A whole Wiktionary: words of all languages in one dictionary, and their articles say of which. Each language gets a web of its own out of it.
@@ -1732,6 +1783,8 @@ fn words_of_other_languages() {
         opera\n\t[m1]a play that is sung. Breton: opera[/m]\n\
         music\n\t[m1]sounds in time, such as Breton music and Italian music[/m]\n";
     files.put("en.dsl", dsl("English", "English", &format!("{filler}{own}")).as_bytes()).unwrap();
+    // Nobody has a dictionary of Breton, and this one speaks English between the words.
+    files.put("en-br.dsl", dsl("English", "Breton", &("house\n\t[m1][trn]ti, a house of stone ti maen[/trn][/m]\nhand\n\t[m1][trn]dorn; hand in hand dorn-ha-dorn[/trn][/m]\n".to_string() + &filler)).as_bytes()).unwrap();
     files.put("en-de.dsl", dsl("English", "German", &("house\n\t[m1][trn]Haus, Gebäude[/trn][/m]\ndeer\n\t[m1][trn]Hirsch[/trn][/m]\nthing\n\t[m1][trn]Ding, things[/trn][/m]\nmouse\n\t[m1][trn]Maus[/trn][/m]\n".to_string() + &filler)).as_bytes()).unwrap();
     for (file, lang, words) in [("de.dsl", "German", "Haus Tier Hirsch Gebäude Raum Ding Hund Gezeiten"), ("nl.dsl", "Dutch", "dier huis hond ding"), ("sv.dsl", "Swedish", "djur hus hund dogg ting"), ("da.dsl", "Danish", "dyr hus hund ting")] {
         let all: String = words.split(' ').map(|w| format!("{w}\n\t[m1][trn]{}[/trn][/m]\n", if w.starts_with("hus") || w == "huis" { "house" } else { "some thing" })).collect();

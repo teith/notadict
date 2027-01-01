@@ -2,7 +2,7 @@
 //! dictionaries that have the word tell which of these can be opened and how they are written.
 
 use super::*;
-use super::whole::{Page, Told};
+use super::{steps::claim, whole::{Page, Told}};
 use crate::{fold_marks, has_letter_marks, related::{syllables, web::{Alike, Near, SURE}}};
 
 /// Words that are [`SURE`] stand in the list. With so many of them there is enough to read.
@@ -21,8 +21,8 @@ const FAMILY: usize = 10;
 const NEAR: usize = 20;
 /// So many relatives are looked at beyond those that are shown, for some have no article.
 const MORE: usize = 100;
-/// Another language is asked too if it has at least so many of the dictionaries that the first one has, and so many languages are at most.
-const OTHERS: f32 = 0.1;
+/// Another language is asked too if its claim to the word is at least such a part of the first one's, and so many languages are at most.
+const OTHERS: f32 = 0.3;
 pub(super) const LANGUAGES: usize = 3;
 /// How the part with words that are only possible is called. The interface has a name for it.
 pub(super) const MAYBE: &str = "?";
@@ -174,12 +174,12 @@ fn called<'a>(meanings: &[usize], of: impl Iterator<Item = (usize, &'a Name)>, r
 }
 
 impl Engine {
-    /// The dictionaries by the languages that they have the word in, those first that most of them have it in, and not at all where hardly
+    /// The dictionaries by the languages that they have the word in, those first that have the best claim to it, and not at all where hardly
     /// any others have it. One that goes both ways is in the webs of two languages, and these know of which the word is: "house" of one,
     /// "gift" and "Gift" of both.
-    pub(in crate::engine::related) fn by_language(&self, answers: Vec<Asked>) -> Vec<(String, Vec<Asked>)> {
+    pub(in crate::engine::related) fn by_language(&self, answers: Vec<Asked>, among: &HashSet<String>) -> Vec<(String, Vec<Asked>)> {
         let notes = self.notes();
-        let told = self.tongues_of(&notes, &answers);
+        let told = self.tongues_of(&notes, &answers, among);
         let langs: Vec<&str> = told.langs.iter().map(|l| l.0).collect();
         let mut asked: HashMap<(usize, &str), bool> = HashMap::new();
         let of: Vec<Vec<usize>> = answers.iter().zip(&told.of).map(|(a, own)| {
@@ -191,10 +191,10 @@ impl Engine {
             if own.is_empty() { all[..1].to_vec() } else { own }
         }).collect();
         let many = |l: usize| answers.iter().zip(&of).filter(|(a, of)| a.shown.is_some() && of.contains(&l)).count();
-        let mut most: Vec<(usize, usize)> = (0..langs.len()).map(|l| (many(l), l)).filter(|l| l.0 > 0).collect();
-        most.sort_by_key(|l| std::cmp::Reverse(l.0));
+        let mut most: Vec<(f32, usize)> = (0..langs.len()).map(|l| (claim(langs[l], many(l) as f32, told.langs[l].1[2]), l)).filter(|l| l.0 > 0.0).collect();
+        most.sort_by(|a, b| b.0.total_cmp(&a.0));
         let Some(&(first, _)) = most.first() else { return vec![(String::new(), answers)] };
-        most.retain(|l| l.0 as f32 >= first as f32 * OTHERS);
+        most.retain(|l| l.0 >= first * OTHERS);
         self.with_most_relatives(&mut most, &told, &answers);
         most.truncate(LANGUAGES);
         // One that no web has yet may say its language itself.
@@ -205,11 +205,11 @@ impl Engine {
         }).collect()
     }
     /// A whole Wiktionary has "amor" in ten languages. Where nothing else tells which of them matter to a reader, those come first whose webs
-    /// have the most relatives for it. `most`: how many dictionaries have the word in a language, and its place among all.
-    fn with_most_relatives(&self, most: &mut [(usize, usize)], told: &Told, answers: &[Asked]) {
+    /// have the most relatives for it. `most`: the claim of each language to the word, and its place among all.
+    fn with_most_relatives(&self, most: &mut [(f32, usize)], told: &Told, answers: &[Asked]) {
         /// So many are looked at.
         const LOOKED: usize = 8;
-        let rank = |l: &(usize, usize)| (l.0, told.langs[l.1].1);
+        let rank = |l: &(f32, usize)| (l.0, told.langs[l.1].1[1]);
         if most.len() <= LANGUAGES {
             return;
         }
@@ -217,7 +217,7 @@ impl Engine {
         let last = rank(&most[LANGUAGES - 1]);
         let (from, to) = (most.partition_point(|l| rank(l) > last), most.partition_point(|l| rank(l) >= last));
         let some = &mut most[from..to.min(from + LOOKED)];
-        let mut all: Vec<(f32, (usize, usize))> = some.iter().map(|l| {
+        let mut all: Vec<(f32, (f32, usize))> = some.iter().map(|l| {
             let lang = told.langs[l.1].0;
             let kin = self.web_of(lang).and_then(|w| w.kin(w.main(&key(lang, &word))?)).unwrap_or_default();
             (kin.iter().map(|r| r.1).filter(|p| *p >= 0.5).sum(), *l)

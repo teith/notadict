@@ -29,6 +29,7 @@ pub mod says;
 pub mod sections;
 pub mod shared;
 pub mod signs;
+pub mod stems;
 pub mod stretch;
 pub mod syllables;
 pub mod ties;

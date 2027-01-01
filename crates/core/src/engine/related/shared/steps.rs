@@ -28,6 +28,11 @@ const TAKES: [[u64; 3]; 2] = [[510, 45, 0], [60, 20, 30]];
 /// The same before it is read: for each word with an article, and for each byte of what a dictionary says.
 const GUESS: [[u64; 2]; 2] = [[250, 8], [60, 4]];
 
+/// So many dictionaries without the word are added to those that a language has.
+const DOUBT: f32 = 3.0;
+/// A language that nobody can name is most likely one of the others, so its claim is so much less.
+const NAMELESS: f32 = 0.5;
+
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Lang {
     /// The dictionaries that its web was made of, as their files are named.
@@ -57,6 +62,11 @@ pub(super) struct Notes {
     #[serde(default)]
     wants: u64,
 }
+/// How much of a claim a language has to a word that `n` of its dictionaries have, `many` altogether. Not their number tells that: "pater" is in hundreds of
+/// English dictionaries and in six Latin ones, but there are no more than thirteen of these. A single dictionary tells little, so some are added that lack it.
+pub(super) fn claim(lang: &str, n: f32, many: usize) -> f32 {
+    n / (many as f32 + DOUBT) * if lang.starts_with(OWN) { NAMELESS } else { 1.0 }
+}
 impl Notes {
     /// The languages with a web that a dictionary has words of.
     pub(super) fn of(&self, id: &str) -> Vec<&str> {
@@ -65,6 +75,10 @@ impl Notes {
     /// How many dictionaries have words of a language.
     pub(super) fn many(&self, lang: &str) -> usize {
         self.langs.get(lang).map_or(0, |l| l.own.len())
+    }
+    /// How many of these do.
+    pub(super) fn among(&self, lang: &str, ids: &HashSet<String>) -> usize {
+        self.langs.get(lang).map_or(0, |l| l.own.iter().filter(|id| ids.contains(*id)).count())
     }
     /// The languages whose dictionaries come to so much together, as `size` has each of them.
     pub(super) fn sum(&self, size: impl Fn(&str, &str) -> usize, least: usize) -> BTreeSet<String> {
@@ -621,7 +635,8 @@ impl Engine {
         })?;
         w.begun = true;
         if !self.notes().beside {
-            if self.begins("all webs")? {
+            // The trees for this look are taught on webs without it.
+            if net::knob("beside", 1.0) > 0.0 && self.begins("all webs")? {
                 w.beside = self.elsewhere_begin(self.notes().made(), &w.dicts).map(Box::new);
             }
             if w.beside.is_none() {

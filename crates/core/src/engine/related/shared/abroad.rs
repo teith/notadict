@@ -63,6 +63,8 @@ struct Found {
     /// Dictionaries that translate the one by the other, and those whose article on the word names it as one of its language.
     said: BTreeSet<String>,
     named: BTreeSet<String>,
+    /// Somebody calls it a word of its language.
+    told: bool,
 }
 impl Found {
     fn add(&mut self, way: &str, odds: f32) {
@@ -137,7 +139,7 @@ fn is_loud(word: &str) -> bool {
     word.chars().count() > 1 && word.contains(char::is_uppercase) && !word.contains(char::is_lowercase)
 }
 /// Whether a word is written as those of a language are: "Fraktion" is none of Armenian.
-fn fits(lang: &str, word: &str) -> bool {
+pub(super) fn fits(lang: &str, word: &str) -> bool {
     (lang::writing(lang) == lang::writing("la")) == (rel::writing(word) == rel::writing("a"))
 }
 /// What a dictionary has for a word, however others write it.
@@ -320,15 +322,17 @@ impl Engine {
             for (y, to, t) in words.into_iter().filter(|w| w.2.odds >= if translates || !rich.contains(w.1) { 0.0 } else { ALIKE }) {
                 let f = all.entry((to.to_string(), y.to_string())).or_default();
                 if translates { &mut f.said } else { &mut f.named }.insert(id.to_string());
+                f.told = true;
                 f.add(&t.way, t.odds);
             }
         }
     }
     /// Of the words of each language those that are likely, first those that more have: "Haus" before "Hausmusik". Where the dictionaries
     /// are `rich` in words of the language they have to have the word too, and not far less often than those of `lang`: how it is spoken is no
-    /// word, and "Züge" is none of English. What they have as a form of another word gives way to that, unless the letters have something
+    /// word, and "Züge" is none of English. Where they have too few words for that, the word itself and its forms have to be called theirs by
+    /// somebody. What they have as a form of another word gives way to that, unless the letters have something
     /// against it: "huis" for "huizen". With each whether any dictionary has it.
-    fn best_abroad(&self, notes: &steps::Notes, rich: &BTreeSet<String>, lang: &str, x: &str, all: All) -> Vec<(String, Found, bool)> {
+    fn best_abroad(&self, notes: &steps::Notes, rich: &BTreeSet<String>, lang: &str, word: &str, x: &str, all: All) -> Vec<(String, Found, bool)> {
         let score = |f: &Found| f.likely() * (1.0 + f.said.len() as f32 + 2.0 * f.named.len() as f32).ln();
         let mut all: Vec<((String, String), Found)> = all.into_iter().filter(|(_, f)| f.likely() >= LIKELY).collect();
         all.sort_by(|a, b| a.0 .0.cmp(&b.0 .0).then(score(&b.1).total_cmp(&score(&a.1))).then(b.1.odds.total_cmp(&a.1.odds)));
@@ -357,12 +361,22 @@ impl Engine {
                 ([!found.is_empty(), !theirs.is_empty(), !own.is_empty()], theirs.into_iter().filter(|w| letters(to, w) == *y).cloned().collect())
             }).collect::<Vec<([bool; 3], Vec<String>)>>()
         });
+        // In an article on "house" the words "plural houses" stand beside the translation.
+        let web = self.web_of(lang);
+        let main = |w: &str| web.as_ref().and_then(|web| web.main(&key(lang, w)));
+        let itself = |y: &str, f: &Found| y == x || main(&f.written()).is_some_and(|m| main(word) == Some(m));
         let mut kept: Vec<(String, Found, bool)> = Vec::new();
         let mut by: Vec<Vec<usize>> = Vec::new();
         for (i, ((to, y), mut f)) in best.into_iter().enumerate() {
             let [any, theirs, own] = std::array::from_fn(|k| has.iter().filter(|h| h[i].0[k]).count());
             let [there, here] = [(theirs, &to[..]), (own, lang)].map(|(n, l)| n as f32 / notes.many(l).max(1) as f32);
-            let is = if theirs > 0 { here < FOREIGN * there } else { !rich.contains(&to) && (y == x || here < OWN) };
+            let is = match theirs {
+                0 if rich.contains(&to) => false,
+                0 if itself(&y, &f) => f.told,
+                // "Water" between Arabic words.
+                0 => here < if fits(&to, &f.written()) { OWN } else { f32::MIN_POSITIVE },
+                _ => here < FOREIGN * there,
+            };
             if is && kept.iter().filter(|o| o.0 == to).count() < EACH {
                 // "Nacht", though most who speak of it write "nacht".
                 let mut ways: BTreeMap<&String, usize> = BTreeMap::new();
@@ -424,15 +438,15 @@ impl Engine {
         let mut all = All::new();
         self.said_abroad(&own, lang, word, &x, &mut all);
         self.named_abroad(notes, rich, &own, lang, word, &x, &mut all);
-        self.best_abroad(notes, rich, lang, &x, all)
+        self.best_abroad(notes, rich, lang, word, &x, all)
     }
     /// `of`: the dictionaries that have a word, as [`Engine::related_all`] gets them. For each language of the word those of other languages
     /// that are most likely of its origin, with how likely each is, and the dictionaries that translate the one by the other or name it.
-    pub(in crate::engine) fn related_abroad(&self, of: &Value) -> Result<Value> {
+    pub(in crate::engine) fn related_abroad(&self, of: &Value, among: &HashSet<String>) -> Result<Value> {
         let asked: Vec<Asked> = self.asked(of).into_iter().map(|a| a.0).collect();
         let Some(word) = asked.first().and_then(|a| a.shown.clone()) else { return Ok(json!([])) };
         let notes = self.notes();
-        let mut langs: Vec<String> = self.languages_of(&notes, &asked, &word, None).into_iter().map(|l| l.0).collect();
+        let mut langs: Vec<String> = self.languages_of(&notes, &asked, among, &word, None).into_iter().map(|l| l.0).collect();
         if langs.is_empty() {
             // Few dictionaries, or a rare word.
             langs.extend(notes.main(&asked.iter().map(|a| &a.id[..]).collect::<Vec<_>>()).map(String::from));

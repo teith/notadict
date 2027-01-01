@@ -959,8 +959,9 @@ impl Engine {
     /// The same for several dictionaries: how the first of them writes the word, and the first one of each language, all groups as
     /// one list, and how many dictionaries have files that are still to be made. `of` has pairs of an id and the word as that
     /// dictionary writes it.
-    /// With `web` they are asked together too, see [`shared`], and meanings are named in the language `reads`, if they can be.
-    pub(super) fn related_all(&self, of: &Value, web: bool, reads: &str) -> Result<Value> {
+    /// With `web` they are asked together too, see [`shared`], and meanings are named in the language `reads`, if they can be. `among`: ids of all
+    /// dictionaries that the reader searches in.
+    pub(super) fn related_all(&self, of: &Value, among: &HashSet<String>, web: bool, reads: &str) -> Result<Value> {
         let of: Vec<_> = of.as_array().into_iter().flatten().filter_map(|d| Some((self.live(d["id"].as_str()?).ok()?, d["word"].as_str()?))).collect();
         let answers = each(of, |((info, live), word)| {
             let open = self.open_related(&info, &live);
@@ -973,7 +974,7 @@ impl Engine {
         let answers: Vec<Asked> = answers.into_iter().map(|a| a.0).collect();
         let word = answers.iter().find_map(|a| a.shown.clone());
         // "Kind" is a word of several languages, and each has relatives and meanings of its own for it.
-        let langs = if web { self.by_language(answers) } else { vec![(String::new(), answers)] };
+        let langs = if web { self.by_language(answers, among) } else { vec![(String::new(), answers)] };
         let several = langs.len() > 1;
         let there: Vec<String> = langs.iter().map(|l| l.0.clone()).collect();
         // "Gift" of a German dictionary beside "gift" of an English one.

@@ -9,12 +9,13 @@
 #   webs    the webs of the cache once more, each by such trees, in <name>/webs
 #   lists   how right the lists are before and after
 #   app     puts the trees that all languages have taught into the source
-# Everything stays in $W/<name>. $W/gold4/pack has the origins of words, $USUAL the usual words of each language.
+# Everything stays in $W/<name>. $GOLD has the origins of words, $USUAL the usual words of each language. The webs of the cache have to be made with the
+# knobs beside:0,settle:0.
 set -u
 W=${W:-/Users/art42/work/notadict-shared}
 R=$W/src/research/shared
 S=$W/target/release/examples/shared
-GOLD=$W/gold4/pack
+GOLD=${GOLD:-$W/gold5/pack}
 N=$W/$1
 USUAL=${USUAL:-$N/usual.tsv.gz}
 export PATH=$HOME/.cargo/bin:$PATH CARGO_TARGET_DIR=$W/target

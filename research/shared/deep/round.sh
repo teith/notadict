@@ -4,6 +4,8 @@
 #   dicts   the list of dictionaries with their languages, as the app knows them now, but those whose names $LEAVE matches: the judge's origins
 #           come from the English Wiktionary, so nobody may learn from that or be judged with it
 #   words   words to teach with and words of the test
+#   look    the trees of the first look, 1, out of all pairs that it sees of these words, labelled by origins: <name>/first, and in <name>/look.txt how
+#           many strangers they let through. What a few dictionaries see of some of the words is among them, as below
 #   pairs   which pairs these words have after the first look, some of each kind of them, labelled by origins
 #   origins sheets of the first state: those pairs and all pairs of the words of the test, with what dictionaries of one language state of origins;
 #           each is read once, and the cache keeps what it states (models: <name>/first). Then what a few dictionaries of each language make of
@@ -23,7 +25,7 @@ S=$W/target/release/examples/shared
 N=$W/$1
 G=$N/bin/gold
 # What the judge knows of origins, made by research/shared/origins.
-GOLD=${GOLD:-$W/gold4/pack}
+GOLD=${GOLD:-$W/gold5/pack}
 export PATH=$HOME/.cargo/bin:$PATH CARGO_TARGET_DIR=$W/target
 shift
 mkdir -p "$N/bin"
@@ -39,18 +41,18 @@ web() {
     "$S" web "$W/own-full" "$W/cache-own/full" "$W/run/dicts-full.tsv" "$N/$1" --langs="$langs" --models="$N/$3" --asked="$N/$2" --knobs="$4" ${5:+--few="$5"} > "$N/$1/log.$what" 2>&1 || { say "web $1 failed"; tail -3 "$N/$1/log.$what"; exit 1; }
     touch "$N/$1/done.$what"
 }
-sheets() { # <state> <models>
+sheets() { # <state> <models> <words or pairs> <those for a few dictionaries> <what pairs stand for>
     local to=$1-sheets knobs="origins:1${KNOBS:+,$KNOBS}" i sets
-    web "$to" asked.tsv "$2" "$knobs"
+    web "$to" "$3.tsv" "$2" "$knobs"
     say "$1: all dictionaries"
     # Each third of the sets is asked for another third of the pairs.
     for i in 0 1 2; do
         sets=$(echo "$FEW" | tr , '\n' | awk -v i=$i 'NR % 3 == i' | paste -sd, -)
-        web "$to" few.$i.tsv "$2" "$knobs" "$sets"
+        web "$to" "$4.$i.tsv" "$2" "$knobs" "$sets"
         say "$1: a few dictionaries, $i"
     done
-    "$G" label "$GOLD" "$N/$to" "$N/$to"/*/ > "$N/$to/labels" || { say "no labels"; exit 1; }
-    python3 "$R/deep/weights.py" "$N/pairs.tsv" "$N/test.tsv" "$N/$to" "$N/$to"/*/ || exit 1
+    STRICT=1 "$G" label "$GOLD" "$N/$to" "$N/$to"/*/ > "$N/$to/labels" || { say "no labels"; exit 1; }
+    python3 "$R/deep/weights.py" "$5" "$N/test.tsv" "$N/$to" "$N/$to"/*/ || exit 1
 }
 for step in "$@"; do
     say "== $step"
@@ -70,17 +72,27 @@ for step in "$@"; do
         "$S" web "$W/own-full" "$W/cache-own/full" "$W/run/dicts-full.tsv" "$N/lists" --langs="$(cut -f2 "$W/run/dicts-full.tsv" | sort -u | paste -sd, -)" --asked="$N/none" --list=1 > "$N/lists/log" 2>&1 || { say "no lists of words"; exit 1; }
         python3 "$R/deep/words.py" "$GOLD" "$N/lists" "$W/run/full-r4.asked.tsv" "$N/usual.tsv.gz" "${WORDS:-1200}" "$N/words.tsv" "$N/test.tsv" "${TEST:-200}"
         ;;
+    look)
+        cat "$N/words.tsv" "$N/test.tsv" > "$N/look.tsv"
+        for i in 0 1 2; do
+            { awk -v i=$i 'NR % 12 == i' "$N/words.tsv"; awk 'NR % 5 == 0' "$N/test.tsv"; } > "$N/look.$i.tsv"
+        done
+        # There is no folder of this name, and without trees all is kept that is seen.
+        sheets look none look look /dev/null
+        PAIRS=${LOOKED:-40000} "$N/bin/teach" look "$N/first" "$N/look-sheets" > "$N/look.txt" || { say "nothing was taught"; exit 1; }
+        grep mean "$N/look.txt"
+        ;;
     pairs)
         web bare words.tsv first bare:1
-        python3 "$R/deep/sample.py" "$G" "$GOLD" "$N/bare" "$N/pairs.tsv"
+        STRICT=1 python3 "$R/deep/sample.py" "$G" "$GOLD" "$N/bare" "$N/pairs.tsv"
         cat "$N/pairs.tsv" "$N/test.tsv" > "$N/asked.tsv"
         # The words are in their order, so every fifth of a language is as good as any.
         for i in 0 1 2; do
             { awk -v i=$i 'NR % 3 == i' "$N/pairs.tsv"; awk 'NR % 5 == 0' "$N/test.tsv"; } > "$N/few.$i.tsv"
         done
         ;;
-    origins) sheets origins first ;;
-    second) sheets second second ;;
+    origins) sheets origins first asked few "$N/pairs.tsv" ;;
+    second) sheets second second asked few "$N/pairs.tsv" ;;
     teach)
         "$N/bin/teach" first "$N/second" "$N/origins-sheets" > "$N/first.txt" || { say "nothing was taught"; exit 1; }
         cp "$N/first"/*.1.txt "$N/second/"
@@ -100,7 +112,7 @@ for step in "$@"; do
         python3 "$R/deep/few.py" "$G" "$GOLD" "$N/shown" > "$N/shown.txt" && head -9 "$N/shown.txt"
         ;;
     app)
-        python3 - "$W/src/crates/core/src/related/trees" "2=$N/last" "6=$N/last" "4=$N/second" "5=$N/second" ${ORDER:+"3=$ORDER"} <<'P' || exit 1
+        python3 - "$W/src/crates/core/src/related/trees" "1=$N/first" "2=$N/last" "6=$N/last" "4=$N/second" "5=$N/second" ${ORDER:+"3=$ORDER"} <<'P' || exit 1
 import sys, zlib
 for what in sys.argv[2:]:
     i, folder = what.split("=", 1)

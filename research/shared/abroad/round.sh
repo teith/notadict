@@ -6,7 +6,7 @@
 #   app     puts the new one into the source (build again before `ask`)
 #   ask     what the app finds for some words of each language, $EACH of them
 #   judge   how right that is, and $STRANGERS of the strangers it is surest of
-# Everything stays in $W/<name>. What is there already is not made again. $W/gold4/abroad has the lists that ../origins/origins.cpp writes.
+# Everything stays in $W/<name>. What is there already is not made again. $W/gold5/abroad has the lists that ../origins/origins.cpp writes.
 set -u
 W=${W:-/Users/art42/work/notadict-shared}
 R=$W/src/research/shared
@@ -29,8 +29,8 @@ for step in "$@"; do
         mkdir -p "$N/table"
         "$N/letters" "$N/pairs.tsv" "$N/table" > "$N/teach.log" 2>&1 || { say "nothing was taught"; tail -3 "$N/teach.log"; exit 1; }
         python3 -c 'import sys, zlib; open(sys.argv[2], "wb").write(zlib.decompress(open(sys.argv[1], "rb").read(), -15))' "$Z" "$N/was.bin"
-        "$N/judge" letters "$W/gold4/abroad" "$N/pairs.tsv" "$N/table/letters.bin" > "$N/table.txt"
-        "$N/judge" letters "$W/gold4/abroad" "$N/pairs.tsv" "$N/was.bin" > "$N/was.txt"
+        "$N/judge" letters "$W/gold5/abroad" "$N/pairs.tsv" "$N/table/letters.bin" > "$N/table.txt"
+        "$N/judge" letters "$W/gold5/abroad" "$N/pairs.tsv" "$N/was.bin" > "$N/was.txt"
         head -20 "$N/teach.log"
         for t in table was; do echo "$t"; sed -n '1,2p;$p' "$N/$t.txt"; done
         ;;
@@ -48,7 +48,7 @@ P
         "$S" abroad "$W/own-full" "$W/cache-own/full" "$N/words.tsv" "$N/shown.tsv" > "$N/ask.log" 2>&1 || { say "nothing was found"; tail -3 "$N/ask.log"; exit 1; }
         tail -1 "$N/ask.log"
         ;;
-    judge) "$N/judge" answers "$W/gold4/abroad" "$N/shown.tsv" "${STRANGERS:-100}" > "$N/shown.txt" && head -12 "$N/shown.txt" | cut -c1-600 ;;
+    judge) "$N/judge" answers "$W/gold5/abroad" "$N/shown.tsv" "${STRANGERS:-100}" > "$N/shown.txt" && head -12 "$N/shown.txt" | cut -c1-600 ;;
     *) echo "what is $step"; exit 1 ;;
     esac
     say "end of $step"

@@ -33,6 +33,8 @@
 //! `shared nest <folder> <cache> <shown> <made> <out> [--trees=<folder>] [--none=<odds>] [--some=<n>]`: the lists that `shown` has written as nests,
 //! where each word stands below the one that it is made of: numbers to teach with, or with trees how often they are right. `made`: what
 //! `research/shared/origins` says of these words;
+//! `shared tongues <folder> <cache> <words> <out>`: for lines of a language and a word, which languages it may be of: for each how many dictionaries have
+//! it, how many there are, and whether the web has it as a word (2), as a form of one (1) or not; then those that the app shows;
 //! `shared pieces <words> <pairs> <out>`: what the pieces that a list of words is made of say of pairs;
 //! `shared near <file of a web> <folder of models> <word>…`: the relatives of a word;
 //! `shared words <file of a web>`: its words;
@@ -246,6 +248,7 @@ fn main() {
         ["asked", dir, cache, ..] => weave(dir, cache, &rest[3..], false),
         ["shown", dir, cache, words, out] => shown(dir, cache, words, Path::new(out)),
         ["two", dir, cache, ..] => two(dir, cache, &rest[3..]),
+        ["tongues", dir, cache, words, out] => tongues(dir, cache, words, Path::new(out)),
         ["abroad", dir, cache, words, out] => abroad(dir, cache, words, Path::new(out), &flag),
         ["stated", dir, cache, lang, ..] => stated(dir, cache, lang, &rest[4..]),
         ["translations", dir, cache, out] => {
@@ -1006,7 +1009,6 @@ fn shown(dir: &str, cache: &str, words: &str, out: &Path) {
     let text = std::fs::read_to_string(words).unwrap();
     let asked: Vec<(&str, &str)> = text.lines().filter_map(|l| l.split_once('\t')).map(|(l, w)| (l, w.split('\t').next().unwrap())).collect();
     let (next, to) = (AtomicUsize::new(0), Mutex::new(BufWriter::new(File::create(out).unwrap())));
-    let key = |lang: &str, w: &str| shared::letters(&shared::headword(lang, w, &dict_core::fold_marks(w))).map_or_else(|| dict_core::fold(w), |l| shared::plain_text(&String::from_utf16_lossy(&l)));
     std::thread::scope(|s| {
         for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
             s.spawn(|| {
@@ -1044,6 +1046,41 @@ fn shown(dir: &str, cache: &str, words: &str, out: &Path) {
                         lines = format!("{lang}\t{}\t\t-1\tnone\t0\t{} dictionaries\n", key(lang, word), of.len());
                     }
                     to.lock().unwrap().write_all(lines.as_bytes()).unwrap();
+                }
+            });
+        }
+    });
+}
+/// As the webs have a word.
+fn key(lang: &str, w: &str) -> String {
+    shared::letters(&shared::headword(lang, w, &dict_core::fold_marks(w))).map_or_else(|| dict_core::fold(w), |l| shared::plain_text(&String::from_utf16_lossy(&l)))
+}
+fn tongues(dir: &str, cache: &str, words: &str, out: &Path) {
+    let e = engine(dir, cache);
+    call(&e, "refresh", Value::Null);
+    let notes: Value = serde_json::from_slice(&std::fs::read(Path::new(cache).join("webs.json")).unwrap()).unwrap();
+    let langs: Vec<(&String, HashSet<&str>, Option<web::Web>)> = notes["langs"].as_object().unwrap().iter().filter(|l| l.1["made"] == true).map(|(l, of)| {
+        let web = File::open(format!("{cache}/web-{l}.web")).ok().and_then(|f| web::Web::open(Arc::new(f)).ok());
+        (l, of["own"].as_array().unwrap().iter().filter_map(Value::as_str).collect(), web)
+    }).collect();
+    let text = std::fs::read_to_string(words).unwrap();
+    let asked: Vec<(&str, &str)> = text.lines().filter_map(|l| l.split_once('\t')).map(|(l, w)| (l, w.split('\t').next().unwrap())).collect();
+    let (next, to) = (AtomicUsize::new(0), Mutex::new(BufWriter::new(File::create(out).unwrap())));
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+            s.spawn(|| {
+                while let Some((lang, word)) = asked.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let found = call(&e, "lookup", json!({ "word": word }));
+                    let of: Vec<Value> = found["dicts"].as_array().into_iter().flatten().map(|d| json!({ "id": d["id"], "word": d["names"].get(0).unwrap_or(&d["word"]) })).collect();
+                    let there = langs.iter().filter_map(|(l, own, web)| {
+                        let n = of.iter().filter(|d| own.contains(d["id"].as_str().unwrap())).count();
+                        let has = web.as_ref().map_or(0, |w| w.knows(&key(l, word)) as u8 + w.number(&key(l, word)).is_some() as u8);
+                        (n > 0).then(|| format!("{l}:{n}/{}:{has}", own.len()))
+                    });
+                    let there = there.collect::<Vec<_>>().join(" ");
+                    let shown = call(&e, "related_all", json!({ "of": of, "web": true }));
+                    let shown: Vec<&str> = shown["langs"].as_array().into_iter().flatten().filter_map(|l| l["lang"].as_str()).collect();
+                    to.lock().unwrap().write_all(format!("{lang}\t{word}\t{there}\t{}\n", shown.join(" ")).as_bytes()).unwrap();
                 }
             });
         }

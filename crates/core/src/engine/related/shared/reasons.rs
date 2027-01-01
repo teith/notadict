@@ -175,7 +175,7 @@ impl Engine {
     }
     /// `of`: the dictionaries as [`Engine::related_all`] gets them, `words`: some of the list that it gave. For each of them what is known.
     /// `meaning`: they are there for what they mean, so only one name for both says something.
-    pub(in crate::engine) fn related_why(&self, of: &Value, words: &Value, meaning: bool) -> Result<Value> {
+    pub(in crate::engine) fn related_why(&self, of: &Value, among: &HashSet<String>, words: &Value, meaning: bool) -> Result<Value> {
         let words: Vec<&str> = words.as_array().into_iter().flatten().filter_map(Value::as_str).take(WORDS).collect();
         let (asked, stated): (Vec<Asked>, Vec<Option<Stated>>) = self.asked(of).into_iter().map(|(a, info)| (a, self.stated(&info).filter(|s| !meaning && !s.lists_forms()))).unzip();
         let Some(word) = asked.first().and_then(|a| a.shown.clone()) else { return Ok(json!({})) };
@@ -206,7 +206,7 @@ impl Engine {
         known.sort_by_key(|(_, k)| std::cmp::Reverse((k.web.is_some(), k.texts.iter().map(|t| t.many).sum::<usize>())));
 
         let notes = self.notes();
-        let langs = self.tongues_of(&notes, &asked).langs;
+        let langs = self.tongues_of(&notes, &asked, among).langs;
         // And how likely each of them is there.
         let webs: Vec<(&str, String, Arc<Web>, HashMap<String, f32>)> = langs.iter().take(answer::LANGUAGES).filter_map(|l| {
             let (web, x) = (self.web_of(l.0)?, answer::key(l.0, &word));

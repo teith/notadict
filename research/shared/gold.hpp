@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -160,6 +161,9 @@ class Gold {
 
 public:
     bool there = false;
+    /// For teaching: a word with an entry of its own is not taken for a form of another one that is written like it too, as "vela", a candle, for
+    /// "see it" of "ver", or "Westen", the west, for "waistcoats". Without this nothing is said of the two.
+    bool strict = getenv("STRICT") != nullptr;
     Gold(const std::string& folder, const std::string& lang) {
         const std::string path = folder + "/" + lang + ".gold.gz";
         if (FILE* there_ = fopen(path.c_str(), "r")) fclose(there_);
@@ -242,9 +246,12 @@ public:
         int first[2] = {9, 9};
         for (auto& x : i->second) first[0] = std::min(first[0], rank(x));
         for (auto& x : j->second) first[1] = std::min(first[1], rank(x));
+        auto itself = [](auto& all) { return std::any_of(all.begin(), all.end(), [](auto& x) { return x.kind != 'f' && x.kind != 'n'; }); };
+        const bool own[2] = {strict && itself(i->second), strict && itself(j->second)};
         int most = -9, least = 9, by_the_way = -9;
         for (auto& x : i->second)
             for (auto& y : j->second) {
+                if ((own[0] && x.kind == 'f') || (own[1] && y.kind == 'f')) continue;
                 int r = pair(a, x, b, y);
                 if (rank(x) > first[0] || rank(y) > first[1]) by_the_way = std::max(by_the_way, r);
                 else most = std::max(most, r), least = std::min(least, r);

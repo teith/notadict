@@ -185,17 +185,18 @@ interface Methods {
   /** Words that belong together with a word, as several dictionaries have them. `left` of them are not read yet. With `web`
       also what all dictionaries of its language know together: a part named "?", or the group "maybe" with the names of
       groups for its parts, has words that are only possible. A word of several languages has parts for each of them,
-      with its `lang`. `reads`: the language for the names of meanings, if there are some in it. */
-  related_all: [{ of: Book[]; web?: boolean; reads?: string }, All];
+      with its `lang`, and which ones these are depends on how many of the dictionaries that are searched have it there. `reads`: the
+      language for the names of meanings, if there are some in it. */
+  related_all: [{ of: Book[]; web?: boolean; reads?: string } & Within, All];
   /** What speaks for some words of that list, by each of them. It is read out of the articles then. `meaning`: they are
       there for what they mean, not for their root. */
-  related_why: [{ of: Book[]; words: string[]; meaning: boolean }, Record<string, Why>];
+  related_why: [{ of: Book[]; words: string[]; meaning: boolean } & Within, Record<string, Why>];
   /** The dictionaries that have the one word, and those that have the other. `typed`: how the reader has written that. */
-  related_two: [{ of: Book[]; with: Book[]; typed: string }, Two | null];
+  related_two: [{ of: Book[]; with: Book[]; typed: string } & Within, Two | null];
   /** The same two in other languages. `lang`: the one that they are compared in. */
   related_beside: [{ of: Book[]; with: Book[]; lang: string }, Beside[]];
   /** For each language of a word, its relatives in other languages. */
-  related_abroad: [{ of: Book[] }, Abroad[]];
+  related_abroad: [{ of: Book[] } & Within, Abroad[]];
   /** A word and the main list of its family, each word behind the one that it is made of. None where nothing is known of the word. */
   related_nest: [{ lang: string; words: string[] }, Nested[]];
   /** Words that belong together with a word, as one dictionary has them. */

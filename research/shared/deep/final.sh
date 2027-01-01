@@ -14,7 +14,7 @@ export PATH=$HOME/.cargo/bin:$PATH CARGO_TARGET_DIR=$W/target
 name=$1
 N=$W/run/$name
 M=$W/in/$name
-GOLD=${GOLD:-$W/gold4/pack}
+GOLD=${GOLD:-$W/gold5/pack}
 shift
 say() { echo "$(date +%T) $*"; }
 # web <out> <dictionaries> <languages> <asked>

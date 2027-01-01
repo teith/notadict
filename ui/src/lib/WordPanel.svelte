@@ -450,7 +450,7 @@
   </div>
   {#if tied && whole}
     <!-- It stays as it is under the list of dictionaries. -->
-    <div class={{ covered: choosing || picked }}><RelatedAll of={sources} nameOf={(id) => dicts.find((d) => d.id === id)?.name ?? ''} names={kin.map((v) => v.name)} chosen={kinAt} onname={mean} read={reading} goes={!prefs.panelAsk && reading !== main} sizing={sizing !== undefined} onopen={openTied} onapart={(w, e) => onapart(w, e)} {onfail} /></div>
+    <div class={{ covered: choosing || picked }}><RelatedAll of={sources} among={dicts.map((d) => d.id)} nameOf={(id) => dicts.find((d) => d.id === id)?.name ?? ''} names={kin.map((v) => v.name)} chosen={kinAt} onname={mean} read={reading} goes={!prefs.panelAsk && reading !== main} sizing={sizing !== undefined} onopen={openTied} onapart={(w, e) => onapart(w, e)} {onfail} /></div>
   {:else if tied && !choosing}<RelatedWords {dict} {word} {names} {meant} {onname} bind:along sizing={sizing !== undefined} onopen={(w) => onopen(w, dict)} onapart={(w, e) => onapart(w, e, dict)} {onfail} />{/if}
   {#if picked && !choosing}
     <div class="list picked">

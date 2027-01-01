@@ -9,7 +9,8 @@ langs = sorted(f[:-4] for f in os.listdir(folder) if f.endswith(".tsv"))
 
 def step(p, best):
     if p < 0.05:
-        return 0 if best >= 0.25 else 9
+        # From 1 on other forms of one of the two have led there.
+        return 5 if best >= 1 else 0 if best >= 0.25 else 9
     return 1 if p < 0.5 else 2 if p < 0.8 else 3 if p < 0.95 else 4
 
 

@@ -1,13 +1,13 @@
 //! Two words that the reader has in mind: how likely it is that they are of one root, and what speaks for that and against it.
 
 use super::*;
-use super::answer::{key, written};
+use super::{answer::{key, written}, steps::claim};
 use crate::{crew::each, related::web::SURE, text::plain};
 
 /// So many words that surely belong to either of them are told.
 const SHOWN: usize = 4;
-/// A word is of a further language if this part of the dictionaries that it has in its first one have it there too: "gift" and "Gift", but
-/// not the "Haus" of some books on architecture.
+/// A word is of a further language if that has such a part of the claim to it that the first one has: "gift" and "Gift", but not the "Haus" of some
+/// books on architecture.
 const OF: f32 = 0.3;
 /// A dictionary counts for so much less if it writes the word in another way than the reader has: "Hose" for whoever types "hose".
 const OTHERWISE: f32 = 0.25;
@@ -35,16 +35,17 @@ fn apart(one: &[Asked], other: &[Asked]) -> usize {
 }
 
 impl Engine {
-    /// The languages that a word is of, by the webs that know it, each with the part of the dictionaries that its first one has. `typed`: how the
-    /// reader has written it, if that is known.
-    pub(super) fn languages_of(&self, notes: &steps::Notes, all: &[Asked], word: &str, typed: Option<&str>) -> Vec<(String, f32)> {
-        let told = self.tongues_of(notes, all);
+    /// The languages that a word is of, by the webs that know it, each with its claim beside that of the first one. `typed`: how the reader has written
+    /// it, if that is known.
+    pub(super) fn languages_of(&self, notes: &steps::Notes, all: &[Asked], among: &HashSet<String>, word: &str, typed: Option<&str>) -> Vec<(String, f32)> {
+        let told = self.tongues_of(notes, all, among);
         let many = |lang: &str| -> f32 {
             let own = all.iter().zip(&told.of).filter(|(_, (langs, _))| langs.contains(&lang));
             let so = |a: &Asked, page: &Option<whole::Page>| typed.is_none_or(|t| a.shown.as_deref() == Some(t) && page.as_ref().is_none_or(|p| p.writes(lang)));
             own.map(|(a, (_, page))| if so(a, page) { 1.0 } else { OTHERWISE }).sum()
         };
-        let mut known: Vec<(String, f32)> = told.langs.iter().filter(|l| self.web_of(l.0).is_some_and(|w| w.knows(&key(l.0, word)))).map(|l| (l.0.to_string(), many(l.0))).collect();
+        let known = told.langs.iter().filter(|l| self.web_of(l.0).is_some_and(|w| w.knows(&key(l.0, word))));
+        let mut known: Vec<(String, f32)> = known.map(|l| (l.0.to_string(), claim(l.0, many(l.0), l.1[2]))).collect();
         known.sort_by(|a, b| b.1.total_cmp(&a.1));
         let most = known.first().map_or(1.0, |l| l.1);
         known.into_iter().map(|(l, n)| (l, n / most)).filter(|l| l.1 >= OF).collect()
@@ -54,11 +55,11 @@ impl Engine {
     /// [`Engine::related_why`] tells of the other word, and with it `langs`: the language of either, `lang`: the one that they are compared in,
     /// if a web has both, `same`: whether they are forms of one word, `apart`: how many dictionaries translate both, and never in the same
     /// way, `kin`: words that surely belong to the one, and those of the other, if they are not the same ones.
-    pub(in crate::engine) fn related_two(&self, of: &Value, with: &Value, typed: Option<&str>) -> Result<Value> {
+    pub(in crate::engine) fn related_two(&self, of: &Value, with: &Value, among: &HashSet<String>, typed: Option<&str>) -> Result<Value> {
         let [one, other] = [of, with].map(|of| self.asked(of).into_iter().map(|a| a.0).collect::<Vec<_>>());
         let [Some(x), Some(y)] = [&one, &other].map(|all| all.first().and_then(|a| a.shown.as_deref())) else { return Ok(Value::Null) };
         let notes = self.notes();
-        let [a, b] = [(&one, x, Some(x)), (&other, y, typed)].map(|(all, word, typed)| self.languages_of(&notes, all, word, typed));
+        let [a, b] = [(&one, x, Some(x)), (&other, y, typed)].map(|(all, word, typed)| self.languages_of(&notes, all, among, word, typed));
         // "House" and "hose" are both in some German books, but whoever writes them like that has the English ones in mind.
         let both = a.iter().filter_map(|(l, p)| Some((&l[..], p * b.iter().find(|o| o.0 == *l)?.1))).rev().max_by(|a, b| a.1.total_cmp(&b.1)).map(|l| l.0);
         // The dictionaries that say what they say of the word as one of that language.
@@ -67,7 +68,7 @@ impl Engine {
             own.map(|a| json!({ "id": a.id, "word": a.shown })).collect()
         };
         // A web only knows how words of its own language belong together.
-        let mut out = self.related_why(&mine(&one).into(), &json!([y]), both.is_none())?[y].take();
+        let mut out = self.related_why(&mine(&one).into(), among, &json!([y]), both.is_none())?[y].take();
         if both.is_none() {
             (out["likely"], out["by"], out["like"]) = (Value::Null, Value::Null, json!([]));
         }

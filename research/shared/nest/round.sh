@@ -6,7 +6,7 @@
 #           nor a near one
 #   judge   the same of whole nests, which <name>/nests/nests.txt has for reading
 #   app     puts the trees that all languages have taught into the source
-# Everything stays in $W/<name>. $W/gold4/made has the files that ../origins/origins.cpp writes, packed.
+# Everything stays in $W/<name>. $W/gold5/made has the files that ../origins/origins.cpp writes, packed.
 set -u
 W=${W:-/Users/art42/work/notadict-shared}
 R=$W/src/research/shared
@@ -26,7 +26,7 @@ nests() { # <out> [flags]
     for i in 0 1 2 3; do
         cut -f1 "$N/shown.tsv" | sort | uniq -c | sort -rn | awk -v i=$i 'NR % 4 == i {print $2}' > "$out/langs.$i"
         awk -F'\t' 'NR == FNR {l[$1]; next} $1 in l' "$out/langs.$i" "$N/shown.tsv" > "$out/shown.$i"
-        "$S" nest "$W/own-full" "$W/cache-own/full" "$out/shown.$i" "$W/gold4/made" "$out/$i" "$@" > "$out/log.$i" 2>&1 &
+        "$S" nest "$W/own-full" "$W/cache-own/full" "$out/shown.$i" "$W/gold5/made" "$out/$i" "$@" > "$out/log.$i" 2>&1 &
     done
     wait
 }

@@ -13,9 +13,11 @@
   import { prefs, webOn } from './settings.svelte.ts';
   import Variants from './Variants.svelte';
 
-  let { of, names, chosen, read, goes, nameOf, sizing = false, onname, onopen, onapart, onfail }: {
+  let { of, among, names, chosen, read, goes, nameOf, sizing = false, onname, onopen, onapart, onfail }: {
     /** The dictionaries, and how each writes the word that the list belongs to. */
     of: Book[];
+    /** All that the reader searches in. */
+    among: string[];
     /** What the word may be, and which of them the list is for. */
     names: string[];
     chosen: string;
@@ -125,7 +127,7 @@
   $effect(() => {
     const [ask, list] = [untold, got];
     if (!ask) return;
-    void backend.call('related_why', { of, ...ask }).then((r) => {
+    void backend.call('related_why', { of, dicts: among, ...ask }).then((r) => {
       if (list === got) whys = { ...whys, ...Object.fromEntries(ask.words.map((w) => [`${ask.meaning} ${w}`, r[w] ?? NONE])) };
     }).catch(onfail);
   });
@@ -142,7 +144,7 @@
       const all = variants((await backend.call('lookup', { word: query })).dicts);
       // "Leaves" are "leaf" for whoever reads of "leave".
       const other = all.find((v) => v.name.toLowerCase() !== (list.word ?? chosen).toLowerCase()) ?? all[0], word = other?.name ?? query;
-      const two = other ? await backend.call('related_two', { of, with: other.books, typed: query }) : null;
+      const two = other ? await backend.call('related_two', { of, with: other.books, dicts: among, typed: query }) : null;
       if (list !== got) return;
       pairs = [{ word, two }, ...pairs.filter((p) => p.word !== word)];
       typed = '';
@@ -161,7 +163,7 @@
   $effect(() => {
     const list = got;
     if (!list?.word || !webOn() || prefs.relatedOff.includes(ABROAD)) return;
-    void backend.call('related_abroad', { of: untrack(() => of) }).then((r) => {
+    void backend.call('related_abroad', untrack(() => ({ of, dicts: among }))).then((r) => {
       if (list === got) abroad = r;
     }).catch(onfail);
   });
@@ -175,7 +177,7 @@
   /** What stands above the words of a part. */
   const title = (kind: string, by: string) => (by === MAYBE ? t('relMaybe') : kind === 'maybe' && groupNames[by] ? t(groupNames[by]) : by);
 
-  const ask = () => backend.call('related_all', { of, web: webOn(), reads: reads() }).catch(onfail);
+  const ask = () => backend.call('related_all', { of, dicts: among, web: webOn(), reads: reads() }).catch(onfail);
   async function show() {
     const mine = ++asked;
     fresh = undefined;
