@@ -50,8 +50,13 @@ WORD = r"(?: (?:verb|noun|adjective|adverb))"
 AFTER = re.compile(
     r"(?:\b[Ee]quivalent to|[Ss]urface analysis,?|[Aa]nalyzable as|\b[Ff]rom(?: the)?(?: (?:verb|noun|adjective|adverb|stem|root|base|infinitive|past participle|participle|feminine|root of|stem of|base of|verb stem|name|surname))*|\+"
     rf"|\broot of(?: the)?{WORD}?|\b(?:ablaut|related|belonging) to(?: the)?(?: (?:verb|noun|adjective|root of))?|[Dd]everbal(?: noun)?(?: from| of)?|[Vv]erbal noun of|[Dd]iminutive of|[Dd]erived from(?: the)?(?: (?:verb|noun|adjective))?"
-    r"|[Ss]ubstantivi[sz]ed|[Nn]ominali[sz]ation of(?: the)?(?: (?:verb|noun|adjective))?) ([^\s(),.;:“”\"⏎]+)"
+    r"|[Ss]ubstantivi[sz]ed|(?:[Nn]ominal|[Ss]ubstantiv)i[sz]ation of(?: the)?(?: (?:verb|noun|adjective))?|[Ss]ubstantive(?: form)? of(?: German)?|(?:[Pp]ast |[Pp]resent |[Pp]assive |[Aa]ctive )?[Pp]articiple of"
+    r"|(?:[Vv]ariant|[Vv]ariation|[Bb]yform|[Ss]hort(?:ened)?|[Aa]dverbial|[Vv]ariant|[Vv]erlan|[Aa]pocopic|[Ff]eminine|[Mm]asculine)(?: form)? of|(?:[Cc]lipping|[Cc]ontraction|[Dd]everbative|[Aa]ugmentative|[Aa]bbreviation) of|(?:^|⏎ )See)"
+    r" ([^\s(),.;:“”\"⏎]+)"
 )
+# "Heim ("home") + Tier ("animal")": the parts of a word, and one more behind "from Meer".
+PLUS = re.compile(r"(?:([^\s(),.;:“”\"⏎+]+)(?: [fmn](?: pl)?)?(?: \([^()]*\))?)? \+ ([^\s(),.;:“”\"⏎]+)")
+BOTH_OF = re.compile(r"(?: [fmn])?(?: \([^()]*\))? and(?: the)? ([^\s(),.;:“”\"⏎]+)")
 IN_TEXT = re.compile(r"[^\s(),;:“”\"⏎]+")
 # Scripts whose affixes go without a hyphen.
 PLAIN = re.compile(r"[\u0590-\u08ff\u0900-\u0dff\u0e00-\u0fff\u1000-\u109f\u1100-\u11ff\u1780-\u17ff\u3040-\u9fff\uac00-\ud7af]")
@@ -276,10 +281,27 @@ with gzip.open(f"{folder}/raw/{part}.gz", "wt", encoding="utf-8", compresslevel=
             own = [p for p in own if p[0] != "c" or loose(p[2]) not in gone]
         if text and len(l) < 4 and not (l == "en" and own) and not any(p[0] in "ic" and p[1] != l for p in own):
             end = STOP.search(text)
-            for m in AFTER.finditer(text[: end.start()] if end else text):
-                t = re.sub(r"[|~]", "", m[1]).strip("‘’'*")
-                if len(t) >= 3 and not dash(t) and t != w and t.lower() not in ENGLISH and not any(p[2] == norm(l, t) for p in own):
-                    own.append(("t", l, norm(l, t)))
+            before = text[: end.start()] if end else text
+            # An affix says what it is in many ways, and one of the words is in it.
+            if dash(w) and not own:
+                inside = dict.fromkeys(t.strip(".‘’'*") for t in IN_TEXT.findall(re.sub(r"[|~]", "", text)))
+                own = [("t", l, norm(l, t)) for t in inside if len(loose(t)) > 3 and loose(t) in loose(w) and not dash(t)]
+            add = lambda kind, t: own.append((kind, l, norm(l, t))) if not any(p[2] == norm(l, t) for p in own) else None
+            for m in PLUS.finditer(before) if not own else ():
+                for t in (re.sub(r"[|~]", "", x or "").strip("‘’'*") for x in m.groups()):
+                    if len(loose(t)) > 1 and t != w:
+                        add("x" if dash(t) else "a", t)
+            for m in AFTER.finditer(before):
+                more = BOTH_OF.match(before, m.end())
+                for t in (re.sub(r"[|~]", "", x).strip("‘’'*") for x in (m[1], more[1] if more else "")):
+                    if len(t) >= 3 and not dash(t) and t != w and t.lower() not in ENGLISH:
+                        add("t", t)
+        # A part that only the text names may be a word of any language, and a part of an ancestor: then "+" stands there instead of "?".
+        if text and own and not any(p[2] == "?" for p in own):
+            end = STOP.search(text)
+            there = {loose(x) for p in own for x in (p[2], seen.get(p, ("", "", ""))[2])}
+            if any(len(loose(m[2])) > 2 and not dash(m[2].strip("‘’'*")) and loose(m[2]) not in there for m in PLUS.finditer(text[: end.start()] if end else text)):
+                own.append(("a", l, "+" if any(p[0] in "ic" for p in own) else "?"))
         forms = [x[0] + line(norm(l, x[1:]).replace("|", "")) for x in d.get("f", [])][:4]
         if own or forms or not ABOVE.match(text):
             bare = lambda x: re.sub(r"[|~;\t\n\r]", " ", x)

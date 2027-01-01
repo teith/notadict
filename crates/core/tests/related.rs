@@ -1663,6 +1663,34 @@ fn numbers_behind_words() {
     assert_eq!((ask(false), ask(true)), (vec![" (1)".to_string(), " (2)".into()], vec![" (1)".to_string()]));
 }
 
+/// An article about a part of words is no word of the web, and joins none of those that have it. But some languages write their words so.
+#[test]
+fn parts_of_words() {
+    let roots: Vec<String> = "bl br fl gr kl kr pf schl schn schr st str tr w z".split(' ').flat_map(|a| ["acht", "eld", "ing", "ock", "und", "ehr"].map(|b| format!("{a}{b}"))).collect();
+    // The words of the list for "blachten" if that is written with `before`, and "blachtung" with `behind`.
+    let shown = |before: &str, behind: &str| {
+        let mut all = String::new();
+        for (i, root) in roots.iter().enumerate() {
+            for (j, start) in ["", "be", "ver", "aus"].iter().enumerate() {
+                all += &format!("{before}{start}{root}en\n\t[m1]1) [trn]meaning{i}x{j}[/trn][/m]\n\t[m1]2) [trn]other{i}[/trn][/m]\n");
+            }
+            all += &format!("{root}ung{}\n\t[m1][trn]other{i}[/trn], [trn]thing{i}[/trn][/m]\n", if i == 0 { behind } else { "" });
+        }
+        let files = Mem::default();
+        ["a.dsl", "b.dsl"].iter().for_each(|name| files.put(name, dsl("German", "English", &all).as_bytes()).unwrap());
+        let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+        let of: Vec<Value> = prepared(&engine).into_iter().map(|id| json!({ "id": id, "word": format!("{before}blachten") })).collect();
+        assert_eq!(woven(&engine)["stage"], "ready");
+        let all = engine.call("related_all", &json!({ "of": of, "web": true })).unwrap();
+        all["groups"].as_array().unwrap().iter().flat_map(|g| g["parts"].as_array().unwrap()).flat_map(|p| p["words"].as_array().unwrap()).map(|w| w.as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    for (before, behind, there) in [("", "", true), ("", "-", false), ("-", "-", true)] {
+        let words = shown(before, behind);
+        let has = |word: String| words.contains(&word);
+        assert!(has(format!("{before}beblachten")) && has(format!("blachtung{behind}")) == there, "{words:?}");
+    }
+}
+
 /// The vowels of Hindi are marks, and folded words have none of them: "कामना" and "कमना" are one key in the files, but two words of the web.
 #[test]
 fn letters_that_are_written_as_marks() {
@@ -1819,4 +1847,25 @@ fn words_of_other_languages() {
     assert_eq!([ask("hand"), ask("opera"), ask("music")], [has(&[r#"hand ["sco"] 1 true"#, r#"hond ["non"] 1 true"#]), has(&[r#"opera ["br"] 1 true"#]), has(&[])]);
     // These only mean the same, and a list of translations does not tell of origins.
     assert_eq!([ask("tide"), ask("dog")], [has(&[]), has(&[])]);
+}
+
+/// A name that two different numbers have would change both at once, and nobody would see it.
+#[test]
+fn each_knob_has_one_meaning() {
+    let (mut folders, mut usual) = (vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))], BTreeMap::new());
+    while let Some(folder) = folders.pop() {
+        for path in std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().path()) {
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let text = std::fs::read(&path).unwrap();
+            for knob in String::from_utf8_lossy(&text).split("knob(\"").skip(1) {
+                let (name, rest) = knob.split_once("\",").unwrap();
+                let value = rest.split(')').next().unwrap().trim();
+                assert_eq!(usual.entry(name.to_string()).or_insert_with(|| value.to_string()), value, "{name} in {}", path.display());
+            }
+        }
+    }
+    assert!(usual.len() > 20);
 }

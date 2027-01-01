@@ -63,6 +63,9 @@ const ENDLESS: usize = 1 << 21;
 /// A word that a dictionary only leads to the article of another one is a form of it if no more dictionaries have it than
 /// this part of those that have the other.
 const LED: f32 = 0.35;
+/// A language of which dictionaries write a larger part than that with hyphens at the ends writes words so: the verbs of Swahili, which
+/// never stand without a beginning, or the roots of Sanskrit.
+const STEMS: f32 = 0.05;
 
 /// A dictionary, the languages it is of, and how much is given for what it says.
 #[derive(Clone)]
@@ -116,6 +119,18 @@ struct Single {
     words: Words,
     /// The words with "ß", once each: their letters and how they are written.
     sharp: Vec<(Vec<u16>, String)>,
+    /// The entries that are parts of words, see [`is_affix`]; `words` has them only if the language writes words so.
+    affixes: Vec<(u32, Vec<u16>)>,
+}
+impl Single {
+    /// With words that have another place in the order.
+    fn with(&mut self, late: Vec<Vec<u16>>) {
+        if !late.is_empty() {
+            let mut more = Words::default();
+            once(late).iter().for_each(|w| _ = more.push(w));
+            self.words = net::merge(&[std::mem::take(&mut self.words), more]);
+        }
+    }
 }
 struct Ready {
     /// The dictionaries that it is made of.
@@ -168,6 +183,16 @@ fn bare(fold: &str) -> &str {
     let word = fold.strip_suffix(')').and_then(|f| f.rsplit_once('(')).filter(|(_, n)| number(n)).map(|(word, _)| word.trim_end());
     word.filter(|w| !w.is_empty()).unwrap_or_else(|| super::bare(fold))
 }
+/// Whether a headword is a part of words as dictionaries write these: "-ung", "auto-", "Haupt…". It is akin to all that have it, and through it
+/// "archidiocèse" would be to "archichancelier".
+fn is_affix(word: &str) -> bool {
+    const HYPHENS: [char; 11] = ['-', '\u{2010}', '\u{2011}', '\u{2012}', '–', '—', '－', '…', '~', '〜', '～'];
+    let word = word.trim();
+    // Without the number that tells it from another one: "auto- 2", "auto-²", but not "F-16".
+    let number = |n: &str| n.trim_matches(['(', ')']).bytes().all(|b| b.is_ascii_digit());
+    let word = word.rsplit_once(char::is_whitespace).filter(|(_, n)| number(n)).map_or_else(|| word.trim_end_matches(|c: char| !c.is_ascii() && c.is_numeric()), |(w, _)| w.trim_end());
+    (word.starts_with(HYPHENS) || word.ends_with(HYPHENS) || word.starts_with("...") || word.ends_with("...")) && word.contains(char::is_alphabetic)
+}
 /// The letters of a headword as the web of a language has them, if it may be a word of that. `fold`: the same word folded.
 fn headword(lang: &str, word: &str, fold: &str) -> Option<Vec<u16>> {
     net::letters(bare(&net::headword(lang, word, fold))).filter(|w| net::fits(lang, w) && !net::is_page(word))
@@ -186,7 +211,9 @@ impl Engine {
                 return true;
             }
             if let Some(w) = headword(&d.from, e.word, e.fold) {
-                if e.fold.contains('ß') {
+                if is_affix(e.word) {
+                    out.affixes.push((n, w));
+                } else if e.fold.contains('ß') {
                     late.push(w.clone());
                     out.sharp.push((w, bare(e.fold).to_string()));
                 } else if out.words.is_empty() || out.words.get(out.words.len() - 1) < &w[..] {
@@ -198,11 +225,7 @@ impl Engine {
             true
         }).ok()?;
         out.sharp = once(out.sharp);
-        if !late.is_empty() {
-            let mut more = Words::default();
-            once(late).iter().for_each(|w| _ = more.push(w));
-            out.words = net::merge(&[out.words, more]);
-        }
+        out.with(late);
         Some(out)
     }
     /// The entries of a dictionary whose words are among those of its language: `f` gets the number of each, the entry, and its word.
@@ -319,17 +342,27 @@ impl Engine {
     /// Everything that is known of a language without the others. `akin`: what these will tell, to know what to look for,
     /// `marks`: whether to look at those too.
     fn prepare(&self, dicts: &[Of], lang: &str, akin: &Akins, marks: bool, threads: usize) -> Option<Ready> {
-        let mut own: Vec<&Of> = dicts.iter().filter(|d| d.from == lang).collect();
-        own.sort_by_key(|d| std::cmp::Reverse(d.live.words().count));
-        let mut read: Vec<(usize, Single)> = gather(share(threads, own.len(), 1, Vec::new, |out, i| out.extend(self.single(own[i], false).map(|l| (i, l)))));
-        read.sort_by_key(|l| l.0);
-        let own: Vec<&Of> = read.iter().map(|l| own[l.0]).collect();
+        let mut of: Vec<Of> = dicts.iter().filter(|d| d.from == lang || d.to == lang).cloned().collect();
+        let mut own: Vec<usize> = (0..of.len()).filter(|i| of[*i].from == lang).collect();
+        own.sort_by_key(|i| std::cmp::Reverse(of[*i].live.words().count));
+        let mut read: Vec<(usize, Single)> = gather(share(threads, own.len(), 1, Vec::new, |out, i| out.extend(self.single(&of[own[i]], false).map(|l| (own[i], l)))));
+        read.sort_by_key(|l| (std::cmp::Reverse(of[l.0].live.words().count), l.0));
+        let (words, parts) = read.iter().fold((0, 0), |n, l| (n.0 + l.1.words.len(), n.1 + l.1.affixes.len()));
+        for (i, l) in &mut read {
+            let affixes = std::mem::take(&mut l.affixes);
+            if parts as f32 > STEMS * (words + parts) as f32 {
+                l.with(affixes.into_iter().map(|a| a.1).collect());
+            } else {
+                of[*i].leave_out(affixes.iter().map(|a| a.0));
+            }
+        }
+        let own: Vec<&Of> = read.iter().map(|l| &of[l.0]).collect();
         let (mut lists, mut sharp) = (Vec::new(), Vec::new());
         for (_, l) in read {
             lists.push(l.words);
             sharp.extend(l.sharp);
         }
-        done(&format!("{lang}: {} lists are read", own.len()));
+        done(&format!("{lang}: {} lists are read, {words} entries and {parts} parts of words", own.len()));
         let mut words = net::merge(&lists);
         let sets = forms::sets(&words, &lists, threads);
         drop(lists);
@@ -370,7 +403,7 @@ impl Engine {
         }
         let tongues: Vec<&str> = dicts.iter().flat_map(|d| [&d.from[..], &d.to[..]]).collect::<BTreeSet<_>>().into_iter().collect();
         let tongue = |l: &str| tongues.binary_search(&l).map_or(0, |i| i as u16);
-        let turned: Vec<&Of> = dicts.iter().filter(|d| d.to == lang && d.from != lang).collect();
+        let turned: Vec<&Of> = of.iter().filter(|d| d.to == lang && d.from != lang).collect();
         let work = own.len() + turned.len();
         let parts = share(threads, work, 1, || (vec![], vec![], vec![]), |(all, stated, stands), i| {
             let d = i.checked_sub(own.len()).map_or_else(|| own[i], |j| turned[j]);
@@ -439,7 +472,7 @@ impl Engine {
         done(&format!("{lang}: {} linked pairs, {} stated ones", t.links.len(), t.stated.len()));
         t.learn(threads);
         done(&format!("{lang}: {} rules", t.turns.len()));
-        Some(Ready { of: dicts.iter().filter(|d| d.from == lang || d.to == lang).cloned().collect(), tongue: t, all, twins: heard, named })
+        Some(Ready { of, tongue: t, all, twins: heard, named })
     }
     /// Headwords of a dictionary that only lead to the article of another word, with that word, by their numbers: "resells" and
     /// "resold" are there for the sake of "resell".
@@ -1140,4 +1173,19 @@ fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, rows: &Rows, mut lear
     std::fs::write(out.file(lang, "x"), parts.iter().map(|p| &p.2[..]).collect::<Vec<_>>().concat())?;
     let names = if deep.is_some() { deep::names() } else { net::NAMES.iter().map(|n| n.to_string()).collect() };
     Ok(std::fs::write(out.dir.join("names"), names.join("\n") + "\n")?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parts_of_words_are_told_by_their_hyphens() {
+        for word in ["-ung", "auto-", " ge- ", "Haupt…", "...logie", "auto- 2", "auto- (2)", "auto-²", "-ка", "〜的", "人〜", "–heit"] {
+            assert!(is_affix(word), "{word}");
+        }
+        for word in ["F-16", "so ... as", "Auto", "well-known", "-", "...", "- 2", "2-", "e-mail", "ß", "", "x²"] {
+            assert!(!is_affix(word), "{word}");
+        }
+    }
 }

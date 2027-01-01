@@ -46,7 +46,7 @@ for step in "$@"; do
     webs)
         build
         [ -e "$N/before" ] || { mkdir -p "$N/before" && { [ ! -e "$C/webs.json" ] || mv "$C"/webs.json "$C"/web-*.web "$N/before/"; }; } || die "moving webs"
-        weave "$W/own-full" "$C" "$N/webs.log" beside:0,settle:0
+        weave "$W/own-full" "$C" "$N/webs.log" abroad:0,settle:0
         ;;
     abroad)
         USUAL=$N/usual.tsv.gz bash "$R/elsewhere/round.sh" "$name/abroad" build words sheet teach app || die abroad

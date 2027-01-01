@@ -10,7 +10,7 @@
 #   lists   how right the lists are before and after
 #   app     puts the trees that all languages have taught into the source
 # Everything stays in $W/<name>. $GOLD has the origins of words, $USUAL the usual words of each language. The webs of the cache have to be made with the
-# knobs beside:0,settle:0.
+# knobs abroad:0,settle:0.
 set -u
 W=${W:-/Users/art42/work/notadict-shared}
 R=$W/src/research/shared

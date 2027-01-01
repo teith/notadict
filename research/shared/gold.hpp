@@ -21,14 +21,14 @@ class Gold {
         uint8_t full = 0;
         Ids near, deep, inherited, affixes;
         Ids written, perhaps;  // ancestors by their letters, and what it comes from if it is another one of the words with these letters
-        std::vector<std::string> bones;  // consonants of the words at which the chains break off, if these are of a branch such as Slavic
+        std::vector<std::string> bones;  // consonants of ancestors of a branch such as Slavic, "a" for a vowel before them, "!" where the chain breaks off
     };
     struct Word {
         char kind;  // 'n' a name, 'f' a mere form, 'p' a participle, 'v' another spelling, 'm' not in common use, 'o' another word, of which nothing is known
         uint32_t set, own, written;
     };
     struct Affix {
-        int lexical;  // 1 it comes from a word of Greek or Latin, 2 from one of this language
+        int lexical;  // 1 it comes from a word of Greek or Latin, 2 from one of this language, 4 it is a small word itself
         Ids from, words;
         size_t many = 0;
     };
@@ -72,15 +72,19 @@ class Gold {
                                                                                                         (i->second.second.back() == '?' || j->second.second.back() == '?')) return true;
         return false;
     }
-    /// Whether the oldest known forms look alike, as *bezsъmьrtьnostь and *sъmьrtьnostь, that nobody has taken apart.
+    /// Whether the oldest known forms look alike, as *bezsъmьrtьnostь and *sъmьrtьnostь, or *fallaz and *fallaną: where a chain breaks off, nobody has said
+    /// yet what else the word belongs to.
     static bool same_bones(const Set& a, const Set& b) {
         for (auto& x : a.bones)
             for (auto& y : b.bones) {
+                if (x.back() != '!' && y.back() != '!') continue;
+                if (x[0] == 'a' && y[0] == 'a') return true;
+                const size_t n = x.size() - (x.back() == '!') - (x[0] == 'a'), m = y.size() - (y.back() == '!') - (y[0] == 'a');
                 size_t most = 0;
-                std::vector<size_t> row(y.size() + 1);
-                for (size_t i = 0; i < x.size(); i++)
-                    for (size_t j = y.size(); j-- > 0;) most = std::max(most, row[j + 1] = x[i] == y[j] ? row[j] + 1 : 0);
-                if (most >= 3 || 3 * most >= 2 * std::min(x.size(), y.size())) return true;
+                std::vector<size_t> row(m + 1);
+                for (size_t i = 0; i < n; i++)
+                    for (size_t j = m; j-- > 0;) most = std::max(most, row[j + 1] = x[i + (x[0] == 'a')] == y[j + (y[0] == 'a')] ? row[j] + 1 : 0);
+                if (most > 1 ? most >= 3 || 3 * most >= 2 * std::min(n, m) : most && n == 1 && m == 1) return true;
             }
         return false;
     }
@@ -89,8 +93,9 @@ class Gold {
         const Set &p = sets[x.set], &q = sets[y.set];
         auto folds = [&](const std::string& w, const Set& s, std::unordered_set<std::string>& out) {
             out.insert(w);
-            for (auto k : s.near)
-                if (auto i = own.find(k); i != own.end()) out.insert(i->second);
+            for (auto* ids : {&s.near, &s.written, &s.perhaps})
+                for (auto k : *ids)
+                    if (auto i = own.find(k); i != own.end()) out.insert(i->second);
         };
         auto parts = [&](const Set& s, const std::unordered_set<std::string>& with) {
             for (auto k : s.affixes)
@@ -112,7 +117,10 @@ class Gold {
             const Affix& t = i->second;
             if (t.lexical < 0) continue;
             if (meet(t.from, q.near) || (y.own != NONE && has(t.from, y.own))) return true;
-            if (t.lexical && (meet(t.from, q.deep) || has(q.affixes, a))) return true;
+            if (t.lexical && (meet(t.from, q.deep) || meet(t.from, q.perhaps) || has(q.affixes, a))) return true;
+            if (t.lexical & 2)
+                for (auto b : q.affixes)
+                    if (auto j = affixes.find(b); j != affixes.end() && j->second.lexical > 0 && (j->second.lexical & 2) && meet(t.from, j->second.from)) return true;
             if (t.lexical & 1)
                 for (auto b : q.affixes)
                     if (auto j = affixes.find(b); j != affixes.end() && j->second.lexical > 0 && (j->second.lexical & 1) && (has(t.from, b) || has(j->second.from, a) || meet(t.words, j->second.words))) return true;
@@ -153,7 +161,7 @@ class Gold {
         for (auto& s : sets) {
             Ids through;
             for (auto a : s.affixes)
-                if (auto i = affixes.find(a); i != affixes.end()) through.insert(through.end(), i->second.from.begin(), i->second.from.end());
+                if (auto i = affixes.find(a); i != affixes.end() && (i->second.lexical < 0 || !(i->second.lexical & 4))) through.insert(through.end(), i->second.from.begin(), i->second.from.end());
             std::sort(through.begin(), through.end());
             for (auto* ids : {&s.deep, &s.inherited}) ids->erase(std::remove_if(ids->begin(), ids->end(), [&](uint32_t k) { return has(through, k); }), ids->end());
         }

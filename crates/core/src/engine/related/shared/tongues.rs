@@ -185,6 +185,15 @@ impl Of {
     pub(super) fn has(&self, entry: u32) -> bool {
         self.only.as_ref().is_none_or(|o| forms::has(o, entry))
     }
+    /// Without some of its entries.
+    pub(super) fn leave_out(&mut self, entries: impl ExactSizeIterator<Item = u32>) {
+        if entries.len() > 0 {
+            let n = self.live.words().count as usize;
+            let mut only = self.only.take().map_or_else(|| (1..=n.div_ceil(64)).map(|i| u64::MAX >> (64 * i).saturating_sub(n)).collect(), |o| (*o).clone());
+            entries.for_each(|e| only[e as usize / 64] &= !(1 << (e % 64)));
+            self.only = Some(Arc::new(only));
+        }
+    }
     /// Whether an entry has nothing but a link to another one.
     pub(super) fn leads(&self, entry: u32) -> bool {
         !self.links.is_empty() && self.links.binary_search_by_key(&entry, |l| l.0).is_ok()

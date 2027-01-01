@@ -91,4 +91,4 @@ def fold(l, text):
 
 
 # "From the noun above" says nothing of an origin.
-ABOVE = re.compile(r"(?i)^\W*(?:from|see|same as|as|conversion of|nominali[sz]\w+ of|substantivi[sz]\w+ of)\s+(?:the\s+)?(?:above|preceding|previous|etymology|noun|verb|adjective|adverb|participle|infinitive|same)\b")
+ABOVE = re.compile(r"(?i)^\W*(?:from|see|same as|as|conversion of|nominali[sz]\w+ of|substantivi[sz]\w+ of)\s+(?:the\s+)?(?:above|preceding|previous|etymology|noun|verb|adjective|adverb|participle|infinitive|same|lemma)\b")

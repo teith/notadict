@@ -28,7 +28,7 @@ languages, 144 of them, for [`abroad`](../abroad), and `<folder>/made` which wor
 Until 2027 the judge followed an ancestor by its letters. But *meat* and *meet* are both Middle English `mete`, *bear* and *beer* are `bere`, *sweet* and
 *sweat* are `swete`, and there are two old roots `*men-`, “to think” and “small”. So just those strangers that look most alike were called akin, and the
 trees learned to forgive them. The [textbook](../textbook) showed it: of 523 pairs that linguists warn of 117 were near relatives to the judge. Now 16
-are, nine of them rightly, by a homograph: `mensis` is a form of `mensa` too.
+are, most of them rightly, by a homograph: `mensis` is a form of `mensa` too.
 
 Each etymology of an entry is a word of its own now. Which one a parent is, is told by all that the two entries say:
 
@@ -50,6 +50,29 @@ Three more rules came from the same pairs. Readings that hardly anybody knows (w
 translations that the best known one has), names, and mere forms can make two words “not known”, but not akin. Forms do not hand on what their words come
 from to those who are made of a homograph. And where the lists of the editors say that two words go together, while their origins are known and differ,
 nothing is known.
+
+## What only the eye found
+
+A judge that is wrong in the same way each time is not seen in numbers. So pairs that the web was sure of and the judge called strangers were read one by
+one, and what was behind each mistake was mended for all languages:
+
+- **Texts that name two parts.** *Erlkönig* “from Erle + König” has no template, and only the word after “from” was taken. Now both are parts. Where the text
+  names a part that no template has, the word is left open.
+- **Two words without a number.** *Mehr* is “more” and, far to the south, “carrot”; each has an entry with an origin of its own, but the etymologies are
+  not numbered. Entries of one word that name different parents are several words.
+- **Affixes that nobody explains.** *злодей* is `*zъlъ` and an affix `*-dějь`, of which nothing is said that it is “to do” itself. A word with such a rare
+  affix is not followed to its end.
+- **Branches of a family.** *езда* goes back to a Balto-Slavic word, and the steps behind are told of no one: then its branch is no end.
+- **Small words.** Prepositions stand among the affixes of what they make, with all that they come from, but they are not taken away from the words that
+  are made of nothing else (*średni* and *bezpośredni*).
+- **A word is not made of a form of itself**, though *incrementar* “from incremento” could mean its own “I increase”.
+- **Words of English in texts about others.** Only what has no entry in English is taken for a word of the language that the text speaks of.
+
+Of the pairs at a belief of 0.8 and more that were strangers by the judge before, 27 % are none any more. It was checked with a collection that nobody here has
+made: [Universal Derivations](https://ufal.mff.cuni.cz/universal-derivations) 1.1 joins the words of one root to trees, by hand or half so, and of its
+pairs in ten languages the judge had called 2.1 % strangers and calls 1.2 % so now. (Some of these trees are not free, so nothing of them is used or kept here.)
+
+The judge is careful, not complete. Of hard pairs it often says “not known”, and these are not counted, so a list may be a little worse than its numbers.
 
 The dump of October 2026 is made by [wiktextract](https://github.com/tatuylonen/wiktextract) ([Ylonen 2022](https://aclanthology.org/2022.lrec-1.140/)). The text of Wiktionary is under
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), written by its [editors](https://en.wiktionary.org/). Nothing of this is in the app.

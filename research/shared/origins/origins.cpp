@@ -3,11 +3,13 @@
 //
 // origins <folder> <languages>: gold/<language>.gold for each of them, with small numbers in place of ancestors. ../gold.hpp reads these, packed.
 //   R  a word, and those that editors name as derived from it or related to it, out of editors.*.tsv
-//   A  number of an affix, whether it comes from a word of Greek or Latin (1) or of this language (2), its ancestors, "*" behind words of Greek and Latin
+//   A  number of an affix, whether it comes from a word of Greek or Latin (1) or of this language (2), or is a small word (4), its ancestors, "*" behind words
+//      of Greek and Latin
 //   N  number of an ancestor that is a word of this language, and the word
 //   D  number of an old root, its consonants, and the root itself, with "?" if it has no entry
 //   S  what words may share: how far all their parts are followed (2 to an old root, 1 to a branch of a family, 0 not to the end), ancestors, old
-//      roots ("!" if inherited all the way), affixes, consonants of the ancestors in a branch, words that are written like an ancestor, and what it comes from
+//      roots ("!" if inherited all the way), affixes, consonants of the ancestors in a branch ("a" before them for a vowel, "!" if the chain breaks off there), words that are written like
+//      an ancestor, and what it comes from
 //      if it is one of those. They are numbered from 0 in their order.
 //   W  a word as the webs have it, "n" for a name, "f" for a mere form, "p" for a participle, "v" for another spelling, "m" for one that is not in common
 //      use or "o" for one of which nothing is known but that it is another word than those that are written like it, number of its S, its own number if it is
@@ -79,10 +81,10 @@ struct Parent {
 struct Entry {
     string pos;
     vector<Parent> up;
-    /// A part of it is named in a way that nobody can follow.
-    bool open = false;
-    /// It says nothing of an origin.
-    bool mute = false;
+    /// A part of it is named in a way that nobody can follow; or one of an ancestor is.
+    bool open = false, gap = false;
+    /// It says nothing of an origin; or it does, but in a way that nobody has understood.
+    bool mute = false, spoken = false;
     /// No sense of it is in common use.
     bool minor = false;
     /// How many translations it has; only the entries of English have some.
@@ -198,8 +200,8 @@ static void read(const string& folder, const Set& wanted) {
             for (auto p : split(c[4], '|')) {
                 const auto x = split(p, '~');
                 if (x.size() < 3) continue;
-                if (x[2] == "?") {
-                    e.open = true;
+                if (x[2] == "?" || x[2] == "+") {
+                    (x[2] == "?" ? e.open : e.gap) = true;
                     continue;
                 }
                 const int to = id(x[1], x[2]);
@@ -208,7 +210,7 @@ static void read(const string& folder, const Set& wanted) {
                 e.up.push_back(std::move(parent));
             }
             if (wanted.count(l)) folds.emplace(node, c[2]);
-            e.mute = e.up.empty();
+            e.mute = e.spoken = e.up.empty();
             e.up.shrink_to_fit();
             if (wanted.count(l)) (e.mute ? silent : told)[string(l)].push_back({node, int(entries.size()), string(c[2]), e.pos});
             of[node].push_back(entries.size());
@@ -246,6 +248,14 @@ static void read(const string& folder, const Set& wanted) {
             }
         }
     for (auto& [_, all] : derived) sort(all.begin(), all.end());
+    // A word of English that the texts of many languages name as a parent is a word of the text: "dialectal", "nominal", "Sanskrit".
+    unordered_map<string_view, Set> said;
+    for (auto& e : entries)
+        for (auto& p : e.up)
+            if (p.kind == 't') said[word(p.named)].emplace(lang(p.named));
+    erase_if(said, [](auto& w) { return w.second.size() < (isupper((unsigned char)w.first[0]) ? 3u : 5u) || !ids.count("en~" + string(w.first)); });
+    for (auto& e : entries)
+        if (erase_if(e.up, [&](auto& p) { return p.kind == 't' && said.count(word(p.named)); }) && e.up.empty()) e.open = e.mute = true;
     for (size_t i = 0; i < names.size(); i++) {
         const string_view l = lang(i), w = word(i);
         bool before = false, after = false;
@@ -296,8 +306,22 @@ static void part() {
     for (int node = 0; node < all; node++) {
         if (split_into.count(node)) continue;
         if (of[node].size() < 2 || kinds[node].affix || lang(node) == "zh") continue;
-        map<short, vector<int>> by;
-        for (int k : of[node]) by[entries[k].number].push_back(k);
+        // Two that have no number but name other parents, or of which one has a text that names none, are two as well: "Mehr", more, and "Mehr", a carrot.
+        map<pair<short, int>, vector<int>> by;
+        map<short, vector<vector<int>>> groups;
+        for (int k : of[node]) {
+            auto& g = groups[entries[k].number];
+            vector<int> up;
+            for (auto& p : entries[k].up)
+                if (!p.formed()) up.push_back(p.named);
+            size_t i = 0;
+            if (!up.empty())
+                while (i < g.size() && !g[i].empty() && none_of(up.begin(), up.end(), [&](int x) { return find(g[i].begin(), g[i].end(), x) != g[i].end(); })) i++;
+            else if (entries[k].mute && entries[k].spoken) up = {-1}, i = find(g.begin(), g.end(), up) - g.begin();
+            if (i >= g.size()) g.push_back(up), i = g.size() - 1;
+            else if (g[i] != up) g[i].insert(g[i].end(), up.begin(), up.end());
+            by[{entries[k].number, i}].push_back(k);
+        }
         if (by.size() < 2) continue;
         for (auto& [_, some] : by) lexeme_of(node, some);
     }
@@ -468,8 +492,10 @@ static void choose(Entry& e, int round) {
         }
         const auto s = split_into.find(p.named);
         vector<int> among = s == split_into.end() ? vector<int>{p.named} : s->second;
-        // A verb from the noun that is written like it.
+        // A verb from the noun that is written like it, and a word from no form of itself: Spanish "incrementar" from "incremento", growth.
         if (plain(e.node) == p.named) erase(among, e.node);
+        if (!p.formed() && among.size() > 1)
+            erase_if(among, [&](int l) { return !of[l].empty() && all_of(of[l].begin(), of[l].end(), [&](int k) { return !entries[k].mute && entries[k].form() && any_of(entries[k].up.begin(), entries[k].up.end(), [&](auto& u) { return u.named == plain(e.node); }); }); });
         if (among.empty()) continue;
         const auto all = weigh(e, p, among);
         int most = 0, least = 1 << 30;
@@ -555,20 +581,41 @@ static void unlisted() {
 static bool weak(int node) {
     return !of[node].empty() && all_of(of[node].begin(), of[node].end(), [](int k) { return !entries[k].mute && WEAK.count(entries[k].pos); });
 }
+/// Old roots that a word has through its affixes: templates name the one of -alis with "individualis".
+static void borrowed(const Entry& e, set<int>& out, int depth) {
+    for (auto& p : e.up) {
+        if (p.kind == 'x' || kinds[p.node].affix) {
+            if (const auto a = affixes.find(p.node); a != affixes.end())
+                for (int x : a->second.up)
+                    if (kinds[x].old) out.insert(plain(x));
+        } else if (depth < 12 && p.kind != 'r' && p.sure != ANOTHER && !kinds[p.node].old) {
+            for (int k : meant(p.node))
+                if (!entries[k].mute) borrowed(entries[k], out, depth + 1);
+        }
+    }
+}
+static bool speechless(int node) {
+    return all_of(of[node].begin(), of[node].end(), [](int k) { return entries[k].mute; });
+}
 static int followed(int node, int depth);
 /// Whether everything that a word is made of is followed to its end: 2 to an old root, 1 to a branch of a family, 0 not.
 static int followed(const Entry& e, int depth) {
     if (e.open) return 0;
+    // Parts of an ancestor are followed by way of its own entry.
+    if (e.gap)
+        if (const auto p = find_if(e.up.begin(), e.up.end(), [](auto& p) { return p.kind == 'i' || p.kind == 'c'; }); p != e.up.end() && speechless(p->node)) return 0;
     int chain = 0, parts = 3;
     bool made = false;
+    set<int> of_affixes;
+    if (any_of(e.up.begin(), e.up.end(), [](auto& p) { return p.kind == 'r'; })) borrowed(e, of_affixes, 0);
     for (auto& p : e.up) {
         const auto [kind, node] = pair(p.kind, p.node);
         const Kind& k = kinds[node];
         if (p.sure == ANOTHER) continue;
         // An affix that nobody explains and that few words have, such as -kunft or -haltig, may well be a word.
-        if (kind != 't' && k.affix && k.wanted && of[node].empty() && uses[node] < MANY) return 0;
+        if (kind != 't' && k.affix && uses[node] < MANY && (of[node].empty() || (speechless(node) && word(node).size() > 3))) return 0;
         if (kind == 'r') {
-            chain = 2;
+            if (!of_affixes.count(plain(node))) chain = 2;
         } else if (kind == 'a' || kind == 't') {
             made |= kind == 'a' || !of[node].empty();
             if (kind == 'a' ? !k.affix && !weak(node) : !of[node].empty()) parts = min(parts, followed(node, depth + 1));
@@ -586,30 +633,109 @@ static int followed(int node, int depth) {
     int best = 0;
     for (int k : meant(node))
         if (!entries[k].mute) best = max(best, followed(entries[k], depth));
-    return reached[node] = best ? best : kinds[node].branch;
+    return reached[node] = best ? best : kinds[node].branch && speechless(node);
 }
 
-/// What affixes come from: -logy has a Greek word in it.
-static void explain() {
-    for (int a = 0; a < int(names.size()); a++) {
-        if (!kinds[a].affix || !uses[a] || of[a].empty() || !(kinds[a].wanted || kinds[a].classic)) continue;
-        unordered_set<int> seen;
-        vector<int> todo{a};
-        Affix& affix = affixes[a];
-        while (!todo.empty() && seen.size() < 200) {
-            const int x = todo.back();
-            todo.pop_back();
-            if (!seen.insert(x).second) continue;
-            for (int k : meant(x)) {
-                if (entries[k].mute) continue;
-                if (x != a && !kinds[x].affix && FULL.count(entries[k].pos)) affix.from |= kinds[x].classic | (lang(x) == lang(a)) << 1;
+/// All that a word comes from, for what an affix may be: by way of its affixes too, or not.
+static unordered_set<int> behind(vector<int> todo, bool affixes_too) {
+    unordered_set<int> seen;
+    while (!todo.empty() && seen.size() < 200) {
+        const int x = todo.back();
+        todo.pop_back();
+        if (!seen.insert(x).second) continue;
+        for (int k : meant(x))
+            if (!entries[k].mute)
                 for (auto& p : entries[k].up)
-                    if (!p.formed() && p.sure != ANOTHER) todo.push_back(p.node);
-            }
-        }
+                    if (!p.formed() && p.sure != ANOTHER && (affixes_too || (p.kind != 'x' && !kinds[p.node].affix))) todo.push_back(p.node);
+    }
+    return seen;
+}
+/// What affixes come from: -logy has a Greek word in it. Many are words that editors write with a hyphen: "höchst-" and "-kunde" say nothing of an origin,
+/// but there are "höchst" and "Kunde", and "fest-" comes from the same word as "fest". Who has one of these is no stranger to who has the word. But what a
+/// hundredth of all affixes is, or is written like a preposition, is nothing but an affix, as "an-" and "-in".
+static void explain() {
+    const auto side = [](string_view w) { return w.starts_with("-") ? w.ends_with("-") ? ' ' : '<' : '>'; };
+    const auto bare = [](int a) {
+        if (const auto f = folds.find(a); f != folds.end()) return f->second;
+        string_view w = word(a);
+        while (w.starts_with("-")) w.remove_prefix(1);
+        while (w.ends_with("-")) w.remove_suffix(1);
+        return string(w);
+    };
+    map<string, int, less<>> all;
+    vector<int> some;
+    for (int a = 0; a < int(names.size()); a++)
+        if (kinds[a].affix && uses[a] && (kinds[a].wanted || kinds[a].classic)) all[string(lang(a))] += uses[a], some.push_back(a);
+    // How many languages say that the affix is a word of Greek or Latin, or that it is none, and the one that says it with most words.
+    struct Known {
+        int yes = 0, no = 0, best = -1;
+    };
+    unordered_map<string, Known> elsewhere;
+    for (int a : some) {
+        if (of[a].empty()) continue;
+        Affix& affix = affixes[a];
+        auto seen = behind({a}, true);
+        for (int x : seen)
+            for (int k : meant(x))
+                if (!entries[k].mute && x != a && !kinds[x].affix && FULL.count(entries[k].pos)) affix.from |= kinds[x].classic | (lang(x) == lang(a)) << 1;
         seen.erase(a);
         affix.up.assign(seen.begin(), seen.end());
+        if (affix.up.empty()) continue;
+        auto& k = elsewhere[side(word(a)) + bare(a)];
+        (affix.from & 1 ? k.yes : k.no)++;
+        if (affix.from & 1 && (k.best < 0 || uses[a] > uses[k.best])) k.best = a;
     }
+    unordered_map<string, vector<int>> words;
+    unordered_set<string> small;
+    for (auto* of_all : {&told, &silent})
+        for (auto& [l, lines] : *of_all)
+            for (auto& line : lines) {
+                if (kinds[line.node].affix) continue;
+                const string key = l + '\t' + line.fold;
+                if (WEAK.count(line.pos)) small.insert(key);
+                if ((!FULL.count(line.pos) && line.pos != "adv") || (!entries[line.entry].mute && entries[line.entry].form())) continue;
+                if (auto& w = words[key]; find(w.begin(), w.end(), line.node) == w.end()) w.push_back(line.node);
+            }
+    // "fort-" is "fort" and no "Fort".
+    const auto alike = [&](int a, vector<int> w) {
+        string_view x = word(a);
+        while (x.starts_with("-")) x.remove_prefix(1);
+        while (x.ends_with("-")) x.remove_suffix(1);
+        if (any_of(w.begin(), w.end(), [&](int k) { return word(k) == x; })) erase_if(w, [&](int k) { return word(k) != x; });
+        return w;
+    };
+    for (int a : some) {
+        const char where = side(word(a));
+        if (where == ' ' || !kinds[a].wanted || uses[a] > max(5, all[string(lang(a))] / 100)) continue;
+        Affix& affix = affixes[a];
+        const string fold = bare(a), key = string(lang(a)) + '\t' + fold;
+        const auto w = words.find(key);
+        const bool open = affix.up.empty(), there = w != words.end() && !small.count(key);
+        if (!open && (affix.from || !there)) continue;
+        const auto seen = there ? behind(alike(a, w->second), false) : unordered_set<int>{};
+        if (!open && none_of(affix.up.begin(), affix.up.end(), [&](int x) { return !kinds[x].old && seen.count(x); })) continue;
+        if (open)
+            if (const auto k = elsewhere.find(where + fold); k != elsewhere.end()) {
+                if (k->second.yes > k->second.no) affix = affixes[k->second.best], affix.from = 1;
+                else if (!there) continue;
+            }
+        // One of some letters that nobody explains, as "-haltig", may be a word too.
+        if (!there && affix.up.empty() && fold.size() < 4) continue;
+        if (there || affix.up.empty()) affix.from |= 2;
+        unordered_set<int> up(affix.up.begin(), affix.up.end());
+        up.insert(seen.begin(), seen.end());
+        if (up.empty()) up.insert(a);
+        affix.up.assign(up.begin(), up.end());
+    }
+}
+/// Words that make no word of one root with another, as "gegen" in "dagegen", stand among the affixes, with 4: who shares them is no stranger.
+static void small_parts() {
+    for (auto& e : entries)
+        for (auto& p : e.up)
+            if (p.kind == 'a' && kinds[p.node].wanted && !kinds[p.node].affix && p.sure != ANOTHER && !affixes.count(p.node) && weak(p.node)) {
+                const auto up = behind({p.node}, false);
+                affixes[p.node] = {2 | 4, {up.begin(), up.end()}};
+            }
 }
 
 /// Consonants of a word that nobody has written down, as letters without marks.
@@ -630,6 +756,12 @@ static string bones(string_view s) {
         s.remove_prefix(min(n, s.size()));
     }
     return out;
+}
+
+static bool vowel_first(string_view s) {
+    for (string_view v : {"a", "e", "i", "o", "u", "ě", "ę", "ǫ", "ъ", "ь", "ā", "ō", "ē", "ą", "æ", "ǣ", "é", "á", "ū", "ī", "ä", "ö", "ü", "ó", "ú", "í", "ǭ", "į", "ų", "à", "è", "ò", "ȳ"})
+        if (s.starts_with(v)) return true;
+    return false;
 }
 
 /// Consonants of an old root with what makes them other sounds, but without laryngeals: the same for *spreg- and *spereg-, *gʷel- and *gʷelH-.
@@ -688,6 +820,7 @@ static Word ancestors(const Line& line) {
             if (kinds[node].wanted || (a != affixes.end() && a->second.from & 1)) affixed.insert(node);
             continue;
         }
+        if (kind == 'a' && weak(node) && affixes.count(node)) affixed.insert(node);
         if ((kind == 't' && of[node].empty()) || ((kind == 'a' || kind == 't') && weak(node))) continue;
         if (x.up->sure != YES) {
             written.insert(x.up->named), doubtful.push_back(x.up->named);
@@ -698,8 +831,14 @@ static Word ancestors(const Line& line) {
         if (before != seen.end() && (!x.own || before->second.second) && before->second.first <= x.depth) continue;
         if (before != seen.end()) before->second = {min(before->second.first, x.depth), before->second.second || x.own};
         else seen[node] = {x.depth, x.own};
-        for (int k : meant(node))
+        const auto own = meant(node);
+        for (int k : own)
             for (auto& p : entries[k].up) todo.push_back({&p, x.depth + 1, x.own && p.kind != 'c'});
+        // "individuum" says nothing of its origin, but is written like a form of "individuus".
+        if (all_of(own.begin(), own.end(), [](int k) { return entries[k].mute; }))
+            for (int k : of[node])
+                if (!entries[k].mute)
+                    for (auto& p : entries[k].up) doubtful.push_back(p.node);
     }
     // A word does not come from two words that are written alike: if one of them is sure, it is the one.
     erase_if(doubtful, [&](int node) {
@@ -717,14 +856,20 @@ static Word ancestors(const Line& line) {
                 if (p.kind != 'x' && !kinds[p.node].affix && p.sure != ANOTHER && !(p.kind == 't' && of[p.node].empty()) && !((p.kind == 'a' || p.kind == 't') && weak(p.node))) doubtful.push_back(p.node);
     }
     if (seen.size() < 2 && perhaps.empty()) return out;
+    if (!perhaps.empty()) out.followed = min(out.followed, 1);
+    // With "a" before them if a vowel is the first sound, and "!" behind them if nobody says where it comes from.
+    const auto skeletons = [&](int node) {
+        if (const string b = kinds[node].branch && out.followed ? (vowel_first(word(node)) ? "a" : "") + bones(word(node)) : ""; !b.empty()) out.bones += (out.bones.empty() ? "" : ",") + b + (reached[node] < 2 ? "!" : "");
+    };
     vector<tuple<int, int>> order;
     for (auto& s : seen) order.emplace_back(s.second.first, s.first);
     sort(order.begin(), order.end());
     for (auto [_, node] : order) {
         (kinds[node].old ? out.old : out.near).push_back(node);
         if (kinds[node].old && seen[node].second) out.inherited.insert(node);
-        if (const string b = kinds[node].branch && out.followed ? bones(word(node)) : ""; !b.empty()) out.bones += (out.bones.empty() ? "" : ",") + b;
+        skeletons(node);
     }
+    for (int node : perhaps) skeletons(node);
     out.affixes.assign(affixed.begin(), affixed.end());
     out.written.assign(written.begin(), written.end());
     out.perhaps.assign(perhaps.begin(), perhaps.end());
@@ -1058,10 +1203,12 @@ int main(int n, char** v) {
     uses.assign(names.size(), 0);
     for (auto& e : entries)
         for (auto& p : e.up) uses[p.node]++;
+    explain(), small_parts();
     reached.assign(names.size(), -1);
     for (auto& [_, all] : told)
         for (auto& line : all) followed(line.node, 0);
-    explain();
+    for (int i = 0; i < int(names.size()); i++)
+        if (kinds[i].branch) followed(i, 0);
     if (more == "tell") return tell(v[2], vector<string>(v + 4, v + n)), 0;
     if (more == "sets") return sets(v[2], vector<string>(v + 4, v + n)), 0;
     if (more == "shared") return shared(), 0;
