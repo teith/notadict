@@ -273,7 +273,7 @@ const SAID: usize = 7;
 const STRETCH: usize = 3;
 const PART: f32 = 0.5;
 
-/// Which words of the language that is looked at are surely akin, the surest relatives of each word, and how the words are written.
+/// Which words of the language that is looked at are surely akin, the best known ones of these for each word, and how the words are written.
 pub struct Own {
     web: Kept,
     near: Vec<[u32; FAMILY]>,
@@ -309,11 +309,13 @@ pub fn asked_from(x: &str, y: &str) -> [usize; 2] {
 impl Own {
     pub fn read(web: &Web, threads: usize) -> Option<Own> {
         let words = web.words(threads)?;
+        let known = web.known(threads)?;
         let web = Kept::read(web, threads, SURE, |_| true)?;
+        // Dictionaries of other languages tell most of the words that are known best.
         let near = fill(threads, words.len(), |w| {
-            let mut all: Vec<(u8, u32)> = web.places(w as u32).map(|i| (web.likely[i], web.word[i])).collect();
-            all.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-            std::array::from_fn(|i| all.get(i).map_or(u32::MAX, |x| x.1))
+            let mut all: Vec<(u8, u8, u32)> = web.places(w as u32).map(|i| (known[web.word[i] as usize], web.likely[i], web.word[i])).collect();
+            all.sort_unstable_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)).then(a.2.cmp(&b.2)));
+            std::array::from_fn(|i| all.get(i).map_or(u32::MAX, |x| x.2))
         });
         let (mut ends, mut letters) = (Vec::with_capacity(words.len() + 1), Vec::new());
         ends.push(0);

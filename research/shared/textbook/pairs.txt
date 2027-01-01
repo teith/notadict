@@ -1,0 +1,139 @@
+# What a linguist would try first: pairs that handbooks of word formation and etymology teach. "=": akin, though a vowel, a consonant or more has changed. "#": not akin,
+# though they look or sound alike. "~": folk etymology has joined them, so they are neither. Written down by hand and compared with the English Wiktionary (see README.md).
+de = ziehen Zug, ziehen Zucht, ziehen Zögling, fliegen Flug, fliegen Flügel, biegen Bogen, biegen Bucht, biegen Bügel, fließen Fluss, fließen Floß, gießen Guss, schießen Schuss, schießen Schütze
+de = schließen Schluss, schließen Schloss, schließen Schlüssel, genießen Genuss, verdrießen Verdruss, riechen Geruch, bieten Gebot, betrügen Betrug, schieben Schub, schieben Schaufel
+de = fliehen Flucht, frieren Frost, verlieren Verlust, sieden Sud, schneiden Schnitt, reiten Ritt, greifen Griff, pfeifen Pfiff, reißen Riss, beißen Biss, schreiten Schritt, schreiben Schrift
+de = treiben Trieb, treiben Trift, steigen Steg, binden Band, binden Bund, binden Bündel, finden Fund, befinden Befund, springen Sprung, singen Gesang, klingen Klang, dringen Drang, zwingen Zwang
+de = trinken Trank, trinken Trunk, sinken senken, stinken Gestank, schwinden Schwund, schwimmen Schwemme, spinnen Gespinst, sprechen Sprache, sprechen Spruch, brechen Bruch, brechen Brocken
+de = stechen Stich, stechen Stachel, werfen Wurf, werfen Würfel, helfen Hilfe, nehmen Annahme, nehmen Vernunft, kommen Ankunft, kommen künftig, geben Gabe, geben Gift, liegen Lage, liegen legen
+de = sitzen Satz, sitzen setzen, sehen Sicht, sehen Gesicht, geschehen Geschichte, graben Grube, graben Gruft, fahren Furt, fahren Fuhre, fahren führen, fahren Fahrt, tragen Tracht
+de = schlagen Schlacht, mögen Macht, können Kunst, gönnen Gunst, brennen Brand, kennen Kunde, denken Gedanke, denken Gedächtnis, denken Andacht, stehen Stand, gehen Gang, tun Tat, dürfen Bedarf
+de = sollen Schuld, wachsen Wuchs, messen Maß, fressen Fraß, essen Aas, decken Dach, hören gehorchen, voll füllen, Zahl zählen, heiß heizen, heiß Hitze, nass netzen, jung Jugend, taugen Tugend
+de = taugen tüchtig, schwören Schwur, gebären Geburt, zwei Zwilling, schwer Beschwerde, säen Saat, nähen Naht, drehen Draht, glühen Glut, blühen Blüte, blühen Blume, mahlen Mehl, kochen Küche
+de = hoch Höhe, nahe nächst, Hof höflich, recht richten
+de # teuer Abenteuer, Kreis kreißen, Lid Lied, Leid Lied, Wal Wahl, Wal Walnuss, Seite Saite, Lärche Lerche, malen mahlen, Miene Mine, Weise Waise, Leib Laib, Moor Mohr, Schach Schacht
+de # Schuld Schule, Weste Westen, Kohl Kohle, Messe messen, Fall Fell, Pfeil Feile, Geld Gold, Hafen Hafer, Reis Reise, reisen reißen, Vers Ferse, Rat Rad, bunt Bund, Mut Mutter, Fett Vetter
+de # viel Vieh, pflegen fliegen, Flucht Pflicht, Flucht Fluch, Flug Fluch, Krug klug, Kuchen Küche, Kuchen kochen, Sohn Sonne, Gericht Gerücht, Geruch Gerücht, Zinn Zins, Feder Zeder, Zimmer Zimt
+de # Messer Messe, Leber Leder, Bein Bier, Bier Birne, Herr Herd, Herz Herzog, Kater Katheder, Keller Kelle, Kirsche Kirche, Land Lende
+de ~ Friede Friedhof, Maul Maulwurf, Brust Armbrust, Sünde Sintflut, Horn Eichhörnchen, murmeln Murmeltier, Wind Windhund, toll Tollpatsch, Lamm belämmert, blau einbläuen, trampeln Trampeltier
+de ~ hängen Hängematte, Eisen Felleisen, stolz Hagestolz, Abend Abenteuer
+en = tell tale, sell sale, sing song, sit seat, sit set, lie lay, feed food, blood bleed, full fill, doom deem, gold gild, long length, strong strength, broad breadth, wide width, deep depth
+en = high height, foul filth, heal health, whole heal, whole health, young youth, true truth, die death, dead death, live life, weave web, weave weft, give gift, drive drift, thrive thrift
+en = weigh weight, think thought, work wrought, do deed, bear birth, bear burden, bear bier, break breach, speak speech, strike stroke, stick stitch, wake watch, bake batch, shade shadow
+en = shear share, shear shard, shoot shot, choose choice, freeze frost, lose loss, cleave cleft, bind band, bind bond, bind bundle, grave engrave, grave groove, stand understand, can cunning
+en = can uncouth, may might, wit wise, wise wisdom, proud pride, hot heat, knot knit, drop drip, fly flight, flow flood, sow seed, sew seam, grow green, grow grass, moon month, two twelve
+en = two twin, two twilight, three third, five fifty, steal stealth, receive reception, deceive deceit, conceive concept, describe description, destroy destruction, divide division
+en = decide decision, permit permission, extend extension, compel compulsion, expel expulsion, redeem redemption, assume assumption, resolve resolution, absorb absorption, maintain maintenance
+en = pronounce pronunciation, clear clarity, vain vanity, profane profanity, poor poverty, people popular, sure secure, royal regal, frail fragile, chief captain, channel canal, wine vine
+en = fat fatten, fate fatal, warm warmth, kin kind, food fodder, goose gosling
+en # pan pantry, ham hamburger, leaf leave, fat fate, fare fair, bear bare, bear beer, meat meet, sweet sweat, ear earn, ear early, heart hearth, hear heart, soul sole, son sun, wander wonder
+en # word world, sword word, breath bread, bread breed, board bore, peace piece, angel angle, adapt adopt, lesson lessen, lone loan, marry merry, medal meddle, minister minster, monster minster
+en # morning mourning, naval navel, pallet palate, pistil pistol, poor pour, pray prey, profit prophet, rain reign, rude crude, cereal serial, tail tale, vain vein, vane vain, vary very
+en # waist waste, weather whether, wear weary, which witch, crucial crude, sheep ship, sheep sheet, cat cattle, car carpet, can canal, port portrait, rat rate, rat ratify, sand sandal, star stare
+en # star start, war ward, warn warm, whole hole
+en ~ male female, isle island, fish crayfish, reign sovereign, bell belfry, cut cutlass, house penthouse, face shamefaced, groom bridegroom, grey greyhound, rage outrage, worm wormwood
+en ~ sir sirloin, cough hiccough, rose rosemary, roar uproar, tail curtail, cock cockroach, room mushroom, council counsel
+fr = voir vision, voir vue, voir visible, vivre vie, vivre viande, vivre vital, mourir mort, boire boisson, boire breuvage, boire buvette, croire croyance, croire crédule, savoir savant
+fr = pouvoir puissance, pouvoir possible, vouloir volonté, vouloir volontaire, devoir dette, devoir débiteur, tenir tenace, venir venue, venir aventure, prendre prise, prendre apprenti
+fr = mettre mise, faire fait, faire facteur, faire façon, dire diction, dire dicton, lire lecture, lire lecteur, écrire écriture, écrire scribe, conduire conducteur, détruire destruction
+fr = construire constructeur, naître naissance, naître natal, connaître connaissance, peindre peinture, craindre crainte, feindre fiction, joindre jonction, jouer jeu, pleuvoir pluie
+fr = mouvoir mouvement, mouvoir moteur, cœur courage, cœur cordial, fleur floral, œil oculaire, oreille auriculaire, main manuel, main manier, pied pédestre, pied piéton, chien canin
+fr = chien chenil, cheval cavalier, cheval chevalier, chaud chaleur, chaud calorie, froid frigide, clair clarté, beau beauté, beau embellir, sel salé, sel salaire, mer marin, mer marée
+fr = mère maternel, père paternel, frère fraternel, nuit nocturne, jour journal, jour diurne, eau aquatique, eau évier, feu foyer, lait laitier, lait lacté, loi légal, roi royal, roi reine
+fr = sain santé, sain sanitaire, vrai vérité, plein remplir, plein plénitude, cher chérir, sec sécheresse, bref brièveté, bref abréger, doux douceur, fou folie, vieux vieillesse, mou mollesse
+fr = nez nasal, nom nommer, nom nominal, poids peser, goût déguster, fête festin, forêt forestier, île insulaire, château castel, tête têtu, évêque épiscopal, école scolaire, étude studieux
+fr = trouver trouvaille, suivre suite, suivre poursuite, rompre rupture, rompre route, coudre couture, dormir dortoir, courir course, tordre torsion
+fr # faux faubourg, payer péage, habit habiller, corde cordonnier, minime miniature, peindre pinceau, grave graver, cou coup, cour court, cour courir, cou couper, comte compte, amande amende
+fr # encre ancre, ballet balai, sensé censé, champ chant, chêne chaîne, chair chaire, cœur chœur, cygne signe, date datte, foi foie, foi fois, foie fois, gaz gaze, maire mère, mer maire
+fr # mettre mètre, pain pin, paire père, point poing, poison poisson, poids pois, reine renne, sang sans, sceau seau, tante tente, vent vente, verre ver, verre vert, vin vingt, voie voix
+fr # dôme dommage, île il, port porc, porte portrait, balle ballade, bal balai, sel selle
+fr ~ force forcené, croûte choucroute, léguer legs, souffrir souffreteux, ouvrir ouvrable
+es = hacer hecho, decir dicho, ver vista, ver visión, poner puesto, poner posición, escribir escritura, escribir escrito, volver vuelta, morir muerte, morir mortal, nacer nacimiento, saber sabio
+es = saber sabor, poder potencia, poder posible, venir venida, venir ventura, conducir conducción, leer lectura, oír oído, oír audición, reír risa, pedir petición, dormir dormitorio
+es = sentir sensación, contar cuento, contar cuenta, jugar juego, volar vuelo, rogar ruego, probar prueba, soñar sueño, costar coste, encontrar encuentro, gobernar gobierno, cerrar cierre
+es = helar hielo, comenzar comienzo, calentar caliente, caliente calor, nuevo novedad, nuevo renovar, bueno bondad, fuerte fortaleza, fuerte fuerza, cuerpo corporal, puerta portal, puerta portero
+es = puerto portuario, hueso osario, huevo ovario, huevo óvalo, pueblo popular, pueblo población, rueda rodar, rueda rotación, escuela escolar, fuego fogón, fuego hoguera, cielo celeste
+es = tierra terreno, diente dental, viento ventoso, viento ventana, siete setenta, nueve noventa, leche lácteo, noche nocturno, ocho octavo, hijo filial, hijo ahijado, hoja folio, hoja follaje
+es = hablar fábula, hembra femenino, hierro férreo, hierro herrero, humo fumar, llover lluvia, lluvia pluvial, llama inflamar, llano plano, lleno pleno, llave clave, llamar clamar
+es = llorar implorar, agua acuático, ojo ocular, oreja auricular, oveja ovino, viejo vejez, cruz crucero, luz lucir, luz lúcido, voz vocal, paz pacífico, pez pescado, diez décimo, rey regio
+es = rey reina, ley legal, buey bovino, obra operar, lengua lingüista, sangre sanguíneo, vida vital, vida vivir
+es # hombre hombro, casa caza, caro carro, cara carro, perro pero, pera perro, polo pollo, pulpa pulpo, piso peso, mano mañana, mano manzana, mal mar, mundo mudo, medio miedo, rana rama
+es # rato ratón, razón ratón, caballo cabo, barba bárbaro, sal salir, sala sal, sol solo, sueldo suelo, sueño suelo, consuelo suelo, vaso vasallo, vino venir, cuello cuero, cuero cuerpo
+es # cuenta cuenca, cuna cuñado, libre libro, libra libre, libro libra, mesa mes, mesa misa, boda bodega, gato gasto, gusto gusano, tirano tiro, puro puerto, letra leche, lana plana, loco local
+es # miel mil, mil milagro, moro morir, oro oír, pan pana, papa papel, pena peine, pie piedra, pino pintar, rico rizo, risa rizo, seda sed
+es ~ cerrar cerrojo, mundo vagabundo, negro nigromancia
+ru = брать сбор, звать зов, звать призыв, гнать погоня, умереть смерть, умереть мёртвый, умереть мор, тереть трение, запереть запор, печь пекарь, печь печенье, течь ток, течь поток, лечь ложиться
+ru = лежать ложе, беречь бережный, беречь оберег, стеречь сторож, везти воз, везти извозчик, нести носить, нести ноша, вести водить, вести вождь, плести сплетня, цвести цвет, мести метла
+ru = ходить шествие, ехать езда, дух душа, дух дышать, дух воздух, сухой сушить, сухой сохнуть, глухой глохнуть, глухой оглушить, слышать слух, слышать слыть, видеть вид, видеть зависть
+ru = ведать весть, ведать совесть, ведать свидетель, ведать ведьма, бить бой, бить битва, пить напоить, пить пир, гнить гной, лить ливень, вить венок, вить вьюга, крыть кров, крыть крыша
+ru = рыть ров, мыть мыло, мыть помои, шить шов, плыть пловец, плыть плавать, ковать кузнец, ковать подкова, жить жизнь, жить живот, жить жир, кричать крик, мочь мощь, мочь помощь, друг дружба
+ru = друг друзья, рука поручить, рука обруч, око очки, око окно, сон спать, сон усыпить, лёд льдина, огонь огненный, конь конюшня, голова глава, голова главный, город ограда, город горожанин
+ru = город град, берег безбрежный, холод прохлада, дерево древесина, середина среда, здоровый здравница, ворота врата, ворота вратарь, сторона страна, голос гласный, голос согласие
+ru = короткий краткий, короткий сократить, начать начало, кончить конец, взять взятка, занять заём, понять понимать, снять снимок, принять приём, горе гореть, горький гореть, печаль печься
+ru = стол стлать, неделя делать, взор позор, мышь мышца, чудо чудак, род урод, род урожай, род природа, рыжий ржавый, рябой рябина, голубь голубой, красный красивый, чёрный чернила, белый бельё
+ru = белый белка, масло мазать, весло везти, число читать, вязать узел, вязать союз, мёд медведь, лезть лестница, писк пищать, плоть плотный, сад сидеть, страж сторож, страна странник
+ru = страна страница, стол столица, точка ткнуть, толк толковать, тонуть топить, трава травить, храм хоромы, часть участь, часть счастье, щит защита, язык язычник, сума сумка, ум разум
+ru = врать врач, стоять стая, слово словарь, сеять семя, знать знамя, кора корка, корень коренастый, вода водка
+ru # туча тучный, давить довлеть, толпа столпотворение, рука близорукий, кот котёл, бок бокал, топать топор, свинья свинец, медь медведь, медь мёд, полк полка, рис рисовать, голый голос
+ru # гора горе, гора город, корова корона, луч лучше, лиса лист, лес лестница, лесть лестница, месть место, местный месть, нос носить, пара пар, пирог пирога, пища пищать, писк песок
+ru # порт портной, портить порт, рота рот, соль сольный, сорока сорок, сорок срок, сто столица, стена стон, страус страх, суд судорога, сука сук, сумма сума, сумка сумма, тесть тесто
+ru # толкать толк, трус трусы, трава травма, травить травма, ум умереть, ус уста, устав уста, хромой храм, целый цель, час часто, часть часто, чайка чай, шар шарф, яма ямщик, ярмо ярмарка
+ru # бор борода, бот ботва, вор ворона, ворона ворота, дол долг, дом дым, крот кроткий, крест кресло, мир мирра, море мор, мост мот, мука мул, нож ножка, ноша ночь, пёс песня, пять пятно
+ru # пята пять, рак ракета, ров ровный, роза рожа, рысь рис, сало салон, сани санитар, сода содом, тигр тигель
+ru ~ видеть свидетель
+la = agere actio, agere agmen, facere factio, facere efficere, facere facilis, capere captivus, capere accipere, capere occupare, ponere positio, scribere scriptura, legere lectio
+la = legere colligere, regere rex, regere rectus, rex regnum, rex regius, dicere dictio, ducere dux, currere cursus, sedere sessio, sedere sedes, sedere obsidere, stare statio, stare statua
+la = videre visio, videre invidia, vivere vita, vivere victus, mori mors, nasci natura, nasci natio, loqui locutio, sequi secundus, tangere contingere, frangere fragilis, frangere fractura
+la = iungere iugum, pingere pictor, fingere figura, fingere fictio, pellere pulsus, vertere versus, mittere missio, cadere casus, caedere homicida, caedere occidere, claudere concludere
+la = rumpere ruptura, solvere solutio, volvere volumen, movere motus, augere auctor, docere doctor, tenere continere, caput praeceps, corpus corporeus, tempus temporalis, genus generare
+la = opus operari, nomen nominare, ire exitus, pes impedire, os osculum, pater patria, homo humanus, lux lucere, nox nocturnus, nix nivalis, senex senatus, iuvenis iuventus, magnus maior
+la = minor minister, amicus inimicus, aequus iniquus, annus perennis, barba imberbis, facies superficies, ius iustus, ius iurare, lex legitimus, domus dominus, hostis hospes, pecus pecunia
+la = salus salvus, salire saltus, somnus somnium, sonus sonare, species specere, tegere tectum, verus veritas, vir virtus
+la # cura curia, canis canere, caro carus, cedere caedere, cadere cedere, cadere caedere, dens densus, ferre ferrum, forma formica, fur furia, mare maritus, mensa mensis, mens mensa, mors mos
+la # navis navus, panis pannus, pecus peccare, porcus portus, rana ramus, rosa ros, rota rosa, sal salire, sal salus, sol solus, solum solus, somnus sonus, spes species, terra terrere
+la # turba turris, venia venire, venter ventus, venus venire, ver verus, verbum verber, vestis vestigium, vinum vincere, vir virus, vir virgo, vita vitium, populus popa, lepus lepos
+la # malus malleus, murus mus, avis avus, dea dare, dies dicere, finis fingere, formido forma, hora ora, ludus lutum, luna lunter, ripa rumpere, sors soror, vulpes vulnus
+nl = vliegen vlucht, buigen bocht, buigen boog, denken gedachte, doen daad, staan stand, gaan gang, zien zicht, slaan slag, dragen dracht, mogen macht, kunnen kunst, geven gift, geven gave
+nl = schrijven schrift, drijven drift, snijden snede, rijden rit, breken breuk, spreken spraak, spreken spreuk, steken steek, nemen afname, komen komst, binden band, binden bond, vinden vondst
+nl = zingen zang, drinken drank, springen sprong, winnen winst, zitten zetten, liggen leggen, varen voeren, varen vaart, graven graf, graven gracht, wegen gewicht, bloeien bloem, naaien naald
+nl = naaien naad, draaien draad, zaaien zaad, gloeien gloed, groeien groen, heet hitte, vol vullen, hoog hoogte, lang lengte, jong jeugd, goed goedheid, kiezen keuze, verliezen verlies
+nl = schieten schot, sluiten slot, sluiten sleutel, gieten goot
+nl # lied leed, mens mengen, kerk kers, boer boete, boter boot, beer bier, haar haard, haven haver, kaas kaars, koe koek, koek keuken, meer merel, mes mest, mier mierik, muis muil, naald naam
+nl # paard paars, raam ram, regen regel, schaap schap, steen ster, stoel stoep, taal tafel, tak taak, vis vies, wijn wijd
+nl ~ wal walvis
+it = vedere visione, vedere vista, vivere vita, morire morte, bere bevanda, sapere sapiente, potere potenza, potere possibile, volere volontà, dovere debito, tenere tenace, venire avventura
+it = prendere presa, mettere messa, fare fatto, dire detto, leggere lettura, scrivere scrittura, scrivere scritto, condurre conduttore, nascere natale, conoscere conoscenza, dipingere dipinto
+it = muovere motore, muovere movimento, cuore cordiale, fiore floreale, occhio oculare, orecchio auricolare, mano manuale, piede pedone, cane canile, cavallo cavaliere, caldo calore
+it = freddo frigido, chiaro chiarezza, bello bellezza, sale salato, mare marino, madre materno, padre paterno, notte notturno, giorno giornale, acqua acquatico, fuoco focolare, latte latteo
+it = legge legale, re regina, sano sanitario, vero verità, vino vigna, pieno riempire, uomo umano, nuovo novità, buono bontà, chiave clavicola, piovere pioggia, rompere rottura
+it = rispondere risposta, chiudere chiusura, correre corsa, cuocere cottura, figlio filiale, foglia fogliame
+it # caro carro, casa cassa, cane canna, capello cappello, capra capire, carta carota, cena scena, collo colla, colpo colpa, copia coppia, fato fatto, fine finestra, lana lama, libro libero
+it # mela miele, moro morire, nave neve, nona nonna, pala palla, pane panna, pena penna, peso pesce, polo pollo, sale salire, sera serra, seta sete, sono sonno, sole solo, tappo tappeto
+it # tetto tetta, tono tonno, torre torta, vino vincere, pala palazzo, polpa polpo, rata ratto, casco cascare
+pl = nieść nosić, wieźć wóz, wieźć wozić, wieść wodzić, brać zbiór, gnać pogoń, umrzeć śmierć, umrzeć martwy, trzeć tarcie, piec piekarz, ciec potok, leżeć łoże, strzec stróż, iść przyjście
+pl = chód chodzić, jechać jazda, duch dusza, duch oddech, suchy suszyć, suchy schnąć, głuchy głusza, słyszeć słuch, widzieć widok, wiedzieć wieść, bić bój, bić bitwa, pić napoić, gnić gnój
+pl = lać ulewa, wić wieniec, kryć pokrywa, ryć rów, myć mydło, szyć szew, pływać pływak, kuć podkowa, żyć życie, żyć żywy, móc pomoc, ręka poręczyć, ręka obręcz, oko okno, sen senny, sen spać
+pl = lód lodowy, lód lodowaty, głowa główny, gród ogród, drzewo drewno, środek średni, strona stronniczy, głos głosić, krótki skrócić, wziąć wzięcie, grzech grzeszny, niebo niebieski, noc nocny
+pl = sól solić, biały biel, czerwony czerwień
+pl # kot kocioł, rak rakieta, miód miedź, miedź miedza, bok bóg, bok boks, bór burak, ser serce, las laska, lis list, mak makaron, mur murzyn, most moszcz, nos nosić, para paraliż, pokój pokora
+pl # pole polewka, rok rokosz, sok sokół, sto stół, tor torba, wiek wieko, woda wódz, wóz wąż, zamek zamęt, ząb zombie, ziarno zima, żaba żal, żar żart, piasek pies, rana rano, krowa korona
+pl # gorzki gorszy, góra gorzeć, dom dym, chleb chlew, baba babel, barwa barwinek, broda brud, chmiel chmura, cena cenzura
+uk = нести носити, везти віз, вести водити, брати збір, гнати погоня, умерти смерть, пекти пекар, текти потік, лежати ложе, берегти оберіг, стерегти сторож, дух душа, дух дихати, сухий сушити
+uk = глухий глухнути, слухати слух, чути чутка, бачити побачення, бити бій, пити напій, гнити гній, лити злива, вити вінок, крити покрівля, рити рів, мити мило, шити шов, пливти плавець
+uk = кувати підкова, жити життя, могти міць, могти допомога, рука доручити, рука обруч, око вікно, сон спати, лід льодовик, ніч нічний, голова головний, город огорожа, холод прохолода
+uk = серце сердечний, сіль солити, стіл столиця, кінець кінчити
+uk # кіт котел, бік бокал, свиня свинець, мідь мед, гора горе, корова корона, ліс лист, ніс носити, пара пар, порт портити, сорока сорок, трус труси, час часник, чай чайка, дім дим, рак ракета
+cs = nést nosit, vézt vůz, vést vodit, brát sběr, hnát pohon, umřít smrt, péct pekař, téct potok, ležet lože, střežit stráž, duch duše, duch dýchat, suchý sušit, slyšet sluch, bít boj, bít bitva
+cs = pít nápoj, hnít hnůj, mýt mýdlo, šít šev, plavat plavec, kovat podkova, žít život, moci moc, moci pomoc, ruka poručit, oko okno, sen spát, hlava hlavní, hrad ohrada, hlas hlásit
+cs = krátký zkrátit
+cs # kos kost, kotel kot, rak raketa, les lest, list lišta, nos nosit, pes písek, pole polévka, sto stůl, sůl sluha, bok bůh, brod brouk, dům dým, hora hoře, hrad hrách
+pt = fazer feito, dizer dito, ver vista, ver visão, pôr posto, pôr posição, escrever escritura, morrer morte, nascer nascimento, saber sábio, poder potência, poder possível, vir vinda
+pt = ler leitura, ouvir ouvido, pedir petição, dormir dormitório, sentir sensação, chover chuva, chave clave, chorar implorar, chamar clamar, cheio encher, olho ocular, orelha auricular
+pt = ovelha ovino, velho velhice, noite noturno, leite lácteo, lei legal, rei régio, rei rainha, pé pedestre, mão manual, água aquático, sangue sanguíneo, fogo fogueira, folha folhagem
+pt = filho filial, fumo fumar, ferro ferreiro, vida vital, luz lúcido, voz vocal, paz pacífico
+pt # casa caça, caro carro, cara carro, homem ombro, mal mar, mundo mudo, meio medo, rato razão, cabo cavalo, sal sair, sala sal, sol só, vaso vassalo, vinho vir, couro corpo, livro livre
+pt # mesa mês, pena pente
+sv = flyga flykt, bjuda bud, bryta brott, skjuta skott, sluta slut, skriva skrift, driva drift, stiga steg, bita bett, binda band, finna fynd, springa språng, sjunga sång, dricka dryck, tala tal
+sv = bära börda, bära bår, ge gåva, ge gift, gå gång, stå stånd, se syn, tänka tanke, bringa bragd, kunna konst, må makt, sitta sätta, ligga lägga, lång längd, ung ungdom, full fylla, varm värma
+sv = sömn sova, död dö
+sv # arm armé, bo bok, bro bror, by byxa, fågel få, far fara, hav havre, kaka kam, katt kattun, land lans, man mandel, mor mord, natt naturlig

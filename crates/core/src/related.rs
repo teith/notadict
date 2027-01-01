@@ -17,6 +17,7 @@ pub mod origins;
 pub mod families;
 pub mod family;
 pub mod forms;
+pub mod heads;
 pub(crate) mod labels;
 pub mod laws;
 pub mod parted;

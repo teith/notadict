@@ -31,7 +31,8 @@ static vector<string> split(string_view s, char at) {
 }
 struct Origin {
     int followed;
-    vector<uint32_t> near, old, inherited;
+    /// `perhaps`: what it comes from if one of the words that are written like its parent is meant.
+    vector<uint32_t> near, old, inherited, perhaps;
 };
 class Judge {
     string folder;
@@ -47,6 +48,8 @@ class Judge {
         return false;
     }
 
+    static bool perhaps(const Origin& p, const Origin& q) { return meet(p.near, q.perhaps) || meet(p.old, q.perhaps); }
+
 public:
     Judge(string folder) : folder(std::move(folder)) {}
     void read(const set<string>& langs) {
@@ -59,7 +62,7 @@ public:
                     const auto c = split(line, '\t');
                     // Names look like anything.
                     if (c.size() < 5 || c[1] == "n") continue;
-                    Origin o{stoi(c[2]), {}, {}, {}};
+                    Origin o{stoi(c[2]), {}, {}, {}, {}};
                     for (auto& n: split(c[3], ','))
                         if (!n.empty()) o.near.push_back(stoul(n, nullptr, 36));
                     for (auto& n: split(c[4], ','))
@@ -68,7 +71,10 @@ public:
                             o.old.push_back(stoul(n.substr(own), nullptr, 36));
                             if (own) o.inherited.push_back(o.old.back());
                         }
-                    for (auto* some: {&o.near, &o.old, &o.inherited}) sort(some->begin(), some->end());
+                    if (c.size() > 5)
+                        for (auto& n: split(c[5], ','))
+                            if (!n.empty()) o.perhaps.push_back(stoul(n, nullptr, 36));
+                    for (auto* some: {&o.near, &o.old, &o.inherited, &o.perhaps}) sort(some->begin(), some->end());
                     words[c[0]].push_back(std::move(o));
                 }
             });
@@ -84,7 +90,7 @@ public:
             for (auto& q: y->second) {
                 if (meet(p.near, q.near)) return 3;
                 best = max(best, meet(p.inherited, q.inherited) ? 2 : meet(p.old, q.old) ? 1 : 0);
-                known &= p.followed && q.followed, whole &= p.followed == 2 && q.followed == 2;
+                known &= p.followed && q.followed && !perhaps(p, q) && !perhaps(q, p) && !meet(p.perhaps, q.perhaps), whole &= p.followed == 2 && q.followed == 2;
             }
         return best ? best : !known ? 0 : whole ? -2 : -1;
     }

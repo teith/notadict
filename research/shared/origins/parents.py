@@ -1,9 +1,12 @@
-"""parents.py <folder> <part> <parts>: who comes from whom, in all languages, out of all.jsonl.gz into raw/<part>.gz.
+"""parents.py <folder> <part> <parts>: who comes from whom, in all languages, out of told.*.gz into raw/<part>.gz.
 
-A line has the language, the entry, the word as the webs have it, the part of speech, its parents, and words that it is a form of. A parent is
-its kind, language and entry: "i" inherited, "c" from there in another way, "a" a part of a compound, "x" an affix, "r" a root, "t" named only in
-the text."""
-import gzip, re, sys, unicodedata
+A line has the language, the entry, the word as the webs have it, the part of speech, its parents, words that it is a form of ("p" before one of which it
+is a participle, "v" before one that it is another spelling of, else "f"), the number of its etymology, 1 if no sense of it is in common use, names of its
+etymologies and senses, words of its glosses, the word with its marks, and the number of its translations. A parent is its kind, language and entry,
+then the name of the etymology, the words of the gloss and the word with its marks, as the template has them: many words of old languages are written
+alike. Kinds: "i" inherited, "c" from there in another way, "a" a part of a compound, "x" an affix, "r" a root, "t" named only in the text.
+raw/heirs.<part>.gz has what entries name as their descendants: language, entry, number of the etymology, and "language~entry|…"."""
+import glob, gzip, re, sys, unicodedata
 
 import orjson
 from wordfreq import top_n_list
@@ -32,6 +35,11 @@ ENDINGS = {
 ENGLISH = set(top_n_list("en", 12000)) | names("middle high low old proto vulgar medieval ancient")
 KIND = re.compile(r"^:([a-z+]+)")
 FROM = names("inh bor der lbor slbor uder ubor obor")
+# Words that say nothing in a gloss.
+COMMON = names(
+    "the and for with from that this which who whose was are has have had not any all one two its his her their them they used especially something someone somebody form forms plural singular past present participle person third tense simple"
+    " first second genitive dative accusative nominative alternative spelling letter word act state being made make making particular kind type such like other into upon over also more most very than etc often usually where when what"
+)
 # A word translated part by part is no relative.
 CALQUE = re.compile(
     r"(?i)\b(calque|semantic loan|loan[- ]translation|loan[- ]rendering|partial calque|(?:direct |literal )?translation of|translating|rendering of|model+ed (?:on|after)|(?:formed|created|coined) (?:after|in analogy)|imitat\w+ of|imitating"
@@ -55,9 +63,11 @@ SIGNED = {"ko", "vi"}
 
 
 def entries(all_=False):
-    for i, line in enumerate(gzip.open(f"{folder}/all.jsonl.gz", "rb")):
-        if all_ and any(b'"l":"%s"' % l.encode() in line[:20] for l in SIGNED) or not all_ and i % parts == part:
-            yield orjson.loads(line)
+    for i, path in enumerate(sorted(glob.glob(f"{folder}/told.*.gz"))):
+        if all_ or i % parts == part:
+            for line in gzip.open(path, "rb"):
+                if not all_ or any(b'"l":"%s"' % l.encode() in line[:20] for l in SIGNED):
+                    yield orjson.loads(line)
 
 
 signs, signed = {}, {}
@@ -70,7 +80,7 @@ for d in entries(True):
 
 def of_signs(l, text, affix):
     """Signs in more than one of 125 such words are nearly affixes (人, 的, 化): who shares only these is neither akin nor a stranger."""
-    return [("c", "sit-pro", c) if affix or signs.get((l, c), 0) * 125 > signed[l] else ("a", "han-pro", c) for c in HAN.findall(text)]
+    return [("c", "sit-pro", c, "", "") if affix or signs.get((l, c), 0) * 125 > signed[l] else ("a", "han-pro", c, "", "") for c in HAN.findall(text)]
 
 
 def dash(t):
@@ -105,11 +115,26 @@ def hyphened(t, before, after):
     return "-" * before + t + "-" * after
 
 
+WITHIN = re.compile(r"<(id|t):([^<>]*)>")
+GLOSS = re.compile(r"[^\W\d_]{3,}")
+
+
+def meaning(text):
+    """Words of a gloss that tell something."""
+    return " ".join(dict.fromkeys(x for x in GLOSS.findall(text.lower()) if x not in COMMON))[:60]
+
+
+def named(s):
+    """What <id:…> and <t:…> behind a word say."""
+    d = dict(WITHIN.findall(s))
+    return d.get("id", "").strip().lower(), meaning(d.get("t", ""))
+
+
 def nested(s):
     """gmh:zuc<id:pull><ety:inh<goh:zug<…>>> as a chain of words."""
     m = re.match(r"^\s*(?:([a-z][a-z0-9-]+):)?([^<]*)", s)
-    out = [(m[1], m[2].strip())] if m[2].strip() else []
     rest = s[m.end() :]
+    out = [(m[1], m[2].strip(), *named(rest.split("<ety:")[0]))] if m[2].strip() else []
     if (k := rest.find("<ety:")) >= 0 and (q := (x := rest[k + 5 :]).find("<")) >= 0 and x[:q].strip(":") in FROM:
         out += nested(x[q + 1 :])
     return out
@@ -128,11 +153,11 @@ def of_tree(l, a):
         if not chain:
             continue
         if kind is None or kind in FROM | names("clip deverbal bf ellipsis abbrev rdp psm translit"):
-            out += [("i" if kind == "inh" else "c", of or l, clean(t)) for of, t in chain]
+            out += [("i" if kind == "inh" else "c", of or l, clean(t), i, g) for of, t, i, g in chain]
         elif kind in names("af affix com blend univ surf afeq pre suf con"):
             t = clean(chain[0][1])
-            out.append(("x" if dash(t) else "a", chain[0][0] or l, t))
-            out += [("c", of or l, clean(t)) for of, t in chain[1:]]
+            out.append(("x" if dash(t) else "a", chain[0][0] or l, t, *chain[0][2:]))
+            out += [("c", of or l, clean(t), i, g) for of, t, i, g in chain[1:]]
     return out
 
 
@@ -142,7 +167,9 @@ def of_parts(l, name, a):
     of = l if name in BARE else a.get("1", "") or l
     out, all_, j = [], [], first
     while str(j) in a and j < first + 9:
-        t, own = a[str(j)], a.get(f"lang{j - first + 1}") or of
+        t, own, k = a[str(j)], a.get(f"lang{j - first + 1}") or of, j - first + 1
+        i, g = named(t)
+        i, g = i or a.get(f"id{k}", "").strip().lower(), g or meaning(a.get(f"t{k}") or a.get(f"gloss{k}") or "")
         j += 1
         if (m := re.match(r"^([a-z][a-z0-9-]+):(\S.*)$", t)) and not t.startswith("http"):
             own, t = m[1], m[2]
@@ -150,13 +177,13 @@ def of_parts(l, name, a):
         if own == l and l in SIGNED and (m := GLOSSED.match(t)):
             out += of_signs(l, m[2], dash(m[1]))
         elif t and t != "-":
-            all_.append((own, t))
+            all_.append((own, t, i, g))
     last = len(all_) - 1
-    for i, (own, t) in enumerate(all_):
+    for i, (own, t, name_, gloss) in enumerate(all_):
         front = name in PREFIX and i < last or name in BOTH and last and i == 0
         back = name in SUFFIX and (i > 0 or not last) or name in BOTH and last and i == last
         t = hyphened(t, back, front)
-        out.append(("x" if dash(t) or front or back or name in BOTH and not last else "a", own, t))
+        out.append(("x" if dash(t) or front or back or name in BOTH and not last else "a", own, t, name_, gloss))
     return out
 
 
@@ -166,17 +193,23 @@ def of_roots(l, name, a):
         out, j = [], 3
         while str(j) in a:
             if a[str(j)]:
-                out.append(("r", a.get("2", ""), clean(a[str(j)])))
+                out.append(("r", a.get("2", ""), clean(a[str(j)]), named(a[str(j)])[0] or a.get(f"id{j - 2}", a.get("id", "")).strip().lower(), ""))
             j += 1
         return out
     if name == "PIE root":
-        return [("r", "ine-pro", clean(a[j])) for j in "234" if a.get(j)]
+        return [("r", "ine-pro", clean(a[j]), named(a[j])[0], "") for j in "234" if a.get(j)]
     if name == "PIE word":
-        return [("r", "ine-pro", clean(a["2"]))] if a.get("2") else []
+        return [("r", "ine-pro", clean(a["2"]), "", "")] if a.get("2") else []
     if name == "word":
-        return [("r", {"ine": "ine-pro"}.get(a.get("2"), a.get("2") or ""), clean(a["3"]))] if a.get("3") else []
+        return [("r", {"ine": "ine-pro"}.get(a.get("2"), a.get("2") or ""), clean(a["3"]), "", "")] if a.get("3") else []
     letters = [a[str(j)] for j in range(1, 6) if a.get(str(j))]
-    return [("r", l, bones("".join(letters)))] if letters else []
+    return [("r", l, bones("".join(letters)), "", "")] if letters else []
+
+
+def told_of(a, word, gloss):
+    """Which one of several entries a template means: the name of its etymology, and words of its gloss."""
+    i, g = named(a.get(word, ""))
+    return i or a.get("id", "").strip().lower(), g or meaning(a.get("t") or a.get("gloss") or a.get(gloss) or "")
 
 
 def parents(d):
@@ -192,20 +225,26 @@ def parents(d):
         elif name in ("ety", "etymon"):
             out += of_tree(l, a)
         elif name in OWN:
-            out += [("c", l, clean(a["2"]))] if a.get("2", "-") not in ("", "-") else []
+            out += [("c", l, clean(a["2"]), *told_of(a, "2", "4"))] if a.get("2", "-") not in ("", "-") else []
         elif name in CHAIN:
             of, t = a.get("2", ""), a.get("3", "") or a.get("4", "")
-            out += [("i" if name.startswith("inh") else "c", of.split(",")[0], clean(t))] if of and t and t != "-" else []
+            out += [("i" if name.startswith("inh") else "c", of.split(",")[0], clean(t), *told_of(a, "3", "5"))] if of and t and t != "-" else []
         elif name in PARTS | PREFIX | SUFFIX | BOTH:
             out += of_parts(l, name, a)
         elif name in ROOTS:
             out += of_roots(l, name, a)
     for c in d.get("c", []):
         if m := re.search(r"derived from the (Proto-Indo-European) root (\S+)", c):
-            out.append(("r", "ine-pro", m[2]))
+            out.append(("r", "ine-pro", m[2], (re.search(r"\(([^()]*)\)$", c) or [None, ""])[1].lower(), ""))
         if m := re.search(r"belonging to the root (.+)$", c):
-            out.append(("r", l, "√" + re.sub(r"[\s־-]+", "", re.sub(r"\(.*", "", m[1]))))
+            out.append(("r", l, "√" + re.sub(r"[\s־-]+", "", re.sub(r"\(.*", "", m[1])), "", ""))
     return out
+
+
+def marked(l, t):
+    """A word with its marks, if it has any that its entry goes without."""
+    t = unicodedata.normalize("NFC", re.sub(r"[|~\t\n\r]", "", t.strip().rstrip(">").lstrip("*⁎").strip()))
+    return t if t != norm(l, t) and not l.endswith("-pro") else ""
 
 
 loose = lambda t: "".join(c for c in unicodedata.normalize("NFKD", t.lower()) if c.isalpha())
@@ -214,11 +253,11 @@ with gzip.open(f"{folder}/raw/{part}.gz", "wt", encoding="utf-8", compresslevel=
     for d in entries():
         l, w = lang(d["l"]), d["w"]
         seen = {}
-        for kind, of, t in parents(d):
+        for kind, of, t, name, gloss in parents(d):
             of = lang(of)
             if not of or not CODE.match(of) or BAD.search(t):
                 if kind == "a":
-                    seen["a", l, "?"] = True  # a part that nobody can follow
+                    seen["a", l, "?"] = ("", "", "")  # a part that nobody can follow
                 continue
             if t.startswith("√*"):
                 t = t[2:].rstrip("-") + "-"
@@ -226,27 +265,43 @@ with gzip.open(f"{folder}/raw/{part}.gz", "wt", encoding="utf-8", compresslevel=
                 continue
             if kind in "ca" and t.strip("*") in ENDINGS.get(of, ()):
                 kind = "x"
-            t = re.sub(r"[|~]", "", line(norm(of, t)))
+            with_marks, t = marked(of, t), re.sub(r"[|~]", "", line(norm(of, t)))
             if t:
-                seen[kind, of, t] = True
+                old = seen.get((kind, of, t), ("", "", ""))
+                seen[kind, of, t] = (old[0] or name, old[1] or gloss, old[2] or with_marks)
         own = list(seen)
         text = d.get("e", "").replace("\n", " ⏎ ")
         if text and any(p[0] == "c" for p in own) and CALQUE.search(text):
             gone = {loose(x) for m in CALQUE.finditer(text) for x in IN_TEXT.findall(text[m.end() : m.end() + 70].split(". ")[0].split(";")[0])}
             own = [p for p in own if p[0] != "c" or loose(p[2]) not in gone]
-        if text and len(l) < 4 and not (l == "en" and own):
+        if text and len(l) < 4 and not (l == "en" and own) and not any(p[0] in "ic" and p[1] != l for p in own):
             end = STOP.search(text)
             for m in AFTER.finditer(text[: end.start()] if end else text):
                 t = re.sub(r"[|~]", "", m[1]).strip("‘’'*")
                 if len(t) >= 3 and not dash(t) and t != w and t.lower() not in ENGLISH and not any(p[2] == norm(l, t) for p in own):
                     own.append(("t", l, norm(l, t)))
-        forms = [line(norm(l, x).replace("|", "")) for x in d.get("f", [])][:4]
+        forms = [x[0] + line(norm(l, x[1:]).replace("|", "")) for x in d.get("f", [])][:4]
         if own or forms or not ABOVE.match(text):
-            out.write("\t".join((l, line(norm(l, w)), line(fold(l, w)), d.get("p") or "", "|".join("~".join(p) for p in own), "|".join(forms))) + "\n")
+            bare = lambda x: re.sub(r"[|~;\t\n\r]", " ", x)
+            ids = [a.get("id", "") if name in ("ety", "etymon") else a.get("2", "") for name, a in d.get("t", []) if name in ("ety", "etymon", "etymid")] + d.get("i", [])
+            ids = dict.fromkeys(bare(x).strip().lower() for x in ids if x)
+            up = "|".join("~".join((*p, *map(bare, seen.get(p, ("", "", ""))))) for p in own)
+            head = d.get("h", "")
+            head = marked(l, head) if head and norm(l, head) == norm(l, w) else ""
+            out.write("\t".join((l, line(norm(l, w)), line(fold(l, w)), d.get("p") or "", up, "|".join(forms), d.get("n") and str(d["n"]) or "", str(d.get("m", 0)), ";".join(ids), d.get("g", ""), head, str(d.get("x", "")))) + "\n")
+with gzip.open(f"{folder}/raw/heirs.{part}.gz", "wt", encoding="utf-8", compresslevel=2) as out:
+    for i, path in enumerate(sorted(glob.glob(f"{folder}/heirs.*.gz"))):
+        for row in gzip.open(path, "rt", encoding="utf-8") if i % parts == part else ():
+            l, w, number, _, heirs = row.rstrip("\n").split("\t")
+            pairs = [x.split("~", 1) for x in heirs.split("|")]
+            l = lang(l)
+            heirs = dict.fromkeys(lang(a) + "~" + re.sub(r"[|~]", "", norm(lang(a), b)) for a, b in pairs if b.strip("*-⁎ "))
+            out.write(f"{l}\t{norm(l, w)}\t{number}\t{'|'.join(heirs)}\n")
 if part == 0:
     with gzip.open(f"{folder}/silent.gz", "wt", encoding="utf-8", compresslevel=2) as out:
-        for row in gzip.open(f"{folder}/bare.tsv.gz", "rt", encoding="utf-8"):
-            l, w, p, text = row.rstrip("\n").split("\t")
-            if " " not in w and not ABOVE.match(text):
-                l = lang(l)
-                out.write(f"{l}\t{norm(l, w)}\t{p}\t{fold(l, w)}\n")
+        for path in sorted(glob.glob(f"{folder}/silent.*.gz")):
+            for row in gzip.open(path, "rt", encoding="utf-8"):
+                l, w, p, text, number, minor = row.rstrip("\n").split("\t")
+                if " " not in w and not ABOVE.match(text):
+                    l = lang(l)
+                    out.write(f"{l}\t{norm(l, w)}\t{p}\t{fold(l, w)}\t{number}\t{minor}\n")

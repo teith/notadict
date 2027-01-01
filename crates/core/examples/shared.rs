@@ -38,12 +38,20 @@
 //! `shared words <file of a web>`: its words;
 //! `shared paths <file of a web> <word> <word>…`: what the web believes of the first word and each of the others, and which words lead from the one to the
 //! other;
-//! `shared paronyms <cache> <pairs> <out>`: what the webs of the cache make of pairs of words that look alike, see `research/shared/paronyms`;
+//! `shared paronyms <cache> <pairs> <out> [--folds=<file>]`: what the webs of the cache make of pairs of words that look alike, see
+//! `research/shared/paronyms`, with lines of a language and a file of trees in place of those of the app for what a third word leads to;
+//! `shared led <cache> <pairs> <out>`: for lines of a language and two words what they are forms of, and through which words the web comes from the one
+//! to the other;
+//! `shared heads <cache> [--asked=<n> --out=<files>] [--trees=<file> --to=<folder>] [--langs=<lang>,…]`: what the best known words of two families say of
+//! them, numbers of the rows of so many words of each language, or the webs once more as trees judge them; `shared headsof <web> <word> <word>…` tells
+//! it of single pairs;
+//! `shared ways <cache> <words> <out>`: the numbers of all that the webs bring for these words through third words, see `research/shared/webs`;
+//! `shared times <cache> <words>`: how long these questions take;
 //! `shared lists <folder with webs> <words> <folder of models> <out>`: the lists of `web` once more, by other trees for the second step and the order.
 //!
 //! `OFF=<id>,…` in the environment switches these dictionaries off, as a reader does, and all others on. The cache keeps that.
 
-use dict_core::{related::{family::{self, letters, Headwords, Learner, Words}, origins::Stated, pieces::Pieces, shared, ties, twins, web}, Engine, Error, Look, Result, Source, Store, Vfs};
+use dict_core::{related::{self, family::{self, letters, Headwords, Learner, Words}, origins::Stated, pieces::Pieces, shared, ties, twins, web}, Engine, Error, Look, Result, Source, Store, Vfs};
 use flate2::{write::GzEncoder, Compression};
 use serde_json::{json, Value};
 use std::{
@@ -158,12 +166,18 @@ fn pieces(words: &str, pairs: &str, out: &str) {
 /// The relatives of words with all that their webs know of these among each other: a line of the language, the word and how many follow, then for
 /// each of them, the word itself first, its name, how likely it is, how likely it was by itself, how many dictionaries have it and how many speak of
 /// it, and the others that are in its row, by their places.
+/// Lines of a language and a file of trees, for trials that no trees shall know the language of.
+fn folds_of(flag: &dyn Fn(&str) -> Option<String>) -> HashMap<String, shared::Trees> {
+    flag("--folds").map_or_else(HashMap::new, |f| std::fs::read_to_string(f).unwrap().lines().filter_map(|l| l.split_once('\t')).map(|(l, f)| (l.to_string(), shared::Trees::read(&std::fs::read_to_string(f).unwrap()).unwrap())).collect())
+}
 fn circles(cache: &str, words: &str, out: &Path, flag: &dyn Fn(&str) -> Option<String>) {
+    knobs(flag);
     let text = std::fs::read_to_string(words).unwrap();
     let mut asked: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
     text.lines().filter_map(|l| l.split_once('\t')).for_each(|(l, w)| asked.entry(l).or_default().push(w.split('\t').next().unwrap()));
     let least: f32 = flag("--least").map_or(0.3, |n| n.parse().unwrap());
     let models = flag("--models").map(|dir| shared::Trees::read(&std::fs::read_to_string(Path::new(&dir).join("all.2.txt")).unwrap()).unwrap());
+    let folds = folds_of(flag);
     let own = shared::Trees::own();
     let mut to = BufWriter::new(File::create(out).unwrap());
     for (lang, words) in asked {
@@ -177,7 +191,7 @@ fn circles(cache: &str, words: &str, out: &Path, flag: &dyn Fn(&str) -> Option<S
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(word) = words.get(i) else { break };
                     let key = shared::headword(lang, word, &dict_core::fold(word)).into_owned();
-                    let Some(row) = web.near(&key, None, models.as_ref().unwrap_or(&own[1]), Some(&own[2]), least) else { continue };
+                    let Some(row) = web.near(&key, None, folds.get(lang).or(models.as_ref()).unwrap_or(&own[1]), Some(&own[2]), least) else { continue };
                     let all: Vec<String> = std::iter::once(key.clone()).chain(row.iter().map(|r| r.word.clone())).collect();
                     let mut lines = format!("{lang}\t{word}\t{}\n", all.len());
                     for (j, (w, known)) in all.iter().zip(web.among(&all)).enumerate() {
@@ -218,9 +232,17 @@ fn main() {
             (0..words.len()).for_each(|i| writeln!(out, "{}", shared::plain_text(&String::from_utf16_lossy(words.get(i)))).unwrap());
         }
         ["paths", file, word, ..] => paths(file, word, &rest[3..]),
-        ["paronyms", cache, pairs, out] => paronyms(cache, pairs, Path::new(out)),
+        ["led", cache, pairs, out] => led(cache, pairs, out),
+        ["times", cache, words] => {
+            knobs(&flag);
+            times(cache, words)
+        }
+        ["paronyms", cache, pairs, out] => paronyms(cache, pairs, Path::new(out), &flag),
         ["lists", webs, words, models, out] => lists(Path::new(webs), words, Path::new(models), Path::new(out)),
-        ["weave", dir, cache, ..] => weave(dir, cache, &rest[3..], true),
+        ["weave", dir, cache, ..] => {
+            knobs(&flag);
+            weave(dir, cache, &rest[3..], true)
+        }
         ["asked", dir, cache, ..] => weave(dir, cache, &rest[3..], false),
         ["shown", dir, cache, words, out] => shown(dir, cache, words, Path::new(out)),
         ["two", dir, cache, ..] => two(dir, cache, &rest[3..]),
@@ -233,6 +255,7 @@ fn main() {
             println!("{}", call(&e, "translations", json!({ "path": out, "most": flag("--most").map(|n| n.parse::<u64>().unwrap()) })));
         }
         ["elsewhere", dir, cache] => {
+            knobs(&flag);
             *shared::DONE.lock().unwrap() = Some(done);
             let e = engine(dir, cache);
             call(&e, "refresh", Value::Null);
@@ -241,6 +264,25 @@ fn main() {
             println!("{:.1?}, {} MB at most", t.elapsed(), MOST.load(Ordering::Relaxed) >> 20);
         }
         ["pieces", words, pairs, out] => pieces(words, pairs, out),
+        ["heads", cache] => heads(cache, &flag),
+        ["ways", cache, words, out] => {
+            knobs(&flag);
+            ways(cache, words, out)
+        }
+        ["headsof", file, word, ..] => {
+            let web = web::Web::open(Arc::new(File::open(file).unwrap())).unwrap();
+            let heads = related::heads::Heads::read(&web, 4).unwrap();
+            knobs(&flag);
+            let w = web.number(word).unwrap();
+            let trees = flag("--trees").map(|f| shared::Trees::read(&std::fs::read_to_string(f).unwrap()).unwrap());
+            for o in &rest[3..] {
+                let c = web.number(o).unwrap();
+                let p = web.kin(w).unwrap().into_iter().find(|x| x.0 == c).map_or(0.0, |x| x.1);
+                let x = heads.numbers(w, c, p, &mut Default::default()).unwrap_or_default();
+                let [one, two] = heads.families(w, c).map(|f| f.iter().map(|m| format!("{}({})", web.word(*m).unwrap(), web.books(*m).unwrap())).collect::<Vec<_>>().join(" "));
+                println!("{word} {o}: {p:.3} -> {:.3} | {}\n    {one} | {two}", trees.as_ref().map_or(0.0, |t| 1.0 / (1.0 + (-x[0] - t.odds(&x)).exp())), related::heads::NAMES.iter().zip(x).map(|(n, x)| format!("{n} {x:.1}")).collect::<Vec<_>>().join(", "));
+            }
+        }
         ["circles", cache, words, out] => circles(cache, words, Path::new(out), &flag),
         ["nest", dir, cache, shown, made, out] => nest(dir, cache, shown, made, Path::new(out), &flag),
         ["dicts", dir, cache] => {
@@ -253,6 +295,90 @@ fn main() {
     }
 }
 
+/// What the best known words of two families say of them: numbers of the rows of so many words of each language, or webs as trees judge them.
+fn heads(cache: &str, flag: &dyn Fn(&str) -> Option<String>) {
+    let threads = 4;
+    knobs(flag);
+    let trees: Option<HashMap<String, String>> = flag("--trees").map(|f| std::fs::read_to_string(f).unwrap().lines().filter_map(|l| l.split_once('\t')).map(|(l, f)| (l.into(), f.into())).collect());
+    let mut langs: Vec<String> = std::fs::read_dir(cache).unwrap().flatten().filter_map(|f| Some(f.file_name().to_str()?.strip_prefix("web-")?.strip_suffix(".web")?.to_string())).collect();
+    langs.sort_unstable();
+    if let Some(only) = flag("--langs") {
+        langs.retain(|l| only.split(',').any(|o| o == l));
+    }
+    let mut out = flag("--out").map(|o| (BufWriter::new(File::create(format!("{o}.tsv")).unwrap()), BufWriter::new(File::create(format!("{o}.x")).unwrap())));
+    let asked: usize = flag("--asked").map_or(3000, |n| n.parse().unwrap());
+    let least: f32 = flag("--least").map_or(0.35, |n| n.parse().unwrap());
+    for lang in &langs {
+        let t = Instant::now();
+        let web = web::Web::open(Arc::new(File::open(Path::new(cache).join(format!("web-{lang}.web"))).unwrap())).unwrap();
+        let heads = related::heads::Heads::read(&web, threads).unwrap();
+        if let Some((names, numbers)) = &mut out {
+            let books = web.known(threads).unwrap();
+            let mut all: Vec<u32> = (0..web.len() as u32).collect();
+            all.sort_by_key(|w| std::cmp::Reverse(books[*w as usize]));
+            // Half of them are such as readers look up.
+            let (often, rare) = all.split_at(all.len() / 8);
+            let some = |of: &[u32], n: usize| (0..n.min(of.len())).map(|k| of[k * of.len() / n.min(of.len())]).collect::<Vec<_>>();
+            let (words, mut room) = (web.words(threads).unwrap(), Default::default());
+            let name = |w: u32| shared::plain_text(&String::from_utf16_lossy(words.get(w as usize)));
+            for w in [some(often, asked / 2), some(rare, asked - asked / 2)].concat() {
+                for (c, p) in web.kin(w).unwrap().into_iter().filter(|r| r.1 >= least) {
+                    let Some(x) = heads.numbers(w, c, p, &mut room) else { continue };
+                    writeln!(names, "{lang}\t{}\t{}\t{p:.4}", name(w), name(c)).unwrap();
+                    x.iter().for_each(|x| numbers.write_all(&x.to_le_bytes()).unwrap());
+                }
+            }
+        }
+        let (many, at);
+        if let Some(file) = trees.as_ref().and_then(|t| t.get(lang)) {
+            let trees = shared::Trees::read(&std::fs::read_to_string(file).unwrap()).unwrap();
+            heads.settle(0..web.len(), &trees, threads);
+            let rows = web.again(0..web.blocks(), threads, || (), |_, w, c, p| heads.settled(w, c).unwrap_or(p)).unwrap();
+            (many, at) = (heads.len(), heads.bytes());
+            // As the app does it.
+            drop(heads);
+            std::fs::write(Path::new(&flag("--to").unwrap()).join(format!("web-{lang}.web")), web.with(vec![rows], web.by | web::BY_FAMILIES).unwrap()).unwrap();
+        } else {
+            (many, at) = (heads.len(), heads.bytes());
+        }
+        println!("{lang}: {} words, {many} pairs, {:.1?}, {} MB, at most {} MB, the file {} MB", web.len(), t.elapsed(), at >> 20, MOST.load(Ordering::Relaxed) >> 20, web.bytes() >> 20);
+    }
+}
+/// What the trees for third words get of the lists of these words: pairs in `out`.tsv, with what origins add to the odds, and numbers in `out`.x.
+fn ways(cache: &str, words: &str, out: &str) {
+    let text = std::fs::read_to_string(words).unwrap();
+    let mut asked: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+    text.lines().filter_map(|l| l.split_once('\t')).for_each(|(l, w)| asked.entry(l).or_default().push(w.split('\t').next().unwrap()));
+    let own = shared::Trees::own();
+    let (mut names, mut numbers) = (BufWriter::new(File::create(format!("{out}.tsv")).unwrap()), BufWriter::new(File::create(format!("{out}.x")).unwrap()));
+    for (lang, words) in asked {
+        let Ok(file) = File::open(format!("{cache}/web-{lang}.web")) else { continue };
+        let web = web::Web::open(Arc::new(file)).unwrap();
+        let next = AtomicUsize::new(0);
+        let found: Mutex<Vec<(usize, String, Vec<u8>)>> = Mutex::default();
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(word) = words.get(i) else { break };
+                    let key = shared::headword(lang, word, &dict_core::fold(word)).into_owned();
+                    let (mut n, mut x) = (String::new(), Vec::new());
+                    web.near_told(&key, None, &own[1], None, 0.3, &mut |c, way, by| {
+                        n += &format!("{lang}\t{key}\t{c}\t{by:.3}\n");
+                        way.iter().for_each(|v| x.extend(v.to_le_bytes()));
+                    });
+                    found.lock().unwrap().push((i, n, x));
+                });
+            }
+        });
+        let mut found = found.into_inner().unwrap();
+        found.sort_unstable_by_key(|f| f.0);
+        for (_, n, x) in found {
+            names.write_all(n.as_bytes()).unwrap();
+            numbers.write_all(&x).unwrap();
+        }
+    }
+}
 /// Work shared among several processes: every n-th, from the i-th.
 fn part_of(flag: Option<String>) -> (usize, usize) {
     flag.as_deref().and_then(|p| p.split_once('/')).map_or((0, 1), |(i, n)| (i.parse().unwrap(), n.parse().unwrap()))
@@ -960,7 +1086,9 @@ fn lists(webs: &Path, words: &str, models: &Path, out: &Path) {
 }
 /// What the lists of the webs make of pairs of words, see `research/shared/paronyms`: to each line of a language, two columns of any kind and two words
 /// how likely the second is akin in the list of the first, as the web shows it and by itself. A minus where the web lacks one of them.
-fn paronyms(cache: &str, pairs: &str, out: &Path) {
+fn paronyms(cache: &str, pairs: &str, out: &Path, flag: &dyn Fn(&str) -> Option<String>) {
+    knobs(flag);
+    let folds = folds_of(flag);
     let text = std::fs::read_to_string(pairs).unwrap();
     let mut asked: std::collections::BTreeMap<(&str, &str), Vec<(&str, &str)>> = Default::default();
     for l in text.lines() {
@@ -982,7 +1110,7 @@ fn paronyms(cache: &str, pairs: &str, out: &Path) {
                     let id = |w: &str| web.main(&shared::headword(lang, w, &dict_core::fold(w)));
                     let mut lines = String::new();
                     let own = id(a);
-                    let near: HashMap<String, f32> = own.and_then(|w| web.near(&web.word(w)?, None, two, Some(three), 0.2)).unwrap_or_default().into_iter().map(|n| (n.word, n.likely)).collect();
+                    let near: HashMap<String, f32> = own.and_then(|w| web.near(&web.word(w)?, None, folds.get(*lang).unwrap_or(two), Some(three), 0.2)).unwrap_or_default().into_iter().map(|n| (n.word, n.likely)).collect();
                     let kin: HashMap<u32, f32> = own.and_then(|w| web.kin(w)).unwrap_or_default().into_iter().collect();
                     for (line, b) in others {
                         lines += &match (own, id(b)) {
@@ -996,6 +1124,48 @@ fn paronyms(cache: &str, pairs: &str, out: &Path) {
             });
         }
     });
+}
+/// How long a question takes, one after another: the mean, half of them, and 95 of 100.
+fn times(cache: &str, words: &str) {
+    let text = std::fs::read_to_string(words).unwrap();
+    let mut asked: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+    text.lines().filter_map(|l| l.split_once('\t')).for_each(|(l, w)| asked.entry(l).or_default().push(w.split('\t').next().unwrap()));
+    let [_, two, three, ..] = shared::Trees::own();
+    for (lang, words) in asked {
+        let Ok(file) = File::open(format!("{cache}/web-{lang}.web")) else { continue };
+        let web = web::Web::open(Arc::new(file)).unwrap();
+        let mut all: Vec<f64> = words.iter().filter_map(|word| {
+            let key = shared::headword(lang, word, &dict_core::fold(word)).into_owned();
+            let t = Instant::now();
+            web.near(&key, None, two, Some(three), 0.65)?;
+            Some(t.elapsed().as_secs_f64() * 1000.0)
+        }).collect();
+        all.sort_by(f64::total_cmp);
+        println!("{lang}: {} words, {:.2} ms, half of them within {:.2}, 95 of 100 within {:.2}, all within {:.2}", all.len(), all.iter().sum::<f64>() / all.len() as f64, all[all.len() / 2], all[all.len() * 95 / 100], all[all.len() - 1]);
+    }
+}
+/// Of each pair of a file (a language, two words, and more): what words they are forms of, what the web believes of the pair, and the best word between them.
+fn led(cache: &str, pairs: &str, out: &str) {
+    let text = std::fs::read_to_string(pairs).unwrap();
+    let mut to = BufWriter::new(File::create(out).unwrap());
+    let mut lines: Vec<&str> = text.lines().collect();
+    lines.sort();
+    for run in lines.chunk_by(|a, b| a.split('\t').next() == b.split('\t').next()) {
+        let lang = run[0].split('\t').next().unwrap();
+        let web = web::Web::open(Arc::new(File::open(format!("{cache}/web-{lang}.web")).unwrap())).unwrap();
+        for line in run {
+            let v: Vec<&str> = line.split('\t').collect();
+            let (Some(a), Some(b)) = (web.number(v[1]), web.number(v[2])) else { continue };
+            let main = |i: u32| { let w = web.word(i).unwrap(); let m = web.word(web.main(&w).unwrap()).unwrap(); if m == w { "-".to_string() } else { m } };
+            let (x, y): (HashMap<u32, f32>, Vec<(u32, f32)>) = (web.kin(a).unwrap().into_iter().collect(), web.kin(b).unwrap());
+            let mut by: Vec<(f32, f32, u32)> = y.iter().filter_map(|(m, p)| Some((*x.get(m)?, *p, *m))).collect();
+            by.sort_by(|a, b| (b.0 * b.1).total_cmp(&(a.0 * a.1)));
+            let good: Vec<_> = by.iter().filter(|b| b.0 * b.1 >= 0.5).collect();
+            let forms = good.iter().filter(|g| main(g.2) != "-").count();
+            let best = by.first().map_or("-\t0\t0\t-".to_string(), |(p, q, m)| format!("{}\t{p:.3}\t{q:.3}\t{}", web.word(*m).unwrap(), main(*m)));
+            writeln!(to, "{line}\t{}\t{}\t{:.3}\t{best}\t{}\t{forms}\t{}\t{}", main(a), main(b), x.get(&b).copied().unwrap_or(0.0), good.len(), web.books(a).unwrap(), web.books(b).unwrap()).unwrap();
+        }
+    }
 }
 /// How a web comes from one word to others: what it believes of the two, and the words between them with what it believes of these.
 fn paths(file: &str, word: &str, others: &[&str]) {

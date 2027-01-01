@@ -9,7 +9,7 @@ use super::*;
 use crate::related::{
     abroad::Letters,
     elsewhere::{Abroad, Kept, Look, Order, Own, Room, Translated, NUMBERS},
-    web::Blocks,
+    web::{Blocks, BY_LANGUAGES},
 };
 use std::{collections::VecDeque, io::Write};
 
@@ -185,7 +185,7 @@ pub(super) struct With<'a> {
 }
 
 impl Engine {
-    fn web_file(&self, lang: &str) -> Option<Web> {
+    pub(super) fn web_file(&self, lang: &str) -> Option<Web> {
         Web::open(self.store.get(&steps::name_of(lang))?).ok()
     }
     /// The words that a single article of a dictionary says, if they were written down.
@@ -194,7 +194,7 @@ impl Engine {
     }
     /// The languages that have a web, and those of them that the others have not been asked about yet. Nothing if there is nothing to ask.
     pub(super) fn elsewhere_begin(&self, langs: Vec<String>, dicts: &[Of]) -> Option<Elsewhere> {
-        let left: VecDeque<usize> = (0..langs.len()).filter(|i| self.web_file(&langs[*i]).is_some_and(|w| !w.asked)).collect();
+        let left: VecDeque<usize> = (0..langs.len()).filter(|i| self.web_file(&langs[*i]).is_some_and(|w| w.by & BY_LANGUAGES == 0)).collect();
         let place = |l: &String| langs.binary_search(l).is_ok();
         let books: VecDeque<usize> = (0..dicts.len()).filter(|i| dicts[*i].from != dicts[*i].to && place(&dicts[*i].from) && place(&dicts[*i].to)).collect();
         let sizes = langs.iter().map(|l| self.store.size(&steps::name_of(l))).collect();
@@ -382,7 +382,7 @@ impl Engine {
             // The new web takes as much room as all the rest.
             let (web, rows) = (web.clone(), std::mem::take(rows));
             e.now = None;
-            (with.put)(name, &web.with(rows)?)?;
+            (with.put)(name, &web.with(rows, BY_LANGUAGES)?)?;
             done(&format!("{name}: other languages are asked"));
         }
         Ok(true)

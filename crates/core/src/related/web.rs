@@ -38,13 +38,14 @@ use super::{
     nest::Changes,
     origins::{self, Origins, Side, Told, FAMILIES},
     same::Same,
-    shared::{fill, gather, has, likely, lists, put_var, shape, share, step, sure, var, Hints, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, FAMILY, LIKELY, NEW, SIZE, UNSEEN, WAYS},
+    shared::{fill, gather, has, likely, lists, put_var, shape, share, skip, step, var, Hints, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, FAMILY, LIKELY, NEW, SIZE, UNSEEN, WAYS},
     signs::{self, Sign},
     twins::{Goes, Marks},
 };
 use crate::{bad, io::read_vec, Result, Source};
 use flate2::{read::DeflateDecoder, write::DeflateEncoder, Compression};
 use std::{
+    cmp::Ordering,
     collections::{hash_map::Entry, HashMap},
     io::{Read, Write},
     ops::Range,
@@ -54,7 +55,7 @@ use std::{
 const MAGIC: &[u8; 8] = b"DICTWEBD";
 const HEAD: u64 = 68;
 /// Words in a block.
-const BLOCK: usize = 32;
+pub const BLOCK: usize = 32;
 /// Set beside the number of languages if a dictionary calls two words synonyms, and beside how likely a relative is if an article has
 /// the one word among the relatives of the other.
 const NAMED: u8 = 128;
@@ -62,7 +63,10 @@ const NAMED: u8 = 128;
 const ROWS: usize = 6;
 const FLAGS: usize = 12;
 const SIGNED: u32 = 1;
-const ASKED_ELSEWHERE: u32 = 2;
+/// What was done with the rows of a web when it was there: other languages were asked, see [`super::elsewhere`], and the best known words of the families
+/// that its words are in, see [`super::heads`].
+pub const BY_LANGUAGES: u32 = 2;
+pub const BY_FAMILIES: u32 = 4;
 
 fn zigzag(n: i64) -> u32 {
     (n << 1 ^ n >> 63) as u32
@@ -355,6 +359,7 @@ struct Text {
     family: u32,
     signs: Vec<Sign>,
 }
+#[derive(Clone, Copy)]
 struct Relative {
     word: u32,
     likely: f32,
@@ -439,6 +444,8 @@ pub struct Part {
     pub first: u32,
     pub ends: Vec<u32>,
     pub all: Vec<(u32, u8)>,
+    /// Which piece of the word each relative goes with: where it begins and how long it is.
+    pub pieces: Vec<[u8; 2]>,
 }
 impl Part {
     /// Each word with its relatives and their places among all.
@@ -459,6 +466,55 @@ fn in_order<T: Send>(threads: usize, of: Range<usize>, f: impl Fn(usize) -> Opti
 fn counts(rest: &mut &[u8], words: usize, at: usize) -> Option<(usize, usize, usize)> {
     let all: Vec<usize> = (0..words).map(|_| var(rest).map(|n| n as usize)).collect::<Option<_>>()?;
     Some((all[..at].iter().sum(), all[at], all.iter().sum()))
+}
+/// How often the relatives of relatives are asked for theirs, and from where on it does not matter how likely one is, but how well known: a rare
+/// word such as "Schlagwortwolke" leads to few others, and "Schlag" to its whole family.
+const ROUNDS: usize = 2;
+const KNOWN: f32 = 0.95;
+/// Of two words, by how many dictionaries have them and how long they are, the one to be asked first.
+fn better(a: (f32, usize), b: (f32, usize)) -> Ordering {
+    b.0.total_cmp(&a.0).then(a.1.cmp(&b.1))
+}
+/// What a question has unpacked already.
+struct Unpacked<'a> {
+    web: &'a Web,
+    texts: Map<Vec<Text>>,
+    rows: Map<Vec<u8>>,
+    turns: Map<Vec<u8>>,
+    /// What origins say of the family that is asked for and others.
+    by: Map<[f32; 2]>,
+}
+impl<'a> Unpacked<'a> {
+    fn new(web: &'a Web) -> Unpacked<'a> {
+        Unpacked { web, texts: Map::default(), rows: Map::default(), turns: Map::default(), by: Map::default() }
+    }
+    fn text(&mut self, w: u32) -> Option<&Text> {
+        let block = w as usize / BLOCK;
+        let texts = match self.texts.entry(block as u64) {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => e.insert(self.web.texts(block)?),
+        };
+        texts.get(w as usize % BLOCK)
+    }
+    /// In which part of the dictionaries a word is, and how long it is.
+    fn known(&mut self, w: u32) -> Option<(f32, usize)> {
+        self.text(w).map(|t| (t.heard[0], t.word.chars().count()))
+    }
+    fn row(&mut self, w: u32) -> Option<Vec<Relative>> {
+        let block = w as usize / BLOCK;
+        let data = match self.rows.entry(block as u64) {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => e.insert(self.web.rows(block)?),
+        };
+        self.web.row(data, w)
+    }
+    /// `own` has to be the same family each time.
+    fn turned(&mut self, own: u32, other: u32) -> Option<[f32; 2]> {
+        Some(match self.by.entry(other as u64) {
+            Entry::Occupied(e) => *e.get(),
+            Entry::Vacant(e) => *e.insert(self.web.turned(own, other, &mut self.turns)?),
+        })
+    }
 }
 /// Such a file. What finds the blocks is kept in memory.
 pub struct Web {
@@ -482,8 +538,8 @@ pub struct Web {
     sums: Vec<[u8; 2]>,
     apart: Vec<[i8; 2]>,
     signed: bool,
-    /// Whether other languages were asked which of the relatives only look like it.
-    pub asked: bool,
+    /// Which of these was done: [`BY_LANGUAGES`] and [`BY_FAMILIES`].
+    pub by: u32,
     twins: Goes,
     /// How many blocks of rows and of texts were read so far.
     pub read: Mutex<[usize; 2]>,
@@ -537,7 +593,7 @@ impl Web {
         let mut data = Vec::new();
         DeflateDecoder::new(&read_vec(&*src, turns.to, src.len() - turns.to)?[..]).read_to_end(&mut data)?;
         let Some(twins) = Goes::read(&data) else { return bad("the web is cut") };
-        Ok(Web { src, words: words as usize, size: [dicts, voices].map(|n| n as f32), letters: kept, rules, laws, changes, table, firsts, texts, kin, alike, turns, sums, apart, signed: signed & SIGNED != 0, asked: signed & ASKED_ELSEWHERE != 0, twins, read: Mutex::default() })
+        Ok(Web { src, words: words as usize, size: [dicts, voices].map(|n| n as f32), letters: kept, rules, laws, changes, table, firsts, texts, kin, alike, turns, sums, apart, signed: signed & SIGNED != 0, by: signed & (BY_LANGUAGES | BY_FAMILIES), twins, read: Mutex::default() })
     }
     fn first(&self, block: usize) -> &[u8] {
         let to = self.table.get(block + 1).map_or(self.firsts.len(), |t| t.0 as usize);
@@ -586,9 +642,7 @@ impl Web {
     fn row(&self, data: &[u8], w: u32) -> Option<Vec<Relative>> {
         let mut rest = data;
         let (before, own, all) = counts(&mut rest, self.count(w as usize / BLOCK), w as usize % BLOCK)?;
-        for _ in 0..before {
-            var(&mut rest)?;
-        }
+        skip(&mut rest, before)?;
         let bytes = data.get(data.len().checked_sub(4 * all)?..)?;
         let mut last = None;
         (before..before + own).map(|i| {
@@ -599,18 +653,16 @@ impl Web {
         }).collect()
     }
     /// What origins change for the words of two families: so much is added to the logarithm of the odds. `read`: blocks that are unpacked.
-    fn turned(&self, a: u32, b: u32, read: &mut HashMap<usize, Vec<u8>>) -> Option<[f32; 2]> {
+    fn turned(&self, a: u32, b: u32, read: &mut Map<Vec<u8>>) -> Option<[f32; 2]> {
         let (a, b) = (a.min(b), a.max(b));
         let Some(f) = (a as usize).checked_sub(1).filter(|_| a != b) else { return Some([0.0; 2]) };
-        let block = match read.entry(f / BLOCK) {
+        let block = match read.entry((f / BLOCK) as u64) {
             Entry::Occupied(e) => e.into_mut(),
             Entry::Vacant(e) => e.insert(self.turns.read(&self.src, f / BLOCK)?),
         };
         let mut rest = &block[..];
         let (before, own, all) = counts(&mut rest, BLOCK.min(self.sums.len() - f / BLOCK * BLOCK), f % BLOCK)?;
-        for _ in 0..before {
-            var(&mut rest)?;
-        }
+        skip(&mut rest, before)?;
         let mut last = 0;
         for i in before..before + own {
             last += var(&mut rest)?;
@@ -680,6 +732,10 @@ impl Web {
     pub fn is_empty(&self) -> bool {
         self.words == 0
     }
+    /// How large the file is.
+    pub fn bytes(&self) -> u64 {
+        self.src.len()
+    }
     /// All words, in their order.
     pub fn words(&self, threads: usize) -> Option<Words> {
         let parts = in_order(threads, 0..self.blocks(), |b| {
@@ -691,18 +747,37 @@ impl Web {
         parts.iter().for_each(|p| all.append(p));
         Some(all)
     }
+    /// How many dictionaries have each of its words.
+    pub fn known(&self, threads: usize) -> Option<Vec<u8>> {
+        let all = in_order(threads, 0..self.blocks(), |b| Some(self.texts(b)?.iter().map(|t| (t.heard[0] * self.size[0]).round() as u8).collect::<Vec<_>>()))?;
+        Some(all.concat())
+    }
     /// How many blocks its rows are in.
     pub fn blocks(&self) -> usize {
         self.table.len()
     }
     /// Something of the rows of each block, in their order.
     pub fn parts<T: Send>(&self, threads: usize, f: impl Fn(Part) -> T + Sync) -> Option<Vec<T>> {
-        in_order(threads, 0..self.blocks(), |b| Some(f(self.part(&self.rows(b)?, b)?)))
+        self.some_parts(0..self.blocks(), threads, f)
+    }
+    /// The same of some blocks.
+    pub fn some_parts<T: Send>(&self, blocks: Range<usize>, threads: usize, f: impl Fn(Part) -> T + Sync) -> Option<Vec<T>> {
+        in_order(threads, blocks, |b| Some(f(self.part(&self.rows(b)?, b)?)))
+    }
+    /// How many relatives all of its words have together.
+    pub fn pairs(&self, threads: usize) -> Option<usize> {
+        // Each block begins with how many each of its words has, and the rest need not be unpacked.
+        let many = in_order(threads, 0..self.blocks(), |b| {
+            let mut head = Vec::with_capacity(5 * BLOCK);
+            DeflateDecoder::new(&self.kin.packed(&self.src, b)?[..]).take(5 * BLOCK as u64).read_to_end(&mut head).ok()?;
+            Some(counts(&mut &head[..], self.count(b), 0)?.2)
+        })?;
+        Some(many.iter().sum())
     }
     /// All rows of an unpacked block.
     fn part(&self, data: &[u8], block: usize) -> Option<Part> {
         let (mut rest, words) = (data, self.count(block));
-        let mut part = Part { first: (block * BLOCK) as u32, ends: Vec::with_capacity(words), all: vec![] };
+        let mut part = Part { first: (block * BLOCK) as u32, ends: Vec::with_capacity(words), all: vec![], pieces: vec![] };
         let mut all = 0;
         for _ in 0..words {
             all += var(&mut rest)?;
@@ -719,6 +794,8 @@ impl Web {
                 part.all.push((word, steps[part.all.len()] & !NAMED));
             }
         }
+        let n = all as usize;
+        part.pieces = (0..n).map(|i| [steps[n + i], steps[2 * n + i]]).collect();
         Some(part)
     }
     /// Some blocks of the rows once more, with something else as how likely two words are akin. `start`: what each thread needs for `f`.
@@ -757,15 +834,15 @@ impl Web {
         one.add(&[data]);
         Some(one.data)
     }
-    /// The file once more with these rows, all of them, as one that has asked other languages.
-    pub fn with(&self, rows: Vec<Blocks>) -> Result<Vec<u8>> {
+    /// The file once more with these rows, all of them. `by`: what was done with them.
+    pub fn with(&self, rows: Vec<Blocks>, by: u32) -> Result<Vec<u8>> {
         let table = self.kin.from - 4 * self.blocks() as u64;
         let len = 4 * self.blocks() + rows.iter().map(|b| b.data.len()).sum::<usize>();
         let mut out = Vec::with_capacity(self.src.len() as usize - (self.kin.to - table) as usize + len);
         out.extend(read_vec(&*self.src, 0, table)?);
         let mut put = |place: usize, n: u32| out[8 + 4 * place..12 + 4 * place].copy_from_slice(&n.to_le_bytes());
         put(ROWS, len as u32);
-        put(FLAGS, self.signed as u32 * SIGNED | ASKED_ELSEWHERE);
+        put(FLAGS, self.signed as u32 * SIGNED | by);
         let mut before = 0;
         for b in &rows {
             b.places.iter().for_each(|x| out.extend((before + x).to_le_bytes()));
@@ -828,9 +905,7 @@ impl Web {
         let data = self.alike.read(&self.src, w as usize / BLOCK)?;
         let mut rest = &data[..];
         let (before, own, all) = counts(&mut rest, self.count(w as usize / BLOCK), w as usize % BLOCK)?;
-        for _ in 0..before {
-            var(&mut rest)?;
-        }
+        skip(&mut rest, before)?;
         let bytes = data.get(data.len().checked_sub(2 * all)?..)?;
         let ids: Vec<u32> = (0..own).map(|_| Some((w as i64 + back(var(&mut rest)?)) as u32)).collect::<Option<_>>()?;
         let mut blocks: HashMap<usize, Vec<Text>> = HashMap::new();
@@ -853,71 +928,89 @@ impl Web {
     /// Relatives of a folded word in their order. `marks`: how it is written, if that matters, `two`: the trees of the second
     /// look, `three`: those of the order.
     pub fn near(&self, word: &str, marks: Option<Marks>, two: &Trees, three: Option<&Trees>, least: f32) -> Option<Vec<Near>> {
+        self.near_told(word, marks, two, three, least, &mut |_, _, _| {})
+    }
+    /// The same, and `told` hears what the trees get of each word, and what origins add to their odds.
+    pub fn near_told(&self, word: &str, marks: Option<Marks>, two: &Trees, three: Option<&Trees>, least: f32, told: &mut dyn FnMut(&str, &[f32; WAYS.len() + SIZE.len()], f32)) -> Option<Vec<Near>> {
         let w = self.find(word).or_else(|| self.main_of(word))?;
-        let mut blocks: HashMap<usize, Vec<Text>> = HashMap::new();
-        let mut text = |i: u32| -> Option<Text> {
-            let b = i as usize / BLOCK;
-            if !blocks.contains_key(&b) {
-                blocks.insert(b, self.texts(b)?);
-            }
-            blocks[&b].get(i as usize % BLOCK).cloned()
+        let mut open = Unpacked::new(self);
+        let own = open.text(w)?.clone();
+        let (word, x): (_, Vec<u16>) = (&own.word[..], own.word.encode_utf16().collect());
+        let (code, taken) = (self.code(word), self.laws.take(&x));
+        let row = open.row(w)?.into_iter().filter(|r| self.goes(w, marks, r.word) != 0);
+        let mut row: Vec<(Relative, (f32, usize))> = row.map(|r| Some((r, open.known(r.word)?))).collect::<Option<_>>()?;
+        let sure = likely(step(KNOWN));
+        row.sort_unstable_by(|(a, x), (b, y)| b.likely.min(sure).total_cmp(&a.likely.min(sure)).then_with(|| better(*x, *y)).then(b.likely.total_cmp(&a.likely)).then(a.word.cmp(&b.word)));
+        let mut next: Vec<(u32, f32)> = row.iter().take(ASKED).map(|r| (r.0.word, r.0.likely)).take_while(|r| r.1 >= LIKELY).collect();
+        let row: Map<Relative> = row.into_iter().map(|(r, _)| (r.word as u64, r)).collect();
+        let (mut thirds, mut ways) = (Map::<Vec<u16>>::default(), Map::<Ways>::default());
+        // What the trees get of a word, what origins add to their odds, and how likely it is then.
+        let judge = |open: &mut Unpacked, thirds: &Map<Vec<u16>>, c: u32, e: &Ways| {
+            let family = open.text(c)?.family;
+            let by = open.turned(own.family, family)?;
+            let other = open.text(c)?;
+            let y: Vec<u16> = other.word.encode_utf16().collect();
+            let (before, hints, by) = row.get(&(c as u64)).map_or((UNSEEN, Hints::default(), by[1]), |r| (r.likely, r.hints, by[0]));
+            let inside = thirds.get(&(e.by as u64)).filter(|_| e.best > 0.0).map_or(0, |t| has(&x, t) as u8 + has(&y, t) as u8);
+            let mut way = [0.0; WAYS.len() + SIZE.len()];
+            way[..WAYS.len()].copy_from_slice(&e.numbers(before, inside, hints, &taken, &self.laws.take(&y), &self.laws));
+            way[WAYS.len()..].copy_from_slice(&self.size);
+            let odds = two.odds(&way) + by;
+            Some((way, by, signs::guard(1.0 / (1.0 + (-odds).exp()), (&x, &own.signs), (&y, &other.signs))))
         };
-        let mut unpacked: HashMap<usize, Vec<u8>> = HashMap::new();
-        let mut row_of = |i: u32| -> Option<Vec<Relative>> {
-            let b = i as usize / BLOCK;
-            if !unpacked.contains_key(&b) {
-                unpacked.insert(b, self.rows(b)?);
+        for round in 1.. {
+            for (m, p) in &next {
+                let third = open.text(*m)?.word.clone();
+                let theirs = open.row(*m)?;
+                let mine = theirs.iter().find(|r| r.word == w).map_or_else(|| self.letters.piece(&self.code(&third), &code), |r| r.piece);
+                // What goes with its twin alone is no way on.
+                let (goes, twins) = (self.goes(w, marks, *m), self.twins.get(*m));
+                let on = |c: u32| twins.is_none_or(|of| (0..4).any(|i| goes >> i & 1 != 0 && of.with(Some(i), c) != 0));
+                for c in theirs.iter().filter(|c| c.word != w && on(c.word)) {
+                    ways.entry(c.word as u64).or_default().add(p * c.likely, *m, || mine.over(c.piece));
+                }
+                thirds.insert(*m as u64, third.encode_utf16().collect());
             }
-            self.row(&unpacked[&b], i)
-        };
-        let own = text(w)?;
-        let word = &own.word[..];
-        // In the order that [`Rows`] has.
-        let mut row: Vec<(Relative, f32)> = row_of(w)?.into_iter().filter(|r| self.goes(w, marks, r.word) != 0).map(|r| text(r.word).map(|t| (r, t.heard[0]))).collect::<Option<_>>()?;
-        let sure = likely(step(sure()));
-        row.sort_by(|(a, x), (b, y)| b.likely.min(sure).total_cmp(&a.likely.min(sure)).then(y.total_cmp(x)).then(b.likely.total_cmp(&a.likely)).then(a.word.cmp(&b.word)));
-        let mut thirds: HashMap<u32, Vec<u16>> = HashMap::new();
-        let mut ways: Map<Ways> = Map::default();
-        for (m, _) in row.iter().take(ASKED).take_while(|r| r.0.likely >= LIKELY) {
-            let third = text(m.word)?.word;
-            let theirs = row_of(m.word)?;
-            let mine = theirs.iter().find(|r| r.word == w).map_or_else(|| self.letters.piece(&self.code(&third), &self.code(word)), |r| r.piece);
-            // What goes with its twin alone is no way on.
-            let goes = self.goes(w, marks, m.word);
-            let on = |c: u32| self.twins.get(m.word).is_none_or(|of| (0..4).any(|i| goes >> i & 1 != 0 && of.with(Some(i), c) != 0));
-            for c in theirs.iter().filter(|c| c.word != w && on(c.word)) {
-                ways.entry(c.word as u64).or_default().add(m.likely * c.likely, m.word, || mine.over(c.piece));
+            if round == ROUNDS {
+                break;
             }
-            thirds.insert(m.word, third.encode_utf16().collect());
+            // The best known ones of the family that these have led to are asked as well.
+            let there = row.values().map(|r| r.word).chain(ways.iter().filter(|(c, e)| e.best >= NEW && !row.contains_key(c)).map(|c| *c.0 as u32));
+            let there = there.filter(|c| !thirds.contains_key(&(*c as u64)) && self.goes(w, marks, *c) != 0);
+            let mut there: Vec<(u32, (f32, usize))> = there.map(|c| Some((c, open.known(c)?))).collect::<Option<_>>()?;
+            there.sort_unstable_by(|a, b| better(a.1, b.1).then(a.0.cmp(&b.0)));
+            next.clear();
+            for (c, _) in there {
+                let p = judge(&mut open, &thirds, c, &ways.get(&(c as u64)).copied().unwrap_or_default())?.2;
+                if p >= KNOWN {
+                    next.push((c, p));
+                    if next.len() == ASKED {
+                        break;
+                    }
+                }
+            }
         }
-        let x: Vec<u16> = word.encode_utf16().collect();
-        let (taken, mut turns) = (self.laws.take(&x), HashMap::new());
-        let mut all: Vec<(u32, f32, bool, Hints, Ways)> = row.iter().map(|(r, _)| (r.word, r.likely, r.named, r.hints, ways.remove(&(r.word as u64)).unwrap_or_default())).collect();
-        let found = all.len();
-        all.extend(ways.iter().filter(|(_, e)| e.best >= NEW).map(|(c, e)| (*c as u32, UNSEEN, false, Hints::default(), *e)));
-        let (mut out, mut forms) = (Vec::new(), Vec::new());
-        let mut at: HashMap<u32, usize> = HashMap::new();
-        for (i, (c, before, named, hints, e)) in all.into_iter().enumerate() {
+        for c in row.keys() {
+            ways.entry(*c).or_default();
+        }
+        let (mut out, mut forms, mut at) = (Vec::new(), Vec::new(), HashMap::new());
+        for (c, e) in ways.iter().filter(|(c, e)| e.best >= NEW || row.contains_key(c)).map(|(c, e)| (*c as u32, e)) {
             let goes = self.goes(w, marks, c);
             if goes == 0 {
                 continue;
             }
-            let other = text(c)?;
-            let y: Vec<u16> = other.word.encode_utf16().collect();
-            let inside = thirds.get(&e.by).filter(|_| e.best > 0.0).map_or(0, |t| has(&x, t) as u8 + has(&y, t) as u8);
-            let by = self.turned(own.family, other.family, &mut turns)?;
-            let mut way = [0.0; WAYS.len() + SIZE.len()];
-            way[..WAYS.len()].copy_from_slice(&e.numbers(before, inside, hints, &taken, &self.laws.take(&y), &self.laws));
-            way[WAYS.len()..].copy_from_slice(&self.size);
-            let odds = two.odds(&way) + by[(i >= found) as usize];
-            let p = signs::guard(1.0 / (1.0 + (-odds).exp()), (&x, &own.signs), (&y, &other.signs));
+            let (way, by, p) = judge(&mut open, &thirds, c, e)?;
+            let other = open.text(c)?;
+            told(&other.word, &way, by);
             if p >= least {
+                let y: Vec<u16> = other.word.encode_utf16().collect();
                 let (kind, s) = (kind(&x, &y), shape(&x, &y, own.heard, other.heard));
+                let (before, named, hints) = row.get(&(c as u64)).map_or((UNSEEN, false, Hints::default()), |r| (r.likely, r.named, r.hints));
                 let [voice, rule] = hints.numbers();
                 let x = [p, before, s[0], s[1], s[2], s[3], s[4], s[5], s[6], ((s[0] + 0.005) / (s[1] + 0.005)).ln(), 0.0, 0.0, named as u8 as f32, voice, rule];
                 at.insert(c, out.len());
                 forms.push(other.main);
-                out.push((kind, Near { word: other.word, place: p, likely: p, x, forms: vec![], ways: self.ways(c, goes) }));
+                out.push((kind, Near { word: other.word.clone(), place: p, likely: p, x, forms: vec![], ways: self.ways(c, goes) }));
             }
         }
         // A form stands under its word, and those of the word that is asked for need not be told.
@@ -957,11 +1050,18 @@ impl Web {
 /// A web of these words, which are in their order, with so much belief in these pairs.
 #[cfg(test)]
 pub(super) fn small(names: &[&str], pairs: &[(&str, &str, f32)]) -> Web {
+    small_known(&names.iter().map(|w| (*w, 1)).collect::<Vec<_>>(), pairs)
+}
+/// The same where so many dictionaries have each word.
+#[cfg(test)]
+pub(super) fn small_known(names: &[(&str, u8)], pairs: &[(&str, &str, f32)]) -> Web {
     use super::{same, shared::{joined, Masks, Pairs}};
     let of = |w: &str| w.encode_utf16().collect::<Vec<u16>>();
     let mut words = Words::default();
-    names.iter().for_each(|w| _ = words.push(&of(w)));
-    let mut t = Tongue::new(words, vec![1; names.len()], 1, 1);
+    names.iter().for_each(|w| _ = words.push(&of(w.0)));
+    let known: Vec<u8> = names.iter().map(|w| w.1).collect();
+    let dicts = known.iter().copied().max().unwrap_or(1) as usize;
+    let mut t = Tongue::new(words, known, dicts, 1);
     t.masks = Masks::new(names.len(), &[]);
     t.links = joined(names.len(), vec![]);
     t.learn(1);
@@ -986,17 +1086,17 @@ mod tests {
         let names: Vec<String> = (b'a'..=b'z').flat_map(|a| ["ob", "oc", "od"].map(|b| format!("{}{b}", a as char))).collect();
         let names: Vec<&str> = names.iter().map(|w| &w[..]).collect();
         let web = small(&names, &[("aob", "aoc", 0.9), ("aob", "aod", 0.5), ("zob", "zoc", 0.95)]);
-        assert!(!web.asked && web.blocks() == 3 && web.len() == names.len());
+        assert!(web.by == 0 && web.blocks() == 3 && web.len() == names.len());
         let words = web.words(2).unwrap();
         assert!((0..names.len()).all(|i| String::from_utf16_lossy(words.get(i)) == names[i] && web.word(i as u32).unwrap() == names[i]));
         let id = |w: &str| names.iter().position(|n| *n == w).unwrap() as u32;
         // In two parts, as the app does it.
         let once = |web: &Web, f: &(dyn Fn(u32, u32, f32) -> f32 + Sync)| {
             let parts = [0..1, 1..3].map(|some| web.again(some, 2, || (), |_, w, c, p| f(w, c, p)).unwrap());
-            Web::open(Arc::new(web.with(parts.into()).unwrap())).unwrap()
+            Web::open(Arc::new(web.with(parts.into(), BY_FAMILIES).unwrap())).unwrap()
         };
         let same = once(&web, &|_, _, p| p);
-        assert!(same.asked && same.src.len() == web.src.len());
+        assert!(same.by == BY_FAMILIES && same.src.len() == web.src.len());
         let other = once(&web, &|w, c, p| if (w.min(c), w.max(c)) == (id("aob"), id("aoc")) { 0.2 } else { p });
         for (a, b, was, now) in [("aob", "aoc", 0.9, 0.2), ("aoc", "aob", 0.9, 0.2), ("aob", "aod", 0.5, 0.5), ("aod", "aob", 0.5, 0.5), ("zoc", "zob", 0.95, 0.95)] {
             let likely = |w: &Web| w.kin(id(a)).unwrap().iter().find(|k| k.0 == id(b)).unwrap().1;
@@ -1086,7 +1186,7 @@ mod tests {
         let apart = (0..SUMS * SUMS).map(|i| [-((i / SUMS + i % SUMS) as i8), -120]).collect();
         let turned = Turned { of, sums: vec![[9, 31], [20, 7], [1, 1]], apart, at: vec![0, 1, 1, 1], all: vec![(3, [4, 120])] };
         let web = Web::open(Arc::new(save(&t, &rows, &same, (&of_none, &rules), (&Laws::default(), &Changes::default()), &Goes::default(), &turned))).unwrap();
-        let of_two = |a: u32, b: u32| web.turned(a, b, &mut HashMap::new()).unwrap();
+        let of_two = |a: u32, b: u32| web.turned(a, b, &mut Map::default()).unwrap();
         assert_eq!([(1, 3), (3, 1), (1, 2), (3, 2)].map(|(a, b)| of_two(a, b)), [[0.5, 15.0], [0.5, 15.0], [-2.0, -15.0], [-0.25, -15.0]]);
         assert_eq!([(2, 2), (0, 1), (1, 0), (0, 0)].map(|(a, b)| of_two(a, b)), [[0.0; 2]; 4]);
         let odds = |web: &Web| web.near("fliegen", None, &two, None, 0.0).unwrap().into_iter().map(|r| (r.word, (r.likely / (1.0 - r.likely)).ln())).collect::<HashMap<_, _>>();
@@ -1135,7 +1235,7 @@ mod tests {
         let has = |w: &Web, a: &str| w.near(a, None, &two, None, 0.5).unwrap().into_iter().map(|r| r.word).collect::<Vec<_>>();
         assert!(has(&web(&Turned::default()), "leave").contains(&"leaf".to_string()));
         assert!(!has(&web(&turned), "leave").contains(&"leaf".to_string()));
-        let by = |of: &Turned, a: &str, b: &str| web(of).turned(of.of[id(a) as usize], of.of[id(b) as usize], &mut HashMap::new()).unwrap();
+        let by = |of: &Turned, a: &str, b: &str| web(of).turned(of.of[id(a) as usize], of.of[id(b) as usize], &mut Map::default()).unwrap();
         assert_eq!([("leave", "leaf"), ("leaf", "leave"), ("leaf", "leafy")].map(|(a, b)| by(&turned, a, b)), [[-3.0, -4.0], [-3.0, -4.0], [0.0; 2]]);
         // With one origin that both have, that is what is kept.
         marks.all.push(super::super::origins::Mark { of: marks.heads.id("leave"), item: marks.names.id("loub"), rate: 0.9 });

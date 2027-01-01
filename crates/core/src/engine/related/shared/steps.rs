@@ -4,6 +4,7 @@
 
 use super::*;
 use super::elsewhere::{Elsewhere, With};
+use super::settle::Settling;
 use super::stated::{self, Book};
 use super::whole::{self, Pages};
 use crate::crew::cores;
@@ -13,7 +14,7 @@ use std::{collections::{BTreeMap, VecDeque}, sync::atomic::AtomicBool};
 /// What is known of the webs, as JSON.
 const NOTES: &str = "webs.json";
 /// Webs of another version are made anew. Nothing has to be read again for that.
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 /// When the app has gone away so many times at the same piece of work, that is left out until something new comes.
 const TRIES: u32 = 5;
 /// So many words are looked at in one step, and so many where memory is short.
@@ -50,7 +51,7 @@ pub(super) struct Notes {
     tries: BTreeMap<String, u32>,
     /// Languages that there was too little memory for, and how much they need.
     short: BTreeMap<String, u64>,
-    /// The webs that are there were laid beside each other, see [`Elsewhere`], or how much memory that needs if there was too little.
+    /// All is done with the webs that are there, see [`Elsewhere`] and [`Settling`], or how much memory that needs if there was too little.
     #[serde(default)]
     beside: bool,
     #[serde(default)]
@@ -115,10 +116,12 @@ struct Work {
     /// Dictionaries that may state origins and are not read yet, by their places in the list, and the one that is being read.
     books: Vec<usize>,
     book: Option<(usize, Book)>,
-    /// All webs beside each other when they are there, whether that has begun, and how much work it seems to be.
+    /// All webs beside each other when they are there, and then each with its best known words, whether that has begun, and how much work both seem
+    /// to be.
     beside: Option<Box<Elsewhere>>,
+    settling: Option<Box<Settling>>,
     begun: bool,
-    last: f64,
+    last: [f64; 2],
     /// Pieces of work: how many are done, and all.
     done: f64,
     all: f64,
@@ -135,9 +138,10 @@ pub(in crate::engine) struct State {
 }
 /// Webs that stay open.
 const OPEN: usize = 4;
-/// How much work it is to read a dictionary, and to lay a web beside others, where making one is 2.
+/// How much work it is to read a dictionary, to lay a web beside others, and to go through it once more, where making one is 2.
 const BOOK: f64 = 0.3;
 const BESIDE: f64 = 0.5;
+const SETTLE: f64 = 0.3;
 /// Dictionaries are looked at one after another for so long in one step.
 const STEP: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -244,7 +248,8 @@ impl Engine {
             let part = w.now.as_ref().map_or(0.0, |n| (n.at + 1 + (n.parts + 1) * n.first.is_some() as usize) as f64 / (2 * n.parts + 3) as f64)
                 + w.book.as_ref().map_or(0.0, |(_, b)| BOOK * b.part())
                 + w.pages.as_ref().map_or(0.0, |(_, p)| BOOK * p.part())
-                + w.beside.as_ref().map_or(0.0, |b| w.last * b.part());
+                + w.beside.as_ref().map_or(0.0, |b| w.last[0] * b.part())
+                + w.settling.as_ref().map_or(0.0, |s| w.last[1] * s.part());
             let lang = w.now.as_ref().map(|n| &n.lang).or(w.first.front()).or(w.langs.front()).filter(|l| !l.starts_with(OWN));
             json!({ "stage": "web", "done": ((w.done + part) / w.all).min(0.99), "lang": lang })
         };
@@ -260,7 +265,7 @@ impl Engine {
         }
         let Some(w) = &mut *work else {
             let notes = self.notes();
-            let beside = notes.beside || notes.made().len() < 2 || notes.wants > 0 && !fits(notes.wants, room);
+            let beside = notes.beside || notes.made().is_empty() || notes.wants > 0 && !fits(notes.wants, room);
             if names.is_subset(&notes.seen) && beside && !notes.short.values().any(|need| fits(*need, room)) {
                 return Ok(ready());
             }
@@ -274,10 +279,18 @@ impl Engine {
         };
         if room == Some(0) || w.beside.as_ref().is_some_and(|b| !fits(b.takes()[1], room)) {
             if let Some(b) = w.beside.take() {
-                // The webs are of use without that too.
+                // The webs are of use without that too, and each by itself takes less.
                 let need = b.takes()[0];
                 self.note(|n| (n.wants, n.at) = (need.max(n.wants / 2 * 3).max(1), Default::default()))?;
                 drop(b);
+                self.store.give_back();
+                w.done += w.last[0];
+                w.settling = self.settle_begin(self.notes().made()).map(Box::new);
+                return Ok(answer(w));
+            }
+            if let Some(s) = w.settling.take() {
+                self.note(|n| (n.wants, n.at) = (s.needs().max(n.wants / 2 * 3).max(1), Default::default()))?;
+                drop(s);
                 *work = None;
                 self.store.give_back();
                 return Ok(ready());
@@ -384,7 +397,7 @@ impl Engine {
         let heads: VecDeque<usize> = (0..dicts.len()).filter(|i| self.is_unseen(&dicts[*i])).collect();
         // Nobody knows yet how many webs it will be.
         let all = 1.0 + dicts.len() as f64 + heads.len() as f64;
-        let mut work = Work { names, dicts, first: Default::default(), langs: Default::default(), akin: Akins::new(), now: None, heads, pages: None, told: false, books: vec![], book: None, beside: None, begun: false, last: 0.0, done: 0.0, all };
+        let mut work = Work { names, dicts, first: Default::default(), langs: Default::default(), akin: Akins::new(), now: None, heads, pages: None, told: false, books: vec![], book: None, beside: None, settling: None, begun: false, last: [0.0; 2], done: 0.0, all };
         if work.heads.is_empty() {
             self.weave_told(&mut work, room)?;
         }
@@ -417,9 +430,10 @@ impl Engine {
         w.books = (0..dicts.len()).filter(|i| langs.contains(&dicts[*i].from) && self.is_unread(&dicts[*i])).collect();
         // Not all of these will be read, but each one is gone through.
         let lone = dicts.iter().filter(|d| !d.from.is_empty() && !d.to.is_empty() && d.from != d.to && self.lone(&d.info).is_none()).count();
-        w.last = BESIDE * notes.langs.keys().chain(&langs).collect::<BTreeSet<_>>().len() as f64 + BOOK * lone as f64;
+        let webs = notes.langs.keys().chain(&langs).collect::<BTreeSet<_>>().len() as f64;
+        w.last = [BESIDE * webs + BOOK * lone as f64, SETTLE * webs];
         w.done += 1.0;
-        w.all = w.done + w.first.len() as f64 + 2.0 * langs.len() as f64 + BOOK * w.books.len() as f64 + w.last;
+        w.all = w.done + w.first.len() as f64 + 2.0 * langs.len() as f64 + BOOK * w.books.len() as f64 + w.last.iter().sum::<f64>();
         (w.langs, w.dicts) = (langs, dicts);
         Ok(())
     }
@@ -467,7 +481,7 @@ impl Engine {
             }
             return Ok(true);
         }
-        let [one, _, _, four, five, six, _, eight] = Trees::own();
+        let [one, _, _, four, five, six, _, eight, nine] = Trees::own();
         if let Some(now) = &mut w.now {
             let (t, n) = (&now.ready.tongue, now.ready.tongue.words.len());
             if now.at < now.parts {
@@ -566,23 +580,34 @@ impl Engine {
             return Ok(true);
         }
         if w.begun {
-            let more = match &mut w.beside {
-                Some(b) => {
-                    let put = |lang: &str, file: &[u8]| {
-                        self.store.put(&name_of(lang), file)?;
-                        lock(&self.related.web.webs).retain(|w| w.0 != lang);
-                        Ok(())
-                    };
-                    // When something is gone or damaged the webs that were made stay as they are.
-                    matches!(self.elsewhere_on(b, &w.dicts, &With { trees: &|_| Some(eight), begins: &|piece| self.begins(piece), put: &put, threads }), Ok(true))
-                }
-                None => false,
+            let put = |lang: &str, file: &[u8]| {
+                self.store.put(&name_of(lang), file)?;
+                lock(&self.related.web.webs).retain(|w| w.0 != lang);
+                Ok(())
             };
-            if !more {
-                w.beside = None;
-                self.note(|n| (n.beside, n.wants, n.at) = (true, 0, Default::default()))?;
+            let begins = |piece: &str| self.begins(piece);
+            let (look, settle) = (With { trees: &|_| Some(eight), begins: &begins, put: &put, threads }, With { trees: &|_| Some(nine), begins: &begins, put: &put, threads });
+            // When something is gone or damaged the webs that were made stay as they are.
+            if let Some(b) = &mut w.beside {
+                if !matches!(self.elsewhere_on(b, &w.dicts, &look), Ok(true)) {
+                    w.beside = None;
+                    w.done += w.last[0];
+                    self.note(|n| (n.wants, n.at) = Default::default())?;
+                    w.settling = self.settle_begin(self.notes().made()).map(Box::new);
+                }
+                return Ok(true);
             }
-            return Ok(more);
+            if let Some(s) = &mut w.settling {
+                if matches!(self.settle_on(s, &settle), Ok(true)) {
+                    return Ok(true);
+                }
+            }
+            let wants = w.settling.take().map_or(0, |s| s.wants);
+            self.note(|n| {
+                n.wants = n.wants.max(wants);
+                (n.beside, n.at) = (n.wants == 0, Default::default());
+            })?;
+            return Ok(false);
         }
         // A language that all of its dictionaries have left, for now it is known which one they are of.
         let gone = |l: &Lang| !l.own.is_empty() && l.own.iter().all(|id| w.dicts.iter().any(|d| d.info.id == *id));
@@ -595,8 +620,14 @@ impl Engine {
             n.at = Default::default();
         })?;
         w.begun = true;
-        if !self.notes().beside && self.begins("all webs")? {
-            w.beside = self.elsewhere_begin(self.notes().made(), &w.dicts).map(Box::new);
+        if !self.notes().beside {
+            if self.begins("all webs")? {
+                w.beside = self.elsewhere_begin(self.notes().made(), &w.dicts).map(Box::new);
+            }
+            if w.beside.is_none() {
+                w.done += w.last[0];
+                w.settling = self.settle_begin(self.notes().made()).map(Box::new);
+            }
         }
         Ok(true)
     }

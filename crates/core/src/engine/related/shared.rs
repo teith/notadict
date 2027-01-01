@@ -31,6 +31,7 @@ mod compare;
 mod elsewhere;
 mod nests;
 mod reasons;
+mod settle;
 mod stated;
 mod steps;
 mod tongues;
@@ -48,7 +49,7 @@ const FIRST: f32 = 0.2;
 const LAST: f32 = 0.2;
 /// Relatives of a word that the first look keeps. With 80 the files are a tenth smaller, but roots with hundreds of compounds lose
 /// right ones.
-const KEEP: f32 = 300.0;
+const KEEP: f32 = 1000.0;
 /// Relatives of a word, and how likely they are, that other languages are told of when a web is there.
 const TOLD: usize = 16;
 const LIKELY: f32 = 0.3;

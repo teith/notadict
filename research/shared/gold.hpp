@@ -19,11 +19,12 @@ class Gold {
     struct Set {
         uint8_t full = 0;
         Ids near, deep, inherited, affixes;
+        Ids written, perhaps;  // ancestors by their letters, and what it comes from if it is another one of the words with these letters
         std::vector<std::string> bones;  // consonants of the words at which the chains break off, if these are of a branch such as Slavic
     };
     struct Word {
-        char kind;  // 'n' a name, 'f' a mere form
-        uint32_t set, own;
+        char kind;  // 'n' a name, 'f' a mere form, 'p' a participle, 'v' another spelling, 'm' not in common use, 'o' another word, of which nothing is known
+        uint32_t set, own, written;
     };
     struct Affix {
         int lexical;  // 1 it comes from a word of Greek or Latin, 2 from one of this language
@@ -34,6 +35,7 @@ class Gold {
     std::vector<Set> sets;
     std::unordered_map<std::string, std::vector<Word>> of;
     std::unordered_map<uint32_t, std::string> own;
+    std::unordered_map<uint32_t, std::pair<std::string, std::string>> roots;  // consonants of old roots, and the roots, for those without an entry with "?"
     std::unordered_map<uint32_t, Affix> affixes;
     std::unordered_map<std::string, std::unordered_set<std::string>> editors;
 
@@ -61,6 +63,14 @@ class Gold {
         return false;
     }
     static bool has(const Ids& a, uint32_t x) { return std::binary_search(a.begin(), a.end(), x); }
+    /// Whether two roots are one that is written in two ways, as *spreg- and *spereg-: only one of them has an entry.
+    bool same_roots(const Set& a, const Set& b) const {
+        for (auto x : a.deep)
+            for (auto y : b.deep)
+                if (auto i = roots.find(x), j = roots.find(y); i != roots.end() && j != roots.end() && i->second.first == j->second.first && i->second.second != j->second.second &&
+                                                                                                        (i->second.second.back() == '?' || j->second.second.back() == '?')) return true;
+        return false;
+    }
     /// Whether the oldest known forms look alike, as *bezsъmьrtьnostь and *sъmьrtьnostь, that nobody has taken apart.
     static bool same_bones(const Set& a, const Set& b) {
         for (auto& x : a.bones)
@@ -108,12 +118,21 @@ class Gold {
         }
         return false;
     }
+    /// Whether what a word may come from is what the other one comes from.
+    bool perhaps(const Word& x, const Set& q) const {
+        const Set& p = sets[x.set];
+        return (x.own != NONE && has(q.perhaps, x.own)) || meet(p.near, q.perhaps) || meet(p.deep, q.perhaps);
+    }
     int pair(const std::string& a, const Word& x, const std::string& b, const Word& y) const {
         const Set &p = sets[x.set], &q = sets[y.set];
         if ((x.own != NONE && (x.own == y.own || has(q.near, x.own))) || (y.own != NONE && has(p.near, y.own)) || meet(p.near, q.near)) return 3;
+        // Made of a word that is written like the other one.
+        if ((x.written != NONE && has(q.written, x.written)) || (y.written != NONE && has(p.written, y.written))) return 3;
         if (meet(p.deep, q.deep)) return meet(p.inherited, q.inherited) ? 2 : 1;
+        if (perhaps(x, q) || perhaps(y, p) || meet(p.perhaps, q.perhaps)) return 0;
         if (alike(a, x, b, y) || !p.full || !q.full || joined(x, y) || joined(y, x)) return 0;
         if (p.full + q.full < 4 && same_bones(p, q)) return 0;
+        if (same_roots(p, q)) return 0;
         return p.full + q.full == 4 ? -1 : -2;
     }
 
@@ -167,9 +186,13 @@ public:
                 });
                 std::sort(s.deep.begin(), s.deep.end()), std::sort(s.inherited.begin(), s.inherited.end());
                 if (c.size() > 5) each(c[5], [&](const char* a, const char* b) { s.bones.emplace_back(a, b); });
+                if (c.size() > 7) ids(c[6], s.written), ids(c[7], s.perhaps);
                 sets.push_back(std::move(s));
-            } else if (*line == 'W' && c.size() == 5) {
-                of[c[1]].push_back({*c[2], number(c[3], c[3] + strlen(c[3])), *c[4] ? number(c[4], c[4] + strlen(c[4])) : NONE});
+            } else if (*line == 'W' && c.size() >= 5) {
+                auto may = [&](size_t i) { return i < c.size() && *c[i] ? number(c[i], c[i] + strlen(c[i])) : NONE; };
+                of[c[1]].push_back({*c[2], number(c[3], c[3] + strlen(c[3])), may(4), may(5)});
+            } else if (*line == 'D' && c.size() == 4) {
+                roots[number(c[1], c[1] + strlen(c[1]))] = {c[2], c[3]};
             } else if (*line == 'N' && c.size() == 3) {
                 own[number(c[1], c[1] + strlen(c[1]))] = c[2];
             } else if (*line == 'A' && c.size() == 4) {
@@ -201,24 +224,35 @@ public:
         return i != of.end() && std::all_of(i->second.begin(), i->second.end(), [](auto& x) { return x.kind == 'f'; });
     }
     int operator()(const std::string& a, const std::string& b) const {
-        if (auto i = editors.find(a); i != editors.end() && i->second.count(b)) return 3;
+        bool otherwise = false;
+        const int r = by_origin(a, b, otherwise);
+        // Editors name words that only look akin too: if the origins are strangers, nothing is sure.
+        if (auto i = editors.find(a); i != editors.end() && i->second.count(b)) return r < 0 || otherwise ? 0 : 3;
+        return r;
+    }
+    /// How much a reading speaks for a word: a name less than a word, then words that are out of use or only another spelling, and mere forms only if the word
+    /// is nothing else. "Bare" is no relative of "bear" for having been its past once.
+    int rank(const Word& x) const {
+        const bool told = sets[x.set].near.size() + sets[x.set].deep.size() > 0;
+        return x.kind == 'o' || ((!x.kind || x.kind == 'p') && told) ? 0 : x.kind == 'n' && told ? 1 : x.kind == 'm' || x.kind == 'v' ? 2 : 3;
+    }
+    int by_origin(const std::string& a, const std::string& b, bool& otherwise) const {
         auto i = of.find(a), j = of.find(b);
         if (i == of.end() || j == of.end()) return 0;
-        int most = -9, least = 9, most_words = -9;
-        bool any = false;
+        int first[2] = {9, 9};
+        for (auto& x : i->second) first[0] = std::min(first[0], rank(x));
+        for (auto& x : j->second) first[1] = std::min(first[1], rank(x));
+        int most = -9, least = 9, by_the_way = -9;
         for (auto& x : i->second)
             for (auto& y : j->second) {
                 int r = pair(a, x, b, y);
-                most = std::max(most, r);
-                if (x.kind != 'n' && y.kind != 'n') most_words = std::max(most_words, r), least = std::min(least, r), any = true;
+                if (rank(x) > first[0] || rank(y) > first[1]) by_the_way = std::max(by_the_way, r);
+                else most = std::max(most, r), least = std::min(least, r);
             }
         if (most > 0) return most;
-        if (most < 0) {  // names too
-            for (auto& x : i->second)
-                for (auto& y : j->second) least = std::min(least, pair(a, x, b, y));
-            return least;
-        }
-        return any && most_words < 0 ? least : 0;
+        // Akin only by another reading.
+        otherwise = most < 0 && by_the_way > 0;
+        return otherwise || most == 0 ? 0 : least;
     }
     /// Words that are akin to each: for all of a list at once, so that it can be told which are missed. Calls f(word, other, how).
     template <class F> void kin(const std::vector<std::string>& asked, const std::vector<std::string>& all, F f) const {

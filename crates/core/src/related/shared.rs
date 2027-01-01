@@ -1925,12 +1925,12 @@ impl Trees {
     }
     /// Those of the app: for the first look, for words that only a third one leads to, for the order, for another look with all that
     /// families have in common, two for what dictionaries state of origins, after that other look and after the ways through third
-    /// words, one for which word of a family another one is made of, and one for what other languages say. Made by `teach.cpp` in the folders of
-    /// `research/shared`.
-    pub fn own() -> &'static [Trees; 8] {
-        static OWN: OnceLock<[Trees; 8]> = OnceLock::new();
+    /// words, one for which word of a family another one is made of, one for what other languages say, and one for what the best known
+    /// words of two families do. Made by `teach.cpp` in the folders of `research/shared`.
+    pub fn own() -> &'static [Trees; 9] {
+        static OWN: OnceLock<[Trees; 9]> = OnceLock::new();
         OWN.get_or_init(|| {
-            [&include_bytes!("trees/1.z")[..], include_bytes!("trees/2.z"), include_bytes!("trees/3.z"), include_bytes!("trees/4.z"), include_bytes!("trees/5.z"), include_bytes!("trees/6.z"), include_bytes!("trees/7.z"), include_bytes!("trees/8.z")].map(|file| {
+            [&include_bytes!("trees/1.z")[..], include_bytes!("trees/2.z"), include_bytes!("trees/3.z"), include_bytes!("trees/4.z"), include_bytes!("trees/5.z"), include_bytes!("trees/6.z"), include_bytes!("trees/7.z"), include_bytes!("trees/8.z"), include_bytes!("trees/9.z")].map(|file| {
                 let mut text = String::new();
                 flate2::read::DeflateDecoder::new(file).read_to_string(&mut text).unwrap();
                 Trees::read(&text).unwrap()
@@ -2259,6 +2259,15 @@ pub(super) fn var(data: &mut &[u8]) -> Option<u32> {
             return Some(n);
         }
     }
+}
+
+/// Leaves out so many of them. The last byte of each is below 128.
+pub(super) fn skip(data: &mut &[u8], mut n: usize) -> Option<()> {
+    while let Some((some, rest)) = data.split_first_chunk().filter(|_| n > 8) {
+        n -= (!u64::from_le_bytes(*some) & 0x8080_8080_8080_8080).count_ones() as usize;
+        *data = rest;
+    }
+    (0..n).try_for_each(|_| var(data).map(|_| ()))
 }
 
 #[cfg(test)]

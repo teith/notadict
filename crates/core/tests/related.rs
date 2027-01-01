@@ -1373,8 +1373,8 @@ fn webs_beside_each_other() {
     };
     let named = |end: &str| store.names().into_iter().filter(|n| n.ends_with(end)).collect::<BTreeSet<_>>();
     let webs = ["web-es.web", "web-it.web"];
-    // A bit in the head says that others were asked.
-    let asked = || webs.map(|w| read(w)[8 + 4 * 12] & 2 == 2);
+    // One bit in the head says that others were asked, and the next one that the best known words have settled the rest.
+    let asked = || webs.map(|w| read(w)[8 + 4 * 12] & 6);
     let lone: Vec<(String, Vec<u8>)> = named(".lone").into_iter().map(|n| (n.clone(), read(&n))).collect();
     assert_eq!(lone.len(), 2);
     lone.iter().for_each(|(name, _)| store.remove(name));
@@ -1389,11 +1389,11 @@ fn webs_beside_each_other() {
         last = step["done"].as_f64().unwrap();
     }
     store.1.store(rest, Relaxed);
-    assert_eq!((&woven(&engine)["stage"], asked(), named(".lone").len()), (&json!("ready"), [false; 2], 0));
+    assert_eq!((&woven(&engine)["stage"], asked(), named(".lone").len()), (&json!("ready"), [0; 2], 0));
     assert!(notes()["wants"].as_u64().unwrap() > 0 && notes()["beside"] == false);
     store.1.store(rest + (99 << 20), Relaxed);
     let before = webs.map(read);
-    assert_eq!((&woven(&engine)["stage"], asked()), (&json!("ready"), [true; 2]));
+    assert_eq!((&woven(&engine)["stage"], asked()), (&json!("ready"), [6; 2]));
     assert!(notes()["wants"] == 0 && notes()["beside"] == true);
     // One was read once more, and that gave the same as when it was prepared. The other one has nothing to add.
     let again = named(".lone");
@@ -1412,7 +1412,7 @@ fn webs_beside_each_other() {
     // A new dictionary makes the web of its language new, and that one asks again.
     files.put("la.dsl", two_languages()[0].replace("Italian", "Latin").as_bytes()).unwrap();
     prepared(&engine);
-    assert_eq!((&woven(&engine)["stage"], asked(), notes()["beside"].as_bool()), (&json!("ready"), [true; 2], Some(true)));
+    assert_eq!((&woven(&engine)["stage"], asked(), notes()["beside"].as_bool()), (&json!("ready"), [6; 2], Some(true)));
 }
 
 /// Of a dictionary that does not say its language and that no other one can tell it of a web is made too. It goes when one comes that knows.
@@ -1492,11 +1492,11 @@ fn guests_in_the_list_of_a_dictionary() {
             let family = all["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "family").unwrap().clone();
             family["parts"].as_array().unwrap().iter().map(|p| p["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect::<BTreeSet<_>>()).collect::<Vec<_>>()
         };
-        // As if only dictionaries of English were asked. The little one lacks a word.
+        // As if only dictionaries of English were asked, but for words that the little one lacks.
         let whose = |path: &&str| all_of(&engine).iter().find(|d| d["path"] == *path).unwrap()["id"].clone();
         let [own, all] = [ask("blachter", &others.iter().map(whose).collect::<Vec<_>>()), ask("blachter", &ids)];
-        let less = |all: &[BTreeSet<String>]| all.iter().map(|p| p.iter().filter(|w| *w != "blachting").cloned().collect::<Vec<_>>()).collect::<Vec<_>>();
-        assert!(own[0].contains("flachter"), "{own:?}");
+        let less = |all: &[BTreeSet<String>]| all.iter().map(|p| p.iter().filter(|w| text.lines().any(|l| l == *w)).cloned().collect::<Vec<_>>()).collect::<Vec<_>>();
+        assert!(own.iter().any(|p| p.contains("flachter")), "{own:?}");
         assert_eq!(less(&all), less(&own));
         let pali = ask("dhammati", &ids);
         assert!(pali.len() == 1 && pali[0].contains("dhammassa") && !pali[0].contains("blachting"), "{pali:?}");

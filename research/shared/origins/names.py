@@ -10,6 +10,7 @@ SAME = {
     "nds-de": "nds", "fr-CA": "fr", "en-US": "en", "en-GB": "en", "gkm": "grc", "hr": "sh", "bs": "sh", "sr": "sh", "fa-cls": "fa", "fa-ira": "fa", "cmn": "zh", "ltc": "zh", "och": "zh", "yue": "zh",
     "nan-hbl": "zh", "lzh": "zh", "lzh-lit": "zh", "wuu": "zh", "gmw-ecg": "de", "no": "nb", "NL.": "la", "LL.": "la", "ML.": "la", "VL.": "la", "EL.": "la", "CL.": "la",
 }
+PALATAL = {"ine-pro", "iir-pro", "ine-bsl-pro"}
 # Languages whose marks are letters: the webs keep these, see `fold_marks` in fold.rs.
 LETTERS = set("hi bn sa ta te bo ja ko th lo km my ml kn mr gu pa ne si vi".split())
 
@@ -31,7 +32,16 @@ def norm(l, t):
     if l.endswith("-pro"):
         for a, b in ("(", ""), (")", ""), ("₁", "1"), ("₂", "2"), ("₃", "3"):
             t = t.replace(a, b)
-        return without(t, {0x300, 0x301})
+        # The accent of a syllable goes, but "ḱ" and "ǵ" are other sounds than "k" and "g".
+        out, base = [], ""
+        for c in unicodedata.normalize("NFD", t):
+            if ord(c) in (0x300, 0x301):
+                if not (l in PALATAL and base in "kgcszȷ"):
+                    continue
+            elif not unicodedata.combining(c):
+                base = c.lower()
+            out.append(c)
+        return unicodedata.normalize("NFC", "".join(out))
     if t.isascii():
         return t
     if l in ARABIC:
