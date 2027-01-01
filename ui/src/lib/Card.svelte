@@ -107,7 +107,8 @@
   let again = $state(0);
   /** How many times in a row it was left as soon as it came. */
   let gone = 0;
-  let since = 0;
+  /** When the article that is there has answered. */
+  let answered = 0;
   /** The core has sent a message instead of an article. */
   let failed = false;
 
@@ -226,17 +227,22 @@
   // shows an error there. Only an article answers; without it the article comes back.
   let asking = 0;
   function onload() {
-    const soon = Date.now() - since < 3000;
-    since = Date.now();
+    if (answered && Date.now() - answered > 3000) gone = 0;
+    answered = 0;
     send({ type: 'there' });
     clearTimeout(asking);
     if (failed) return;
-    asking = window.setTimeout(() => {
-      gone = soon ? gone + 1 : 1;
+    // A large article keeps the browser busy for seconds, and its answer stands behind a clock that has
+    // run out meanwhile. So the time is taken in small steps: a long wait is one of them, and the answer
+    // gets its turn before the next.
+    let steps = 10;
+    const step = () => {
+      if (steps--) return void (asking = window.setTimeout(step, 100));
       ready = 0;
-      if (gone < 3) again++;
+      if (++gone < 3) again++;
       else error = t('jsLeaves');
-    }, 1000);
+    };
+    step();
   }
   $effect(() => () => clearTimeout(asking));
 
@@ -292,7 +298,12 @@
       if (late) send({ type: 'rest', html: late });
     }
     else if (m.type === 'failed') [error, failed] = [problem(m.text), true];
-    else if (m.type === 'here') clearTimeout(asking);
+    else if (m.type === 'here') {
+      clearTimeout(asking);
+      answered = Date.now();
+      // It was given up too early.
+      if (gone >= 3 && !ready) [error, ready] = ['', 1];
+    }
     else if (m.type === 'mistake') error = t('jsMistake', String(m.text).slice(0, 300));
     else if (m.type === 'sound') {
       if (typeof m.url !== 'string') void sound(play(id, m.name));
