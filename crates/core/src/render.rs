@@ -12,6 +12,7 @@ use serde::Deserialize;
 pub type Resolver<'a> = dyn Fn(&str) -> Option<Vec<u8>> + 'a;
 
 const FRAME_JS: &str = include_str!("../assets/frame.js");
+const PARTS_JS: &str = include_str!("../assets/parts.js");
 const FRAME_CSS: &str = include_str!("../assets/frame.css");
 /// For the markup that we make ourselves, see `own_markup`.
 const MARKUP_CSS: &str = include_str!("../assets/markup.css");
@@ -129,6 +130,18 @@ pub fn page(format: &str, articles: &[String], look: &Look, files: Files, kept: 
         page.push_str(&own_script(js, above));
     }
     page + "</body></html>"
+}
+
+/// A long page shows its beginning before the browser has read all of it, see parts.js.
+pub fn in_parts(page: String) -> String {
+    const LONG: usize = 300_000;
+    if page.len() < LONG {
+        return page;
+    }
+    let text = serde_json::Value::from(page).to_string();
+    // These would end the script, or hide its end. Line ends of JSON did not fit into older scripts.
+    let text = text.replace("</", "<\\/").replace("<!--", "<\\!--").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
+    format!("<!doctype html><meta charset=\"utf-8\"><script>({})({text})</script>", PARTS_JS.trim_end())
 }
 
 /// About how many letters a page shows.
@@ -885,6 +898,15 @@ mod tests {
         Inliner { files: Files::Embedded(&files), kept: &|u| u.ends_with("/k.png").then(|| "/kept".into()), left: EMBED_LIMIT, adapt: Adapt::No, pictures: false, dark: false, depth: 0 }.html(html)
     }
 
+    #[test]
+    fn long_pages_come_in_parts() {
+        assert_eq!(in_parts("<p>short</p>".into()), "<p>short</p>");
+        let page = format!("<!-- a --><script>1</script>\u{2028}{}", "<p>long</p>".repeat(40_000));
+        let all = in_parts(page.clone());
+        let text = all.rsplit_once("})(").unwrap().1.strip_suffix(")</script>").unwrap();
+        assert!(!text.contains("</") && !text.contains("<!--") && !text.contains('\u{2028}'));
+        assert_eq!(serde_json::from_str::<String>(&text.replace("\\!", "!")).unwrap(), page);
+    }
     #[test]
     fn serves_resources() {
         let html = |adapt| Inliner { files: Files::Served("http://x", "/r/1/d/".into()), kept: &|_| None, left: 0, adapt, pictures: adapt == Adapt::Dark, dark: false, depth: 0 }

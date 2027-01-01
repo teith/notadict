@@ -1463,7 +1463,7 @@ impl Engine {
     fn served_page(&self, id: &str, word: &str, look: &str, origin: &str) -> Arc<Vec<u8>> {
         let page = self.page(id, word, serde_json::from_str(look).unwrap_or_default(), Some(origin));
         let html = page.unwrap_or_else(|e| format!("<!doctype html><script>parent.postMessage({{type:'failed',text:{}}},'*')</script>", json!(e.to_string())));
-        Arc::new(html.into_bytes())
+        Arc::new(render::in_parts(html).into_bytes())
     }
 
     /// A recording or a film, or `lost` with its name when there is none.

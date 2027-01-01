@@ -29,6 +29,7 @@
 - "Search in articles" no longer says that it will take up 1 MB when all dictionaries are ready, and the estimate is now right for StarDict, DICT and EPWING dictionaries.
 
 **Articles**
+- Very long articles, such as "good" in the Oxford English Dictionary, no longer stay blank on slower phones: their beginning shows first, while the rest is still loading. Searching inside such an article no longer takes a minute.
 - You can open a whole phrase in a new tab with a swipe: select a few words, put your finger on them and swipe left. This is off by default: Settings → Touch and buttons → "Swipe from selected text to open all of it". Turn on the swipe from a word first.
 
 **Tabs**

@@ -447,12 +447,12 @@
     let want = '';
     for (const c of query) want += /\s/.test(c) ? ' ' : plain(c, want, exact, cased);
     if (!want) return;
-    let hay = '';
+    let hay = '', end = ''; // its last character: to take that from a long text again and again is slow
     const from = []; // where each character of `hay` came from
     for (const node of texts(document.body)) {
-      if (!node) { hay += '\n'; from.push(null); continue; }
+      if (!node) { hay += end = '\n'; from.push(null); continue; }
       for (let i = 0; i < node.length; i++) {
-        for (const c of /\s/.test(node.data[i]) ? ' ' : plain(node.data[i], hay.slice(-1), exact, cased)) { hay += c; from.push([node, i]); }
+        for (const c of /\s/.test(node.data[i]) ? ' ' : plain(node.data[i], end, exact, cased)) { hay += end = c; from.push([node, i]); }
       }
     }
     const hits = [];
@@ -745,6 +745,30 @@
     arrive();
   };
   const size = () => tell();
+
+  // A very long article takes a slow phone many seconds to read, so its beginning is shown before the
+  // end is there. Shorter ones come whole: what their scripts still change would be seen otherwise.
+  {
+    let wait;
+    const look = (after) => {
+      wait = setTimeout(() => {
+        if (root.getBoundingClientRect().height > screen.height * 1.5) {
+          if (last < 0) post({ type: 'begun' });
+          tell();
+        }
+        // To measure is to lay out all that is new, so not too often.
+        look(after * 2);
+      }, after);
+    };
+    // A frame that was there before its article has no body yet.
+    const body = new MutationObserver(() => {
+      if (!document.body) return;
+      body.disconnect();
+      look(250);
+    });
+    body.observe(root, { childList: true });
+    addEventListener('DOMContentLoaded', () => { body.disconnect(); clearTimeout(wait); });
+  }
 
   addEventListener('DOMContentLoaded', () => {
     for (const img of document.images) {

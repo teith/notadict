@@ -101,13 +101,18 @@
   let height = $state(0);
   /** How many times the article came. A frame that is moved on the page loads it once more and has to be told everything anew. */
   let ready = $state(0);
+  /** The beginning of a long article is there, and the rest is still being read. */
+  let begun = $state(false);
+  /** The article has told of itself, and the frame has not been loaded since. */
+  let came = false;
   /** It came while nobody saw it, and is there at once. */
   let sudden = $state(false);
   /** Loads the article once more. */
   let again = $state(0);
   /** How many times in a row it was left as soon as it came. */
   let gone = 0;
-  let since = 0;
+  /** When the article that is there has answered. */
+  let answered = 0;
   /** The core has sent a message instead of an article. */
   let failed = false;
 
@@ -137,6 +142,7 @@
     const { id, word, look } = JSON.parse(asked);
     let stale = false;
     ready = 0;
+    begun = false;
     error = '';
     gone = 0;
     failed = false;
@@ -225,18 +231,31 @@
   // A script may take the frame to an address that is not an article, and the browser
   // shows an error there. Only an article answers; without it the article comes back.
   let asking = 0;
+  /** How often it is waited for a tenth of a second. */
+  let steps = 0;
+  const PATIENT = 50;
   function onload() {
-    const soon = Date.now() - since < 3000;
-    since = Date.now();
+    if (answered && Date.now() - answered > 3000) gone = 0;
+    answered = 0;
     send({ type: 'there' });
     clearTimeout(asking);
+    asking = 0;
     if (failed) return;
-    asking = window.setTimeout(() => {
-      gone = soon ? gone + 1 : 1;
-      ready = 0;
-      if (gone < 3) again++;
+    // A large article keeps the browser busy for seconds, and its answer stands behind a clock that has
+    // run out meanwhile. So the time is taken in small steps: a long wait is one of them, and the answer
+    // gets its turn before the next.
+    // Where frames have a process of their own, only patience helps: what has just told of itself is an
+    // article that is busy.
+    steps = came ? PATIENT : 10;
+    came = false;
+    const step = () => {
+      if (steps--) return void (asking = window.setTimeout(step, 100));
+      asking = ready = 0;
+      begun = false;
+      if (++gone < 3) again++;
       else error = t('jsLeaves');
-    }, 1000);
+    };
+    step();
   }
   $effect(() => () => clearTimeout(asking));
 
@@ -275,8 +294,16 @@
       onsize(line);
       waiting.get(m.turn)?.(line);
       waiting.delete(m.turn);
-    } else if (m.type === 'ready') {
+    } else if (m.type === 'begun') {
+      if (ready) return;
       sudden = unseen;
+      begun = true;
+      onready();
+    } else if (m.type === 'ready') {
+      sudden = unseen || (begun && sudden);
+      // Its word may come before the browser says that the frame is loaded, or after that.
+      if (asking) steps = PATIENT;
+      else came = true;
       ready++;
       onready();
       if (m.sound) onmessage({ type: 'voice', id, name: m.sound });
@@ -292,7 +319,13 @@
       if (late) send({ type: 'rest', html: late });
     }
     else if (m.type === 'failed') [error, failed] = [problem(m.text), true];
-    else if (m.type === 'here') clearTimeout(asking);
+    else if (m.type === 'here') {
+      clearTimeout(asking);
+      asking = 0;
+      answered = Date.now();
+      // It was given up too early.
+      if (gone >= 3 && !ready) [error, ready] = ['', 1];
+    }
     else if (m.type === 'mistake') error = t('jsMistake', String(m.text).slice(0, 300));
     else if (m.type === 'sound') {
       if (typeof m.url !== 'string') void sound(play(id, m.name));
@@ -366,7 +399,7 @@
     <div class={['body', { open }]} style:height={open ? `${height || 96}px` : '0'}>
       {#if html || src}
         {#key `${again} ${html || src}`}
-          <iframe bind:this={frame} class={{ ready, sudden }} title={name} sandbox="allow-scripts" srcdoc={html || undefined} src={src || undefined} {onload}
+          <iframe bind:this={frame} class={{ ready: ready || begun, sudden }} title={name} sandbox="allow-scripts" srcdoc={html || undefined} src={src || undefined} {onload}
             style:height={`${height || 96}px`}></iframe>
         {/key}
       {/if}
