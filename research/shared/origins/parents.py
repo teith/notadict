@@ -40,6 +40,8 @@ COMMON = names(
     "the and for with from that this which who whose was are has have had not any all one two its his her their them they used especially something someone somebody form forms plural singular past present participle person third tense simple"
     " first second genitive dative accusative nominative alternative spelling letter word act state being made make making particular kind type such like other into upon over also more most very than etc often usually where when what"
 )
+# Languages that write all nouns with a capital.
+HIGH = names("de lb gsw nds nds-nl nds-de ksh bar pdt swg wym pfl vmf sli cim frr stq gmw-cfr gmw-rfr")
 # A word translated part by part is no relative.
 CALQUE = re.compile(
     r"(?i)\b(calque|semantic loan|loan[- ]translation|loan[- ]rendering|partial calque|(?:direct |literal )?translation of|translating|rendering of|model+ed (?:on|after)|(?:formed|created|coined) (?:after|in analogy)|imitat\w+ of|imitating"
@@ -295,7 +297,12 @@ with gzip.open(f"{folder}/raw/{part}.gz", "wt", encoding="utf-8", compresslevel=
                 more = BOTH_OF.match(before, m.end())
                 for t in (re.sub(r"[|~]", "", x).strip("‘’'*") for x in (m[1], more[1] if more else "")):
                     if len(t) >= 3 and not dash(t) and t != w and t.lower() not in ENGLISH:
-                        add("t", t)
+                        # "From Picard or Norman" names languages, "from Sandwich" a place.
+                        tongue = t[0].isupper() and w[0].islower() and l not in HIGH and loose(t)[:3] != loose(w)[:3]
+                        if not tongue:
+                            add("t", t)
+                        elif not own:
+                            own.append(("a", l, "?"))
         # A part that only the text names may be a word of any language, and a part of an ancestor: then "+" stands there instead of "?".
         if text and own and not any(p[2] == "?" for p in own):
             end = STOP.search(text)

@@ -1,8 +1,9 @@
 #!/bin/bash
-# What words come from, out of the English Wiktionary: reads 2.5 GB from the net and keeps 450 MB of it. Ten minutes on four cores, 5 GB of memory.
+# What words come from, out of the English Wiktionary, and out of the German and the French one where that says nothing: reads 3 GB from the net and keeps 450 MB
+# of it. A quarter of an hour on four cores, 5 GB of memory.
 #
 # round.sh <folder> [<python>]: <folder>/pack for ../gold.cpp, <folder>/abroad for ../abroad/judge.cpp, <folder>/made for ../nest. What is there already is
-# not made again. <python> needs orjson and wordfreq.
+# not made again. <python> needs orjson, wordfreq and pyarrow.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); W=$(mkdir -p "$1" && cd "$1" && pwd); P=${2:-python3}
 DUMP=${DUMP:-https://huggingface.co/datasets/DataDock/wiktextract/resolve/main/2026-10-01.jsonl.gz}
@@ -16,6 +17,15 @@ if [ ! -s "$W/silent.3.gz" ]; then
 fi
 if [ ! -s "$W/silent.gz" ]; then
   mkdir -p "$W/raw"; for i in 0 1 2 3; do "$P" "$here/parents.py" "$W" $i 4 & done; wait
+fi
+if [ ! -e "$W/native.done" ]; then
+  # The other editions, each file as it was when this was written.
+  mkdir -p "$W/native" "$W/other"; HF=https://huggingface.co/datasets
+  other() { [ -s "$W/other/$1.$2.parquet" ] || curl -sfL --retry 8 "$HF/$3" -o "$W/other/$1.$2.parquet"; "$P" "$here/native.py" "$W" $1 $2 "$W/other/$1.$2.parquet"; }
+  for i in 0 1 2 3 4; do other de $i "cstr/de-wiktionary-extracted-full/resolve/33e91ac7eae1f30807975df8689cfb95efce474b/data/train-0000$i-of-00005.parquet"; done
+  for i in 0 1 2 3 4 5 6; do other fr $i "OpenLLM-France/wiktionary/resolve/83f1ea624991d384695ec609874c378fadeef8fa/fr/20231220/train-00000$i-of-000007.parquet"; done
+  other de lists yuanxin112/wiktionary-morph/resolve/80b841afc9c40fa100bf9efbd4403275eb123171/de/train-00000-of-00001.parquet
+  touch "$W/native.done"
 fi
 packed() { rm -rf "$W/$2"; mkdir -p "$W/$2"; for f in "$W/$1"/*; do gzip -c "$f" > "$W/$2/$(basename "$f").gz"; done; rm -r "$W/$1"; }
 [ -d "$W/pack" ] || { "$W/origins" "$W" $LANGS; packed gold pack; }

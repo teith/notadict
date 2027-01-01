@@ -1,11 +1,12 @@
 # Origins
 
-What two words of a language come from, for 84 languages, out of the English Wiktionary: the judge of all lists, and the teacher of the later trees.
+What two words of a language come from, for 84 languages, out of the English Wiktionary, and out of the German and the French one where that says nothing:
+the judge of all lists, and the teacher of the trees.
 See “What is a relative” in [docs/SHARED.md](../../../docs/SHARED.md).
 
 ```sh
-pip install orjson wordfreq
-# Everything: reads 2.5 GB from the net and keeps 450 MB of it. Ten minutes on four cores, 5 GB of memory. `split` has to be that of GNU.
+pip install orjson wordfreq pyarrow
+# Everything: reads 3 GB from the net and keeps 450 MB of it. A quarter of an hour on four cores, 5 GB of memory. `split` has to be that of GNU.
 ./round.sh <folder>
 ```
 
@@ -20,6 +21,7 @@ languages, 144 of them, for [`abroad`](../abroad), and `<folder>/made` which wor
   part is no relative. Where the templates say nothing, a word named after “from” in the text is taken, if it has an entry of its own. In Korean and
   Vietnamese the signs of Chinese that a word is written with are its parents; those in more than one of 125 such words (人, 的, 化) are nearly affixes,
   and who shares only these is neither akin nor a stranger.
+- **`native.py`** reads what the German and the French edition say of origins.
 - **`origins.cpp`** follows all parents back to where nobody knows more, and writes down what words may share: ancestors, roots of languages that nobody
   has written down, affixes. Strangers are only words of which everything is followed to an end.
 
@@ -27,7 +29,7 @@ languages, 144 of them, for [`abroad`](../abroad), and `<folder>/made` which wor
 
 Until 2027 the judge followed an ancestor by its letters. But *meat* and *meet* are both Middle English `mete`, *bear* and *beer* are `bere`, *sweet* and
 *sweat* are `swete`, and there are two old roots `*men-`, “to think” and “small”. So just those strangers that look most alike were called akin, and the
-trees learned to forgive them. The [textbook](../textbook) showed it: of 523 pairs that linguists warn of 117 were near relatives to the judge. Now 16
+trees learned to forgive them. The [textbook](../textbook) showed it: of 523 pairs that linguists warn of 117 were near relatives to the judge. Now 18
 are, most of them rightly, by a homograph: `mensis` is a form of `mensa` too.
 
 Each etymology of an entry is a word of its own now. Which one a parent is, is told by all that the two entries say:
@@ -68,11 +70,37 @@ one, and what was behind each mistake was mended for all languages:
 - **A word is not made of a form of itself**, though *incrementar* “from incremento” could mean its own “I increase”.
 - **Words of English in texts about others.** Only what has no entry in English is taken for a word of the language that the text speaks of.
 
+- **Names of languages.** “From Picard or Norman” names no parent, though *Picard* has an entry. A word with a capital is no parent of one without, unless
+  both begin alike, or all nouns of the language are written so.
+
 Of the pairs at a belief of 0.8 and more that were strangers by the judge before, 27 % are none any more. It was checked with a collection that nobody here has
 made: [Universal Derivations](https://ufal.mff.cuni.cz/universal-derivations) 1.1 joins the words of one root to trees, by hand or half so, and of its
 pairs in ten languages the judge had called 2.1 % strangers and calls 1.2 % so now. (Some of these trees are not free, so nothing of them is used or kept here.)
 
+## What other editions know
+
+An edition explains best what is its own. Of the German pairs that the web is surest of, the English Wiktionary knew nothing about 84 %, of the French ones
+about 80 %: compounds and derived words have an entry there, but no origin. Only 93 to 94 % of these unknown pairs were right when 495 of them were read by
+eye, against 98 to 99 % of the known ones, so a judge who keeps silent flatters. And it keeps silent about just those strangers that matter:
+*einbüßen* ~ *Busfahren*, *befestigen* ~ *Weinfest*, *überschauen* ~ *Schneeschauer*, *fermentable* ~ *refermer*, *insuffler* ~ *insuffisant*.
+
+The German and the French edition write origins as sentences, nearly always the same ones: “Determinativkompositum aus den Substantiven Weste und Tasche
+sowie dem Fugenelement -n”, “Dérivé de roder, avec le suffixe -oir”. `native.py` knows the words of grammar in them, and takes a sentence only if nothing is
+left over when these, the affixes and the parts are taken out, and if the parts can be seen in the word. So 262,000 of 334,000 are understood. They speak for
+175,000 words, nearly all of them German or French, of which the English edition says nothing; where it says something, it is asked first.
+
+- Where two editions explain one German word, 23,404 times they name the same parts, 843 times some of them, 507 times others, most of which are right as well
+  (*Unabhängigkeit* of *unabhängig*, or of *un-* and *Abhängigkeit*).
+- [Glawinette](http://redac.univ-tlse2.fr/lexiques/glawinette.html) ([Hathout et al. 2020](https://aclanthology.org/2020.lrec-1.478/)) has 63,684 pairs of 15,735
+  French families, made from the definitions and the lists of derived words of the French Wiktionary, where they form regular patterns, and not from its origins.
+  The judge knows 61 % of them as relatives now, 40 % before, and calls 0.09 % of those it knows strangers, 0.22 % before.
+- Lists of derived words in these editions are less careful than those in the English one: *cordonnier* stands under *corde*, *Maulwurf* under *Maul*. They only make
+  a stranger “not known”.
+- Of the German pairs at 0.95 and more 63 % are still not known, of the French 68 %. Those that are known now are 99.1 and 97.9 % right.
+
 The judge is careful, not complete. Of hard pairs it often says “not known”, and these are not counted, so a list may be a little worse than its numbers.
 
-The dump of October 2026 is made by [wiktextract](https://github.com/tatuylonen/wiktextract) ([Ylonen 2022](https://aclanthology.org/2022.lrec-1.140/)). The text of Wiktionary is under
-[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), written by its [editors](https://en.wiktionary.org/). Nothing of this is in the app.
+The dump of October 2026 is made by [wiktextract](https://github.com/tatuylonen/wiktextract) ([Ylonen 2022](https://aclanthology.org/2022.lrec-1.140/)), the German edition by the same
+([cstr](https://huggingface.co/datasets/cstr/de-wiktionary-extracted-full), [yuanxin112](https://huggingface.co/datasets/yuanxin112/wiktionary-morph)), the French one of December 2023 by
+[OpenLLM-France](https://huggingface.co/datasets/OpenLLM-France/wiktionary). The text of Wiktionary is under
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), written by its editors. Nothing of this is in the app.

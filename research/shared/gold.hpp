@@ -38,7 +38,8 @@ class Gold {
     std::unordered_map<uint32_t, std::string> own;
     std::unordered_map<uint32_t, std::pair<std::string, std::string>> roots;  // consonants of old roots, and the roots, for those without an entry with "?"
     std::unordered_map<uint32_t, Affix> affixes;
-    std::unordered_map<std::string, std::unordered_set<std::string>> editors;
+    /// Words that editors name under one another: those of the English Wiktionary, and those of other editions, which are less careful.
+    std::unordered_map<std::string, std::unordered_set<std::string>> editors, others;
 
     static uint32_t number(const char* s, const char* end) {
         uint32_t n = 0;
@@ -215,12 +216,13 @@ public:
                 });
                 std::sort(a.from.begin(), a.from.end()), std::sort(a.words.begin(), a.words.end());
                 affixes[number(c[1], c[1] + strlen(c[1]))] = a;
-            } else if (*line == 'R' && c.size() == 3) {
+            } else if ((*line == 'R' || *line == 'Q') && c.size() == 3) {
+                auto& named = *line == 'R' ? editors : others;
                 char* s = c[2];
                 for (char* e; *s; s = e) {
                     e = s + strcspn(s, "|");
                     std::string w(s, e);
-                    editors[c[1]].insert(w), editors[w].insert(c[1]);
+                    named[c[1]].insert(w), named[w].insert(c[1]);
                     if (*e) e++;
                 }
             }
@@ -240,6 +242,7 @@ public:
         const int r = by_origin(a, b, otherwise);
         // Editors name words that only look akin too: if the origins are strangers, nothing is sure.
         if (auto i = editors.find(a); i != editors.end() && i->second.count(b)) return r < 0 || otherwise ? 0 : 3;
+        if (auto i = others.find(a); r < 0 && i != others.end() && i->second.count(b)) return 0;
         return r;
     }
     /// How much a reading speaks for a word: a name less than a word, then words that are out of use or only another spelling, and mere forms only if the word

@@ -2,7 +2,7 @@
 // c++ -O2 -std=c++20 -pthread origins.cpp -o origins
 //
 // origins <folder> <languages>: gold/<language>.gold for each of them, with small numbers in place of ancestors. ../gold.hpp reads these, packed.
-//   R  a word, and those that editors name as derived from it or related to it, out of editors.*.tsv
+//   R  a word, and those that editors name as derived from it or related to it, out of editors.*.tsv; "Q" if they are those of other editions, see native.py
 //   A  number of an affix, whether it comes from a word of Greek or Latin (1) or of this language (2), or is a small word (4), its ancestors, "*" behind words
 //      of Greek and Latin
 //   N  number of an ancestor that is a word of this language, and the word
@@ -181,6 +181,71 @@ static uint32_t editors_key(string_view l, string_view fold, int number, string_
     return hashed(string(l) + "~" + string(fold) + "~" + to_string(number) + "~" + string(pos));
 }
 
+/// The parents that a line names.
+static void add_parents(Entry& e, string_view up) {
+    for (auto p : split(up, '|')) {
+        const auto x = split(p, '~');
+        if (x.size() < 3) continue;
+        if (x[2] == "?" || x[2] == "+") {
+            (x[2] == "?" ? e.open : e.gap) = true;
+            continue;
+        }
+        const int to = id(x[1], x[2]);
+        Parent parent{x[0][0], YES, to, to, 0, 0, {}};
+        if (x.size() > 5) parent.name = hashed(x[3]), parent.gloss = hashes(x[4], ' '), parent.marked = hashed(x[5]);
+        e.up.push_back(std::move(parent));
+    }
+}
+/// What the German and the French Wiktionary say of words of which the English one says nothing, see native.py. Where the English one has an affix for a part
+/// that the others call a word, as -voll and über-, it is one here too.
+static void native(const string& folder, const Set& wanted) {
+    vector<string> paths;
+    if (filesystem::exists(folder + "/native"))
+        for (auto& f : filesystem::directory_iterator(folder + "/native")) paths.push_back(f.path());
+    sort(paths.begin(), paths.end());
+    if (paths.empty()) return;
+    unordered_map<int, int> as_affix, as_word;
+    for (auto& e : entries)
+        for (auto& p : e.up)
+            if (p.kind == 'x' || p.kind == 'a') (p.kind == 'x' ? as_affix : as_word)[p.named]++;
+    const auto low = [](string_view w) {
+        string s(w);
+        if (!s.empty() && s[0] >= 'A' && s[0] <= 'Z') s[0] += 32;
+        if (s.size() > 1 && s[0] == char(0xC3) && (unsigned char)s[1] >= 0x80 && (unsigned char)s[1] < 0x9F) s[1] += 32;
+        return s;
+    };
+    unordered_map<int, bool> explained;
+    unordered_set<int> gone;
+    size_t more = 0;
+    for (auto& path : paths)
+        lines(path, [&](const vector<string_view>& c) {
+            const int node = id(c[0], c[1]);
+            auto& mine = of[node];
+            if (const auto [i, fresh] = explained.emplace(node, false); fresh) {
+                i->second = any_of(mine.begin(), mine.end(), [](int k) { return !entries[k].mute && !entries[k].form(); });
+                // Entries that say nothing give way, unless they are of several words.
+                if (!i->second) erase_if(mine, [](int k) { return entries[k].mute && !entries[k].number; }) && (gone.insert(node), 1);
+            }
+            if (explained[node]) return;
+            Entry e{string(c[3])};
+            e.node = node;
+            add_parents(e, c[4]);
+            e.mute = e.spoken = e.up.empty();
+            for (auto& p : e.up)
+                if (p.kind == 'a' && lang(p.named) == c[0] && e.up.size() > 1) {
+                    const string w = low(word(p.named));
+                    const bool first = &p == &e.up[0];
+                    const auto known = ids.find(string(c[0]) + "~" + (first ? w + "-" : "-" + w));
+                    if (known != ids.end() && as_affix[known->second] >= 20 && as_affix[known->second] > as_word[p.named]) p.kind = 'x', p.node = p.named = known->second;
+                }
+            if (wanted.count(c[0])) folds.emplace(node, c[2]), (e.mute ? silent : told)[string(c[0])].push_back({node, int(entries.size()), string(c[2]), e.pos});
+            mine.push_back(entries.size());
+            entries.push_back(std::move(e)), more++;
+        });
+    for (auto& [l, all] : silent) erase_if(all, [&](auto& line) { return gone.count(line.node) && find(of[line.node].begin(), of[line.node].end(), line.entry) == of[line.node].end(); });
+    cerr << more << " entries out of other editions\n";
+}
+
 static void read(const string& folder, const Set& wanted) {
     for (int part = 0; filesystem::exists(folder + "/raw/" + to_string(part) + ".gz"); part++)
         lines(folder + "/raw/" + to_string(part) + ".gz", [&](const vector<string_view>& c) {
@@ -197,18 +262,7 @@ static void read(const string& folder, const Set& wanted) {
                 }
             // A mere form of several words says nothing.
             if (c[4].empty() && !(main && c[1].find(' ') == c[1].npos)) e.up.clear();
-            for (auto p : split(c[4], '|')) {
-                const auto x = split(p, '~');
-                if (x.size() < 3) continue;
-                if (x[2] == "?" || x[2] == "+") {
-                    (x[2] == "?" ? e.open : e.gap) = true;
-                    continue;
-                }
-                const int to = id(x[1], x[2]);
-                Parent parent{x[0][0], YES, to, to, 0, 0, {}};
-                if (x.size() > 5) parent.name = hashed(x[3]), parent.gloss = hashes(x[4], ' '), parent.marked = hashed(x[5]);
-                e.up.push_back(std::move(parent));
-            }
+            add_parents(e, c[4]);
             if (wanted.count(l)) folds.emplace(node, c[2]);
             e.mute = e.spoken = e.up.empty();
             e.up.shrink_to_fit();
@@ -228,6 +282,7 @@ static void read(const string& folder, const Set& wanted) {
         of[e.node].push_back(entries.size());
         entries.push_back(std::move(e));
     });
+    native(folder, wanted);
     for (int part = 0; filesystem::exists(folder + "/raw/heirs." + to_string(part) + ".gz"); part++)
         lines(folder + "/raw/heirs." + to_string(part) + ".gz", [&](const vector<string_view>& c) {
             const auto i = ids.find(string(c[0]) + "~" + string(c[1]));
@@ -243,7 +298,9 @@ static void read(const string& folder, const Set& wanted) {
             for (string line; getline(in, line);) {
                 const auto c = split(line, '\t');
                 if (c.size() != 5 || !wanted.count(c[0])) continue;
-                named[string(c[0])].push_back(string(c[1]) + '\t' + string(c[4]));
+                const bool ours = !name.starts_with("editors.else.");
+                named[string(c[0])].push_back((ours ? "R\t" : "Q\t") + string(c[1]) + '\t' + string(c[4]));
+                if (!ours) continue;
                 for (auto w : split(c[4], '|')) derived[editors_key(c[0], c[1], short_of(c[3]), c[2])].push_back(hashed(w));
             }
         }
@@ -938,7 +995,7 @@ static void write_gold(const string& folder, const string& l) {
 
     ofstream out(folder + "/gold/" + l + ".gold");
     if (auto i = named.find(l); i != named.end())
-        for (auto& line : i->second) out << "R\t" << line << '\n';
+        for (auto& line : i->second) out << line << '\n';
     for (int a : affixed)
         if (known(a)) out << "A\t" << of(a) << '\t' << affixes[a].from << '\t' << joined(affixes[a].up, [&](int k) { return of(k) + (kinds[k].classic && !kinds[k].affix ? "*" : ""); }) << '\n';
     for (auto& [node, _] : to)
