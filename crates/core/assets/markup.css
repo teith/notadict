@@ -14,7 +14,7 @@
 .p,font.c{color:var(--notadict-accent)}
 .p{font-style:italic}
 .com{color:var(--notadict-dim)}
-.t{font-family:"Noto Sans","Doulos SIL","Lucida Sans Unicode",sans-serif}
+.t{font-family:"Noto Sans","Doulos SIL","Lucida Sans Unicode",sans-serif,var(--notadict-own,sans-serif)}
 [data-stress] .acc{color:#d32f2f}
 [data-stress][data-theme=dark] .acc{color:#ff8a80}
 :root:not([data-extra]) article:not(.all) .opt{display:none}
