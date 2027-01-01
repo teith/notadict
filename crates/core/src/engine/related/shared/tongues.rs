@@ -13,7 +13,7 @@ const BOTH: f32 = 0.2;
 /// Less than this part of its words is no side of its own.
 const SIDE: f32 = 0.15;
 /// So much of the words of each side the letters have to tell from those of the other, and so much if others speak against it.
-const APART: [f32; 2] = [0.75, 0.97];
+const APART: [f32; 2] = [0.75, 0.95];
 /// A word is of one language alone if so many times more dictionaries of that have it, or so many times a greater part of them, and
 /// neither speaks for another. Where there are few they count less.
 const ALONE: f32 = 3.0;
@@ -448,9 +448,12 @@ impl Engine {
             let (votes, own) = (known.votes(&said[i], None), number(&d.from));
             let other = best(&votes, own, 1).filter(|(_, n, next)| *n >= 10 && *n as f32 >= net::knob("lead", 2.0) * *next as f32);
             let Some(own) = own else { return other.map(|o| o.0) };
-            // Many explain in the language of the headwords what they translate.
+            // Many explain in the language of the headwords what they translate. But of a language with few dictionaries many words are only known from
+            // a close one that has more, as Portuguese ones from Spanish, and then the headwords look just as much like that.
             let (least, all) = (if both[i] { 0.2 } else { SIDE }, all_of(&votes) as f32);
-            other.filter(|o| o.1 as f32 >= least * all).map(|o| o.0).or_else(|| (both[i] || votes[own][1] >= 10 && votes[own][1] as f32 >= 0.5 * all).then_some(own))
+            let heads = known.votes(&words[i], None);
+            let alike = |l: usize| if both[i] { 0.0 } else { heads[l][1] as f32 / all_of(&heads).max(1) as f32 };
+            other.filter(|o| o.1 as f32 >= (least + alike(o.0)) * all).map(|o| o.0).or_else(|| (both[i] || votes[own][1] >= 10 && votes[own][1] as f32 >= 0.5 * all).then_some(own))
         });
         let [mut found, mut right, mut wrong] = [0; 3];
         for ((d, told), both) in dicts.iter_mut().zip(told).zip(both) {
