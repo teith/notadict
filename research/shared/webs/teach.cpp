@@ -3,8 +3,9 @@
 //
 // heads: what the best known words of two families say of two others (`shared heads --out`), trees 9. They add to what the web believes already,
 //        and the more the best known words go together the more likely the others are.
-// ways:  how likely a word is that a list may show, by the ways to it through third words (`shared ways`), trees 2. They come on top of what the origins
-//        of both families say.
+// ways:  how likely a word is that only third words lead to, by the ways to it (`shared ways`), trees 2. They come on top of what the origins of both
+//        families say. The other words of the lists are in <sheet>.row.tsv: what the looks say of them stands, so nothing is taught with them, and it is
+//        only told how right whole lists are.
 //
 // The first sheet is of all dictionaries, the others of collections with only a few: a rule that has only seen large ones is too bold in small ones.
 // Each language is judged by trees that saw neither it nor a near one, <out>/<branch>.<9 or 2>.txt; <out>/folds has the file for each language, as
@@ -82,6 +83,24 @@ int main(int n, char** v) {
         if (heads) start[i] = own[0];
         else for (size_t f = SIZE; f < SIZE + 2; f++) own[f] = min(own[f], LARGE);
     }
+    // The other words of the same lists, in their order as the sheets have it.
+    struct Judged {
+        uint32_t part;
+        string a, b;
+        float p;
+        uint8_t y;
+    };
+    vector<Judged> judged;
+    for (uint32_t s = 0; s < sheets.size() && !heads; s++) {
+        ifstream names(sheets[s] + ".row.tsv");
+        for (string l; getline(names, l);) {
+            stringstream row(l);
+            string lang, a, b, p;
+            getline(row, lang, '\t'), getline(row, a, '\t'), getline(row, b, '\t'), getline(row, p, '\t');
+            auto at = find(parts.begin(), parts.end(), pair(lang, s));
+            if (at != parts.end()) judged.push_back({uint32_t(at - parts.begin()), a, b, float(atof(p.c_str())), 2});
+        }
+    }
     // 1: akin, 0: strangers, 2: nobody knows.
     vector<uint8_t> y(of.size(), 2);
     vector<double> many(parts.size());
@@ -93,6 +112,9 @@ int main(int n, char** v) {
             if (!g.there) continue;
             for (size_t i = lower_bound(part.begin(), part.end(), p) - part.begin(); i < part.size() && part[i] == p; i++)
                 if (int r = g(words[i].first, words[i].second); r >= 2 || r < 0) y[i] = r >= 2, many[p]++;
+            for (auto& j : judged)
+                if (j.part == p)
+                    if (int r = g(j.a, j.b); r >= 2 || r < 0) j.y = r >= 2;
         }
     });
     vector<double> weight(of.size());
@@ -168,4 +190,27 @@ int main(int n, char** v) {
     };
     for (uint32_t s = 0; s < sheets.size(); s++) tell("all, sheet " + to_string(s + 1), [&](uint32_t i) { return sheet[i] == s; });
     for (size_t l = 0; l < langs.size(); l++) tell(langs[l], [&](uint32_t i) { return !sheet[i] && of[i] == l; });
+    if (heads) return 0;
+    // Whole lists: how many words are right from a belief on, each language as much as any other, and how many there are of both kinds.
+    puts("\nwhole lists: right words, and how many of these the looks have judged and how many only third words lead to");
+    for (uint32_t s = 0; s < sheets.size(); s++) {
+        printf("sheet %u", s + 1);
+        for (double c : CUTS) {
+            const double least = log(c / (1 - c));
+            vector<array<double, 4>> n(parts.size());
+            for (auto& j : judged)
+                if (j.y < 2 && parts[j.part].second == s && j.p >= c) n[j.part][j.y]++;
+            for (uint32_t i : told)
+                if (sheet[i] == s && after[i] >= least) n[part[i]][2 + y[i]]++;
+            double rate = 0, some = 0;
+            array<double, 4> sum{};
+            for (auto& x : n) {
+                for (int k = 0; k < 4; k++) sum[k] += x[k];
+                const double all = x[0] + x[1] + x[2] + x[3];
+                if (all >= 30) rate += (x[1] + x[3]) / all, some++;
+            }
+            printf("\t%.2f: %.1f %% of %.0f languages, judged %.0f and %.0f wrong, led to %.0f and %.0f wrong", c, 100 * rate / max(1., some), some, sum[1], sum[0], sum[3], sum[2]);
+        }
+        puts("");
+    }
 }

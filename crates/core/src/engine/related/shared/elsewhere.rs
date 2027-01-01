@@ -351,7 +351,7 @@ impl Engine {
                 *said = Translated::new(0, &[]);
             }
             let from = order.of(i).start;
-            let Some(kept) = self.web_file(&e.langs[i]).and_then(|w| Kept::read(&w, threads, 0.0, |w| e.abroad.has(from + w))) else { return gone() };
+            let Some(kept) = self.web_file(&e.langs[i]).and_then(|w| Kept::read(&w, threads, net::AKIN, |w| e.abroad.has(from + w))) else { return gone() };
             e.webs.push(kept);
             if e.webs.len() == e.langs.len() {
                 done(&format!("{} pairs of akin words that have relatives in other languages", e.webs.iter().map(Kept::len).sum::<usize>()));
@@ -407,7 +407,7 @@ impl Engine {
             let (mut names, mut numbers) = (std::io::BufWriter::new(std::fs::File::create(format!("{out}.tsv"))?), std::io::BufWriter::new(std::fs::File::create(format!("{out}.x"))?));
             let mut of: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
             asked.lines().filter_map(|l| l.split_once('\t')).for_each(|(l, w)| of.entry(l).or_default().push(w.split('\t').next().unwrap_or_default()));
-            let least = args["least"].as_f64().unwrap_or(0.2) as f32;
+            let least = args["least"].as_f64().unwrap_or(0.0) as f32;
             for (i, lang) in e.langs.iter().enumerate() {
                 let Some((web, order)) = self.web_file(lang).zip(e.order.as_ref()) else { continue };
                 let asked: Vec<u32> = match some {

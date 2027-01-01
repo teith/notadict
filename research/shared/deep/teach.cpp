@@ -4,7 +4,8 @@
 // teach first <out> <sheets>: trees 4, for the look at all that families have in common, and trees 5, for
 //     what dictionaries state of origins, which begin with the odds of trees 4;
 // teach second <out> <sheets>: trees 2, for the ways through third words, out of sheets of the second
-//     state, and trees 6, which add to their odds what is stated of whole families.
+//     state, and trees 6, which add to their odds what is stated of whole families. Both are only asked of words that no look has laid side by side,
+//     for what the looks say stands, so these alone teach them.
 // teach look <out> <sheets> [<trees>]: trees 1, for the first look, out of sheets that were made without any trees: all pairs that it sees of some
 //     words. With other trees it is said what these make of the same pairs.
 //
@@ -65,6 +66,8 @@ const Strings LETTERS = words("none z after before turn front comp least gap sta
 /// Residual"). But where no dictionary has both words nobody could say anything else, and letters are all there is. So all of it is laid beside only
 /// where BOTH dictionaries have both words, and a part where fewer do. ASIDE=<part> and BOTH=<dictionaries> try others; with ASIDE=0 nothing is.
 const double ASIDE = getenv("ASIDE") ? atof(getenv("ASIDE")) : 1, BOTH = getenv("BOTH") ? atof(getenv("BOTH")) : 8;
+/// What the sheets have of two words that no look has laid side by side, see `UNSEEN` in related/shared.rs. What was refused has a little more.
+const float UNSEEN = .0301f;
 /// Origins are the last numbers, and this is the first of them. The last one is how many dictionaries state any.
 const string STATED = "owner", BOOKS = "obooks";
 /// How large a collection is says something as far as this. Beyond it the number would only tell which language it is, as only English has four
@@ -411,6 +414,7 @@ int main(int n, char** v) {
         now.teach(
             out, 2, how, false,
             [&](const float* x, float, vector<float>& to) {
+                if (x[ways[0]] > UNSEEN) return false;
                 for (size_t w: ways) to.push_back(x[w]);
                 return true;
             },
@@ -420,15 +424,14 @@ int main(int n, char** v) {
         const size_t least = all.at("ofsmin");
         const size_t books = all.at(BOOKS);
         now.teach(
-            out, 6, {100, 12, .1, 10, 100, vector<int>(families.size() + 2)}, true,
+            out, 6, {100, 12, .1, 10, 100, vector<int>(families.size() + 1)}, true,
             [&](const float* x, float, vector<float>& to) {
                 // Nothing is asked of families of which nothing is stated.
-                if (!(x[least] > 0)) return false;
+                if (x[ways[0]] > UNSEEN || !(x[least] > 0)) return false;
                 for (size_t f: families) to.push_back(x[f]);
-                to.push_back(x[ways[0]] < .1);
                 to.push_back(x[books]);
                 return true;
             },
-            range(0, families.size() + 2));
+            range(0, families.size() + 1));
     }
 }

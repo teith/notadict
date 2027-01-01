@@ -14,7 +14,7 @@ use std::{collections::{BTreeMap, VecDeque}, sync::atomic::AtomicBool};
 /// What is known of the webs, as JSON.
 const NOTES: &str = "webs.json";
 /// Webs of another version are made anew. Nothing has to be read again for that.
-const VERSION: u32 = 10;
+const VERSION: u32 = 11;
 /// When the app has gone away so many times at the same piece of work, that is left out until something new comes.
 const TRIES: u32 = 5;
 /// So many words are looked at in one step, and so many where memory is short.
@@ -506,7 +506,7 @@ impl Engine {
                         let i = among.start + i as u32;
                         t.look(i, &told, |_| true, &mut |item| {
                             let p = t.guard(i, item.word, one.part(&item.x).max(t.rooted(i, item.word)));
-                            if p >= FIRST {
+                            if p >= net::AKIN {
                                 pairs.push(Rows::pack(i, item.word, p, item.hints));
                             }
                         });
@@ -525,18 +525,25 @@ impl Engine {
                 (now.first, now.at) = (Some((rows, learned)), 0);
                 return Ok(true);
             }
-            let Some(now) = w.now.take() else { return Ok(true) };
-            let told = self.told_by(&w.dicts, &now.lang, &now.ready.tongue);
-            let Some(file) = self.file(&now.ready, &now.lang, &w.akin, &rows, told, six, threads) else {
-                let need = takes(&now.ready, true);
-                drop((now.ready, rows));
-                self.gives_up(w, &now.lang, need)?;
-                return Ok(true);
+            let Some(Now { lang, ready, .. }) = w.now.take() else { return Ok(true) };
+            let need = takes(&ready, true);
+            let rest = self.rest(&ready, &lang, &w.akin, &rows, threads);
+            // All else goes now, and the room is needed.
+            let tongue = ready.tongue;
+            let there = match &rest {
+                Some(rest) => {
+                    let told = self.told_by(&w.dicts, &lang, &tongue);
+                    self.file(&tongue, &lang, &rows, rest, told, six, threads, &|fill| self.store.write(&name_of(&lang), fill))?
+                }
+                None => false,
             };
-            self.store.put(&name_of(&now.lang), &file)?;
-            self.woven(w, &now.lang, true)?;
+            drop((tongue, rows, rest));
+            if !there {
+                self.gives_up(w, &lang, need)?;
+                return Ok(true);
+            }
+            self.woven(w, &lang, true)?;
             w.done += 2.0;
-            drop((now.ready, rows, file));
             self.store.give_back();
             return Ok(true);
         }

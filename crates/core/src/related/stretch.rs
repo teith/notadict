@@ -65,13 +65,24 @@ impl Stretches {
             let c = common(word(a), word(b));
             key(&word(a)[c.at[0] as usize..][..c.n as usize])
         };
-        let mut keys: Vec<u64> = share(threads, n, 256, Vec::new, |out: &mut Vec<u64>, i| out.extend(pairs(i).into_iter().filter_map(|(a, b)| of(a, b)))).into_iter().flat_map(|mut k| {
-            k.sort_unstable();
-            k.dedup();
-            k
-        }).collect();
-        keys.sort_unstable();
-        keys.dedup();
+        // Many pairs have the same stretch. The list of each thread is put in order whenever it has doubled, so it never gets much larger than that.
+        let tidy = |keys: &mut Vec<u64>| {
+            keys.sort_unstable();
+            keys.dedup();
+        };
+        let parts = share(threads, n, 256, || (Vec::new(), 1 << 20), |(out, full): &mut (Vec<u64>, usize), i| {
+            out.extend(pairs(i).into_iter().filter_map(|(a, b)| of(a, b)));
+            if out.len() >= *full {
+                tidy(out);
+                *full = (2 * out.len()).max(1 << 20);
+            }
+        });
+        let mut keys = Vec::new();
+        for (mut part, _) in parts {
+            keys.append(&mut part);
+            tidy(&mut keys);
+        }
+        keys.shrink_to_fit();
         let counts: Vec<Counts> = keys.iter().map(|_| Counts::default()).collect();
         let index = Index::new(&keys);
         let find = |k: u64| index.get(&keys, k);

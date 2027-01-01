@@ -45,12 +45,9 @@ pub(super) use steps::State;
 
 /// Dictionaries that say what others say count for less, and from here on not at all.
 const COUNTS: f32 = 0.3;
-/// From here on the first look keeps a pair for another one. It knows little and is asked not to trust letters: 98 of a hundred relatives of the sixteen
-/// largest languages are believed this much, and 86 of a hundred of all pairs that it is asked of.
-const FIRST: f32 = 0.15;
 /// From here on a list has a word.
 const LAST: f32 = 0.2;
-/// Relatives of a word that the first look keeps. With 80 the files are a tenth smaller, but roots with hundreds of compounds lose
+/// Relatives of a word that a look keeps. With 80 the files are a tenth smaller, but roots with hundreds of compounds lose
 /// right ones.
 const KEEP: f32 = 1000.0;
 /// Relatives of a word, and how likely they are, that other languages are told of when a web is there.
@@ -143,6 +140,15 @@ struct Ready {
     /// How many dictionaries call two words synonyms, and how many call them opposites.
     named: [Pairs<u8>; 2],
 }
+/// What the file of a language has of what its dictionaries say, beside its rows. Once this is known they are not needed any more.
+struct Rest {
+    same: Same,
+    forms: Vec<u32>,
+    rules: Vec<forms::Rule>,
+    goes: Goes,
+}
+/// Fills a file that somebody else has opened.
+type Fill<'a> = &'a mut dyn FnMut(&mut dyn Draft) -> Result<()>;
 /// Relatives in a language by the texts that stand for its words in dictionaries: as translations, and as relations.
 struct Akin {
     said: Kins,
@@ -768,11 +774,8 @@ impl Engine {
         done(&format!("{lang}: {} pairs told of", told.len()));
         told
     }
-    /// The file with the web of a language: what the last look has found, with everything that is not looked for in pairs. `last`: the
-    /// trees that weigh what is `told` of origins when a list is asked for.
-    /// Nothing if memory gets too short for it.
-    #[allow(clippy::too_many_arguments)]
-    fn file(&self, r: &Ready, lang: &str, akin: &Akins, first: &Rows, told: Told, last: &Trees, threads: usize) -> Option<Vec<u8>> {
+    /// None if there is too little memory for it.
+    fn rest(&self, r: &Ready, lang: &str, akin: &Akins, rows: &Rows, threads: usize) -> Option<Rest> {
         let (t, names) = (&r.tongue, names_of(r));
         let says = |a: &&Voiced| a.weight >= COUNTS && a.to != lang && !a.to.is_empty();
         let voices: Vec<same::Source> = r.all.iter().filter(says).map(|a| same::Source { facts: &a.voice.facts, weight: a.weight, to: names.binary_search(&&a.to[..]).unwrap() }).collect();
@@ -783,23 +786,29 @@ impl Engine {
         if self.tight() {
             return None;
         }
-        let goes = goes(r, lang, first, &same, akin, threads);
+        let goes = goes(r, lang, rows, &same, akin, threads);
         done(&format!("{lang}: it is known with which of them their relatives go"));
-        let laws = Laws::learn(t, first, threads);
+        Some(Rest { same, forms, rules, goes })
+    }
+    /// The file with the web of a language: what the last look has found, with everything that is not looked for in pairs. `last`: the trees that weigh what
+    /// is `told` of origins when a list is asked for. `put` opens it where it is kept. Answers whether there was enough memory.
+    #[allow(clippy::too_many_arguments)]
+    fn file(&self, t: &Tongue, lang: &str, rows: &Rows, rest: &Rest, told: Told, last: &Trees, threads: usize, put: &dyn Fn(Fill) -> Result<()>) -> Result<bool> {
+        let laws = Laws::learn(t, rows, threads);
         done(&format!("{lang}: how its roots change is learned"));
         if self.tight() {
-            return None;
+            return Ok(false);
         }
-        let turned = Turned::find(t, first, told, last, threads);
+        let turned = Turned::find(t, rows, told, last, threads);
         done(&format!("{lang}: origins speak for or against {:?} families and pairs of them", turned.len()));
         if self.tight() {
-            return None;
+            return Ok(false);
         }
-        let changes = Changes::learn(t, first, threads);
+        let changes = Changes::learn(t, rows, threads);
         done(&format!("{lang}: {} changes stand between words that are surely akin", changes.len()));
-        let file = web::save(t, first, &same, (&forms, &rules), (&laws, &changes), &goes, &turned);
-        done(&format!("{lang}: a file of {} bytes", file.len()));
-        Some(file)
+        put(&mut |out| web::save(t, rows, &rest.same, (&rest.forms, &rest.rules), (&laws, &changes), &rest.goes, &turned, threads, out))?;
+        done(&format!("{lang}: its file is written"));
+        Ok(true)
     }
 
     /// Both looks at all words of a language. Without `to`, all dictionaries and a folder, nothing is written.
@@ -812,7 +821,6 @@ impl Engine {
         let (mut pairs, mut seen, mut told) = (Vec::new(), Vec::new(), Pairs::default());
         // Some words at a time, where memory is short.
         let parts = net::knob("parts", 1.0).max(1.0) as usize;
-        let believed = net::knob("first", FIRST);
         for i in 0..parts {
             let among = (n * i / parts) as u32..(n * (i + 1) / parts) as u32;
             told = self.told_of(r, lang, akin, &among, threads);
@@ -820,7 +828,7 @@ impl Engine {
                 let w = among.start + w as u32;
                 t.look(w, &told, |_| true, &mut |item| {
                     let p = one.as_ref().map(|m| t.guard(w, item.word, m.part(&item.x).max(t.rooted(w, item.word))));
-                    if let Some(p) = p.filter(|p| *p >= believed) {
+                    if let Some(p) = p.filter(|p| *p >= net::AKIN) {
                         pairs.push(Rows::pack(w, item.word, p, item.hints));
                     }
                     if ids.contains(&w) || ids.contains(&item.word) {
@@ -901,11 +909,13 @@ impl Engine {
         let two = two.unwrap();
         let Some((dicts, out, _)) = to else { return Ok((Value::Null, Some(first))) };
         let own = Trees::own();
-        let file = self.file(r, lang, akin, &first, self.told_by(books, lang, t), six.as_ref().unwrap_or(&own[5]), threads).unwrap_or_default();
-        std::fs::write(out.file(lang, "web"), &file)?;
+        let path = out.file(lang, "web");
+        if let Some(rest) = self.rest(r, lang, akin, &first, threads) {
+            self.file(t, lang, &first, &rest, self.told_by(books, lang, t), six.as_ref().unwrap_or(&own[5]), threads, &|fill| fill(&mut std::fs::File::create(&path)?))?;
+        }
         // To see what the lists lack.
         std::fs::write(out.file(lang, "words"), listed(t))?;
-        let web = Web::open(Arc::new(file))?;
+        let web = Web::open(Arc::new(std::fs::File::open(&path)?))?;
         let (mut lines, mut apart, mut took, mut folded) = (String::new(), String::new(), Vec::new(), 0);
         let written = |word: &str, ways: &[Marks]| ways.iter().map(|m| twins::written(word, *m)).collect::<Vec<_>>().join("|");
         // Pairs to be explained.
@@ -1054,12 +1064,11 @@ fn learned(t: &Tongue, rows: &Rows, all: &[deep::Source], told: Told, threads: u
     learned.share(t, rows, threads);
     learned
 }
-/// Another look at these relatives of some words, now that it is known what families have in common. The second trees are for what is
-/// stated of origins.
+/// Another look at these relatives of some words, now that it is known what families have in common, and at others that forms and third words lead to. All
+/// that it judges stays there, also what it refuses. The second trees are for what is stated of origins.
 fn again(t: &Tongue, rows: &Rows, learned: &Learned, told: &Pairs<net::Told>, [four, five]: [&Trees; 2], among: &Range<u32>, threads: usize) -> Vec<Vec<u64>> {
     let deep = Deep::new(t, rows, learned);
     let stated = learned.states();
-    let believed = net::knob("akin", net::AKIN);
     let found = share(threads, among.len(), 64, || (Vec::new(), deep.sides(), Vec::<u32>::new()), |(pairs, sides, row), w| {
         let w = among.start + w as u32;
         row.clear();
@@ -1070,7 +1079,7 @@ fn again(t: &Tongue, rows: &Rows, learned: &Learned, told: &Pairs<net::Told>, [f
         row.sort_unstable();
         let there = |c: u32| row.binary_search(&c).is_ok();
         deep.turn(sides, w, there, true);
-        let found: Vec<u32> = deep.stems(sides).map(|x| x.0).filter(|c| !there(*c)).collect();
+        let new = deep.new_ones(sides, w, there);
         let mut judge = |item: Item| {
             let x = deep.numbers(sides, w, &item);
             let mut odds = four.odds(&x);
@@ -1079,13 +1088,10 @@ fn again(t: &Tongue, rows: &Rows, learned: &Learned, told: &Pairs<net::Told>, [f
             }
             // That one root stands apart in both the trees do not know.
             let p = t.guard(w, item.word, 1.0 - (1.0 - 1.0 / (1.0 + (-odds).exp())) * (1.0 - t.rooted(w, item.word)));
-            if p >= believed {
-                pairs.push(Rows::pack(w, item.word, p, item.hints));
-            }
+            pairs.push(Rows::pack(w, item.word, p, item.hints));
         };
         t.look(w, told, there, &mut judge);
-        // No look has found these, but another form of one of the two is akin to the other one.
-        found.into_iter().for_each(|c| judge(t.judge(w, c, told)));
+        new.into_iter().for_each(|c| judge(t.judge(w, c, told)));
     });
     found.into_iter().map(|f| trimmed(f.0)).collect()
 }

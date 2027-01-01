@@ -1963,15 +1963,16 @@ impl Trees {
     }
 }
 
-/// How likely something is, in 64 steps that are even in the logarithm of the odds, from 0.1 to 0.996.
+/// How likely something is, in 64 steps that are even in the logarithm of the odds, from 0.1 to 0.996. What is less likely is at the first one.
 pub(super) const SURE: u8 = 63;
 pub(super) fn step(p: f32) -> u8 {
     let p = p.clamp(0.001, 0.999);
     (((p / (1.0 - p)).ln() + 2.2) * 8.0).round().clamp(0.0, SURE as f32) as u8
 }
+/// What each step stands for. The first one is for all that is less likely than the next, [`REFUSED`].
 fn steps() -> &'static [f32; 64] {
     static ALL: OnceLock<[f32; 64]> = OnceLock::new();
-    ALL.get_or_init(|| std::array::from_fn(|step| 1.0 / (1.0 + (2.2 - step as f32 / 8.0).exp())))
+    ALL.get_or_init(|| std::array::from_fn(|step| if step == 0 { REFUSED } else { 1.0 / (1.0 + (2.2 - step as f32 / 8.0).exp()) }))
 }
 pub(super) fn likely(step: u8) -> f32 {
     steps()[(step & SURE) as usize]
@@ -1995,19 +1996,18 @@ impl Hints {
         [(self.0 & 3) as f32, (self.0 >> 2) as f32]
     }
 }
-/// From here on a pair is a relative that the web has. Of less likely ones the rows of the first look have some, that another look may see more in them.
-pub const AKIN: f32 = 0.2;
-/// From here on what the first look believes of a pair teaches laws, families and stems.
-const TEACHES: f32 = 0.15;
-/// Relatives of each word, the likeliest first: their [`Hints`], how many [`step`]s are missing, and the number of the word.
+/// From here on a pair is taken for akin: only these teach laws, families and stems and lead on to further words, and the first look keeps no others. It
+/// knows little and is asked not to trust letters: 98 of a hundred relatives of the sixteen largest languages are believed this much, and 86 of a hundred
+/// of all pairs that it is asked of. What another look has judged stays in the rows however little comes of it, so that nobody asks again. It is one of
+/// the [`steps`].
+pub const AKIN: f32 = 0.148;
+/// What was looked at, the likeliest first: the [`Hints`] of each relative, how many [`step`]s are missing, and the number of the word.
 #[derive(Default)]
 pub struct Rows {
     at: Vec<u32>,
     to: Vec<u32>,
     /// Which piece of the word each of them has too, once [`Rows::mark`] has been there.
     marks: Vec<Piece>,
-    /// From here on a pair counts for [`Rows::of`].
-    least: f32,
 }
 impl Rows {
     /// `all`: pairs as [`Rows::pack`] makes them. Words that more dictionaries have come first among those as likely, and
@@ -2090,7 +2090,7 @@ impl Rows {
         }
         to.truncate(end);
         to.shrink_to_fit();
-        Rows { at: cut, to, marks: vec![], least: knob("count", TEACHES) }
+        Rows { at: cut, to, marks: vec![] }
     }
     pub fn mark(&mut self, t: &Tongue, threads: usize) {
         let l = &t.letters;
@@ -2156,9 +2156,9 @@ impl Rows {
     }
     /// Words and how likely each is akin.
     pub fn of(&self, w: u32) -> impl Iterator<Item = (u32, f32)> + '_ {
-        self.all(w).take_while(|x| x.1 >= self.least)
+        self.all(w).take_while(|x| x.1 >= AKIN)
     }
-    /// The same with those that are not likely.
+    /// The same with those that are none after all.
     pub fn all(&self, w: u32) -> impl Iterator<Item = (u32, f32)> + '_ {
         self.to[self.places(w)].iter().map(|x| (x & (WORDS as u32 - 1), likely(SURE - less(*x) as u8)))
     }
@@ -2244,8 +2244,9 @@ impl Ways {
 pub(super) const ASKED: usize = 16;
 pub(super) const LIKELY: f32 = 0.3;
 pub const NEW: f32 = 0.25;
-/// How likely two words are that no look has found.
+/// How likely two words are that no look has found, and those that one has judged and does not believe in: one of thirty is akin after all.
 pub const UNSEEN: f32 = 0.03;
+pub const REFUSED: f32 = 0.033;
 pub(super) fn has(long: &[u16], short: &[u16]) -> bool {
     long.windows(short.len()).any(|s| s == short)
 }
@@ -2339,7 +2340,7 @@ mod tests {
         let sizes = [0usize, 1, 63, 64, 65, 0, 200, 3];
         let mut at = vec![0u32];
         sizes.iter().for_each(|n| at.push(at[at.len() - 1] + *n as u32));
-        let rows = Rows { to: (0..at[8]).map(|i| (SURE as u32 - i % 60) << ID | i).collect(), at, marks: vec![], least: 0.0 };
+        let rows = Rows { to: (0..at[8]).map(|i| (SURE as u32 - i % 60) << ID | i).collect(), at, marks: vec![] };
         for so in [|i: usize| i % 3 == 0, |i: usize| i % 64 == 63, |i: usize| i % 64 == 0, |i: usize| i > 190, |_: usize| true, |_: usize| false] {
             let count: Vec<AtomicU64> = (0..rows.len().div_ceil(64)).map(|w| AtomicU64::new((0..64).filter(|b| so(w * 64 + b)).fold(0, |x, b| x | 1 << b))).collect();
             for w in 0..8 {

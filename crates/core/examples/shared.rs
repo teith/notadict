@@ -310,7 +310,7 @@ fn heads(cache: &str, flag: &dyn Fn(&str) -> Option<String>) {
     }
     let mut out = flag("--out").map(|o| (BufWriter::new(File::create(format!("{o}.tsv")).unwrap()), BufWriter::new(File::create(format!("{o}.x")).unwrap())));
     let asked: usize = flag("--asked").map_or(3000, |n| n.parse().unwrap());
-    let least: f32 = flag("--least").map_or(0.35, |n| n.parse().unwrap());
+    let least: f32 = flag("--least").map_or(0.0, |n| n.parse().unwrap());
     for lang in &langs {
         let t = Instant::now();
         let web = web::Web::open(Arc::new(File::open(Path::new(cache).join(format!("web-{lang}.web"))).unwrap())).unwrap();
@@ -348,18 +348,18 @@ fn heads(cache: &str, flag: &dyn Fn(&str) -> Option<String>) {
     }
 }
 /// What the trees for third words get of the lists of these words: pairs in `out`.tsv, with what origins add to the odds and the best third word, and
-/// numbers in `out`.x.
+/// numbers in `out`.x. In `out`.row.tsv are the words that the looks have laid beside them, and how likely each is.
 fn ways(cache: &str, words: &str, out: &str) {
     let text = std::fs::read_to_string(words).unwrap();
     let mut asked: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
     text.lines().filter_map(|l| l.split_once('\t')).for_each(|(l, w)| asked.entry(l).or_default().push(w.split('\t').next().unwrap()));
     let own = shared::Trees::own();
-    let (mut names, mut numbers) = (BufWriter::new(File::create(format!("{out}.tsv")).unwrap()), BufWriter::new(File::create(format!("{out}.x")).unwrap()));
+    let [mut names, mut numbers, mut rows] = ["tsv", "x", "row.tsv"].map(|end| BufWriter::new(File::create(format!("{out}.{end}")).unwrap()));
     for (lang, words) in asked {
         let Ok(file) = File::open(format!("{cache}/web-{lang}.web")) else { continue };
         let web = web::Web::open(Arc::new(file)).unwrap();
         let next = AtomicUsize::new(0);
-        let found: Mutex<Vec<(usize, String, Vec<u8>)>> = Mutex::default();
+        let found: Mutex<Vec<(usize, String, Vec<u8>, String)>> = Mutex::default();
         std::thread::scope(|s| {
             for _ in 0..4 {
                 s.spawn(|| loop {
@@ -371,15 +371,18 @@ fn ways(cache: &str, words: &str, out: &str) {
                         n += &format!("{lang}\t{key}\t{c}\t{by:.3}\t{through}\n");
                         way.iter().for_each(|v| x.extend(v.to_le_bytes()));
                     });
-                    found.lock().unwrap().push((i, n, x));
+                    let row = web.number(&key).and_then(|w| web.kin(w)).unwrap_or_default();
+                    let judged = row.into_iter().filter(|r| r.1 >= 0.3).map(|(c, p)| format!("{lang}\t{key}\t{}\t{p:.4}\n", web.word(c).unwrap())).collect();
+                    found.lock().unwrap().push((i, n, x, judged));
                 });
             }
         });
         let mut found = found.into_inner().unwrap();
         found.sort_unstable_by_key(|f| f.0);
-        for (_, n, x) in found {
+        for (_, n, x, judged) in found {
             names.write_all(n.as_bytes()).unwrap();
             numbers.write_all(&x).unwrap();
+            rows.write_all(judged.as_bytes()).unwrap();
         }
     }
 }
