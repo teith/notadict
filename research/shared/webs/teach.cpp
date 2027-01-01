@@ -24,8 +24,8 @@ using namespace std;
 
 /// Languages of one branch share too much to judge one by the other.
 const vector<string> BRANCHES = {"de nl sv da no nb nn is af en gsw nds yi fy lb fo ang", "fr es it pt la oc ca ro gl scn ast an", "ru pl cs sk sl hr sr sh bs mk uk bg be dsb hsb", "fi et hu", "tr az uz kk ky tt tk", "lt lv", "ga gd cy br"};
-/// What sets the two kinds apart: the number of their file, which way each number may go (as many as there are, see `NAMES` in related/heads.rs, `WAYS`
-/// and `SIZE` in related/shared.rs), how many trees and leaves, and how much the pairs of a language weigh together at most.
+/// What sets the two kinds apart: the number of their file, which way each number may go (as many as there are, see `NAMES` in related/heads.rs, `WAYS`,
+/// `SIZE` and `THIRD` in related/shared.rs), how many trees and leaves, and how much the pairs of a language weigh together at most.
 struct Kind {
     int file;
     vector<int> way;
@@ -35,12 +35,13 @@ struct Kind {
 };
 const map<string, Kind> KINDS = {
     {"heads", {9, {0, 1, 1, 1, 0, 0, 0, 0, 1, 1}, 250, 31, 1500}},
-    {"ways", {2, {1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 240, 15, 8000}},
+    {"ways", {2, {1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 240, 15, 8000}},
 };
 /// Pairs of a sheet of few dictionaries weigh this part of the others.
 const double FEW = getenv("FEW") ? atof(getenv("FEW")) : .5;
-/// How many dictionaries there are says nothing any more from here on.
+/// How many dictionaries there are says nothing any more from here on. The two numbers of this stand here among those of the ways.
 const float LARGE = 30;
+const size_t SIZE = 21;
 const array<double, 5> CUTS = {.95, .9, .8, .65, .5};
 
 int main(int n, char** v) {
@@ -79,7 +80,7 @@ int main(int n, char** v) {
     for (size_t i = 0; i < of.size(); i++) {
         float* own = &x[i * k];
         if (heads) start[i] = own[0];
-        else for (size_t f = k - 2; f < k; f++) own[f] = min(own[f], LARGE);
+        else for (size_t f = SIZE; f < SIZE + 2; f++) own[f] = min(own[f], LARGE);
     }
     // 1: akin, 0: strangers, 2: nobody knows.
     vector<uint8_t> y(of.size(), 2);

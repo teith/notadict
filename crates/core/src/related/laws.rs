@@ -10,7 +10,7 @@
 
 use super::{
     family::{mix, sum, Quick, Texts},
-    pieces::{Cut, Pieces},
+    pieces::{Cut, Morph, Pieces},
     shared::{share, Rows, Tongue},
 };
 use std::{
@@ -286,6 +286,10 @@ impl Laws {
     }
     pub fn take<'a>(&self, word: Letters<'a>) -> Taken<'a> {
         Taken { word, parts: self.parts(word), cut: self.pieces.word(word) }
+    }
+    /// See [`Pieces::morphs`].
+    pub fn morphs(&self, word: Letters) -> Vec<Morph> {
+        self.pieces.morphs(word)
     }
     /// How roots change, see [`Laws::changes`], and what the pieces of the words say, see [`Pieces::numbers`].
     pub fn numbers(&self, x: &Taken, y: &Taken) -> [f32; 8] {

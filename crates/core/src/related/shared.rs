@@ -7,6 +7,7 @@
 use super::{
     family::{self, common, grown, is_vowel, mix, sum, turned, weighed, Map, Rules, Texts, Seen, Way, Words, AFTER, BASE, BEFORE, LONG, PART, SHORT},
     laws::{Laws, Taken},
+    pieces::{stretch, Morph},
     radicals::Radicals,
     signs::{guard, Roots},
     stems::Link,
@@ -2171,6 +2172,10 @@ pub const SIZE: [&str; 2] = ["lists", "voices"];
 /// letters both have ("Haus" and "Tür" are both in "Haustür", but not in the same place); then whether the longer word
 /// begins or ends with the other one, which part of the shorter both begin with, how long that is, the [`Hints`], and what [`Laws`] say.
 pub const WAYS: [&str; 21] = ["p1", "best", "second", "sum", "ways", "inside", "over", "begins", "ends", "alike", "short", "voice", "rule", "vowels", "coda", "gain", "scarce", "rest", "own", "first", "last"];
+/// What two words share of the third one that the best way leads through: which part of the shorter stretch and of the longer one that each
+/// is akin to they have in common, and what that has of the pieces of this word, see [`stretch`]. "Schmied" and "Hufschlag" are both
+/// akin to "Huf|schmied", but all that they share there is a splinter, "sch".
+pub const THIRD: [&str; 5] = ["lesser", "larger", "entire", "torn", "splinter"];
 /// The ways from one word to another.
 #[derive(Clone, Copy, Default)]
 pub struct Ways {
@@ -2179,21 +2184,35 @@ pub struct Ways {
     sum: f32,
     many: u32,
     pub(super) by: u32,
-    over: u32,
+    /// The stretches of that word that the two are akin to.
+    stretches: [Piece; 2],
 }
 impl Ways {
     pub fn best(&self) -> f32 {
         self.best
     }
-    /// Through the word `by`, of which both have so many letters in common.
-    pub(super) fn add(&mut self, likely: f32, by: u32, over: impl FnOnce() -> u32) {
+    /// Through the word `by`, and the stretches of it that each of them is akin to.
+    pub(super) fn add(&mut self, likely: f32, by: u32, stretches: [Piece; 2]) {
         if likely > self.best {
-            (self.second, self.best, self.by, self.over) = (self.best, likely, by, over());
+            (self.second, self.best, self.by, self.stretches) = (self.best, likely, by, stretches);
         } else {
             self.second = self.second.max(likely);
         }
         self.sum += likely;
         self.many += (likely >= LIKELY) as u32;
+    }
+    /// How many letters of the third word both have.
+    fn over(&self) -> u32 {
+        self.stretches[0].over(self.stretches[1])
+    }
+    /// [`THIRD`]. `morphs`: the pieces of the third word.
+    pub(super) fn third(&self, morphs: &[Morph]) -> [f32; THIRD.len()] {
+        if self.best <= 0.0 {
+            return [0.0; 5];
+        }
+        let ([a, b], over) = (self.stretches, self.over() as f32);
+        let [whole, torn, splinter] = stretch(morphs, a.from.max(b.from) as usize, (a.from + a.n).min(b.from + b.n) as usize);
+        [over / a.n.min(b.n).max(1) as f32, over / a.n.max(b.n).max(1) as f32, whole, torn, splinter]
     }
     /// [`WAYS`] of the words `x` and `y`. `p`: how likely the two were by themselves, `inside`: in how many of them the third
     /// word is.
@@ -2205,7 +2224,7 @@ impl Ways {
         let [vowels, after, gain, rare, rest, own, first, last] = laws.numbers(one, two);
         let [begins, ends] = [long.starts_with(short), long.ends_with(short)].map(|b| b as u8 as f32);
         let alike = common(x, y) as f32 / least;
-        [p, self.best, self.second, self.sum.min(6.0), self.many.min(10) as f32, inside as f32, self.over as f32, begins, ends, alike, least, voice, rule, vowels, after, gain, rare, rest, own, first, last]
+        [p, self.best, self.second, self.sum.min(6.0), self.many.min(10) as f32, inside as f32, self.over() as f32, begins, ends, alike, least, voice, rule, vowels, after, gain, rare, rest, own, first, last]
     }
 }
 /// So many relatives are asked for theirs, those that are likely enough by themselves; and the best way to new ones.
@@ -2225,7 +2244,7 @@ impl Tongue {
         for (m, p) in rows.of(w).take(ASKED).take_while(|x| x.1 >= LIKELY) {
             let mine = l.piece(l.code(self, m), l.code(self, w));
             for (c, q, piece) in rows.marked(m).filter(|x| x.0 != w && wanted(x.0)) {
-                ways.entry(c as u64).or_default().add(p * q, m, || mine.over(piece));
+                ways.entry(c as u64).or_default().add(p * q, m, [mine, piece]);
             }
         }
     }

@@ -347,7 +347,8 @@ fn heads(cache: &str, flag: &dyn Fn(&str) -> Option<String>) {
         println!("{lang}: {} words, {many} pairs, {:.1?}, {} MB, at most {} MB, the file {} MB", web.len(), t.elapsed(), at >> 20, MOST.load(Ordering::Relaxed) >> 20, web.bytes() >> 20);
     }
 }
-/// What the trees for third words get of the lists of these words: pairs in `out`.tsv, with what origins add to the odds, and numbers in `out`.x.
+/// What the trees for third words get of the lists of these words: pairs in `out`.tsv, with what origins add to the odds and the best third word, and
+/// numbers in `out`.x.
 fn ways(cache: &str, words: &str, out: &str) {
     let text = std::fs::read_to_string(words).unwrap();
     let mut asked: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
@@ -366,8 +367,8 @@ fn ways(cache: &str, words: &str, out: &str) {
                     let Some(word) = words.get(i) else { break };
                     let key = shared::headword(lang, word, &dict_core::fold(word)).into_owned();
                     let (mut n, mut x) = (String::new(), Vec::new());
-                    web.near_told(&key, None, &own[1], None, 0.3, &mut |c, way, by| {
-                        n += &format!("{lang}\t{key}\t{c}\t{by:.3}\n");
+                    web.near_told(&key, None, &own[1], None, 0.3, &mut |c, way, by, through| {
+                        n += &format!("{lang}\t{key}\t{c}\t{by:.3}\t{through}\n");
                         way.iter().for_each(|v| x.extend(v.to_le_bytes()));
                     });
                     found.lock().unwrap().push((i, n, x));

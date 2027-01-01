@@ -37,8 +37,9 @@ use super::{
     laws::{Laws, Like},
     nest::Changes,
     origins::{self, Origins, Side, Told, FAMILIES},
+    pieces::Morph,
     same::Same,
-    shared::{fill, gather, has, likely, lists, put_var, shape, share, skip, step, var, Hints, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, FAMILY, LIKELY, NEW, SIZE, UNSEEN, WAYS},
+    shared::{fill, gather, has, likely, lists, put_var, shape, share, skip, step, var, Hints, Letters, Piece, Rows, Tongue, Trees, Ways, ASKED, FAMILY, LIKELY, NEW, SIZE, THIRD, UNSEEN, WAYS},
     signs::{self, Sign},
     twins::{Goes, Marks},
 };
@@ -368,6 +369,8 @@ struct Relative {
     piece: Piece,
     hints: Hints,
 }
+/// What the trees of a list get of each word: [`WAYS`], [`SIZE`] and [`THIRD`].
+pub const WAY: usize = WAYS.len() + SIZE.len() + THIRD.len();
 /// A relative of a word: how likely it is, its place in the list, and what that place depends on.
 pub struct Near {
     pub word: String,
@@ -928,10 +931,10 @@ impl Web {
     /// Relatives of a folded word in their order. `marks`: how it is written, if that matters, `two`: the trees of the second
     /// look, `three`: those of the order.
     pub fn near(&self, word: &str, marks: Option<Marks>, two: &Trees, three: Option<&Trees>, least: f32) -> Option<Vec<Near>> {
-        self.near_told(word, marks, two, three, least, &mut |_, _, _| {})
+        self.near_told(word, marks, two, three, least, &mut |_, _, _, _| {})
     }
-    /// The same, and `told` hears what the trees get of each word, and what origins add to their odds.
-    pub fn near_told(&self, word: &str, marks: Option<Marks>, two: &Trees, three: Option<&Trees>, least: f32, told: &mut dyn FnMut(&str, &[f32; WAYS.len() + SIZE.len()], f32)) -> Option<Vec<Near>> {
+    /// The same, and `told` hears what the trees get of each word, what origins add to their odds, and through which word the best way leads.
+    pub fn near_told(&self, word: &str, marks: Option<Marks>, two: &Trees, three: Option<&Trees>, least: f32, told: &mut dyn FnMut(&str, &[f32; WAY], f32, &str)) -> Option<Vec<Near>> {
         let w = self.find(word).or_else(|| self.main_of(word))?;
         let mut open = Unpacked::new(self);
         let own = open.text(w)?.clone();
@@ -943,18 +946,22 @@ impl Web {
         row.sort_unstable_by(|(a, x), (b, y)| b.likely.min(sure).total_cmp(&a.likely.min(sure)).then_with(|| better(*x, *y)).then(b.likely.total_cmp(&a.likely)).then(a.word.cmp(&b.word)));
         let mut next: Vec<(u32, f32)> = row.iter().take(ASKED).map(|r| (r.0.word, r.0.likely)).take_while(|r| r.1 >= LIKELY).collect();
         let row: Map<Relative> = row.into_iter().map(|(r, _)| (r.word as u64, r)).collect();
-        let (mut thirds, mut ways) = (Map::<Vec<u16>>::default(), Map::<Ways>::default());
+        // With the pieces of each third word.
+        let (mut thirds, mut ways) = (Map::<(Vec<u16>, Vec<Morph>)>::default(), Map::<Ways>::default());
         // What the trees get of a word, what origins add to their odds, and how likely it is then.
-        let judge = |open: &mut Unpacked, thirds: &Map<Vec<u16>>, c: u32, e: &Ways| {
+        let judge = |open: &mut Unpacked, thirds: &Map<(Vec<u16>, Vec<Morph>)>, c: u32, e: &Ways| {
             let family = open.text(c)?.family;
             let by = open.turned(own.family, family)?;
             let other = open.text(c)?;
             let y: Vec<u16> = other.word.encode_utf16().collect();
             let (before, hints, by) = row.get(&(c as u64)).map_or((UNSEEN, Hints::default(), by[1]), |r| (r.likely, r.hints, by[0]));
-            let inside = thirds.get(&(e.by as u64)).filter(|_| e.best > 0.0).map_or(0, |t| has(&x, t) as u8 + has(&y, t) as u8);
-            let mut way = [0.0; WAYS.len() + SIZE.len()];
-            way[..WAYS.len()].copy_from_slice(&e.numbers(before, inside, hints, &taken, &self.laws.take(&y), &self.laws));
-            way[WAYS.len()..].copy_from_slice(&self.size);
+            let third = thirds.get(&(e.by as u64)).filter(|_| e.best() > 0.0);
+            let inside = third.map_or(0, |(t, _)| has(&x, t) as u8 + has(&y, t) as u8);
+            let mut way = [0.0; WAY];
+            let (ways, rest) = way.split_at_mut(WAYS.len());
+            ways.copy_from_slice(&e.numbers(before, inside, hints, &taken, &self.laws.take(&y), &self.laws));
+            rest[..SIZE.len()].copy_from_slice(&self.size);
+            rest[SIZE.len()..].copy_from_slice(&third.map_or([0.0; THIRD.len()], |t| e.third(&t.1)));
             let odds = two.odds(&way) + by;
             Some((way, by, signs::guard(1.0 / (1.0 + (-odds).exp()), (&x, &own.signs), (&y, &other.signs))))
         };
@@ -967,9 +974,11 @@ impl Web {
                 let (goes, twins) = (self.goes(w, marks, *m), self.twins.get(*m));
                 let on = |c: u32| twins.is_none_or(|of| (0..4).any(|i| goes >> i & 1 != 0 && of.with(Some(i), c) != 0));
                 for c in theirs.iter().filter(|c| c.word != w && on(c.word)) {
-                    ways.entry(c.word as u64).or_default().add(p * c.likely, *m, || mine.over(c.piece));
+                    ways.entry(c.word as u64).or_default().add(p * c.likely, *m, [mine, c.piece]);
                 }
-                thirds.insert(*m as u64, third.encode_utf16().collect());
+                let third: Vec<u16> = third.encode_utf16().collect();
+                let morphs = self.laws.morphs(&third);
+                thirds.insert(*m as u64, (third, morphs));
             }
             if round == ROUNDS {
                 break;
@@ -1000,8 +1009,9 @@ impl Web {
                 continue;
             }
             let (way, by, p) = judge(&mut open, &thirds, c, e)?;
+            let through = if e.best() > 0.0 { open.text(e.by)?.word.clone() } else { String::new() };
             let other = open.text(c)?;
-            told(&other.word, &way, by);
+            told(&other.word, &way, by, &through);
             if p >= least {
                 let y: Vec<u16> = other.word.encode_utf16().collect();
                 let (kind, s) = (kind(&x, &y), shape(&x, &y, own.heard, other.heard));

@@ -38,11 +38,28 @@ pub struct Pieces {
     letters: HashMap<u16, f32>,
     end: f32,
 }
+/// A piece of a word: where it begins and ends, and how rare it is.
+pub type Morph = (usize, usize, f32);
 /// A word with what it costs from its beginning up to each place, and from there on.
 pub struct Cut<'a> {
     word: &'a [u16],
     to: Vec<f32>,
     from: Vec<f32>,
+}
+
+/// What a stretch has of the pieces of a word: how rare the rarest one is that it has whole and the rarest one that it tears, and which
+/// part it has of that. "sch" has no piece of "Huf|schmied", and it tears "schmied".
+pub fn stretch(morphs: &[Morph], from: usize, to: usize) -> [f32; 3] {
+    let mut out = [0.0, 0.0, (from < to) as u8 as f32];
+    for (a, b, rare) in morphs {
+        let has = (*b).min(to).saturating_sub((*a).max(from));
+        if has == b - a {
+            out[0] = rare.max(out[0]);
+        } else if has > 0 && *rare > out[1] {
+            (out[1], out[2]) = (*rare, has as f32 / (b - a) as f32);
+        }
+    }
+    out
 }
 
 /// The hashes of the stretches that begin here, one letter after another.
@@ -194,6 +211,20 @@ impl Pieces {
         }
         Cut { word, to, from }
     }
+    /// The pieces of a word where it is cut the cheapest.
+    pub fn morphs(&self, w: &[u16]) -> Vec<Morph> {
+        /// What sums of the same costs differ by.
+        const SAME: f32 = 1e-3;
+        let Cut { word, to, from } = self.word(w);
+        let mut at = 0;
+        let ends = (1..=word.len()).filter(|i| to[*i] + from[*i] - from[0] < SAME);
+        ends.map(|end| {
+            let many = self.all.get(&hash(&word[at..end])).map_or(1, |p| p.many.max(1));
+            let rare = (self.words - (many as f32).ln()).min((end - at) as f32 * LETTER);
+            (std::mem::replace(&mut at, end), end, rare)
+        })
+        .collect()
+    }
     /// Of the best common piece: how much it tells less what it costs, how rare it is, what the rest of the second word costs and that
     /// of the first, in which part of its places it begins a word, and in which part it ends one.
     pub fn numbers(&self, a: &Cut, b: &Cut) -> [f32; 6] {
@@ -284,10 +315,23 @@ mod tests {
         let (root, start) = (gain("komunista", "antykomunista"), gain("antyk", "antykomunista"));
         assert!(root[0] > start[0] && root[1] > start[1] && root[2] < start[2], "{root:?} {start:?}");
         assert!(gain("antykomunista", "antykatolik")[4] > 0.9);
+        // Words that none of the list is go to pieces.
+        let word = of("neoantykwariat");
+        assert_eq!(p.morphs(&word).iter().map(|m| (m.0, m.1)).collect::<Vec<_>>(), [(0, 3), (3, 7), (7, 14)]);
         assert_eq!(gain("antyk", "bbb"), [NONE, 0.0, 0.0, 0.0, -1.0, -1.0]);
         let read = Pieces::read(&p.write()).unwrap();
         assert_eq!(read.numbers(&read.word(&of("antyk")), &read.word(&of("antykomunista"))), start);
         assert_eq!(read.all, p.all);
         assert_eq!(Pieces::read(&Pieces::default().write()).unwrap(), Pieces::default());
+    }
+
+    #[test]
+    fn a_splinter_is_told_from_a_piece() {
+        // "Huf|schmied"
+        let morphs = [(0, 3, 6.0), (3, 10, 8.0)];
+        assert_eq!(stretch(&morphs, 0, 10), [8.0, 0.0, 1.0]);
+        assert_eq!(stretch(&morphs, 3, 6), [0.0, 8.0, 3.0 / 7.0]);
+        assert_eq!(stretch(&morphs, 0, 6), [6.0, 8.0, 3.0 / 7.0]);
+        assert_eq!(stretch(&morphs, 4, 4), [0.0; 3]);
     }
 }
