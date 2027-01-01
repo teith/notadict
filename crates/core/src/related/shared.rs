@@ -2005,6 +2005,8 @@ pub struct Rows {
     to: Vec<u32>,
     /// Which piece of the word each of them has too, once [`Rows::mark`] has been there.
     marks: Vec<Piece>,
+    /// From here on a pair counts for [`Rows::of`].
+    least: f32,
 }
 impl Rows {
     /// `all`: pairs as [`Rows::pack`] makes them. Words that more dictionaries have come first among those as likely, and
@@ -2087,7 +2089,7 @@ impl Rows {
         }
         to.truncate(end);
         to.shrink_to_fit();
-        Rows { at: cut, to, marks: vec![] }
+        Rows { at: cut, to, marks: vec![], least: knob("count", AKIN) }
     }
     pub fn mark(&mut self, t: &Tongue, threads: usize) {
         let l = &t.letters;
@@ -2153,7 +2155,7 @@ impl Rows {
     }
     /// Words and how likely each is akin.
     pub fn of(&self, w: u32) -> impl Iterator<Item = (u32, f32)> + '_ {
-        self.all(w).take_while(|x| x.1 >= AKIN)
+        self.all(w).take_while(|x| x.1 >= self.least)
     }
     /// The same with those that are not likely.
     pub fn all(&self, w: u32) -> impl Iterator<Item = (u32, f32)> + '_ {
@@ -2336,7 +2338,7 @@ mod tests {
         let sizes = [0usize, 1, 63, 64, 65, 0, 200, 3];
         let mut at = vec![0u32];
         sizes.iter().for_each(|n| at.push(at[at.len() - 1] + *n as u32));
-        let rows = Rows { to: (0..at[8]).map(|i| (SURE as u32 - i % 60) << ID | i).collect(), at, marks: vec![] };
+        let rows = Rows { to: (0..at[8]).map(|i| (SURE as u32 - i % 60) << ID | i).collect(), at, marks: vec![], least: 0.0 };
         for so in [|i: usize| i % 3 == 0, |i: usize| i % 64 == 63, |i: usize| i % 64 == 0, |i: usize| i > 190, |_: usize| true, |_: usize| false] {
             let count: Vec<AtomicU64> = (0..rows.len().div_ceil(64)).map(|w| AtomicU64::new((0..64).filter(|b| so(w * 64 + b)).fold(0, |x, b| x | 1 << b))).collect();
             for w in 0..8 {
