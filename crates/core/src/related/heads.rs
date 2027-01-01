@@ -5,6 +5,10 @@
 //! "kurzmachen" is made of "machen", so the one cannot be more likely than the other. Whoever wants to know whether two families are akin looks at
 //! those words of theirs that are known best.
 //!
+//! Such a witness may know no more than that the letters go together, as "Docker" and "Dockendorf" do for "Dock" and "Dockendorf". So this is also where
+//! it is settled how sure the web may be at all. It was taught where the origins of both words are known, and is right less often where they are not:
+//! names, rare words and words made of others. The trees of this stage are taught by such pairs too, that somebody has judged.
+//!
 //! [`Heads::numbers`] are what trees get to know of it. See docs/SHARED.md for what that is worth and what was tried and left out.
 
 use super::{
@@ -29,29 +33,39 @@ const BLOCKS: usize = 1024;
 /// The logarithm of the odds of a word and itself.
 const WHOLE: f32 = 6.0;
 
-/// What the trees get, all but the ones that say so as the logarithm of the odds that two words are akin: the two themselves | the better known one and
-/// the best known word of the other family | the best known one of its own family and the lesser known word | the best known ones of both | how
-/// surely each of these belongs to its word, and how much better known it is, as a logarithm | all words that speak for the two families, each with each,
-/// in the mean and the best.
+/// What the trees get. First what others say, all but the ones that say so as the logarithm of the odds that two words are akin: the two themselves |
+/// the better known one and the best known word of the other family | the best known one of its own family and the lesser known word | the best known
+/// ones of both | how surely each of these belongs to its word, and how much better known it is, as a logarithm | all words that speak for the two
+/// families, each with each, in the mean and the best | how many such pairs there are.
 ///
-/// How many dictionaries have a word is not among them, nor how many relatives it has. Trees that know it are worse in languages that they have
-/// not seen.
-pub const NAMES: [&str; NUMBERS] = ["p", "lesser", "better", "heads", "slesser", "sbetter", "rlesser", "rbetter", "mean", "best"];
-pub const NUMBERS: usize = 10;
+/// Then what the two are like themselves, the better known one first: how many speak for them and how usual the change between them is ([`Hints`]) | how
+/// many letters go together and how many each has | how many words either was looked at together with, and how many of these surely are its relatives.
+///
+/// How many dictionaries have a word is not among them. Trees that know it are worse in languages that they have not seen.
+///
+/// [`Hints`]: super::shared::Hints
+pub const NAMES: [&str; NUMBERS] =
+    ["p", "lesser", "better", "heads", "slesser", "sbetter", "rlesser", "rbetter", "mean", "best", "others", "voice", "rule", "piece", "long1", "long2", "row1", "row2", "sure1", "sure2"];
+pub const NUMBERS: usize = 20;
+/// The lower bits of a byte have a [`step`], and the two above them one half of the [`Hints`] of a pair.
+///
+/// [`Hints`]: super::shared::Hints
+const STEPS: u8 = 63;
 
 /// All rows of a web, and which words are known best.
 pub struct Heads {
     at: Vec<u32>,
     word: Vec<u32>,
+    /// How likely each relative is, and above that how many speak for it.
     steps: Vec<u8>,
     /// Which piece of the word each relative goes with: where it begins and how long it is.
     pieces: Vec<[u8; 2]>,
-    /// How many dictionaries have each word.
-    books: Vec<u8>,
+    /// How many dictionaries have each word, and how many letters it has.
+    sizes: Vec<[u8; 2]>,
     /// Places of the sure relatives of each word, the best known ones first.
     first: Vec<u32>,
     near: Vec<u32>,
-    /// How likely two words are when that is settled.
+    /// How likely two words are when that is settled, and above that how usual the change between them is.
     now: Vec<AtomicU8>,
 }
 /// Room for one thread.
@@ -66,33 +80,43 @@ fn over(a: [u8; 2], b: [u8; 2]) -> u16 {
 }
 impl Heads {
     pub fn read(web: &Web, threads: usize) -> Option<Heads> {
-        let books = web.known(threads)?;
+        let sizes = web.sizes(threads)?;
         // All of these are large, so they get no more room than they need, and only a few blocks at a time wait to be put into them.
-        let (words, all) = (books.len(), web.pairs(threads)?);
-        let mut h = Heads { at: Vec::with_capacity(words + 1), word: Vec::with_capacity(all), steps: Vec::with_capacity(all), pieces: Vec::with_capacity(all), books, first: vec![], near: vec![], now: vec![] };
+        let (words, all) = (sizes.len(), web.pairs(threads)?);
+        let mut h = Heads { at: Vec::with_capacity(words + 1), word: Vec::with_capacity(all), steps: Vec::with_capacity(all), pieces: Vec::with_capacity(all), sizes, first: vec![], near: vec![], now: Vec::with_capacity(all) };
         h.at.push(0);
         for from in (0..web.blocks()).step_by(BLOCKS) {
             for p in web.some_parts(from..(from + BLOCKS).min(web.blocks()), threads, |part| part)? {
                 let before = h.word.len() as u32;
                 h.at.extend(p.ends.iter().map(|e| before + e));
                 h.word.extend(p.all.iter().map(|x| x.0));
-                h.steps.extend(p.all.iter().map(|x| x.1));
+                h.steps.extend(p.all.iter().zip(&p.hints).map(|(x, h)| x.1 | h << 6));
+                h.now.extend(p.all.iter().zip(&p.hints).map(|(x, h)| AtomicU8::new(x.1 | h >> 2 << 6)));
                 h.pieces.extend(p.pieces);
             }
         }
-        let (first, near) = lists(threads, h.books.len(), Vec::<u32>::new, |all, w, out| {
+        let (first, near) = lists(threads, h.sizes.len(), Vec::<u32>::new, |all, w, out| {
             all.clear();
-            all.extend(h.places(w as u32).filter(|i| likely(h.steps[*i]) >= SURE).map(|i| i as u32));
-            let word = |i: u32| h.word[i as usize] as usize;
-            all.sort_unstable_by(|a, b| h.books[word(*b)].cmp(&h.books[word(*a)]).then(h.steps[*b as usize].cmp(&h.steps[*a as usize])).then(a.cmp(b)));
+            all.extend(h.places(w as u32).filter(|i| h.likely(*i) >= SURE).map(|i| i as u32));
+            let (books, step) = (|i: u32| h.books(h.word[i as usize]), |i: u32| h.steps[i as usize] & STEPS);
+            all.sort_unstable_by(|a, b| books(*b).cmp(&books(*a)).then(step(*b).cmp(&step(*a))).then(a.cmp(b)));
             out.extend(all.iter().take(KEPT));
         });
         (h.first, h.near) = (first, near);
-        h.now = h.steps.iter().map(|s| AtomicU8::new(*s)).collect();
         Some(h)
+    }
+    fn books(&self, w: u32) -> u8 {
+        self.sizes[w as usize][0]
+    }
+    /// How likely the relative at a place is.
+    fn likely(&self, place: usize) -> f32 {
+        likely(self.steps[place] & STEPS)
     }
     fn places(&self, w: u32) -> Range<usize> {
         self.at[w as usize] as usize..self.at[w as usize + 1] as usize
+    }
+    fn sure(&self, w: u32) -> Range<usize> {
+        self.first[w as usize] as usize..self.first[w as usize + 1] as usize
     }
     fn place(&self, a: u32, b: u32) -> Option<usize> {
         let own = self.places(a);
@@ -103,10 +127,10 @@ impl Heads {
         if a == b {
             return Some(1.0);
         }
-        self.place(a, b).or_else(|| self.place(b, a)).map(|i| likely(self.steps[i]))
+        self.place(a, b).or_else(|| self.place(b, a)).map(|i| self.likely(i))
     }
     fn known(&self, w: u32) -> f32 {
-        (self.books[w as usize] as f32).max(1.0)
+        (self.books(w) as f32).max(1.0)
     }
     /// The best known words of the family of `w`, as far as they go with the piece that it has in common with the other one, and are nearer to it than to
     /// that. It is one of them itself where nothing better is known.
@@ -114,14 +138,14 @@ impl Heads {
         out.clear();
         let piece = self.place(w, other).map(|i| self.pieces[i]);
         let mut own = false;
-        for i in &self.near[self.first[w as usize] as usize..self.first[w as usize + 1] as usize] {
+        for i in &self.near[self.sure(w)] {
             let (i, m) = (*i as usize, self.word[*i as usize]);
-            if !own && self.books[m as usize] <= self.books[w as usize] {
+            if !own && self.books(m) <= self.books(w) {
                 own = true;
                 out.push(w);
             }
             let goes = || piece.is_none_or(|p| over(self.pieces[i], p) as f32 >= OVER * p[1] as f32);
-            let nearer = || self.found(m, other).unwrap_or(0.0) < likely(self.steps[i]);
+            let nearer = || self.found(m, other).unwrap_or(0.0) < self.likely(i);
             if m != other && goes() && nearer() {
                 out.push(m);
             }
@@ -141,54 +165,82 @@ impl Heads {
         self.family(c, w, &mut room[1]);
         room
     }
-    /// What is known of two words, or nothing if nobody else speaks for them. `p`: how likely they are akin by themselves.
-    pub fn numbers(&self, w: u32, c: u32, p: f32, room: &mut Room) -> Option<[f32; NUMBERS]> {
+    /// What is known of two words, one of which has the other at this place. What others would say stays as likely as the two are themselves where nobody does.
+    pub fn numbers(&self, w: u32, place: usize, room: &mut Room) -> [f32; NUMBERS] {
         // The one that is known better first.
-        let (a, b) = if (self.books[w as usize], c) >= (self.books[c as usize], w) { (w, c) } else { (c, w) };
+        let c = self.word[place];
+        let (a, b) = if (self.books(w), c) >= (self.books(c), w) { (w, c) } else { (c, w) };
         let [one, two] = room;
         self.family(a, b, one);
         self.family(b, a, two);
-        let own = odds(p);
+        let own = odds(self.likely(place));
         let (first, second) = (one[0], two[0]);
         let [lesser, better, heads] = [(a, second), (first, b), (first, second)].map(|(x, y)| Some((x, y)).filter(|p| *p != (a, b)).and_then(|_| self.found(x, y)).map(odds));
-        let (mut sum, mut all, mut best) = (0.0, 0.0, f32::MIN);
+        let (mut sum, mut all, mut best, mut others) = (0.0, 0.0, f32::MIN, 0.0);
         for i in &*one {
             for j in two.iter().filter(|j| (*i, **j) != (a, b)) {
                 let Some(o) = self.found(*i, *j).map(odds) else { continue };
                 let weight = self.known(*i) * self.known(*j);
-                (sum, all, best) = (sum + weight * o, all + weight, best.max(o));
+                (sum, all, best, others) = (sum + weight * o, all + weight, best.max(o), others + 1.0);
             }
         }
-        if all == 0.0 && lesser.or(better).or(heads).is_none() {
-            return None;
-        }
-        let (mean, best) = if all > 0.0 { (sum / all, best) } else { (own, own) };
+        let (mean, best) = if others > 0.0 { (sum / all, best) } else { (own, own) };
         let whole = |x: u32, y: u32| self.found(x, y).map_or(WHOLE, odds);
         let more = |x: u32, than: u32| (self.known(x) / self.known(than)).ln();
-        Some([own, lesser.unwrap_or(own), better.unwrap_or(own), heads.or(lesser).or(better).unwrap_or(own), whole(b, second), whole(a, first), more(second, b), more(first, a), mean, best])
+        let [voice, rule] = [self.steps[place], self.now[place].load(Relaxed)].map(|x| (x >> 6) as f32);
+        let [long, rows, sure] = [[a, b].map(|x| self.sizes[x as usize][1] as f32), [a, b].map(|x| self.places(x).len() as f32), [a, b].map(|x| self.sure(x).len() as f32)];
+        [
+            own,
+            lesser.unwrap_or(own),
+            better.unwrap_or(own),
+            heads.or(lesser).or(better).unwrap_or(own),
+            whole(b, second),
+            whole(a, first),
+            more(second, b),
+            more(first, a),
+            mean,
+            best,
+            others,
+            voice,
+            rule,
+            self.pieces[place][1] as f32,
+            long[0],
+            long[1],
+            rows[0],
+            rows[1],
+            sure[0],
+            sure[1],
+        ]
+    }
+    /// The place of a relative in the row of a word, or the other way round.
+    pub fn pair(&self, w: u32, c: u32) -> Option<(u32, usize)> {
+        self.place(w, c).map(|i| (w, i)).or_else(|| self.place(c, w).map(|i| (c, i)))
+    }
+    /// The relatives of a word with their places.
+    pub fn row(&self, w: u32) -> impl Iterator<Item = (u32, usize)> + '_ {
+        self.places(w).map(|i| (self.word[i], i))
     }
     /// Settles it for the relatives of some words. What two words have in their rows together is done for both when the first of them has its turn, so the
     /// words have to be gone through in their order.
     pub fn settle(&self, words: Range<usize>, trees: &Trees, threads: usize) {
         share(threads, words.len(), 64, Room::default, |room, i| {
             let w = (words.start + i) as u32;
-            for i in self.places(w) {
-                let c = self.word[i];
+            for (c, i) in self.row(w) {
                 let other = self.place(c, w);
                 if c < w && other.is_some() {
                     continue;
                 }
-                if let Some(x) = self.numbers(w, c, likely(self.steps[i]), room) {
-                    let now = step(1.0 / (1.0 + (-x[0] - trees.odds(&x)).exp()));
-                    self.now[i].store(now, Relaxed);
-                    let _ = other.map(|i| self.now[i].store(now, Relaxed));
+                let x = self.numbers(w, i, room);
+                let now = step(1.0 / (1.0 + (-x[0] - trees.odds(&x)).exp()));
+                for place in [Some(i), other].into_iter().flatten() {
+                    self.now[place].store(self.now[place].load(Relaxed) & !STEPS | now, Relaxed);
                 }
             }
         });
     }
     /// How likely two words are akin as it is settled.
     pub fn settled(&self, w: u32, c: u32) -> Option<f32> {
-        self.place(w, c).map(|i| likely(self.now[i].load(Relaxed)))
+        self.place(w, c).map(|i| likely(self.now[i].load(Relaxed) & STEPS))
     }
     /// How many relatives all words have together.
     pub fn len(&self) -> usize {
@@ -199,7 +251,7 @@ impl Heads {
     }
     /// How much memory it takes.
     pub fn bytes(&self) -> usize {
-        4 * (self.at.len() + self.first.len() + self.near.len() + self.word.len()) + 4 * self.word.len() + self.books.len()
+        4 * (self.at.len() + self.first.len() + self.near.len() + self.word.len()) + 4 * self.word.len() + 2 * self.sizes.len()
     }
 }
 
@@ -223,15 +275,20 @@ mod tests {
         let named = |of: Vec<u32>| of.into_iter().map(|w| web.word(w).unwrap()).collect::<Vec<_>>();
         let [one, other] = heads.families(id("kurzmachen"), id("machete")).map(named);
         assert_eq!((one, other), (["machen", "aufmachen", "kurzmachen"].map(String::from).to_vec(), vec!["machete".to_string()]));
-        let x = heads.numbers(id("kurzmachen"), id("machete"), 0.95, &mut Room::default()).unwrap();
+        let numbers = |h: &Heads, w: u32, c: u32| h.pair(w, c).map(|(w, place)| h.numbers(w, place, &mut Room::default())).unwrap();
+        let x = numbers(&heads, id("kurzmachen"), id("machete"));
         // The same from the other side, and what the trees get says that the main word is hardly akin.
-        assert_eq!(Some(x), heads.numbers(id("machete"), id("kurzmachen"), 0.95, &mut Room::default()));
+        assert_eq!(x, numbers(&heads, id("machete"), id("kurzmachen")));
         let of = |name: &str| x[NAMES.iter().position(|n| *n == name).unwrap()];
-        assert!((of("p") - odds(0.95)).abs() < 1e-6 && (of("lesser") - odds(0.3)).abs() < 0.1 && of("heads") == of("lesser") && of("mean") == of("lesser"), "{x:?}");
+        let near = |a: f32, b: f32| (a - b).abs() < 0.1;
+        assert!(near(of("p"), odds(0.95)) && near(of("lesser"), odds(0.3)) && of("heads") == of("lesser") && of("mean") == of("lesser"), "{x:?}");
         assert!((of("rlesser") - 9f32.ln()).abs() < 1e-6 && of("rbetter") == 0.0 && of("slesser") > 4.0 && of("sbetter") == WHOLE);
+        // "Machete" is known better, and was looked at together with three words, of which the web believes in one. In the three of the other it believes.
+        assert_eq!(["others", "long1", "long2", "row1", "row2", "sure1", "sure2"].map(of), [1.0, 7.0, 10.0, 3.0, 3.0, 1.0, 3.0]);
         // Of two words that are known best themselves nobody else says anything if they were never seen together with others.
-        let alone = small_known(&[("abc", 3), ("abd", 2)], &[("abc", "abd", 0.9)]);
-        assert_eq!(Heads::read(&alone, 1).unwrap().numbers(0, 1, 0.9, &mut Room::default()), None);
+        let alone = Heads::read(&small_known(&[("abc", 3), ("abd", 2)], &[("abc", "abd", 0.9)]), 1).unwrap();
+        let x = numbers(&alone, 0, 1);
+        assert!(x[1..4].iter().chain(&x[8..10]).all(|o| *o == x[0]) && x[10] == 0.0, "{x:?}");
     }
 
     #[test]

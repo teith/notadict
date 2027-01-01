@@ -270,7 +270,7 @@ fn main() {
         ["heads", cache] => heads(cache, &flag),
         ["ways", cache, words, out] => {
             knobs(&flag);
-            ways(cache, words, out)
+            ways(cache, words, out, flag("--pairs").map(|f| judged(&f)).unwrap_or_default())
         }
         ["headsof", file, word, ..] => {
             let web = web::Web::open(Arc::new(File::open(file).unwrap())).unwrap();
@@ -280,8 +280,12 @@ fn main() {
             let trees = flag("--trees").map(|f| shared::Trees::read(&std::fs::read_to_string(f).unwrap()).unwrap());
             for o in &rest[3..] {
                 let c = web.number(o).unwrap();
-                let p = web.kin(w).unwrap().into_iter().find(|x| x.0 == c).map_or(0.0, |x| x.1);
-                let x = heads.numbers(w, c, p, &mut Default::default()).unwrap_or_default();
+                let Some((a, place)) = heads.pair(w, c) else {
+                    println!("{word} {o}: no look has laid them beside each other");
+                    continue;
+                };
+                let x = heads.numbers(a, place, &mut Default::default());
+                let p = 1.0 / (1.0 + (-x[0]).exp());
                 let [one, two] = heads.families(w, c).map(|f| f.iter().map(|m| format!("{}({})", web.word(*m).unwrap(), web.books(*m).unwrap())).collect::<Vec<_>>().join(" "));
                 println!("{word} {o}: {p:.3} -> {:.3} | {}\n    {one} | {two}", trees.as_ref().map_or(0.0, |t| 1.0 / (1.0 + (-x[0] - t.odds(&x)).exp())), related::heads::NAMES.iter().zip(x).map(|(n, x)| format!("{n} {x:.1}")).collect::<Vec<_>>().join(", "));
             }
@@ -298,7 +302,17 @@ fn main() {
     }
 }
 
-/// What the best known words of two families say of them: numbers of the rows of so many words of each language, or webs as trees judge them.
+/// Pairs that somebody has judged by eye, lines of a language, two words, and 1 if these are akin and 0 if not, for each language.
+fn judged(file: &str) -> std::collections::BTreeMap<String, Vec<[String; 3]>> {
+    let mut all: std::collections::BTreeMap<String, Vec<[String; 3]>> = Default::default();
+    for l in std::fs::read_to_string(file).unwrap().lines() {
+        let r: Vec<&str> = l.split('\t').collect();
+        all.entry(r[0].into()).or_default().push([r[1], r[2], r[3]].map(String::from));
+    }
+    all
+}
+/// What the best known words of two families say of them: numbers of the rows of so many words of each language, and of pairs that somebody has judged
+/// by eye, or webs as trees judge them.
 fn heads(cache: &str, flag: &dyn Fn(&str) -> Option<String>) {
     let threads = 4;
     knobs(flag);
@@ -308,28 +322,37 @@ fn heads(cache: &str, flag: &dyn Fn(&str) -> Option<String>) {
     if let Some(only) = flag("--langs") {
         langs.retain(|l| only.split(',').any(|o| o == l));
     }
-    let mut out = flag("--out").map(|o| (BufWriter::new(File::create(format!("{o}.tsv")).unwrap()), BufWriter::new(File::create(format!("{o}.x")).unwrap())));
+    let sheet = |o: String| [".tsv", ".x"].map(|end| BufWriter::new(File::create(o.clone() + end).unwrap()));
+    let mut out = flag("--out").map(sheet);
+    let (eye, mut seen) = (flag("--pairs").map(|f| judged(&f)).unwrap_or_default(), flag("--pairs").and_then(|_| flag("--out")).map(|o| sheet(o + ".eye")));
     let asked: usize = flag("--asked").map_or(3000, |n| n.parse().unwrap());
-    let least: f32 = flag("--least").map_or(0.0, |n| n.parse().unwrap());
     for lang in &langs {
         let t = Instant::now();
         let web = web::Web::open(Arc::new(File::open(Path::new(cache).join(format!("web-{lang}.web"))).unwrap())).unwrap();
         let heads = related::heads::Heads::read(&web, threads).unwrap();
-        if let Some((names, numbers)) = &mut out {
+        let mut room = Default::default();
+        if let Some([names, numbers]) = &mut out {
             let books = web.known(threads).unwrap();
             let mut all: Vec<u32> = (0..web.len() as u32).collect();
             all.sort_by_key(|w| std::cmp::Reverse(books[*w as usize]));
             // Half of them are such as readers look up.
             let (often, rare) = all.split_at(all.len() / 8);
             let some = |of: &[u32], n: usize| (0..n.min(of.len())).map(|k| of[k * of.len() / n.min(of.len())]).collect::<Vec<_>>();
-            let (words, mut room) = (web.words(threads).unwrap(), Default::default());
+            let words = web.words(threads).unwrap();
             let name = |w: u32| shared::plain_text(&String::from_utf16_lossy(words.get(w as usize)));
             for w in [some(often, asked / 2), some(rare, asked - asked / 2)].concat() {
-                for (c, p) in web.kin(w).unwrap().into_iter().filter(|r| r.1 >= least) {
-                    let Some(x) = heads.numbers(w, c, p, &mut room) else { continue };
-                    writeln!(names, "{lang}\t{}\t{}\t{p:.4}", name(w), name(c)).unwrap();
-                    x.iter().for_each(|x| numbers.write_all(&x.to_le_bytes()).unwrap());
+                for (c, place) in heads.row(w) {
+                    writeln!(names, "{lang}\t{}\t{}", name(w), name(c)).unwrap();
+                    heads.numbers(w, place, &mut room).iter().for_each(|x| numbers.write_all(&x.to_le_bytes()).unwrap());
                 }
+            }
+        }
+        if let Some([names, numbers]) = &mut seen {
+            let key = |w: &str| web.number(&shared::headword(lang, w, &dict_core::fold(w)));
+            for [a, b, akin] in eye.get(lang).into_iter().flatten() {
+                let Some((w, place)) = key(a).zip(key(b)).and_then(|(a, b)| heads.pair(a, b)) else { continue };
+                writeln!(names, "{lang}\t{a}\t{b}\t{akin}").unwrap();
+                heads.numbers(w, place, &mut room).iter().for_each(|x| numbers.write_all(&x.to_le_bytes()).unwrap());
             }
         }
         let (many, at);
@@ -349,15 +372,29 @@ fn heads(cache: &str, flag: &dyn Fn(&str) -> Option<String>) {
 }
 /// What the trees for third words get of the lists of these words: pairs in `out`.tsv, with what origins add to the odds and the best third word, and
 /// numbers in `out`.x. In `out`.row.tsv are the words that the looks have laid beside them, and how likely each is.
-fn ways(cache: &str, words: &str, out: &str) {
+fn ways(cache: &str, words: &str, out: &str, eye: std::collections::BTreeMap<String, Vec<[String; 3]>>) {
     let text = std::fs::read_to_string(words).unwrap();
     let mut asked: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
     text.lines().filter_map(|l| l.split_once('\t')).for_each(|(l, w)| asked.entry(l).or_default().push(w.split('\t').next().unwrap()));
     let own = shared::Trees::own();
-    let [mut names, mut numbers, mut rows] = ["tsv", "x", "row.tsv"].map(|end| BufWriter::new(File::create(format!("{out}.{end}")).unwrap()));
-    for (lang, words) in asked {
+    let [mut names, mut numbers, mut rows, mut seen, mut theirs] = ["tsv", "x", "row.tsv", "eye.tsv", "eye.x"].map(|end| BufWriter::new(File::create(format!("{out}.{end}")).unwrap()));
+    let langs: std::collections::BTreeSet<&str> = asked.keys().copied().chain(eye.keys().map(|l| &l[..])).collect();
+    for lang in langs {
         let Ok(file) = File::open(format!("{cache}/web-{lang}.web")) else { continue };
         let web = web::Web::open(Arc::new(file)).unwrap();
+        let key = |word: &str| shared::headword(lang, word, &dict_core::fold(word)).into_owned();
+        // What only third words lead to, each with its numbers.
+        let led = |key: &str, told: &mut dyn FnMut(&str, &[f32], f32, &str)| _ = web.near_told(key, None, &own[1], None, 0.3, &mut |c, way, by, through| told(c, way, by, through));
+        for [a, b, akin] in eye.get(lang).into_iter().flatten() {
+            let b = key(b);
+            led(&key(a), &mut |c, way, by, _| {
+                if c == b {
+                    writeln!(seen, "{lang}\t{a}\t{b}\t{by:.3}\t{akin}").unwrap();
+                    way.iter().for_each(|v| theirs.write_all(&v.to_le_bytes()).unwrap());
+                }
+            });
+        }
+        let words = asked.get(lang).map_or(&[][..], |w| w);
         let next = AtomicUsize::new(0);
         let found: Mutex<Vec<(usize, String, Vec<u8>, String)>> = Mutex::default();
         std::thread::scope(|s| {
@@ -365,13 +402,13 @@ fn ways(cache: &str, words: &str, out: &str) {
                 s.spawn(|| loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(word) = words.get(i) else { break };
-                    let key = shared::headword(lang, word, &dict_core::fold(word)).into_owned();
+                    let key = key(word);
                     // A form has the relatives of its word.
                     if web.is_form(&key) {
                         continue;
                     }
                     let (mut n, mut x) = (String::new(), Vec::new());
-                    web.near_told(&key, None, &own[1], None, 0.3, &mut |c, way, by, through| {
+                    led(&key, &mut |c, way, by, through| {
                         n += &format!("{lang}\t{key}\t{c}\t{by:.3}\t{through}\n");
                         way.iter().for_each(|v| x.extend(v.to_le_bytes()));
                     });

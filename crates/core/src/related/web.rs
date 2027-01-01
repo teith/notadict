@@ -453,8 +453,8 @@ const POP: usize = 10;
 const VOP: usize = 11;
 /// So much less each further relative of a kind counts in the order.
 const AGAIN: f32 = 0.85;
-/// From here on one relative of eighty is a stranger.
-pub const SURE: f32 = 0.95;
+/// From here on a word stands in the list of relatives: one of 25 is a stranger, be its origins written anywhere or not.
+pub const SURE: f32 = 0.9;
 /// The word is in it ("abfliegen" at "fliegen"), its beginning is ("flieger"), it is in the word, or it has another form of
 /// the root ("Flug"). German verbs have dozens of the first kind, and these would fill the front of the list.
 fn kind(word: &[u16], other: &[u16]) -> usize {
@@ -502,6 +502,8 @@ pub struct Part {
     pub all: Vec<(u32, u8)>,
     /// Which piece of the word each relative goes with: where it begins and how long it is.
     pub pieces: Vec<[u8; 2]>,
+    /// The [`Hints`] of each.
+    pub hints: Vec<u8>,
 }
 impl Part {
     /// Each word with its relatives and their places among all.
@@ -813,8 +815,12 @@ impl Web {
     }
     /// How many dictionaries have each of its words.
     pub fn known(&self, threads: usize) -> Option<Vec<u8>> {
-        let all = in_order(threads, 0..self.blocks(), |b| Some(self.texts(b)?.iter().map(|t| (t.heard[0] * self.size[0]).round() as u8).collect::<Vec<_>>()))?;
-        Some(all.concat())
+        Some(self.sizes(threads)?.into_iter().map(|s| s[0]).collect())
+    }
+    /// The same, and how many letters each word has.
+    pub fn sizes(&self, threads: usize) -> Option<Vec<[u8; 2]>> {
+        let size = |t: &Text| [(t.heard[0] * self.size[0]).round() as u8, t.word.encode_utf16().count().min(255) as u8];
+        Some(in_order(threads, 0..self.blocks(), |b| Some(self.texts(b)?.iter().map(size).collect::<Vec<_>>()))?.concat())
     }
     /// How many blocks its rows are in.
     pub fn blocks(&self) -> usize {
@@ -841,7 +847,7 @@ impl Web {
     /// All rows of an unpacked block.
     fn part(&self, data: &[u8], block: usize) -> Option<Part> {
         let (mut rest, words) = (data, self.count(block));
-        let mut part = Part { first: (block * BLOCK) as u32, ends: Vec::with_capacity(words), all: vec![], pieces: vec![] };
+        let mut part = Part { first: (block * BLOCK) as u32, ends: Vec::with_capacity(words), all: vec![], pieces: vec![], hints: vec![] };
         let mut all = 0;
         for _ in 0..words {
             all += var(&mut rest)?;
@@ -860,6 +866,7 @@ impl Web {
         }
         let n = all as usize;
         part.pieces = (0..n).map(|i| [steps[n + i], steps[2 * n + i]]).collect();
+        part.hints = steps[3 * n..4 * n].to_vec();
         Some(part)
     }
     /// Some blocks of the rows once more, with something else as how likely two words are akin. `start`: what each thread needs for `f`.

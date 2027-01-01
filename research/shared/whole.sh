@@ -9,7 +9,8 @@
 #   judge     the lists as a reader sees them for the words of $ASKED (lines of a language and a word) and the pairs of ../textbook, judged by origins
 # What is there already is not made again. Everything stays in $W/<name>, and the webs in $W/cache-own/full; those that were there before are moved to
 # $W/<name>/before. $W/src is the source that gets the trees, $W/own-full has the dictionaries. $GOLD: the packs of ../origins. $LEAVE: names of
-# dictionaries that nobody learns from, $OFF: ids of those that the webs do without: the one that the judge is made of. $W/<name>/usual.tsv.gz has to be
+# dictionaries that nobody learns from, $OFF: ids of those that the webs do without: the one that the judge is made of. $MORE: a file with more pairs
+# judged by eye for the last two stages, lines of a language, two words and 1 or 0, beside those of ../eye. $W/<name>/usual.tsv.gz has to be
 # there: lines of a language and a word, the usual words of each language, the most usual ones first.
 set -u
 W=${W:-/Users/art42/work/notadict-shared}
