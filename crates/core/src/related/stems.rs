@@ -31,9 +31,9 @@ pub fn links(words: usize, led: &[(u32, u32)]) -> Pairs<Link> {
     }))
 }
 
-/// From here on a form speaks for a relative, and from here on it finds one.
+/// From here on a form leads to what it is akin to, and from here on it counts as one of several that do.
 const LIKELY: f32 = 0.3;
-pub const FOUND: f32 = 0.5;
+const SEVERAL: f32 = 0.5;
 /// So many stems of a word are laid beside others.
 const MANY: usize = 6;
 
@@ -56,9 +56,9 @@ pub struct Said {
     own: bool,
 }
 impl Said {
-    /// Whether the forms are enough to look at the two.
-    pub fn found(&self) -> bool {
-        self.own || self.best >= FOUND
+    /// Whether a form is akin to the other one, and they are not just forms of one word.
+    pub fn leads(&self) -> bool {
+        self.best > 0.0
     }
     /// The form and the other one of two words, in their order.
     pub fn pair(&self, w: u32, c: u32) -> [u32; 2] {
@@ -121,7 +121,7 @@ impl Stems {
     fn roots(&self, w: u32) -> &[u32] {
         if self.is_empty() { &[] } else { &self.to[self.at[w as usize] as usize..self.at[w as usize + 1] as usize] }
     }
-    /// What the forms of a word say of it and others, and what the forms of those do.
+    /// What the forms of a word say of it and others, and what the forms of those do: all words that are worth to be looked at beside it.
     pub fn about(&self, t: &Tongue, rows: &Rows, w: u32, out: &mut Map<Said>) {
         out.clear();
         if self.is_empty() {
@@ -134,7 +134,7 @@ impl Stems {
             if p > s.best || p == s.best && (known(by), by) < (known(s.by), s.by) {
                 *s = Said { best: p, by, of, ..*s };
             }
-            s.many = s.many.saturating_add((p >= FOUND) as u8);
+            s.many = s.many.saturating_add((p >= SEVERAL) as u8);
         };
         for (x, _) in t.forms.of(w) {
             rows.of(x).take_while(|r| r.1 >= LIKELY).filter(|r| r.0 != w).for_each(|(c, p)| add(c, p, x, w));
@@ -146,7 +146,7 @@ impl Stems {
     }
     /// [`NAMES`] but for what stretches and laws say. `w` and `c`: the two words.
     pub fn numbers(&self, t: &Tongue, said: Option<&Said>, w: u32, c: u32) -> [f32; 8] {
-        let Some(s) = said.filter(|s| s.best > 0.0) else { return [0.0; 8] };
+        let Some(s) = said.filter(|s| s.leads()) else { return [0.0; 8] };
         let link = t.forms.get(s.by, s.of).unwrap_or_default();
         let known = |w: u32| t.known[w as usize] as f32;
         let both = t.masks.weight(s.by, s.of);
@@ -196,7 +196,7 @@ mod tests {
         // From either side.
         for (w, c) in [(riechen, geruch), (geruch, riechen)] {
             let said = about(w)[&(c as u64)];
-            assert!(said.found() && said.pair(w, c) == if w == riechen { [gerochen, geruch] } else { [geruch, gerochen] }, "{said:?}");
+            assert!(said.leads() && said.pair(w, c) == if w == riechen { [gerochen, geruch] } else { [geruch, gerochen] }, "{said:?}");
             let [stem, stems, books, own, both, same, by_itself, form] = stems.numbers(&t, Some(&said), w, c);
             assert!((stem - 0.9).abs() < 0.03 && (by_itself - 0.6).abs() < 0.03, "{stem} {by_itself}");
             assert_eq!([stems, books, both, same, form], [1.0, 2.0, 0.0, 0.0, 1.0]);
@@ -207,7 +207,8 @@ mod tests {
         let [_, _, books, own, both, same, by_itself, form] = stems.numbers(&t, Some(&said), barrer, barriada);
         assert_eq!([books, own, both, same, by_itself, form], [1.0, 1.0, 3.0, 0.0, 0.0, 1.0]);
         // A form and its word, and words that no form leads to.
-        assert!(about(riechen)[&(gerochen as u64)].found());
+        let said = about(riechen)[&(gerochen as u64)];
+        assert!(!said.leads() && stems.numbers(&t, Some(&said), riechen, gerochen) == [0.0; 8]);
         assert!(about(riecher).get(&(geruch as u64)).is_none());
         assert_eq!(stems.numbers(&t, None, riecher, geruch), [0.0; 8]);
         // Where no dictionary leads anywhere nothing is said.

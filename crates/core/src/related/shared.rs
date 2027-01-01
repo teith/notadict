@@ -1237,6 +1237,8 @@ pub struct Tongue {
     pub links: Pairs<u8>,
     /// Words that are forms of others, as dictionaries lead from the ones to the articles of the others.
     pub forms: Pairs<Link>,
+    /// The word that each one is a form of, or [`super::forms::NONE`]. Empty as long as nobody has asked.
+    pub main: Vec<u32>,
     /// What articles state of two words: [`FORM`] and its neighbours.
     pub stated: Pairs<Stated>,
     pub turns: Turns,
@@ -1309,7 +1311,11 @@ impl Tongue {
         });
         let next = fill(threads, n, |i| if i == 0 { 0 } else { common(words.get(i - 1), words.get(i)) as u8 });
         let ends = ends.into_iter().map(|x| x.into_inner()).collect();
-        Tongue { words, sharp: vec![], known, dicts: dicts.max(1) as f32, back, rules, table, usual, strips, tails, ends, next, masks: Masks::default(), links: Pairs::default(), forms: Pairs::default(), stated: Pairs::default(), turns: Turns::default(), radicals: None, twins: Twins::default(), roots: Roots::default(), letters: Letters::default(), heads: vec![], likes: vec![], wanted: [knob("clear", 1.6), knob("enough", 5.5)] }
+        Tongue { words, sharp: vec![], known, dicts: dicts.max(1) as f32, back, rules, table, usual, strips, tails, ends, next, masks: Masks::default(), links: Pairs::default(), forms: Pairs::default(), main: vec![], stated: Pairs::default(), turns: Turns::default(), radicals: None, twins: Twins::default(), roots: Roots::default(), letters: Letters::default(), heads: vec![], likes: vec![], wanted: [knob("clear", 1.6), knob("enough", 5.5)] }
+    }
+    /// Whether a word is nothing but a form of another one.
+    pub fn is_form(&self, w: u32) -> bool {
+        self.main.get(w as usize).is_some_and(|m| *m != super::forms::NONE)
     }
     /// The masks and the links have to be there.
     pub fn learn(&mut self, threads: usize) {

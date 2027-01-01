@@ -35,13 +35,13 @@ pub type Source<'a> = (&'a Voice, f32, usize, Vec<&'a Kins>);
 /// Pairs that only third words lead to are judged as well if the best way is at least so good: a question knows far less of them. Those of the words that
 /// are known best come first, for they are asked for most and lead to the others, as long as there is room: for so many more relatives, or for such a part
 /// of those that are there.
-const LED: f32 = 0.5;
+const LED: f32 = 0.35;
 const ROOM: f32 = 2e6;
 const MORE: usize = 4;
 /// Which words these are.
 fn led(t: &Tongue, rows: &Rows, mut room: usize, threads: usize) -> Vec<bool> {
     const SOME: usize = 4096;
-    let mut all: Vec<u32> = (0..t.words.len() as u32).filter(|w| rows.of(*w).next().is_some()).collect();
+    let mut all: Vec<u32> = (0..t.words.len() as u32).filter(|w| !t.is_form(*w) && rows.of(*w).next().is_some()).collect();
     all.sort_by_cached_key(|w| (Reverse(t.known[*w as usize]), Reverse(rows.of(*w).count())));
     let mut out = vec![false; t.words.len()];
     for some in all.chunks(SOME) {
@@ -49,7 +49,7 @@ fn led(t: &Tongue, rows: &Rows, mut room: usize, threads: usize) -> Vec<bool> {
             let mut ways = Map::default();
             t.ways(some[i], rows, &mut ways, |_| true);
             rows.all(some[i]).for_each(|x| _ = ways.remove(&(x.0 as u64)));
-            far(&ways).count()
+            far(&ways).filter(|c| !t.is_form(*c)).count()
         });
         for (w, n) in some.iter().zip(many) {
             let Some(left) = room.checked_sub(n) else { return out };
@@ -96,10 +96,13 @@ impl Learned {
         let (stems, led) = (std::mem::take(&mut self.stems), std::mem::take(&mut self.led));
         self.share_some(t, &|w| {
             let (w, mut said, mut ways) = (w as u32, Map::default(), Map::default());
+            if t.is_form(w) {
+                return vec![];
+            }
             stems.about(t, rows, w, &mut said);
             t.ways(w, rows, &mut ways, |c| c > w && (led[w as usize] || led[c as usize]));
-            let found = said.iter().filter(|s| s.1.found()).map(|s| *s.0 as u32).chain(far(&ways));
-            let mut all: Vec<u32> = rows.all(w).map(|x| x.0).chain(found).filter(|c| *c > w).collect();
+            let found = said.keys().map(|c| *c as u32).chain(far(&ways));
+            let mut all: Vec<u32> = rows.all(w).map(|x| x.0).chain(found).filter(|c| *c > w && !t.is_form(*c)).collect();
             all.sort_unstable();
             all.dedup();
             all.into_iter().map(|c| (w, c)).collect()
@@ -156,7 +159,7 @@ impl<'a> Deep<'a> {
         self.l.origins.turn(&mut s.origin, w);
         self.l.stems(self.t, self.rows, w, &mut s.said);
         let (said, led) = (&s.said, &self.l.led);
-        self.t.ways(w, self.rows, &mut s.ways, |c| wanted(c) || new && (said.get(&(c as u64)).is_some_and(Said::found) || c > w && (led[w as usize] || led[c as usize])));
+        self.t.ways(w, self.rows, &mut s.ways, |c| wanted(c) || new && (said.contains_key(&(c as u64)) || c > w && (led[w as usize] || led[c as usize])));
     }
     /// How likely the word that is turned to was akin to another one.
     pub fn likely(&self, s: &Sides, c: u32) -> f32 {
@@ -164,12 +167,12 @@ impl<'a> Deep<'a> {
     }
     /// The words that forms lead to: how likely the best pair of them is.
     pub fn stems<'s>(&'s self, s: &'s Sides) -> impl Iterator<Item = (u32, f32)> + 's {
-        s.said.iter().filter(|s| s.1.found()).map(|(c, s)| (*c as u32, s.best))
+        s.said.iter().map(|(c, s)| (*c as u32, s.best))
     }
     /// The words that are to be judged though no look has found the two: forms lead there, or third words do. `there`: those that one has found.
     pub fn new_ones(&self, s: &Sides, w: u32, there: impl Fn(u32) -> bool) -> Vec<u32> {
         // From the other one of two words the same forms lead back, but where its row had no room for them.
-        let forms = s.said.iter().filter(|s| s.1.found()).map(|s| *s.0 as u32).filter(|c| *c > w || self.rows.full(*c));
+        let forms = s.said.keys().map(|c| *c as u32).filter(|c| *c > w || self.rows.full(*c));
         let mut all: Vec<u32> = forms.chain(far(&s.ways).filter(|c| *c > w)).filter(|c| !there(*c)).collect();
         all.sort_unstable();
         all.dedup();
@@ -213,7 +216,7 @@ impl<'a> Deep<'a> {
         put(&t.size());
         let said = s.said.get(&(c as u64));
         put(&self.l.stems.numbers(t, said, w, c));
-        put(&said.zip(stretches).map_or([0.0; 3], |(x, s)| {
+        put(&said.filter(|s| s.leads()).zip(stretches).map_or([0.0; 3], |(x, s)| {
             let [a, b] = x.pair(w, c);
             let n = s.numbers(t, a, b);
             [n[0], n[4], n[6]]
@@ -236,7 +239,7 @@ mod tests {
         let names = [("abzug", 3), ("abziehen", 5), ("anbau", 2), ("anbauen", 2), ("bau", 7), ("tür", 9), ("zug", 9)];
         let mut names = names.to_vec();
         names.sort_by_key(|n| n.0.encode_utf16().collect::<Vec<_>>());
-        let (t, rows) = small_rows(&names, &[("zug", "abzug", 0.95), ("abzug", "abziehen", 0.9), ("bau", "anbau", 0.95), ("anbau", "anbauen", 0.4), ("bau", "abzug", 0.02)]);
+        let (t, rows) = small_rows(&names, &[("zug", "abzug", 0.95), ("abzug", "abziehen", 0.9), ("bau", "anbau", 0.95), ("anbau", "anbauen", 0.3), ("bau", "abzug", 0.02)]);
         let id = |w: &str| t.find(&w.encode_utf16().collect::<Vec<_>>()).unwrap();
         let of = |room: usize| {
             let led = led(&t, &rows, room, 2);

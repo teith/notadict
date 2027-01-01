@@ -363,7 +363,7 @@ impl Engine {
         });
         // In an article on "house" the words "plural houses" stand beside the translation.
         let web = self.web_of(lang);
-        let main = |w: &str| web.as_ref().and_then(|web| web.main(&key(lang, w)));
+        let main = |w: &str| web.as_ref().and_then(|web| web.number(&key(lang, w)));
         let itself = |y: &str, f: &Found| y == x || main(&f.written()).is_some_and(|m| main(word) == Some(m));
         let mut kept: Vec<(String, Found, bool)> = Vec::new();
         let mut by: Vec<Vec<usize>> = Vec::new();

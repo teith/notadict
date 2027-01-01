@@ -44,7 +44,7 @@ const TOGETHER: f32 = 0.85;
 const FILLED: f32 = 0.6;
 
 /// A change of the end that makes forms.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Rule {
     pub from: Vec<u16>,
     pub to: Vec<u16>,

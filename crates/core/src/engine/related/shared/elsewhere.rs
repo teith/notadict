@@ -256,7 +256,7 @@ impl Engine {
     pub(super) fn elsewhere_on(&self, e: &mut Elsewhere, dicts: &[Of], with: &With) -> Result<bool> {
         let (gone, threads) = (|| bad("a web is gone"), with.threads);
         if e.words.len() < e.langs.len() {
-            let Some(words) = self.web_file(&e.langs[e.words.len()]).and_then(|w| w.words(threads)) else { return gone() };
+            let Some((words, mains)) = self.web_file(&e.langs[e.words.len()]).and_then(|w| Some((w.words(threads)?, w.mains(threads)?))) else { return gone() };
             let key = |word: &str| text(Space::Said, word);
             let keys = net::keys(&words, key, threads);
             // How a word is written where files have other keys than the web has words.
@@ -267,7 +267,8 @@ impl Engine {
                 let sharp = plain.match_indices("ss").map(|(at, _)| key(&[&plain[..at], "ß", &plain[at + 2..]].concat())).collect::<Vec<_>>();
                 marked.into_iter().chain(sharp).map(move |k| (k, i as u32))
             });
-            e.words.push(Index::new(keys.into_iter().zip(0..).chain(more)));
+            // A form speaks for its word: only that has relatives.
+            e.words.push(Index::new(keys.into_iter().zip(0..).chain(more).map(|(k, w)| (k, mains[w as usize]))));
             e.many.push(words.len());
             if e.words.len() == e.langs.len() {
                 done(&format!("{} words of {} languages", e.many.iter().sum::<usize>(), e.langs.len()));

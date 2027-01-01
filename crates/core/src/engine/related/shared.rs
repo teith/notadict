@@ -132,18 +132,17 @@ impl Single {
     }
 }
 struct Ready {
-    /// The dictionaries that it is made of.
-    of: Vec<Of>,
     tongue: Tongue,
     all: Vec<Voiced>,
     twins: twins::Heard,
     /// How many dictionaries call two words synonyms, and how many call them opposites.
     named: [Pairs<u8>; 2],
+    /// How forms are made.
+    rules: Vec<forms::Rule>,
 }
 /// What the file of a language has of what its dictionaries say, beside its rows. Once this is known they are not needed any more.
 struct Rest {
     same: Same,
-    forms: Vec<u32>,
     rules: Vec<forms::Rule>,
     goes: Goes,
 }
@@ -400,6 +399,7 @@ impl Engine {
         };
         let (said, named) = (keys(Space::Said), keys(Space::Named));
         let mut spelled = vec![];
+        let mut rules = vec![];
         if marks && net::knob("twins", 1.0) > 0.0 {
             (t.twins, spelled) = self.twins(&own, &t, threads);
             done(&format!("{lang}: {} words are several that only marks tell apart", t.twins.len()));
@@ -408,6 +408,7 @@ impl Engine {
             let led: Vec<(u32, u32)> = each(threads, own.len(), |i| self.led(own[i], &t)).into_iter().flatten().flatten().collect();
             t.forms = stems::links(n, &led);
             done(&format!("{lang}: {} words are led to others", t.forms.len()));
+            (t.main, rules) = self.forms(&of, lang, &t, threads);
         }
         let tongues: Vec<&str> = dicts.iter().flat_map(|d| [&d.from[..], &d.to[..]]).collect::<BTreeSet<_>>().into_iter().collect();
         let tongue = |l: &str| tongues.binary_search(&l).map_or(0, |i| i as u16);
@@ -480,7 +481,7 @@ impl Engine {
         done(&format!("{lang}: {} linked pairs, {} stated ones", t.links.len(), t.stated.len()));
         t.learn(threads);
         done(&format!("{lang}: {} rules", t.turns.len()));
-        Some(Ready { of, tongue: t, all, twins: heard, named })
+        Some(Ready { tongue: t, all, twins: heard, named, rules })
     }
     /// Headwords of a dictionary that only lead to the article of another word, with that word, by their numbers: "resells" and
     /// "resold" are there for the sake of "resell".
@@ -782,13 +783,12 @@ impl Engine {
         let same = same::find(t.words.len(), &voices, &r.named[0], &r.named[1], threads);
         done(&format!("{lang}: {} words of the same meaning out of {} sources", same.len(), voices.len()));
         drop(voices);
-        let (forms, rules) = self.forms(&r.of, lang, t, threads);
         if self.tight() {
             return None;
         }
         let goes = goes(r, lang, rows, &same, akin, threads);
         done(&format!("{lang}: it is known with which of them their relatives go"));
-        Some(Rest { same, forms, rules, goes })
+        Some(Rest { same, rules: r.rules.clone(), goes })
     }
     /// The file with the web of a language: what the last look has found, with everything that is not looked for in pairs. `last`: the trees that weigh what
     /// is `told` of origins when a list is asked for. `put` opens it where it is kept. Answers whether there was enough memory.
@@ -806,7 +806,7 @@ impl Engine {
         }
         let changes = Changes::learn(t, rows, threads);
         done(&format!("{lang}: {} changes stand between words that are surely akin", changes.len()));
-        put(&mut |out| web::save(t, rows, &rest.same, (&rest.forms, &rest.rules), (&laws, &changes), &rest.goes, &turned, threads, out))?;
+        put(&mut |out| web::save(t, rows, &rest.same, (&t.main, &rest.rules), (&laws, &changes), &rest.goes, &turned, threads, out))?;
         done(&format!("{lang}: its file is written"));
         Ok(true)
     }
@@ -914,7 +914,7 @@ impl Engine {
         // To see what the lists lack.
         std::fs::write(out.file(lang, "words"), listed(t))?;
         let web = Web::open(Arc::new(std::fs::File::open(&path)?))?;
-        let (mut lines, mut apart, mut took, mut folded) = (String::new(), String::new(), Vec::new(), 0);
+        let (mut lines, mut apart, mut took) = (String::new(), String::new(), Vec::new());
         let written = |word: &str, ways: &[Marks]| ways.iter().map(|m| twins::written(word, *m)).collect::<Vec<_>>().join("|");
         // Pairs to be explained.
         let id = |word: &str| t.find(&word.encode_utf16().collect::<Vec<_>>());
@@ -927,7 +927,6 @@ impl Engine {
                 pairs.extend(row.iter().filter(|r| r.likely >= 0.5).filter_map(|r| Some((w, id(&r.word)?))).take(why::SHOWN));
             }
             for r in row {
-                folded += r.forms.len();
                 if marks.is_some() {
                     let _ = writeln!(apart, "{shown}\tfamily\t{}\t{}\t{:.4}", net::plain_text(&r.word), written(&r.word, &r.ways), r.likely);
                     continue;
@@ -945,7 +944,7 @@ impl Engine {
             format!("{} questions, half of them within {:.2} ms, 95 of 100 within {:.2} ms", took.len(), part(50), part(95))
         };
         let n = took.len().max(1);
-        done(&format!("{lang}: {}, {} blocks of rows and {} of texts for each, {folded} forms stand under their words", times(took), rows / n, texts / n));
+        done(&format!("{lang}: {}, {} blocks of rows and {} of texts for each", times(took), rows / n, texts / n));
         let (mut lines, mut took) = (String::new(), Vec::new());
         for (shown, w, marks) in asked {
             let since = Instant::now();
@@ -1071,16 +1070,16 @@ fn again(t: &Tongue, rows: &Rows, learned: &Learned, told: &Pairs<net::Told>, [f
         let w = among.start + w as u32;
         row.clear();
         row.extend(rows.all(w).map(|x| x.0));
-        if row.is_empty() && t.forms.of(w).next().is_none() {
+        if row.is_empty() && t.forms.of(w).next().is_none() || t.is_form(w) {
             return;
         }
         row.sort_unstable();
         // Each pair once: the others have their turn with the other word.
         due.clear();
-        due.extend(row.iter().filter(|c| rows.due(w, **c)));
+        due.extend(row.iter().filter(|c| rows.due(w, **c) && !t.is_form(**c)));
         let there = |c: u32| due.binary_search(&c).is_ok();
         deep.turn(sides, w, there, true);
-        let new = deep.new_ones(sides, w, |c| row.binary_search(&c).is_ok());
+        let new = deep.new_ones(sides, w, |c| t.is_form(c) || row.binary_search(&c).is_ok());
         let mut judge = |item: Item| {
             let x = deep.numbers(sides, w, &item);
             let mut odds = four.odds(&x);
@@ -1122,7 +1121,10 @@ fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, rows: &Rows, mut lear
         by.entry(a).or_default().push(b);
         by.entry(b).or_default().push(a);
     }
-    let wanted = |w: u32, c: u32| only.is_empty() || only.contains(&pair(w, w)) || only.contains(&pair(w, c));
+    // Another look leaves mere forms out.
+    let another = learned.is_some();
+    let out_of_it = |w: u32| another && t.is_form(w);
+    let wanted = |w: u32, c: u32| !out_of_it(w) && !out_of_it(c) && (only.is_empty() || only.contains(&pair(w, w)) || only.contains(&pair(w, c)));
     let deep = learned.as_ref().map(|l| Deep::new(t, rows, l));
     // The pairs come first, for what they share has to be known.
     let mut found = share(threads, asked.len(), 1, || (vec![], deep.as_ref().map(Deep::sides)), |(parts, sides), i| {
@@ -1188,6 +1190,27 @@ fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, rows: &Rows, mut lear
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Gerochen" is nothing but a form of "riechen", and has the stem of "Geruch".
+    #[test]
+    fn forms_lead_to_relatives_and_have_none() {
+        let names = ["gerochen", "geruch", "riechen", "riecher"];
+        let (mut t, rows) = web::small_rows(&names.map(|w| (w, 3)), &[("gerochen", "geruch", 0.4), ("riechen", "riecher", 0.97)]);
+        // Whatever is looked at is sure.
+        let sure = Trees::read("0 1 1 -1 0 0 0 9").unwrap();
+        let none = Pairs::new(names.len(), || [].into_iter());
+        let pairs = |t: &Tongue| {
+            let learned = learned(t, &rows, &[], Told::default(), 1);
+            let found = Rows::new(t, again(t, &rows, &learned, &none, [&sure; 2], &(0..4), 2).concat(), 10, 1);
+            let mut all: Vec<[&str; 2]> = (0..4).flat_map(|w| found.all(w).filter(|x| x.0 > w).map(|x| [w, x.0].map(|w| names[w as usize])).collect::<Vec<_>>()).collect();
+            all.sort_unstable();
+            all
+        };
+        assert_eq!(pairs(&t), [["gerochen", "geruch"], ["riechen", "riecher"]]);
+        t.forms = stems::links(names.len(), &[(0, 2)]);
+        t.main = vec![2, forms::NONE, forms::NONE, forms::NONE];
+        assert_eq!(pairs(&t), [["geruch", "riechen"], ["riechen", "riecher"]]);
+    }
 
     #[test]
     fn parts_of_words_are_told_by_their_hyphens() {

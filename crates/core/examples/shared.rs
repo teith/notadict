@@ -366,6 +366,10 @@ fn ways(cache: &str, words: &str, out: &str) {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(word) = words.get(i) else { break };
                     let key = shared::headword(lang, word, &dict_core::fold(word)).into_owned();
+                    // A form has the relatives of its word.
+                    if web.is_form(&key) {
+                        continue;
+                    }
                     let (mut n, mut x) = (String::new(), Vec::new());
                     web.near_told(&key, None, &own[1], None, 0.3, &mut |c, way, by, through| {
                         n += &format!("{lang}\t{key}\t{c}\t{by:.3}\t{through}\n");
@@ -1148,7 +1152,7 @@ fn paronyms(cache: &str, pairs: &str, out: &Path, flag: &dyn Fn(&str) -> Option<
             s.spawn(|| {
                 while let Some(((lang, a), others)) = asked.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let Some(web) = webs.get(lang) else { continue };
-                    let id = |w: &str| web.main(&shared::headword(lang, w, &dict_core::fold(w)));
+                    let id = |w: &str| web.number(&shared::headword(lang, w, &dict_core::fold(w)));
                     let mut lines = String::new();
                     let own = id(a);
                     let near: HashMap<String, f32> = own.and_then(|w| web.near(&web.word(w)?, None, folds.get(*lang).unwrap_or(two), Some(three), 0.2)).unwrap_or_default().into_iter().map(|n| (n.word, n.likely)).collect();
@@ -1197,7 +1201,7 @@ fn led(cache: &str, pairs: &str, out: &str) {
         for line in run {
             let v: Vec<&str> = line.split('\t').collect();
             let (Some(a), Some(b)) = (web.number(v[1]), web.number(v[2])) else { continue };
-            let main = |i: u32| { let w = web.word(i).unwrap(); let m = web.word(web.main(&w).unwrap()).unwrap(); if m == w { "-".to_string() } else { m } };
+            let main = |i: u32| { let w = web.word(i).unwrap(); let m = web.word(web.number(&w).unwrap()).unwrap(); if m == w { "-".to_string() } else { m } };
             let (x, y): (HashMap<u32, f32>, Vec<(u32, f32)>) = (web.kin(a).unwrap().into_iter().collect(), web.kin(b).unwrap());
             let mut by: Vec<(f32, f32, u32)> = y.iter().filter_map(|(m, p)| Some((*x.get(m)?, *p, *m))).collect();
             by.sort_by(|a, b| (b.0 * b.1).total_cmp(&(a.0 * a.1)));
@@ -1211,7 +1215,7 @@ fn led(cache: &str, pairs: &str, out: &str) {
 /// How a web comes from one word to others: what it believes of the two, and the words between them with what it believes of these.
 fn paths(file: &str, word: &str, others: &[&str]) {
     let web = web::Web::open(Arc::new(File::open(file).unwrap())).unwrap();
-    let id = |w: &str| web.main(&dict_core::fold(w));
+    let id = |w: &str| web.number(&dict_core::fold(w));
     let Some(w) = id(word) else { return println!("{word} is not there") };
     let [_, two, three, ..] = shared::Trees::own();
     let form = |w: &str, i: u32| Some(web.word(i).unwrap()).filter(|m| *m != dict_core::fold(w)).map_or(String::new(), |m| format!(" ({m})"));
@@ -1238,8 +1242,7 @@ fn near(file: &str, models: &str, words: &[&str]) {
         let key = shared::headword(if file.ends_with("-vi.web") { "vi" } else { "" }, word, &key);
         let row = web.near(&key, marks, &two, three.as_ref(), 0.25);
         let took = since.elapsed();
-        let under = |forms: &[String]| if forms.is_empty() { String::new() } else { format!(" ({})", forms.join(" ")) };
-        let row: Vec<String> = row.unwrap_or_default().iter().map(|r| format!("{} {:.2}{}", r.word, r.likely, under(&r.forms))).collect();
+        let row: Vec<String> = row.unwrap_or_default().iter().map(|r| format!("{} {:.2}", r.word, r.likely)).collect();
         println!("{word} ({took:.0?}): {}", row.join(", "));
         // Meanings one after another, each word with the number of languages, and a star where a dictionary calls it a synonym.
         let same = web.same(&key, marks).unwrap_or_default();

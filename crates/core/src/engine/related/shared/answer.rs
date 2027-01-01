@@ -219,7 +219,7 @@ impl Engine {
         let some = &mut most[from..to.min(from + LOOKED)];
         let mut all: Vec<(f32, (f32, usize))> = some.iter().map(|l| {
             let lang = told.langs[l.1].0;
-            let kin = self.web_of(lang).and_then(|w| w.kin(w.main(&key(lang, &word))?)).unwrap_or_default();
+            let kin = self.web_of(lang).and_then(|w| w.kin(w.number(&key(lang, &word))?)).unwrap_or_default();
             (kin.iter().map(|r| r.1).filter(|p| *p >= 0.5).sum(), *l)
         }).collect();
         all.sort_by(|a, b| b.0.total_cmp(&a.0));

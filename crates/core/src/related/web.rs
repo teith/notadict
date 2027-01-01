@@ -432,8 +432,6 @@ pub struct Near {
     pub likely: f32,
     pub place: f32,
     pub x: [f32; 15],
-    /// Its forms that are relatives too.
-    pub forms: Vec<String>,
     /// If marks make several words of it, those of the ones that go with the word asked for.
     pub ways: Vec<Marks>,
 }
@@ -748,20 +746,16 @@ impl Web {
     pub fn knows(&self, word: &str) -> bool {
         self.find(word).is_some()
     }
-    /// The number that [`Web::kin`] and [`Web::between`] want.
+    /// The number that [`Web::kin`] and [`Web::between`] want: that of the word itself, or of the one that it is a form of.
     pub fn number(&self, word: &str) -> Option<u32> {
-        self.find(word).or_else(|| self.main_of(word))
+        let w = self.find(word).or_else(|| self.main_of(word))?;
+        Some(self.text_of(w)?.main.unwrap_or(w))
     }
     fn text_of(&self, w: u32) -> Option<Text> {
         self.texts(w as usize / BLOCK)?.into_iter().nth(w as usize % BLOCK)
     }
     pub fn word(&self, w: u32) -> Option<String> {
         Some(self.text_of(w)?.word)
-    }
-    /// The same for the word that this one is a form of, if it is one.
-    pub fn main(&self, word: &str) -> Option<u32> {
-        let w = self.number(word)?;
-        Some(self.text_of(w)?.main.unwrap_or(w))
     }
     /// Whether the dictionaries have a word as a form of another one.
     pub fn is_form(&self, word: &str) -> bool {
@@ -775,11 +769,20 @@ impl Web {
     pub fn kin(&self, w: u32) -> Option<Vec<(u32, f32)>> {
         Some(self.row(&self.rows(w as usize / BLOCK)?, w)?.into_iter().map(|r| (r.word, r.likely)).collect())
     }
-    /// Of some words: how many dictionaries have each and how many sources speak of it, and those of the others that are akin to it, by their places.
+    /// Of some words: how many dictionaries have each and how many sources speak of it, and those of the others that are akin to it, by their places. A form is
+    /// akin to what its word is akin to, and to that one itself.
     pub fn among(&self, words: &[String]) -> Vec<Option<([f32; 2], Vec<(usize, f32)>)>> {
-        let all: Vec<Option<u32>> = words.iter().map(|w| self.number(w)).collect();
-        let at: HashMap<u32, usize> = all.iter().enumerate().filter_map(|(i, w)| Some(((*w)?, i))).collect();
-        all.iter().map(|w| Some((self.text_of((*w)?)?.heard, self.kin((*w)?)?.into_iter().filter(|k| k.1 >= AKIN).filter_map(|(c, p)| Some((*at.get(&c)?, p))).collect()))).collect()
+        let all: Vec<Option<(u32, [f32; 2], bool)>> = words.iter().map(|word| {
+            let w = self.number(word)?;
+            let own = self.find(word);
+            Some((w, own.and_then(|o| self.text_of(o)).map_or([0.0; 2], |t| t.heard), own == Some(w)))
+        }).collect();
+        let at: HashMap<u32, usize> = all.iter().enumerate().filter_map(|(i, w)| w.filter(|w| w.2).map(|w| (w.0, i))).collect();
+        all.iter().map(|w| {
+            let (w, heard, itself) = (*w)?;
+            let word = (!itself).then(|| Some((*at.get(&w)?, likely(super::shared::SURE)))).flatten();
+            Some((heard, self.kin(w)?.into_iter().filter(|k| k.1 >= AKIN).filter_map(|(c, p)| Some((*at.get(&c)?, p))).chain(word).collect()))
+        }).collect()
     }
     /// How many words there are.
     pub fn len(&self) -> usize {
@@ -802,6 +805,11 @@ impl Web {
         let mut all = Words::default();
         parts.iter().for_each(|p| all.append(p));
         Some(all)
+    }
+    /// For each of its words the one that it is a form of, or itself.
+    pub fn mains(&self, threads: usize) -> Option<Vec<u32>> {
+        let all = in_order(threads, 0..self.blocks(), |b| Some(self.texts(b)?.iter().zip((b * BLOCK) as u32..).map(|(t, w)| t.main.unwrap_or(w)).collect::<Vec<_>>()))?;
+        Some(all.concat())
     }
     /// How many dictionaries have each of its words.
     pub fn known(&self, threads: usize) -> Option<Vec<u8>> {
@@ -955,7 +963,7 @@ impl Web {
     }
     /// Words of the same meaning as a folded one, the best first. `marks`: how it is written, if that matters.
     pub fn same(&self, word: &str, marks: Option<Marks>) -> Option<Vec<Alike>> {
-        let w = self.find(word).or_else(|| self.main_of(word))?;
+        let w = self.number(word)?;
         let data = self.alike.read(&self.src, w as usize / BLOCK)?;
         let mut rest = &data[..];
         let (before, own, all) = counts(&mut rest, self.count(w as usize / BLOCK), w as usize % BLOCK)?;
@@ -987,9 +995,12 @@ impl Web {
     /// The same, and `told` hears of each word that only third words lead to what the trees get, what origins add to their odds, and through which word the
     /// best way leads.
     pub fn near_told(&self, word: &str, marks: Option<Marks>, two: &Trees, three: Option<&Trees>, least: f32, told: &mut dyn FnMut(&str, &[f32; WAY], f32, &str)) -> Option<Vec<Near>> {
-        let w = self.find(word).or_else(|| self.main_of(word))?;
+        let w = self.number(word)?;
         let mut open = Unpacked::new(self);
         let own = open.text(w)?.clone();
+        // A form has the relatives of its word, and that one before all of them.
+        let main = (own.word != word).then(|| Near { word: own.word.clone(), place: 1.0, likely: likely(super::shared::SURE), x: Default::default(), ways: self.ways(w, !0) });
+        let marks = marks.filter(|_| main.is_none());
         let (word, x): (_, Vec<u16>) = (&own.word[..], own.word.encode_utf16().collect());
         let (code, taken) = (self.code(word), self.laws.take(&x));
         let row = open.row(w)?.into_iter().filter(|r| self.goes(w, marks, r.word) != 0);
@@ -1057,7 +1068,7 @@ impl Web {
         for c in row.keys() {
             ways.entry(*c).or_default();
         }
-        let (mut out, mut forms, mut at) = (Vec::new(), Vec::new(), HashMap::new());
+        let mut out = Vec::new();
         for (c, e) in ways.iter().filter(|(c, e)| e.best >= NEW || row.contains_key(c)).map(|(c, e)| (*c as u32, e)) {
             let goes = self.goes(w, marks, c);
             if goes == 0 {
@@ -1075,20 +1086,9 @@ impl Web {
                 let (before, named, hints) = row.get(&(c as u64)).map_or((UNSEEN, false, Hints::default()), |r| (r.likely, r.named, r.hints));
                 let [voice, rule] = hints.numbers();
                 let x = [p, before, s[0], s[1], s[2], s[3], s[4], s[5], s[6], ((s[0] + 0.005) / (s[1] + 0.005)).ln(), 0.0, 0.0, named as u8 as f32, voice, rule];
-                at.insert(c, out.len());
-                forms.push(other.main);
-                out.push((kind, Near { word: other.word.clone(), place: p, likely: p, x, forms: vec![], ways: self.ways(c, goes) }));
+                out.push((kind, Near { word: other.word.clone(), place: p, likely: p, x, ways: self.ways(c, goes) }));
             }
         }
-        // A form stands under its word, and those of the word that is asked for need not be told.
-        for i in 0..out.len() {
-            if let Some(to) = forms[i].and_then(|m| at.get(&m)) {
-                let form = out[i].1.word.clone();
-                out[*to].1.forms.push(form);
-            }
-        }
-        let mut under = forms.iter().map(|m| m.is_some_and(|m| m == w || at.contains_key(&m)));
-        out.retain(|_| !under.next().unwrap());
         // How common a word is says something beside its neighbours only: collections are of all sizes.
         for (from, to) in [(DC, POP), (VOICES, VOP)] {
             let mut all: Vec<f32> = out.iter().map(|r| r.1.x[from]).collect();
@@ -1110,7 +1110,7 @@ impl Web {
             many[*kind] += 1;
         }
         out.sort_by(by_place);
-        Some(out.into_iter().map(|r| r.1).collect())
+        Some(main.into_iter().chain(out.into_iter().map(|r| r.1)).collect())
     }
 }
 
@@ -1137,7 +1137,7 @@ fn saved(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), turned:
 }
 /// What such a web is made of.
 #[cfg(test)]
-pub(super) fn small_rows(names: &[(&str, u8)], pairs: &[(&str, &str, f32)]) -> (Tongue, Rows) {
+pub(crate) fn small_rows(names: &[(&str, u8)], pairs: &[(&str, &str, f32)]) -> (Tongue, Rows) {
     use super::shared::{joined, Masks, Pairs};
     let of = |w: &str| w.encode_utf16().collect::<Vec<u16>>();
     let mut words = Words::default();
@@ -1228,8 +1228,6 @@ mod tests {
         let facts = [("flug", 1), ("fliege", 1), ("tor", 2), ("tür", 2), ("tör", 2)].map(|(w, text)| fact(text, id(w), 0));
         let none = joined(names.len(), vec![]);
         let same = same::find(names.len(), &[same::Source { facts: &facts, weight: 1.0, to: 0 }], &none, &none, 1);
-        let mut forms = vec![NONE; names.len()];
-        forms[id("fliege") as usize] = id("flug");
         let of_none = vec![NONE; names.len()];
         let web = saved(&t, &rows, &same, (&of_none, &rules), &Turned::default());
         let before = Web::open(web.src.clone()).unwrap();
@@ -1251,17 +1249,28 @@ mod tests {
         assert_eq!([0, 1, 2].map(|i| row[i].x[12..].to_vec()), [[1.0, 1.0, 2.0], [0.0; 3], [0.0, 1.0, 2.0]]);
         assert_eq!((row[2].x[POP], row[0].x[POP]), (1.0 / 3.0, 5.0 / 6.0));
         assert!(web.near("fluss", None, &two, None, 0.5).is_none());
-        // Forms have what their words have.
-        assert_eq!(web.near("fliegst", None, &two, None, 0.5).unwrap().len(), 3);
-        assert_eq!(web.near("flugs", None, &two, None, 0.5).unwrap()[0].word, "abflug");
+        // Forms have what their words have, and first of all these.
+        let near = |web: &Web, word: &str| web.near(word, None, &two, None, 0.5).unwrap().into_iter().map(|r| r.word).collect::<Vec<_>>();
+        assert_eq!(near(&web, "fliegst"), ["fliegen", "flug", "abflug", "fliege"]);
+        assert_eq!(near(&web, "flugs"), ["flug", "abflug", "fliegen", "fliege"]);
         assert_eq!(web.same("tor", None).unwrap().into_iter().map(|w| w.word).collect::<Vec<_>>(), ["tör", "tür"]);
         assert_eq!(web.same("flug", None).unwrap(), [Alike { word: "fliege".into(), languages: 1, named: false, sense: 0, ways: vec![] }]);
         assert!(web.same("bung", None).unwrap_or_default().is_empty());
-        // Those that have words of their own stand under these.
-        let web = saved(&t, &rows, &same, (&forms, &rules), &Turned::default());
-        let row = web.near("fliegen", None, &two, None, 0.5).unwrap();
-        assert_eq!(row.iter().map(|r| (&r.word[..], r.forms.len())).collect::<Vec<_>>(), [("flug", 1), ("abflug", 0)]);
+        // So do those that stand among the words, and they have no meaning of their own.
+        let mut forms = of_none.clone();
+        forms[id("fliege") as usize] = id("flug");
+        let mut less = Rows::new(&t, pairs[..2].iter().map(|(a, b, p)| Rows::pack(id(a), id(b), *p, Hints(9))).collect(), 10, 1);
+        less.mark(&t, 1);
+        let web = saved(&t, &less, &same, (&forms, &rules), &Turned::default());
+        assert_eq!((near(&web, "fliege"), near(&web, "flugs")), (near(&web, "flugs"), ["flug", "abflug", "fliegen"].map(String::from).to_vec()));
+        assert!(web.near("fliege", None, &two, None, 0.5).unwrap()[0].likely >= SURE);
+        assert!(web.knows("fliege") && web.is_form("fliege") && !web.is_form("flug"));
+        assert_eq!((web.number("fliege"), web.number("flug"), web.mains(2).unwrap()[id("fliege") as usize]), (Some(id("flug")), Some(id("flug")), id("flug")));
         assert!(web.same("flug", None).unwrap().is_empty());
+        // Beside its word it is akin to that, and without it to what that is akin to.
+        let among = |words: [&str; 3]| web.among(&words.map(String::from)).into_iter().map(|m| m.unwrap().1.into_iter().map(|x| x.0).collect::<Vec<_>>()).collect::<Vec<_>>();
+        assert_eq!(among(["fliege", "flug", "abflug"]), [vec![2, 1], vec![2], vec![1]]);
+        assert_eq!(among(["fliege", "tor", "abflug"]), [vec![2], vec![], vec![]]);
         // What origins say of families comes after everything else.
         let mut of = vec![0; names.len()];
         [("fliegen", 1), ("fliege", 1), ("abflug", 2), ("flug", 3)].iter().for_each(|(w, f)| of[id(w) as usize] = *f);

@@ -73,7 +73,7 @@ impl Engine {
             (out["likely"], out["by"], out["like"]) = (Value::Null, Value::Null, json!([]));
         }
         let web = both.and_then(|l| self.web_of(l));
-        let same = both.zip(web.as_ref()).is_some_and(|(l, web)| web.main(&key(l, x)) == web.main(&key(l, y)));
+        let same = both.zip(web.as_ref()).is_some_and(|(l, web)| web.number(&key(l, x)) == web.number(&key(l, y)));
         let sure = |web: &Web, lang: &str, all: &[Asked], word: &str| {
             let [_, two, three, ..] = Trees::own();
             let near = web.near(&key(lang, word), None, two, Some(three), SURE).unwrap_or_default();

@@ -211,7 +211,7 @@ impl Engine {
         let webs: Vec<(&str, String, Arc<Web>, HashMap<String, f32>)> = langs.iter().take(answer::LANGUAGES).filter_map(|l| {
             let (web, x) = (self.web_of(l.0)?, answer::key(l.0, &word));
             let near = web.near(&x, None, &Trees::own()[1], None, 0.0).unwrap_or_default();
-            Some((l.0, x, web, near.into_iter().flat_map(|n| n.forms.into_iter().chain([n.word]).map(move |w| (w, n.likely))).collect()))
+            Some((l.0, x, web, near.into_iter().map(|n| (n.word, n.likely)).collect()))
         }).collect();
         let of = langs.first().map_or("", |l| l.0);
         let origins: Vec<Origin> = asked.iter().zip(stated).filter_map(|(asked, stated)| {
@@ -274,7 +274,8 @@ impl Engine {
             // A language that both are words of, rather one where they are akin.
             let both = webs.iter().filter_map(|(lang, x, web, near)| {
                 let y = answer::key(lang, other);
-                Some((near.get(&y).copied(), web.number(x)?, web.number(&y)?, web, x, y))
+                let two = web.number(&y)?;
+                Some((near.get(&web.word(two)?).copied(), web.number(x)?, two, web, x, y))
             });
             if let Some((near, one, two, web, x, y)) = both.rev().max_by(|a, b| a.0.is_some().cmp(&b.0.is_some())) {
                 (like, likely) = (web.like(x, &y), near);
