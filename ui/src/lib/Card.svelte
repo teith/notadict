@@ -101,6 +101,10 @@
   let height = $state(0);
   /** How many times the article came. A frame that is moved on the page loads it once more and has to be told everything anew. */
   let ready = $state(0);
+  /** The beginning of a long article is there, and the rest is still being read. */
+  let begun = $state(false);
+  /** The article has told of itself since the frame was loaded the last time. */
+  let came = false;
   /** It came while nobody saw it, and is there at once. */
   let sudden = $state(false);
   /** Loads the article once more. */
@@ -138,6 +142,7 @@
     const { id, word, look } = JSON.parse(asked);
     let stale = false;
     ready = 0;
+    begun = false;
     error = '';
     gone = 0;
     failed = false;
@@ -235,10 +240,14 @@
     // A large article keeps the browser busy for seconds, and its answer stands behind a clock that has
     // run out meanwhile. So the time is taken in small steps: a long wait is one of them, and the answer
     // gets its turn before the next.
-    let steps = 10;
+    // Where frames have a process of their own, only patience helps: what has just told of itself is an
+    // article that is busy.
+    let steps = came ? 150 : 10;
+    came = false;
     const step = () => {
       if (steps--) return void (asking = window.setTimeout(step, 100));
       ready = 0;
+      begun = false;
       if (++gone < 3) again++;
       else error = t('jsLeaves');
     };
@@ -281,8 +290,14 @@
       onsize(line);
       waiting.get(m.turn)?.(line);
       waiting.delete(m.turn);
-    } else if (m.type === 'ready') {
+    } else if (m.type === 'begun') {
+      if (ready) return;
       sudden = unseen;
+      begun = true;
+      onready();
+    } else if (m.type === 'ready') {
+      sudden = unseen || (begun && sudden);
+      came = true;
       ready++;
       onready();
       if (m.sound) onmessage({ type: 'voice', id, name: m.sound });
@@ -377,7 +392,7 @@
     <div class={['body', { open }]} style:height={open ? `${height || 96}px` : '0'}>
       {#if html || src}
         {#key `${again} ${html || src}`}
-          <iframe bind:this={frame} class={{ ready, sudden }} title={name} sandbox="allow-scripts" srcdoc={html || undefined} src={src || undefined} {onload}
+          <iframe bind:this={frame} class={{ ready: ready || begun, sudden }} title={name} sandbox="allow-scripts" srcdoc={html || undefined} src={src || undefined} {onload}
             style:height={`${height || 96}px`}></iframe>
         {/key}
       {/if}

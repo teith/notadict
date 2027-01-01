@@ -746,6 +746,30 @@
   };
   const size = () => tell();
 
+  // A very long article takes a slow phone many seconds to read, so its beginning is shown before the
+  // end is there. Shorter ones come whole: what their scripts still change would be seen otherwise.
+  {
+    let wait;
+    const look = (after) => {
+      wait = setTimeout(() => {
+        if (root.getBoundingClientRect().height > screen.height * 1.5) {
+          if (last < 0) post({ type: 'begun' });
+          tell();
+        }
+        // To measure is to lay out all that is new, so not too often.
+        look(after * 2);
+      }, after);
+    };
+    // A frame that was there before its article has no body yet.
+    const body = new MutationObserver(() => {
+      if (!document.body) return;
+      body.disconnect();
+      look(250);
+    });
+    body.observe(root, { childList: true });
+    addEventListener('DOMContentLoaded', () => { body.disconnect(); clearTimeout(wait); });
+  }
+
   addEventListener('DOMContentLoaded', () => {
     for (const img of document.images) {
       const hide = () => { img.style.display = 'none'; };

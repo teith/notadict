@@ -45,6 +45,12 @@ For Android and for Rust a page that waits still belongs to the closed window th
 
 To measure a start, stop the app (`adb shell am force-stop`) and open it with `adb shell am start -W`: that tells the time of the first frame, and "Fully drawn" in `adb logcat` that of the page.
 
+## Very long articles
+
+A browser reads a page in one go and draws nothing until then, which takes a slow phone many seconds for an article of some megabytes. So a page above 300 KB is sent as text inside a small one (`in_parts` in `render.rs`) and written piece by piece (`parts.js`). `frame.js` says `begun` once more than a screen is there, and the card shows it; `ready` still means that the whole article has come, and only then can something be searched in it. Such a frame loads twice.
+
+After each load the card asks the frame whether there is an article in it, as a script may have led it away to another address. The answer of a busy article comes late, see `onload` in `Card.svelte`.
+
 ## Building
 
 You need Rust 1.95 or newer, Node 22, and `wasm-bindgen-cli` of the version in `crates/wasm/Cargo.toml`. For Android also JDK 17 or newer, the SDK and the NDK.
