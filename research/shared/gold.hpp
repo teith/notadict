@@ -65,12 +65,22 @@ class Gold {
         return false;
     }
     static bool has(const Ids& a, uint32_t x) { return std::binary_search(a.begin(), a.end(), x); }
-    /// Whether two roots are one that is written in two ways, as *spreg- and *spereg-: only one of them has an entry.
+    /// Whether two roots are one that is written in two ways, as *spreg- and *spereg-: only one of them has an entry. Or two words begin with the same three
+    /// consonants, as *kʷetwores and *kʷetwr̥tos: nobody may have said that they belong together.
     bool same_roots(const Set& a, const Set& b) const {
+        const auto word = [](const std::string& w) { return w.find('-', w.size() - std::min<size_t>(w.size(), 2)) == w.npos; };
+        const auto begin_alike = [](const std::string& a, const std::string& b) {
+            size_t n = 0;
+            for (size_t i = 0; i < a.size() && i < b.size() && a[i] == b[i]; i++) n += isalpha((unsigned char)a[i]) || (unsigned char)a[i] == 0xC7 || (unsigned char)a[i] == 0xE1;
+            return n > 2;
+        };
         for (auto x : a.deep)
             for (auto y : b.deep)
-                if (auto i = roots.find(x), j = roots.find(y); i != roots.end() && j != roots.end() && i->second.first == j->second.first && i->second.second != j->second.second &&
-                                                                                                        (i->second.second.back() == '?' || j->second.second.back() == '?')) return true;
+                if (auto i = roots.find(x), j = roots.find(y); i != roots.end() && j != roots.end()) {
+                    const auto &[one, as] = i->second;
+                    const auto &[other, bs] = j->second;
+                    if (one == other ? as != bs && (as.back() == '?' || bs.back() == '?') : word(as) && word(bs) && begin_alike(one, other)) return true;
+                }
         return false;
     }
     /// Whether the oldest known forms look alike, as *bezsъmьrtьnostь and *sъmьrtьnostь, or *fallaz and *fallaną: where a chain breaks off, nobody has said
@@ -78,6 +88,12 @@ class Gold {
     static bool same_bones(const Set& a, const Set& b) {
         for (auto& x : a.bones)
             for (auto& y : b.bones) {
+                if (x[0] == '~' || y[0] == '~') {
+                    // *junьcь of *jȗnъ and *junoša of *junoxa, which nobody explains.
+                    const size_t least = std::min(x.size(), y.size()), same = std::mismatch(x.begin(), x.begin() + least, y.begin()).first - x.begin();
+                    if (same > 3 && 4 * (same - 1) >= 3 * (least - 1)) return true;
+                    continue;
+                }
                 if (x.back() != '!' && y.back() != '!') continue;
                 if (x[0] == 'a' && y[0] == 'a') return true;
                 const size_t n = x.size() - (x.back() == '!') - (x[0] == 'a'), m = y.size() - (y.back() == '!') - (y[0] == 'a');

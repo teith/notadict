@@ -173,8 +173,11 @@ def of_parts(l, name, a):
     first = 1 if name in BARE else 2
     of = l if name in BARE else a.get("1", "") or l
     out, all_, j = [], [], first
-    while str(j) in a and j < first + 9:
-        t, own, k = a[str(j)], a.get(f"lang{j - first + 1}") or of, j - first + 1
+    while (str(j) in a or a.get(f"alt{j - first + 1}")) and j < first + 9:
+        t, own, k = a.get(str(j), ""), a.get(f"lang{j - first + 1}") or of, j - first + 1
+        if not t and a.get(f"alt{k}"):
+            # "-пись" in "живопись", which is only shown and has no entry.
+            out.append(("a", "", "?", "", ""))
         i, g = named(t)
         i, g = i or a.get(f"id{k}", "").strip().lower(), g or meaning(a.get(f"t{k}") or a.get(f"gloss{k}") or "")
         j += 1
@@ -306,9 +309,20 @@ with gzip.open(f"{folder}/raw/{part}.gz", "wt", encoding="utf-8", compresslevel=
         # A part that only the text names may be a word of any language, and a part of an ancestor: then "+" stands there instead of "?".
         if text and own and not any(p[2] == "?" for p in own):
             end = STOP.search(text)
+            before = text[: end.start()] if end else text
             there = {loose(x) for p in own for x in (p[2], seen.get(p, ("", "", ""))[2])}
-            if any(len(loose(m[2])) > 2 and not dash(m[2].strip("‘’'*")) and loose(m[2]) not in there for m in PLUS.finditer(text[: end.start()] if end else text)):
-                own.append(("a", l, "+" if any(p[0] in "ic" for p in own) else "?"))
+            known = lambda upto: any(loose(x) in there for x in IN_TEXT.findall(before[:upto]))
+            for m in PLUS.finditer(before):
+                if len(loose(m[2])) > 2 and not dash(m[2].strip("‘’'*")) and loose(m[2]) not in there:
+                    # "From νέος + λόγος": nothing is named before these, so they are no parts of an ancestor.
+                    first = m[1] and loose(m[1]) in there and not known(m.start(1))
+                    own.append(("a", l, "+" if any(p[0] in "ic" for p in own) and not first else "?"))
+                    break
+            # "From centro and Ancient Greek μέρος", "From vuestra merced", and only later something that a template names.
+            if l != "en" and own[-1][2] not in ("?", "+") and (m := AFTER.search(before)):
+                t = re.sub(r"[|~]", "", m[1]).strip("‘’'*")
+                if len(loose(t)) > 2 and t[0].islower() and not dash(t) and t not in ENGLISH and t != w and loose(t) not in there and not known(m.start()):
+                    own.append(("a", l, "?"))
         forms = [x[0] + line(norm(l, x[1:]).replace("|", "")) for x in d.get("f", [])][:4]
         if own or forms or not ABOVE.match(text):
             bare = lambda x: re.sub(r"[|~;\t\n\r]", " ", x)

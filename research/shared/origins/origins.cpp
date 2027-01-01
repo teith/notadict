@@ -181,8 +181,40 @@ static uint32_t editors_key(string_view l, string_view fold, int number, string_
     return hashed(string(l) + "~" + string(fold) + "~" + to_string(number) + "~" + string(pos));
 }
 
+/// How many letters a word has, or -1 if its script does not write each sound with one: all but Latin, Greek and Cyrillic.
+static int letters(string_view w) {
+    int n = 0;
+    for (size_t i = 0; i < w.size();) {
+        const unsigned char c = w[i];
+        const int more = c < 0x80 ? 0 : c < 0xE0 ? 1 : c < 0xF0 ? 2 : 3;
+        uint32_t x = more ? c & (0x3F >> more) : c;
+        for (int k = 1; k <= more && i + k < w.size(); k++) x = x << 6 | (w[i + k] & 0x3F);
+        i += more + 1;
+        if (x >= 0x300 && x < 0x370) continue;  // a mark
+        if (x >= 0x530 && !(x >= 0x1E00 && x < 0x2000)) return -1;
+        n += x >= 0x80 || isalpha(x);
+    }
+    return n;
+}
+/// Whether a word is much longer than all that it is said to be made of, as "odorífico" from "odor" and "astronyme" from "ἀστήρ": then only a part of it is
+/// told of. Ancestors of one language are added up, for they may be parts of the word.
+static bool half_told(string_view word, const vector<array<string_view, 3>>& from) {
+    map<string_view, int> chains;
+    int parts = 0;
+    for (auto& [kind, lang, w] : from) {
+        const int n = letters(w);
+        if (n < 0 || kind == "r" || lang.ends_with("-pro")) return false;
+        (kind == "i" || kind == "c" ? chains[lang] : parts) += n;
+    }
+    int have = 0;
+    for (auto& c : chains) have = max(have, c.second);
+    return letters(word) > 1.5 * (have + parts) + 1;
+}
+
 /// The parents that a line names.
 static void add_parents(Entry& e, string_view up) {
+    const bool form = !e.up.empty();
+    vector<array<string_view, 3>> from;
     for (auto p : split(up, '|')) {
         const auto x = split(p, '~');
         if (x.size() < 3) continue;
@@ -194,7 +226,9 @@ static void add_parents(Entry& e, string_view up) {
         Parent parent{x[0][0], YES, to, to, 0, 0, {}};
         if (x.size() > 5) parent.name = hashed(x[3]), parent.gloss = hashes(x[4], ' '), parent.marked = hashed(x[5]);
         e.up.push_back(std::move(parent));
+        from.push_back({x[0], x[1], x[2]});
     }
+    if (!form && !from.empty() && half_told(word(e.node), from)) e.open = true;
 }
 /// What the German and the French Wiktionary say of words of which the English one says nothing, see native.py. Where the English one has an affix for a part
 /// that the others call a word, as -voll and über-, it is one here too.
@@ -822,6 +856,27 @@ static bool vowel_first(string_view s) {
 }
 
 /// Consonants of an old root with what makes them other sounds, but without laryngeals: the same for *spreg- and *spereg-, *gʷel- and *gʷelH-.
+/// The letters of a reconstructed word without their marks, as "jȗnъ" and "junoša" begin alike: each as one sign, and no more than 30.
+static string letters_of(string_view s) {
+    static const char LATIN[] =
+        "aaaaaaaceeeeiiiidnooooo.ouuuuytsaaaaaaaceeeeiiiidnooooo.ouuuuytyaaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiii..jjkk.llllll..llnnnnnn.nn"
+        "oooooooorrrrrrsssssssstttt..uuuuuuuuuuuuwwyyyzzzzzz.b...............................oo.............uu............................aaiioouuuuu"
+        "uuuuu.aaaaaa..ggkkoooo..j...gg..nnaaaaooaaaaeeeeiiiioooorrrruuuusstt..hh......aaeeooooooooyy...............b............";
+    static const char MORE[] =
+        "aabbbbbbccddddddddddeeeeeeeeeeffgghhhhhhhhhhiiiikkkkkkllllllllmmmmmmnnnnnnnnoooooooopppprrrrrrrrssssssssssttttttttuuuuuuuuuuvvvvwwwwwwwwwwxx"
+        "xxyyzzzzzzhtwy....s.aaaaaaaaaaaaaaaaaaaaaaaaeeeeeeeeeeeeeeeeiiiioooooooooooooooooooooooouuuuuuuuuuuuuuyyyyyyyy......";
+    string out;
+    for (size_t i = 0; i < s.size() && out.size() < 30;) {
+        const unsigned char c = s[i];
+        const int n = c < 0x80 ? 0 : c < 0xE0 ? 1 : c < 0xF0 ? 2 : 3;
+        uint32_t x = n ? c & (0x3F >> n) : c;
+        for (int k = 1; k <= n && i + k < s.size(); k++) x = x << 6 | (s[i + k] & 0x3F);
+        i += n + 1;
+        const char b = x < 0x80 ? char(isalpha(x) ? tolower(x) : '.') : x >= 0xC0 && x < 0x250 ? LATIN[x - 0xC0] : x >= 0x1E00 && x < 0x1F00 ? MORE[x - 0x1E00] : x == 0x44A || x == 0x44C ? '1' : '.';
+        if (b != '.') out += b;
+    }
+    return out;
+}
 static string skeleton(string_view s) {
     string out;
     for (size_t i = 0; i < s.size();) {
@@ -914,9 +969,11 @@ static Word ancestors(const Line& line) {
     }
     if (seen.size() < 2 && perhaps.empty()) return out;
     if (!perhaps.empty()) out.followed = min(out.followed, 1);
-    // With "a" before them if a vowel is the first sound, and "!" behind them if nobody says where it comes from.
+    // With "a" before them if a vowel is the first sound, and "!" behind them if nobody says where it comes from: then all letters too, with "~" before them.
     const auto skeletons = [&](int node) {
-        if (const string b = kinds[node].branch && out.followed ? (vowel_first(word(node)) ? "a" : "") + bones(word(node)) : ""; !b.empty()) out.bones += (out.bones.empty() ? "" : ",") + b + (reached[node] < 2 ? "!" : "");
+        if (!kinds[node].branch || !out.followed) return;
+        if (const string b = (vowel_first(word(node)) ? "a" : "") + bones(word(node)); !b.empty()) out.bones += (out.bones.empty() ? "" : ",") + b + (reached[node] < 2 ? "!" : "");
+        if (const string b = reached[node] < 2 ? letters_of(word(node)) : ""; b.size() > 2) out.bones += (out.bones.empty() ? "~" : ",~") + b;
     };
     vector<tuple<int, int>> order;
     for (auto& s : seen) order.emplace_back(s.second.first, s.first);

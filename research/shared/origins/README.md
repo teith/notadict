@@ -69,7 +69,13 @@ one, and what was behind each mistake was mended for all languages:
   are made of nothing else (*średni* and *bezpośredni*).
 - **A word is not made of a form of itself**, though *incrementar* “from incremento” could mean its own “I increase”.
 - **Words of English in texts about others.** Only what has no entry in English is taken for a word of the language that the text speaks of.
-
+- **Parts that are only shown.** *живопись* is “живой + -о- + -пись”, where the last one has no entry and the template does not name it. So nobody noticed that
+  it was lacking, and *подписание* was a stranger. The same where the text begins with a part that no template has: “From centro and Ancient Greek μέρος”, “From
+  νέος + λόγος + -isme”. Now these words are left open.
+- **Origins that are too short.** Other editions often name one part and forget the rest: *odorífico* of `odor`, *astronyme* of `ἀστήρ`. A word that is more than
+  half as long again as all that it is said to be made of is left open.
+- **Reconstructed words that begin alike.** *юнец* goes back to `*jȗnъ` and *юноша* to `*junoxa`, and nobody explains either of these. Where the chains of both
+  break off at words that begin alike, or end in old words with the same first three consonants (`*kʷetwores`, `*kʷetwr̥tos`), nothing is known of the two.
 - **Names of languages.** “From Picard or Norman” names no parent, though *Picard* has an entry. A word with a capital is no parent of one without, unless
   both begin alike, or all nouns of the language are written so.
 
