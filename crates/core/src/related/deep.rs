@@ -168,7 +168,9 @@ impl<'a> Deep<'a> {
     }
     /// The words that are to be judged though no look has found the two: forms lead there, or third words do. `there`: those that one has found.
     pub fn new_ones(&self, s: &Sides, w: u32, there: impl Fn(u32) -> bool) -> Vec<u32> {
-        let mut all: Vec<u32> = s.said.iter().filter(|s| s.1.found()).map(|s| *s.0 as u32).chain(far(&s.ways).filter(|c| *c > w)).filter(|c| !there(*c)).collect();
+        // From the other one of two words the same forms lead back, but where its row had no room for them.
+        let forms = s.said.iter().filter(|s| s.1.found()).map(|s| *s.0 as u32).filter(|c| *c > w || self.rows.full(*c));
+        let mut all: Vec<u32> = forms.chain(far(&s.ways).filter(|c| *c > w)).filter(|c| !there(*c)).collect();
         all.sort_unstable();
         all.dedup();
         all

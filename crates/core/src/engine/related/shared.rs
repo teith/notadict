@@ -854,15 +854,13 @@ impl Engine {
         }
         done(&format!("{lang}: {} relatives after the first look", first.len()));
         let books = to.filter(|_| one.is_some() && net::knob("origins", 0.0) > 0.0).map_or(&[][..], |t| t.0);
-        if let Some(trees) = four.filter(|_| parts == 1) {
-            for _ in 0..net::knob("again", 1.0) as usize {
-                let learned = learned(t, &first, &sources(r, lang, akin), self.told_by(books, lang, t), threads);
-                let pairs = again(t, &first, &learned, &told, [&trees, five.as_ref().unwrap_or(&Trees::own()[4])], &(0..n as u32), threads);
-                drop((learned, std::mem::take(&mut first)));
-                first = Rows::new(t, gather(pairs), net::knob("keep", KEEP) as usize, threads);
-                first.mark(t, threads);
-                done(&format!("{lang}: {} relatives after another one", first.len()));
-            }
+        if let Some(trees) = four.filter(|_| parts == 1 && net::knob("again", 1.0) > 0.0) {
+            let learned = learned(t, &first, &sources(r, lang, akin), self.told_by(books, lang, t), threads);
+            let pairs = again(t, &first, &learned, &told, [&trees, five.as_ref().unwrap_or(&Trees::own()[4])], &(0..n as u32), threads);
+            drop((learned, std::mem::take(&mut first)));
+            first = Rows::new(t, gather(pairs), net::knob("keep", KEEP) as usize, threads);
+            first.mark(t, threads);
+            done(&format!("{lang}: {} relatives after another one", first.len()));
         }
         if net::knob("chains", 0.0) > 0.0 {
             // How many pairs only third words lead to.
@@ -1069,7 +1067,7 @@ fn learned(t: &Tongue, rows: &Rows, all: &[deep::Source], told: Told, threads: u
 fn again(t: &Tongue, rows: &Rows, learned: &Learned, told: &Pairs<net::Told>, [four, five]: [&Trees; 2], among: &Range<u32>, threads: usize) -> Vec<Vec<u64>> {
     let deep = Deep::new(t, rows, learned);
     let stated = learned.states();
-    let found = share(threads, among.len(), 64, || (Vec::new(), deep.sides(), Vec::<u32>::new()), |(pairs, sides, row), w| {
+    let found = share(threads, among.len(), 64, || (Vec::new(), deep.sides(), Vec::<u32>::new(), Vec::<u32>::new()), |(pairs, sides, row, due), w| {
         let w = among.start + w as u32;
         row.clear();
         row.extend(rows.all(w).map(|x| x.0));
@@ -1077,9 +1075,12 @@ fn again(t: &Tongue, rows: &Rows, learned: &Learned, told: &Pairs<net::Told>, [f
             return;
         }
         row.sort_unstable();
-        let there = |c: u32| row.binary_search(&c).is_ok();
+        // Each pair once: the others have their turn with the other word.
+        due.clear();
+        due.extend(row.iter().filter(|c| rows.due(w, **c)));
+        let there = |c: u32| due.binary_search(&c).is_ok();
         deep.turn(sides, w, there, true);
-        let new = deep.new_ones(sides, w, there);
+        let new = deep.new_ones(sides, w, |c| row.binary_search(&c).is_ok());
         let mut judge = |item: Item| {
             let x = deep.numbers(sides, w, &item);
             let mut odds = four.odds(&x);
@@ -1088,7 +1089,8 @@ fn again(t: &Tongue, rows: &Rows, learned: &Learned, told: &Pairs<net::Told>, [f
             }
             // That one root stands apart in both the trees do not know.
             let p = t.guard(w, item.word, 1.0 - (1.0 - 1.0 / (1.0 + (-odds).exp())) * (1.0 - t.rooted(w, item.word)));
-            pairs.push(Rows::pack(w, item.word, p, item.hints));
+            // Who has found them does not matter any more.
+            pairs.push(Rows::pack(w.min(item.word), w.max(item.word), p, item.hints));
         };
         t.look(w, told, there, &mut judge);
         new.into_iter().for_each(|c| judge(t.judge(w, c, told)));

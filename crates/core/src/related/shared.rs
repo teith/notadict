@@ -527,6 +527,20 @@ impl<T: Copy + Default> Pairs<T> {
         all().for_each(|(a, b, t)| put(a, b, t));
         Pairs { at, to, with }
     }
+    /// Pairs that are to be found from the second one alone. `all` is as for [`Pairs::new`].
+    fn back<I: Iterator<Item = (u32, u32, T)>>(words: usize, all: impl Fn() -> I) -> Self {
+        let mut at = vec![0u32; words + 1];
+        all().for_each(|x| at[x.1 as usize + 1] += 1);
+        (0..words).for_each(|i| at[i + 1] += at[i]);
+        let (mut next, n) = (at.clone(), at[words] as usize);
+        let (mut to, mut with) = (vec![0u32; n], vec![T::default(); n]);
+        for (a, b, t) in all() {
+            let i = next[b as usize] as usize;
+            next[b as usize] += 1;
+            (to[i], with[i]) = (a, t);
+        }
+        Pairs { at, to, with }
+    }
     /// Pairs that are to be found from the first one alone. `f`: puts down those of some first ones, in order.
     pub fn one_way(words: usize, threads: usize, f: impl Fn(Range<u32>, &mut Vec<(u32, u32, T)>) + Sync) -> Self
     where
@@ -2008,15 +2022,27 @@ pub struct Rows {
     to: Vec<u32>,
     /// Which piece of the word each of them has too, once [`Rows::mark`] has been there.
     marks: Vec<Piece>,
+    /// Pairs that only the look at the second word has found, to be found from that one.
+    late: Pairs<()>,
+    /// No word has more relatives.
+    most: usize,
 }
+/// Of the two words of a packed pair the second one has found it.
+const LATE: u64 = 1 << 10;
 impl Rows {
     /// `all`: pairs as [`Rows::pack`] makes them. Words that more dictionaries have come first among those as likely, and
     /// each word keeps so many. A list full of trains leaves no place for what "Zug" comes from, so words that have the
     /// word in them get only a part of the places if there are more.
     pub fn new(t: &Tongue, mut all: Vec<u64>, most: usize, threads: usize) -> Rows {
         let (known, words) = (&t.known, t.words.len());
-        all.sort_unstable_by_key(|x| x ^ 255 << 4);
-        all.dedup_by_key(|x| *x >> 12);
+        all.sort_unstable_by_key(|x| (x ^ (SURE as u64) << 4) & !LATE);
+        all.dedup_by(|x, kept| {
+            let same = *x >> 12 == *kept >> 12;
+            if same {
+                *kept &= *x | !LATE;
+            }
+            same
+        });
         let mut at = vec![0u32; words + 1];
         let ends = |x: u64| ((x >> 34) as u32, (x >> 12) as u32 & (WORDS as u32 - 1));
         for x in &all {
@@ -2025,11 +2051,12 @@ impl Rows {
             at[b as usize + 1] += 1;
         }
         (0..words).for_each(|i| at[i + 1] += at[i]);
+        let late = Pairs::back(words, || all.iter().filter(|x| *x & LATE != 0).map(|x| ends(*x)).map(|(a, b)| (a, b, ())));
         let mut next = at.clone();
         let mut to = vec![0u32; at[words] as usize];
         for x in all {
             let (a, b) = ends(x);
-            let less = (SURE - (x >> 4) as u8) as u32 | (x as u32 & 15) << 6;
+            let less = (SURE - ((x >> 4) as u8 & SURE)) as u32 | (x as u32 & 15) << 6;
             for (w, c) in [(a, b), (b, a)] {
                 to[next[w as usize] as usize] = less << ID | c;
                 next[w as usize] += 1;
@@ -2090,7 +2117,7 @@ impl Rows {
         }
         to.truncate(end);
         to.shrink_to_fit();
-        Rows { at: cut, to, marks: vec![] }
+        Rows { at: cut, to, marks: vec![], late, most }
     }
     pub fn mark(&mut self, t: &Tongue, threads: usize) {
         let l = &t.letters;
@@ -2168,9 +2195,20 @@ impl Rows {
     pub fn is_empty(&self) -> bool {
         self.to.is_empty()
     }
-    /// 22 bits for each word, the lesser one first, 8 for how likely they are akin, and 4 for the hints.
-    pub fn pack(a: u32, b: u32, p: f32, hints: Hints) -> u64 {
-        (a.min(b) as u64) << 34 | (a.max(b) as u64) << 12 | (step(p) as u64) << 4 | hints.0 as u64
+    /// Whether there was room for no more relatives of a word, so others may have it that are not in its row.
+    pub fn full(&self, w: u32) -> bool {
+        self.places(w).len() >= self.most
+    }
+    /// Whether another look at two words of the rows is due when `w` has its turn. Each pair is looked at once: with the first word if that finds the other
+    /// one, else with the second. It is also due with the second one if the row of the first had no room for it.
+    pub fn due(&self, w: u32, c: u32) -> bool {
+        let late = self.late.get(w.max(c), w.min(c)).is_some();
+        late == (w > c) || self.full(c) && !self.all(c).any(|x| x.0 == w)
+    }
+    /// 22 bits for each word, the lesser one first, one if the word that is looked at is the other one, 6 for how likely they are akin, and 4 for the hints.
+    /// `w`: the word that is looked at.
+    pub fn pack(w: u32, c: u32, p: f32, hints: Hints) -> u64 {
+        (w.min(c) as u64) << 34 | (w.max(c) as u64) << 12 | if w > c { LATE } else { 0 } | (step(p) as u64) << 4 | hints.0 as u64
     }
 }
 /// How many steps are missing.
@@ -2340,7 +2378,7 @@ mod tests {
         let sizes = [0usize, 1, 63, 64, 65, 0, 200, 3];
         let mut at = vec![0u32];
         sizes.iter().for_each(|n| at.push(at[at.len() - 1] + *n as u32));
-        let rows = Rows { to: (0..at[8]).map(|i| (SURE as u32 - i % 60) << ID | i).collect(), at, marks: vec![] };
+        let rows = Rows { to: (0..at[8]).map(|i| (SURE as u32 - i % 60) << ID | i).collect(), at, ..Rows::default() };
         for so in [|i: usize| i % 3 == 0, |i: usize| i % 64 == 63, |i: usize| i % 64 == 0, |i: usize| i > 190, |_: usize| true, |_: usize| false] {
             let count: Vec<AtomicU64> = (0..rows.len().div_ceil(64)).map(|w| AtomicU64::new((0..64).filter(|b| so(w * 64 + b)).fold(0, |x, b| x | 1 << b))).collect();
             for w in 0..8 {
@@ -2406,6 +2444,28 @@ mod tests {
     }
 
     /// "un" leaves words when it is taken away, "con" what others leave too, "ve" and "co" do so once in a while.
+    #[test]
+    fn each_pair_has_one_turn() {
+        let mut words = Words::default();
+        ["abflug", "abzug", "flug", "zug"].iter().for_each(|w| _ = words.push(&w.encode_utf16().collect::<Vec<_>>()));
+        let t = Tongue::new(words, vec![1; 4], 1, 1);
+        // Both words have found the first pair, and "flug" alone the second one.
+        let pairs = [(0, 2, 0.9), (2, 0, 0.8), (2, 1, 0.5), (0, 3, 0.3), (1, 3, 0.95)].map(|(w, c, p)| Rows::pack(w, c, p, Hints(0)));
+        let turns = |most: usize| {
+            let rows = Rows::new(&t, pairs.to_vec(), most, 1);
+            let mut all: Vec<(u32, u32)> = (0..4).flat_map(|w| rows.all(w).filter(|x| rows.due(w, x.0)).map(|x| (w, x.0)).collect::<Vec<_>>()).collect();
+            all.sort_unstable();
+            (all, (0..4).map(|w| rows.full(w)).collect::<Vec<_>>())
+        };
+        assert_eq!(turns(3), (vec![(0, 2), (0, 3), (1, 3), (2, 1)], vec![false; 4]));
+        // "abflug" has no room for "zug", nor the other way round. Nobody has room for "flug" and "abzug" any more.
+        assert_eq!(turns(1), (vec![(0, 2), (1, 3)], vec![true; 4]));
+        // Where "zug" has room, it has its turn with the one that has none.
+        let rows = Rows::new(&t, [(0, 1, 0.9), (0, 2, 0.9), (0, 3, 0.3)].map(|(w, c, p)| Rows::pack(w, c, p, Hints(0))).to_vec(), 2, 1);
+        assert_eq!((rows.all(0).map(|x| x.0).collect::<Vec<_>>(), rows.all(3).map(|x| x.0).collect::<Vec<_>>()), (vec![1, 2], vec![0]));
+        assert!(rows.due(3, 0) && !rows.due(2, 0) && rows.due(0, 2));
+    }
+
     #[test]
     fn beginnings_that_are_more_than_letters() {
         let roots: Vec<&str> = "able arm bend bolt cover do fair fold hand happy kind lace lawful like load lock pack real safe seen sold tie true usual wise".split(' ').collect();
