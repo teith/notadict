@@ -64,7 +64,7 @@ function shared(a: string, b: string) {
   return best;
 }
 /** In the main list are words that are this likely, and less likely ones that the lists of the dictionaries have too: as many of those are right. */
-export const SURE = 0.95;
+export const SURE = 0.9;
 /** Where two words are this likely to be akin it is nothing against them that another language does not know their relatives to be. */
 const AGREED = 0.8;
 /** That in a few lines. `word`: the one that the list belongs to, `other`: one of its group `kind`, `nameOf`: how a dictionary is called. */
