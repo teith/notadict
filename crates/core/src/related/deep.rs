@@ -77,6 +77,7 @@ impl Learned {
         let kindred = Families::both(t, rows, threads).map(|f| Kindred::new(t, rows, f, all, threads));
         done("it is known what families have in common");
         let origins = Origins::new(t, told, [&kindred[0].families, &kindred[1].families], threads);
+        done(&format!("{} pairs of words are joined by origins", origins.many_joined()));
         let stems = if net::knob("stems", 1.0) > 0.0 { Stems::new(t, rows, &laws, threads) } else { Stems::default() };
         Learned { laws, kindred, stretches: None, stems, origins, led: vec![] }
     }
@@ -93,7 +94,7 @@ impl Learned {
     pub fn share(&mut self, t: &Tongue, rows: &Rows, threads: usize) {
         self.led = led(t, rows, (net::knob("room", ROOM) as usize).max(rows.len() / MORE), threads);
         done(&format!("{} words lead to others through third ones", self.led.iter().filter(|l| **l).count()));
-        let (stems, led) = (std::mem::take(&mut self.stems), std::mem::take(&mut self.led));
+        let (stems, led, origins) = (std::mem::take(&mut self.stems), std::mem::take(&mut self.led), std::mem::take(&mut self.origins));
         self.share_some(t, &|w| {
             let (w, mut said, mut ways) = (w as u32, Map::default(), Map::default());
             if t.is_form(w) {
@@ -101,13 +102,13 @@ impl Learned {
             }
             stems.about(t, rows, w, &mut said);
             t.ways(w, rows, &mut ways, |c| c > w && (led[w as usize] || led[c as usize]));
-            let found = said.keys().map(|c| *c as u32).chain(far(&ways));
+            let found = said.keys().map(|c| *c as u32).chain(far(&ways)).chain(origins.joined(w).map(|x| x.0));
             let mut all: Vec<u32> = rows.all(w).map(|x| x.0).chain(found).filter(|c| *c > w && !t.is_form(*c)).collect();
             all.sort_unstable();
             all.dedup();
             all.into_iter().map(|c| (w, c)).collect()
         }, t.words.len(), threads);
-        (self.stems, self.led) = (stems, led);
+        (self.stems, self.led, self.origins) = (stems, led, origins);
     }
     /// The same of some pairs. `pairs`: those of the i-th of `n` parts.
     pub fn share_some(&mut self, t: &Tongue, pairs: &(dyn Fn(usize) -> Vec<(u32, u32)> + Sync), n: usize, threads: usize) {
@@ -158,8 +159,8 @@ impl<'a> Deep<'a> {
         self.l.kindred.iter().zip(&mut s.sums).for_each(|(k, sums)| k.turn(self.rows, sums, w));
         self.l.origins.turn(&mut s.origin, w);
         self.l.stems(self.t, self.rows, w, &mut s.said);
-        let (said, led) = (&s.said, &self.l.led);
-        self.t.ways(w, self.rows, &mut s.ways, |c| wanted(c) || new && (said.contains_key(&(c as u64)) || c > w && (led[w as usize] || led[c as usize])));
+        let (said, led, joined) = (&s.said, &self.l.led, self.l.origins.joined(w).map(|x| x.0).collect::<Vec<_>>());
+        self.t.ways(w, self.rows, &mut s.ways, |c| wanted(c) || new && (said.contains_key(&(c as u64)) || c > w && (led[w as usize] || led[c as usize] || joined.binary_search(&c).is_ok())));
     }
     /// How likely the word that is turned to was akin to another one.
     pub fn likely(&self, s: &Sides, c: u32) -> f32 {
@@ -169,14 +170,19 @@ impl<'a> Deep<'a> {
     pub fn stems<'s>(&'s self, s: &'s Sides) -> impl Iterator<Item = (u32, f32)> + 's {
         s.said.iter().map(|(c, s)| (*c as u32, s.best))
     }
-    /// The words that are to be judged though no look has found the two: forms lead there, or third words do. `there`: those that one has found.
+    /// The words that are to be judged though no look has found the two: forms lead there, or third words do, or a dictionary names the one where it states
+    /// the origin of the other. `there`: those that one has found.
     pub fn new_ones(&self, s: &Sides, w: u32, there: impl Fn(u32) -> bool) -> Vec<u32> {
         // From the other one of two words the same forms lead back, but where its row had no room for them.
         let forms = s.said.keys().map(|c| *c as u32).filter(|c| *c > w || self.rows.full(*c));
-        let mut all: Vec<u32> = forms.chain(far(&s.ways).filter(|c| *c > w)).filter(|c| !there(*c)).collect();
+        let mut all: Vec<u32> = forms.chain(far(&s.ways).filter(|c| *c > w)).chain(self.joined(w).map(|x| x.0).filter(|c| *c > w)).filter(|c| !there(*c)).collect();
         all.sort_unstable();
         all.dedup();
         all
+    }
+    /// The words that origins lead to, see [`Origins::joined`].
+    pub fn joined(&self, w: u32) -> impl Iterator<Item = (u32, f32)> + '_ {
+        self.l.origins.joined(w)
     }
     /// The words that there are ways to: how likely each was by itself, and the best way.
     pub fn ways<'s>(&'s self, s: &'s Sides) -> impl Iterator<Item = (u32, f32, f32)> + 's {

@@ -99,7 +99,7 @@ pub fn marks(all: &[Near]) -> Marks {
         let of = out.heads.id(head);
         for c in signs {
             let item = out.names.id(c.encode_utf8(&mut [0; 4]));
-            out.all.push(Mark { of, item, rate: RATE });
+            out.all.push(Mark { of, item, rate: RATE, place: 0 });
         }
     }
     out

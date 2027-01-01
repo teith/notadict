@@ -14,4 +14,5 @@ are from free dictionaries.
 Akin are words that have a root in common, inherited or borrowed: *Haus ~ Hausfrau*, *unilatéral ~ latéral*, *père ~ paternel*. Two compounds with the same
 part are akin, two words with the same affix are not (*weerklinken ~ weerstreven*), and a name is akin to the word that it is made of.
 
-`pairs.py` gives them in the form that [`../webs`](../webs) wants, where the last stage of the web is taught by them.
+`pairs.py` gives them in the form that [`../webs`](../webs) wants, where the last stage of the web is taught by them. Those of the first table row get a `*`:
+they were not taken by chance, so more of them are strangers than a list has at the same belief.

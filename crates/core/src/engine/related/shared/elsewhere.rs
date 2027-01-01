@@ -8,7 +8,8 @@
 use super::*;
 use crate::related::{
     abroad::Letters,
-    elsewhere::{Abroad, Kept, Look, Order, Own, Room, Translated, NUMBERS},
+    elsewhere::{come, Abroad, From, Joined, Kept, Look, Order, Own, Room, Translated, NUMBERS},
+    shared::UNSEEN,
     web::{Blocks, BY_LANGUAGES},
 };
 use std::{collections::VecDeque, io::Write};
@@ -126,6 +127,8 @@ pub(super) struct Elsewhere {
     sizes: Vec<u64>,
     words: Vec<Index>,
     many: Vec<usize>,
+    /// How many dictionaries have each of their words, and how many there are of the language, until it is known what the words come from.
+    heard: Vec<(Vec<u8>, f32)>,
     /// Dictionaries that translate from one of them into another, by their places in the list, and how many there were.
     books: VecDeque<usize>,
     of: usize,
@@ -139,11 +142,14 @@ pub(super) struct Elsewhere {
     reading: Option<(Silent, Reading)>,
     read: usize,
     unread: usize,
+    /// What the words of each language come from, and a bit for each word of all languages that others come from.
+    from: Vec<Arc<Vec<From>>>,
+    sources: Vec<u64>,
     said: Option<Translated>,
     spelled: usize,
     abroad: Abroad,
     webs: Vec<Kept>,
-    now: Option<(usize, Arc<Web>, Own, Vec<Blocks>, usize)>,
+    now: Option<(usize, Arc<Web>, Own, Joined, Vec<Blocks>, usize)>,
 }
 /// So many blocks of rows are written in one step.
 const BLOCKS: usize = 4096;
@@ -166,14 +172,15 @@ impl Elsewhere {
     pub(super) fn takes(&self) -> [u64; 2] {
         let words = self.many.iter().sum::<usize>() as u64;
         let largest = self.left.iter().map(|i| self.sizes[*i]).max().unwrap_or(0);
-        let asks = |pairs: u64| ASKS[0] * words + ASKS[1] * pairs + ASKS[2] * largest;
+        let from = self.from.iter().map(|f| std::mem::size_of_val(&f[..]) as u64).sum::<u64>();
+        let asks = |pairs: u64| ASKS[0] * words + ASKS[1] * pairs + ASKS[2] * largest + from;
         if self.said.is_some() {
             let next = self.left.front().filter(|_| self.now.is_none()).map_or(0, |i| ASKS[2] * self.sizes[*i]);
             return [asks(self.pairs), next];
         }
         let pairs = (self.met.all.len() + self.met.new.len()) as u64;
-        let all = TAKES[0] * words + TAKES[1] * pairs;
-        [all.max(asks(pairs)), all - 8 * (words + pairs)]
+        let all = TAKES[0] * words + TAKES[1] * pairs + from;
+        [all.max(asks(pairs)), all - 8 * (words + pairs) - from]
     }
 }
 /// What the work needs from outside: the trees for a language, whether a piece of work may begin, and what is to be done with a new web.
@@ -192,15 +199,17 @@ impl Engine {
     pub(super) fn lone(&self, info: &Info) -> Option<ties::Part> {
         ties::Part::open(self.store.get(&Self::cache_name(info, LONE))?).ok()
     }
-    /// The languages that have a web, and those of them that the others have not been asked about yet. Nothing if there is nothing to ask.
+    /// The languages that have a web, and those of them that the others have not been asked about yet. Nothing if there is nothing to ask. A web that cannot be
+    /// read is no reason to leave the others alone.
     pub(super) fn elsewhere_begin(&self, langs: Vec<String>, dicts: &[Of]) -> Option<Elsewhere> {
-        let left: VecDeque<usize> = (0..langs.len()).filter(|i| self.web_file(&langs[*i]).is_some_and(|w| w.by & BY_LANGUAGES == 0)).collect();
+        let (langs, by): (Vec<String>, Vec<u32>) = langs.into_iter().filter_map(|l| self.web_file(&l).map(|w| (l, w.by))).unzip();
+        let left: VecDeque<usize> = (0..langs.len()).filter(|i| by[*i] & BY_LANGUAGES == 0).collect();
         let place = |l: &String| langs.binary_search(l).is_ok();
         let books: VecDeque<usize> = (0..dicts.len()).filter(|i| dicts[*i].from != dicts[*i].to && place(&dicts[*i].from) && place(&dicts[*i].to)).collect();
         let sizes = langs.iter().map(|l| self.store.size(&steps::name_of(l))).collect();
         (!left.is_empty() && !books.is_empty()).then(|| Elsewhere {
-            langs, all: left.len(), left, sizes, pairs: 0, words: vec![], many: vec![], of: books.len(), books, met: Met::default(), order: None, silent: vec![], known: Known::default(), settled: false, reading: None, read: 0, unread: 0,
-            said: None, spelled: 0, abroad: Abroad::default(), webs: vec![], now: None,
+            langs, all: left.len(), left, sizes, pairs: 0, words: vec![], many: vec![], heard: vec![], of: books.len(), books, met: Met::default(), order: None, silent: vec![], known: Known::default(), settled: false, reading: None, read: 0, unread: 0,
+            from: vec![], sources: vec![], said: None, spelled: 0, abroad: Abroad::default(), webs: vec![], now: None,
         })
     }
     /// Which words of two webs a dictionary translates by one another, as places in the order: the lesser one above 32 bits. `lone`: only by the words
@@ -256,20 +265,26 @@ impl Engine {
     pub(super) fn elsewhere_on(&self, e: &mut Elsewhere, dicts: &[Of], with: &With) -> Result<bool> {
         let (gone, threads) = (|| bad("a web is gone"), with.threads);
         if e.words.len() < e.langs.len() {
-            let Some((words, mains)) = self.web_file(&e.langs[e.words.len()]).and_then(|w| Some((w.words(threads)?, w.mains(threads)?))) else { return gone() };
+            let Some((words, mains, heard)) = self.web_file(&e.langs[e.words.len()]).and_then(|w| Some((w.words(threads)?, w.mains(threads)?, (w.known(threads)?, w.size[0])))) else { return gone() };
             let key = |word: &str| text(Space::Said, word);
             let keys = net::keys(&words, key, threads);
             // How a word is written where files have other keys than the web has words.
-            let more = (0..words.len()).flat_map(|i| {
+            let more: Vec<(u64, u32)> = gather(share(threads, words.len(), 4096, Vec::new, |out, i| {
                 let w = words.get(i);
                 let plain = net::plain(w);
                 let marked = net::is_marked(w, &plain).then(|| key(&String::from_utf16_lossy(w)));
                 let sharp = plain.match_indices("ss").map(|(at, _)| key(&[&plain[..at], "ß", &plain[at + 2..]].concat())).collect::<Vec<_>>();
-                marked.into_iter().chain(sharp).map(move |k| (k, i as u32))
-            });
+                out.extend(marked.into_iter().chain(sharp).chain(tied(&plain).map(|t| key(&t))).map(|k| (k, i as u32)));
+            }));
+            // A word that is written so itself goes before another one that may be.
+            let mut own: Vec<u64> = more.iter().map(|m| m.0).collect();
+            own.sort_unstable();
+            let own: HashSet<u64> = keys.iter().filter(|k| own.binary_search(k).is_ok()).copied().collect();
+            let more = more.into_iter().filter(|m| !own.contains(&m.0));
             // A form speaks for its word: only that has relatives.
-            e.words.push(Index::new(keys.into_iter().zip(0..).chain(more).map(|(k, w)| (k, mains[w as usize]))));
+            e.words.push(Index::new(keys.iter().copied().zip(0..).chain(more).map(|(k, w)| (k, mains[w as usize]))));
             e.many.push(words.len());
+            e.heard.push(heard);
             if e.words.len() == e.langs.len() {
                 done(&format!("{} words of {} languages", e.many.iter().sum::<usize>(), e.langs.len()));
             }
@@ -294,6 +309,38 @@ impl Engine {
             return Ok(true);
         }
         if e.said.is_none() {
+            if e.from.len() < e.langs.len() {
+                let lang = e.from.len();
+                let Some(web) = self.web_file(&e.langs[lang]) else { return gone() };
+                let Some(mut sources) = web.sources() else { return gone() };
+                drop(web);
+                if net::knob("from", 1.0) == 0.0 {
+                    sources.clear();
+                }
+                let mut all: Vec<From> = gather(share(threads, sources.len(), 256, Vec::new, |out, i| {
+                    let ((name, of), own) = (&sources[i], order.of(lang).start);
+                    let key = text(Space::Said, name);
+                    let others = e.words.iter().enumerate().filter(|x| x.0 != lang);
+                    // With the part of the dictionaries that have it.
+                    let there = others.filter_map(|(other, index)| {
+                        let (z, (known, all)) = (index.get(key)?, &e.heard[other]);
+                        Some((order.of(other).start + z, (known[z as usize] as f32 + 0.5) / (all + 1.0)))
+                    });
+                    for (z, share) in there {
+                        out.extend(of.iter().filter_map(|(w, sure)| Some((own + w, z, come(*sure, share)?))));
+                    }
+                }));
+                all.sort_unstable_by_key(|f| (f.0, f.1, std::cmp::Reverse(f.2)));
+                all.dedup_by_key(|f| (f.0, f.1));
+                all.shrink_to_fit();
+                if !sources.is_empty() {
+                    done(&format!("{}: words come from {} words of others, {} times from one that is known there", e.langs[lang], sources.len(), all.len()));
+                }
+                e.sources.resize(order.len().div_ceil(64), 0);
+                all.iter().for_each(|f| e.sources[f.1 as usize / 64] |= 1 << (f.1 % 64));
+                e.from.push(Arc::new(all));
+                return Ok(true);
+            }
             if let Some((s, reading)) = &mut e.reading {
                 let d = &dicts[s.place];
                 if matches!(self.reads_on(d, reading), Ok(true)) {
@@ -326,7 +373,7 @@ impl Engine {
             }
             e.met.settle();
             done(&format!("{} pairs of words are translations of one another, {} entries were read", e.met.all.len(), e.read));
-            (e.known, e.words) = (Known::default(), vec![]);
+            (e.known, e.words, e.heard) = (Known::default(), vec![], vec![]);
             e.words.resize_with(e.langs.len(), Index::default);
             (with.begins)("words of all languages")?;
             e.pairs = e.met.all.len() as u64;
@@ -342,7 +389,8 @@ impl Engine {
             return Ok(true);
         }
         if e.abroad.languages() < e.langs.len() {
-            e.abroad.add(said.relatives(order, e.abroad.languages(), threads));
+            let lang = e.abroad.languages();
+            e.abroad.add(said.relatives(order, lang, &e.from[lang], threads));
             return Ok(true);
         }
         if e.webs.len() < e.langs.len() {
@@ -352,20 +400,22 @@ impl Engine {
                 *said = Translated::new(0, &[]);
             }
             let from = order.of(i).start;
-            let Some(kept) = self.web_file(&e.langs[i]).and_then(|w| Kept::read(&w, threads, net::AKIN, |w| e.abroad.has(from + w))) else { return gone() };
+            let named = |w: u32| e.sources[w as usize / 64] >> (w % 64) & 1 > 0;
+            let Some(kept) = self.web_file(&e.langs[i]).and_then(|w| Kept::read(&w, threads, net::AKIN, |w| e.abroad.has(from + w) || named(from + w))) else { return gone() };
             e.webs.push(kept);
             if e.webs.len() == e.langs.len() {
                 done(&format!("{} pairs of akin words that have relatives in other languages", e.webs.iter().map(Kept::len).sum::<usize>()));
             }
             return Ok(true);
         }
-        let Some((lang, web, own, rows, at)) = &mut e.now else {
+        let Some((lang, web, own, more, rows, at)) = &mut e.now else {
             let Some(lang) = e.left.pop_front() else { return Ok(false) };
             let name = &e.langs[lang];
             if (with.trees)(name).is_some() && (with.begins)(&format!("{name} beside others"))? {
                 let Some(web) = self.web_file(name) else { return gone() };
                 let Some(own) = Own::read(&web, threads) else { return gone() };
-                e.now = Some((lang, Arc::new(web), own, vec![], 0));
+                let more = Joined::new(e.from[lang].clone(), lang, order, &e.webs, threads);
+                e.now = Some((lang, Arc::new(web), own, more, vec![], 0));
             }
             return Ok(true);
         };
@@ -374,8 +424,8 @@ impl Engine {
         let look = Look { order, abroad: &e.abroad, webs: &e.webs, lang: *lang, own };
         let some = *at..(*at + BLOCKS).min(web.blocks());
         *at = some.end;
-        let Some(new) = web.again(some, threads, false, Room::default, |room, w, c, p| {
-            Some(look.numbers(w, c, p, room).map_or(p, |x| 1.0 / (1.0 + (-x[0] - trees.odds(&x)).exp())))
+        let Some(new) = web.again(some, threads, false, |w, out| more.of(w, out), Room::default, |room, w, c, p, hints| {
+            Some(look.numbers(w, c, p, hints.said(), room).map_or(p, |x| 1.0 / (1.0 + (-x[0] - trees.odds(&x)).exp())))
         }) else { return gone() };
         rows.push(new);
         if *at == web.blocks() {
@@ -419,12 +469,18 @@ impl Engine {
                 };
                 let Some(own) = Own::read(&web, threads).filter(|_| !asked.is_empty()) else { continue };
                 let look = Look { order, abroad: &e.abroad, webs: &e.webs, lang: i, own: &own };
+                let more = Joined::new(e.from[i].clone(), i, order, &e.webs, threads);
                 let parts = each(threads, asked.len(), |k| {
                     let (mut names, mut numbers, mut room) = (String::new(), Vec::new(), Room::default());
                     let (w, word) = (asked[k], web.word(asked[k]).unwrap_or_default());
-                    for (c, p) in web.kin(w).into_iter().flatten().filter(|r| r.1 >= least) {
+                    let mut kin = web.kin_said(w).unwrap_or_default();
+                    let mut new = Vec::new();
+                    more.of(w, &mut new);
+                    new.retain(|c| kin.binary_search_by_key(c, |k| k.0).is_err());
+                    kin.extend(new.into_iter().map(|c| (c, UNSEEN, [0.0; 2])));
+                    for (c, p, said) in kin.into_iter().filter(|r| r.1 >= least) {
                         let _ = writeln!(names, "{lang}\t{word}\t{}\t{p:.4}", web.word(c).unwrap_or_default());
-                        let mut x = look.numbers(w, c, p, &mut room).unwrap_or([-1.0; NUMBERS]);
+                        let mut x = look.numbers(w, c, p, said, &mut room).unwrap_or([-1.0; NUMBERS]);
                         x[0] = (p / (1.0 - p)).ln();
                         x.iter().for_each(|x| numbers.extend(x.to_le_bytes()));
                     }
@@ -449,8 +505,23 @@ impl Engine {
         Ok(json!({ "languages": e.langs.len(), "abroad": e.abroad.len(), "kept": e.webs.iter().map(|w| w.len()).sum::<usize>(), "read": e.read }))
     }
 }
+/// What a word looks like to those who tie letters, or do not: cælum and caelum.
+fn tied(plain: &str) -> Option<String> {
+    let other = if plain.contains(['æ', 'œ']) { plain.replace('æ', "ae").replace('œ', "oe") } else { plain.replace("ae", "æ").replace("oe", "œ") };
+    (other != plain).then_some(other)
+}
 /// A headword as the keys of the web's words have it: where one sign stands for three letters, once.
 fn spelled_as_key(word: &[u16]) -> String {
     let plain = net::plain(word);
     if net::is_marked(word, &plain) { String::from_utf16_lossy(word) } else { plain }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letters_may_be_tied() {
+        let of = ["cælum", "caelum", "œdema", "praecoepi", "mare"].map(tied);
+        assert_eq!(of, [Some("caelum"), Some("cælum"), Some("oedema"), Some("præcœpi"), None].map(|t| t.map(String::from)));
+    }
 }

@@ -5,7 +5,7 @@
 use super::*;
 use super::elsewhere::{Elsewhere, With};
 use super::settle::Settling;
-use super::stated::{self, Book};
+use super::stated::{self, Book, Trust};
 use super::whole::{self, Pages};
 use crate::crew::cores;
 use serde::{Deserialize, Serialize};
@@ -13,8 +13,8 @@ use std::{collections::{BTreeMap, VecDeque}, sync::atomic::AtomicBool};
 
 /// What is known of the webs, as JSON.
 const NOTES: &str = "webs.json";
-/// Webs of another version are made anew. Nothing has to be read again for that.
-const VERSION: u32 = 11;
+/// Webs of another version are made anew. No dictionary has to be prepared again for that.
+const VERSION: u32 = 12;
 /// When the app has gone away so many times at the same piece of work, that is left out until something new comes.
 const TRIES: u32 = 5;
 /// So many words are looked at in one step, and so many where memory is short.
@@ -114,6 +114,8 @@ struct Now {
     pairs: Vec<Vec<u64>>,
     /// What the first look has found and what that teaches, when it is over.
     first: Option<(Rows, Learned)>,
+    /// What it has told of the books that state origins.
+    trust: Trust,
 }
 struct Work {
     /// All dictionaries that can be used. With others the work begins anew.
@@ -311,6 +313,11 @@ impl Engine {
                 self.store.give_back();
                 return Ok(ready());
             }
+            if w.book.take().is_some() {
+                self.store.give_back();
+                w.done += BOOK;
+                return Ok(answer(w));
+            }
             // One language less may be enough. The webs that are done stay.
             let Some(now) = w.now.take() else {
                 *work = None;
@@ -432,7 +439,8 @@ impl Engine {
         let all: BTreeSet<&str> = dicts.iter().map(|d| &d.from[..]).filter(|l| !l.is_empty()).collect();
         for lang in all {
             let old = notes.langs.get(lang);
-            let more = notes.short.get(lang).is_some_and(|need| fits(*need, room));
+            // One that cannot be read is as good as none.
+            let more = notes.short.get(lang).is_some_and(|need| fits(*need, room)) || old.is_some_and(|o| o.made) && self.web_file(lang).is_none();
             if more || !with(&dicts, lang).with.iter().all(|d| old.is_some_and(|o| o.with.contains(d))) {
                 need.push((dicts.iter().filter(|d| d.from == lang).count(), lang.to_string()));
             }
@@ -523,18 +531,19 @@ impl Engine {
             let mut rows = Rows::new(t, gather(std::mem::take(&mut now.pairs)), KEEP as usize, threads);
             rows.mark(t, threads);
             if !over {
-                let learned = learned(t, &rows, &sources(&now.ready, &now.lang, &w.akin), self.told_by(&w.dicts, &now.lang, t), threads);
+                now.trust = self.trust(&w.dicts, &now.lang, t, &rows, threads);
+                let learned = learned(t, &rows, &sources(&now.ready, &now.lang, &w.akin), self.told_by(&w.dicts, &now.lang, t, &now.trust), threads);
                 (now.first, now.at) = (Some((rows, learned)), 0);
                 return Ok(true);
             }
-            let Some(Now { lang, ready, .. }) = w.now.take() else { return Ok(true) };
+            let Some(Now { lang, ready, trust, .. }) = w.now.take() else { return Ok(true) };
             let need = takes(&ready, true);
             let rest = self.rest(&ready, &lang, &w.akin, &rows, threads);
             // All else goes now, and the room is needed.
             let tongue = ready.tongue;
             let there = match &rest {
                 Some(rest) => {
-                    let told = self.told_by(&w.dicts, &lang, &tongue);
+                    let told = self.told_by(&w.dicts, &lang, &tongue, &trust);
                     self.file(&tongue, &lang, &rows, rest, told, six, threads, &|fill| self.store.write(&name_of(&lang), fill))?
                 }
                 None => false,
@@ -576,7 +585,9 @@ impl Engine {
             let d = &w.dicts[i];
             let book = if self.begins(&stated::file_of(d))? { self.begin_book(d).ok() } else { None };
             match book {
-                Some(book) => w.book = Some((i, book)),
+                Some(Some(book)) => w.book = Some((i, book)),
+                // Without the memory for it the web has to do without it.
+                Some(None) => w.done += BOOK,
                 None => {
                     self.leave_unread(d)?;
                     w.done += BOOK;
@@ -590,7 +601,7 @@ impl Engine {
                 Ok(mut ready) => {
                     self.tell_signs(&w.dicts, &lang, &mut ready.tongue, threads);
                     let parts = ready.tongue.words.len().div_ceil(SOME[short as usize]).clamp(1, 64);
-                    w.now = Some(Now { lang, ready, parts, at: 0, pairs: vec![], first: None });
+                    w.now = Some(Now { lang, ready, parts, at: 0, pairs: vec![], first: None, trust: vec![] });
                 }
                 Err(need) if need > 0 => self.gives_up(w, &lang, need)?,
                 Err(_) => {

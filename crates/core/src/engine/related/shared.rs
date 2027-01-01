@@ -723,7 +723,7 @@ impl Engine {
         // What dictionaries state of origins is read once for all trials.
         let stated = net::knob("origins", 0.0) > 0.0;
         for d in dicts.iter().filter(|d| d.from == lang && stated && self.is_unread(d)) {
-            let Ok(mut book) = self.begin_book(d) else { continue };
+            let Ok(Some(mut book)) = self.begin_book(d) else { continue };
             while self.read_book(d, &mut book, threads).unwrap_or(false) {}
         }
         let Some(mut r) = self.prepare(dicts, lang, akin, true, threads) else { return Ok(None) };
@@ -793,7 +793,9 @@ impl Engine {
     /// The file with the web of a language: what the last look has found, with everything that is not looked for in pairs. `last`: the trees that weigh what
     /// is `told` of origins when a list is asked for. `put` opens it where it is kept. Answers whether there was enough memory.
     #[allow(clippy::too_many_arguments)]
-    fn file(&self, t: &Tongue, lang: &str, rows: &Rows, rest: &Rest, told: Told, last: &Trees, threads: usize, put: &dyn Fn(Fill) -> Result<()>) -> Result<bool> {
+    fn file(&self, t: &Tongue, lang: &str, rows: &Rows, rest: &Rest, mut told: Told, last: &Trees, threads: usize, put: &dyn Fn(Fill) -> Result<()>) -> Result<bool> {
+        let sources = told.sources(t, threads);
+        done(&format!("{lang}: its words come from {} words of others", sources.len()));
         let laws = Laws::learn(t, rows, threads);
         done(&format!("{lang}: how its roots change is learned"));
         if self.tight() {
@@ -806,7 +808,7 @@ impl Engine {
         }
         let changes = Changes::learn(t, rows, threads);
         done(&format!("{lang}: {} changes stand between words that are surely akin", changes.len()));
-        put(&mut |out| web::save(t, rows, &rest.same, (&t.main, &rest.rules), (&laws, &changes), &rest.goes, &turned, threads, out))?;
+        put(&mut |out| web::save(t, rows, &rest.same, (&t.main, &rest.rules), (&laws, &changes), &rest.goes, &turned, &sources, threads, out))?;
         done(&format!("{lang}: its file is written"));
         Ok(true)
     }
@@ -854,8 +856,9 @@ impl Engine {
         }
         done(&format!("{lang}: {} relatives after the first look", first.len()));
         let books = to.filter(|_| one.is_some() && net::knob("origins", 0.0) > 0.0).map_or(&[][..], |t| t.0);
+        let trust = if books.is_empty() || net::knob("trust", 1.0) == 0.0 { vec![] } else { self.trust(books, lang, t, &first, threads) };
         if let Some(trees) = four.filter(|_| parts == 1 && net::knob("again", 1.0) > 0.0) {
-            let learned = learned(t, &first, &sources(r, lang, akin), self.told_by(books, lang, t), threads);
+            let learned = learned(t, &first, &sources(r, lang, akin), self.told_by(books, lang, t, &trust), threads);
             let pairs = again(t, &first, &learned, &told, [&trees, five.as_ref().unwrap_or(&Trees::own()[4])], &(0..n as u32), threads);
             drop((learned, std::mem::take(&mut first)));
             first = Rows::new(t, gather(pairs), net::knob("keep", KEEP) as usize, threads);
@@ -895,7 +898,7 @@ impl Engine {
         }
         if one.is_none() || two.is_none() {
             if let Some((_, out, only)) = to.filter(|_| parts == 1) {
-                let learned = one.is_some().then(|| Learned::new(t, &first, &sources(r, lang, akin), self.told_by(books, lang, t), threads));
+                let learned = one.is_some().then(|| Learned::new(t, &first, &sources(r, lang, akin), self.told_by(books, lang, t, &trust), threads));
                 sheets(t, lang, &told, &first, learned, sheet, &ids.iter().copied().collect::<Vec<_>>(), only, out, threads)?;
                 done(&format!("{lang}: its sheet is written"));
             }
@@ -909,7 +912,7 @@ impl Engine {
         let own = Trees::own();
         let path = out.file(lang, "web");
         if let Some(rest) = self.rest(r, lang, akin, &first, threads) {
-            self.file(t, lang, &first, &rest, self.told_by(books, lang, t), six.as_ref().unwrap_or(&own[5]), threads, &|fill| fill(&mut std::fs::File::create(&path)?))?;
+            self.file(t, lang, &first, &rest, self.told_by(books, lang, t, &trust), six.as_ref().unwrap_or(&own[5]), threads, &|fill| fill(&mut std::fs::File::create(&path)?))?;
         }
         // To see what the lists lack.
         std::fs::write(out.file(lang, "words"), listed(t))?;
@@ -1133,8 +1136,9 @@ fn sheets(t: &Tongue, lang: &str, told: &Pairs<net::Told>, rows: &Rows, mut lear
         if let Some((d, s)) = deep.as_ref().zip(sides.as_mut()) {
             d.turn(s, w, |c| wanted(w, c), false);
             all.extend(d.ways(s).filter(|x| x.1 > net::UNSEEN || x.2 >= net::NEW));
-            // More than one tells that forms have led there.
+            // More than one tells that forms have led there, and more than two that origins have joined them.
             all.extend(d.stems(s).filter(|x| wanted(w, x.0)).map(|(c, p)| (c, d.likely(s, c), 1.0 + p)));
+            all.extend(d.joined(w).filter(|x| wanted(w, x.0)).map(|(c, p)| (c, d.likely(s, c), 3.0 + p)));
         }
         all.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.2.total_cmp(&a.2)));
         all.dedup_by_key(|x| x.0);

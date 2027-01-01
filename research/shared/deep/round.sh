@@ -6,11 +6,12 @@
 #   words   words to teach with and words of the test
 #   look    the trees of the first look, 1, out of all pairs that it sees of these words, labelled by origins: <name>/first, and in <name>/look.txt how
 #           many strangers they let through. What a few dictionaries see of some of the words is among them, as below
-#   pairs   which pairs these words have after the first look, some of each kind of them, labelled by origins
+#   pairs   which pairs these words have after the first look, and which ones origins join, some of each kind of them, labelled by origins
 #   origins sheets of the first state: those pairs and all pairs of the words of the test, with what dictionaries of one language state of origins;
 #           each is read once, and the cache keeps what it states (models: <name>/first). Then what a few dictionaries of each language make of
 #           some of the pairs and of the words of the test: $FEW says of how many, and has a letter for which of them
-#   teach   the trees of another look, 4 and 5, out of these: <name>/second, and in <name>/first.txt how many strangers they let through
+#   teach   the trees of another look, 4 and 5, out of these: <name>/second, and in <name>/first.txt how many strangers they let through. $FREE is a folder
+#           with sheets of the same kind that were made of another collection: both teach together
 #   second  the same sheets after another look (models: <name>/second)
 #   last    the trees for the question itself, 2 and 6, out of these: <name>/last, and in <name>/last.txt how many strangers they let through
 #   shown   lists of the words of the test, each language by trees that saw neither it nor a near one, out of all dictionaries and out of a few that
@@ -83,7 +84,7 @@ for step in "$@"; do
         grep mean "$N/look.txt"
         ;;
     pairs)
-        web bare words.tsv first bare:1
+        web bare words.tsv first "bare:1,origins:1${KNOBS:+,$KNOBS}"
         STRICT=1 python3 "$R/deep/sample.py" "$G" "$GOLD" "$N/bare" "$N/pairs.tsv"
         cat "$N/pairs.tsv" "$N/test.tsv" > "$N/asked.tsv"
         # The words are in their order, so every fifth of a language is as good as any.
@@ -94,6 +95,7 @@ for step in "$@"; do
     origins) sheets origins first asked few "$N/pairs.tsv" ;;
     second) sheets second second asked few "$N/pairs.tsv" ;;
     teach)
+        [ -z "${FREE:-}" ] || ln -sfn "$FREE" "$N/origins-sheets/free"
         "$N/bin/teach" first "$N/second" "$N/origins-sheets" > "$N/first.txt" || { say "nothing was taught"; exit 1; }
         cp "$N/first"/*.1.txt "$N/second/"
         grep mean "$N/first.txt"

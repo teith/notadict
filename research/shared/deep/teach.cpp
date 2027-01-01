@@ -16,7 +16,8 @@
 // Beside <lang>.x there are <lang>.gold, what origins say of each pair (see gold.cpp), and <lang>.w, what each one stands for.
 // Pairs of the test stand for nothing there. They teach the trees of other languages all the same.
 // Folders inside of the sheets hold what a few dictionaries of each language make of all pairs of some words, by their number and a letter, "10b"; "m"
-// is one that explains the words in their own language. All of a language together teach SMALL times as much as the large one does.
+// is one that explains the words in their own language. All of a language together teach SMALL times as much as the large one does. "free" is what another
+// collection makes of its own pairs, and teaches as much as the first one: what holds for both of them holds for dictionaries that neither has.
 #include "../trees.hpp"
 #include <array>
 #include <atomic>
@@ -56,7 +57,7 @@ const vector<Strings> NEAR = {words("nno dan swe nor nob isl"),
                               words("fin est"),
                               words("tur aze kaz uzb tat")};
 const Strings WAYS = words("p1 best second sum ways inside over begins ends alike short voice rule vowels coda gain scarce rest own first last lists voices");
-const Strings FAMILIES = words("offcos offbest offmany offown owidecos owidebest owideown ofsmin owsmin offlike");
+const Strings FAMILIES = words("offcos offbest offmany offown owidecos owidebest owideown ofsmin owsmin offlike offshared");
 /// What letters alone say of two words: none of these numbers knows what any dictionary says of either.
 const Strings LETTERS = words("none z after before turn front comp least gap start su al pa pb samep often odds whole cut rare trust");
 /// Words that look alike are akin more often than not. Trees that are taught with all pairs of some words find that out at once and trust it: they held rat
@@ -68,8 +69,10 @@ const Strings LETTERS = words("none z after before turn front comp least gap sta
 const double ASIDE = getenv("ASIDE") ? atof(getenv("ASIDE")) : 1, BOTH = getenv("BOTH") ? atof(getenv("BOTH")) : 8;
 /// What the sheets have of two words that no look has laid side by side, see `UNSEEN` in related/shared.rs. What was refused has a little more.
 const float UNSEEN = .0301f;
-/// Origins are the last numbers, and this is the first of them. The last one is how many dictionaries state any.
-const string STATED = "owner", BOOKS = "obooks";
+/// Origins are the last numbers, and this is the first of them. Then how many dictionaries state any, and how surely one warns of taking the words for akin.
+const string STATED = "owner", BOOKS = "obooks", WARNED = "owarn";
+/// The set of another collection.
+const string OTHER = "free";
 /// How large a collection is says something as far as this. Beyond it the number would only tell which language it is, as only English has four
 /// hundred dictionaries, and the trees would learn the faults of its labels.
 const map<string, float> LARGE = {{"lists", 30}, {"voices", 30}, {BOOKS, 10}};
@@ -149,7 +152,7 @@ struct All {
                 std::set<string> langs;
                 for (auto& e: fs::directory_iterator(folder))
                     if (e.path().extension() == ".gold") langs.insert(e.path().stem());
-                for (auto& l: langs) sheets.emplace_back(folder, s, l, names.size(), test), small[l] += !s.empty();
+                for (auto& l: langs) sheets.emplace_back(folder, s, l, names.size(), test), small[l] += !s.empty() && s != OTHER;
             }
             if (!test) teaching = sheets.size();
         }
@@ -178,7 +181,7 @@ struct All {
         }
     }
     /// Which part a sheet has in what one of all dictionaries teaches.
-    double share(const Sheet& s) const { return s.set.empty() ? 1 : 2.0 * SMALL / small.at(s.lang); }
+    double share(const Sheet& s) const { return s.set.empty() || s.set == OTHER ? 1 : 2.0 * SMALL / small.at(s.lang); }
     /// The numbers of a pair as they teach.
     vector<float> row(const float* x) const {
         vector<float> out(x, x + names.size());
@@ -221,6 +224,7 @@ struct Step {
         for (size_t s = 0; s < now.size(); s++) {
             const Sheet& sheet = all.sheets[s];
             vector<uint32_t> some(sheet.known.size());
+            if (some.empty()) continue;
             iota(some.begin(), some.end(), 0);
             const double share = all.share(sheet);
             if (some.size() > PAIRS * share) shuffle(some.begin(), some.end(), dice), some.resize(size_t(PAIRS * share)), sort(some.begin(), some.end());
@@ -397,6 +401,7 @@ int main(int n, char** v) {
         if (stated == end) return 0;
         How how{100, 12, .1, 10, 100, vector<int>(end - stated + 1)};
         how.way[0] = 1;
+        if (all.names.back() == WARNED) how.way.back() = -1;
         // Languages without any dictionary that states origins do not teach what is to be thought of these.
         now.teach(
             out, 5, how, false,

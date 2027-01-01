@@ -1,5 +1,5 @@
-//! What dictionaries of one language state of where words come from: a file for each, made of its articles once. Everything else of the
-//! webs is made of files that are there already. See [`origins`].
+//! What dictionaries state of where words come from: a file for each, made of its articles once. Everything else of the webs is made of files that are
+//! there already. See [`origins`].
 
 use super::*;
 use crate::related::{origins::{Stated, Told}, sections, signs::{self, Roots}};
@@ -10,11 +10,16 @@ const KINDS: [&str; 2] = ["signs", "from"];
 /// So many articles are read in one step.
 const SOME: usize = 40_000;
 
+/// How much is to be believed at each kind of place of each book that states anything.
+pub(super) type Trust = Vec<Vec<f32>>;
+
 /// A dictionary that is being read.
 pub(super) struct Book {
     /// Where its articles are, and a number of a word of each.
     places: Vec<((u64, u64), u32)>,
     at: usize,
+    /// So many words and signs of it there is room for.
+    most: usize,
     readers: Vec<Reader>,
     /// Headwords whose articles have signs of Chinese near them, where that says something.
     signs: Vec<signs::Near>,
@@ -27,20 +32,22 @@ impl Book {
 }
 
 impl Engine {
-    /// Whether the articles of a dictionary could state origins and nobody has asked them yet.
+    /// Whether the articles of a dictionary could state origins and nobody has asked them yet, or an older version has.
     pub(super) fn is_unread(&self, d: &Of) -> bool {
-        states(d) && self.store.get(&file_of(d)).is_none()
+        states(d) && self.store.get(&file_of(d)).is_none_or(|src| Stated::open(src).is_err())
     }
     /// One that states nothing is not asked again.
     pub(super) fn leave_unread(&self, d: &Of) -> Result<()> {
         self.store.put(&file_of(d), &origins::Marks::default().write())
     }
-    pub(super) fn begin_book(&self, d: &Of) -> Result<Book> {
+    /// None if there is too little memory for it now.
+    pub(super) fn begin_book(&self, d: &Of) -> Result<Option<Book>> {
         let mut places = Vec::new();
         d.live.words().places(|n, loc| if d.has(n) { places.push((loc, n)) })?;
         places.sort_unstable();
         places.dedup_by_key(|x| x.0);
-        Ok(Book { places, at: 0, readers: vec![], signs: vec![] })
+        let most = origins::most(places.len(), self.spare());
+        Ok(most.map(|most| Book { places, at: 0, most, readers: vec![], signs: vec![] }))
     }
     /// Reads on, and makes the file in the end. Answers whether there is more to read.
     pub(super) fn read_book(&self, d: &Of, b: &mut Book, threads: usize) -> Result<bool> {
@@ -48,9 +55,8 @@ impl Engine {
         let (all, some) = (b.places.len(), b.at..(b.at + SOME).min(b.places.len()));
         let left = Mutex::new(std::mem::take(&mut b.readers));
         let places = &b.places[some.clone()];
-        let long = origins::long(all - some.start, lock(&left).iter().map(Reader::items).sum());
-        // One that translates tells nothing in its words, but it may have the signs.
-        let (signed, own) = (signs::speaks(&d.from), d.from == d.to);
+        let long = origins::long(all - some.start, b.most.saturating_sub(lock(&left).iter().map(Reader::items).sum()));
+        let signed = signs::speaks(&d.from);
         let read = share(threads, places.len(), 32, || (lock(&left).pop().unwrap_or_default(), vec![]), |(r, near), i| {
             let (loc, n) = places[i];
             let Ok(Some(e)) = words.get(n) else { return };
@@ -59,9 +65,7 @@ impl Engine {
                 let html = if d.level > 0 { sections::only(&html, d.level, &d.from) } else { html };
                 let (head, text) = (net::plain(&word), crate::text::plain(&html));
                 near.extend(signed.then(|| signs::Near::new(&word, &head, &e.word, &text)).flatten());
-                if own {
-                    r.read((some.start + i) as u32, long, &head, &text);
-                }
+                r.read((some.start + i) as u32, long, &head, &text);
             }
         });
         for (r, near) in read {
@@ -74,7 +78,7 @@ impl Engine {
             return Ok(true);
         }
         let texts = Texts::new(std::mem::take(&mut b.readers));
-        let mut marks = origins::marks(&texts, threads);
+        let mut marks = origins::marks(&texts, d.from != d.to, threads);
         let signs = signs::marks(&std::mem::take(&mut b.signs));
         if !signs.all.is_empty() {
             done(&format!("{} words have signs of Chinese", signs.heads.len()));
@@ -91,25 +95,30 @@ impl Engine {
     pub(super) fn stated(&self, info: &Info) -> Option<Stated> {
         KINDS.iter().find_map(|kind| Stated::open(self.store.get(&Self::cache_name(info, kind))?).ok())
     }
-    /// What the dictionaries of a language state, as far as they were read: `f` gets each of them.
-    fn each_stated(&self, dicts: &[Of], lang: &str, f: impl FnMut(Stated)) {
-        dicts.iter().filter(|d| d.from == lang && states(d)).filter_map(|d| self.stated(&d.info)).for_each(f);
+    /// What the dictionaries of a language state, as far as they were read.
+    fn all_stated<'a>(&'a self, dicts: &'a [Of], lang: &'a str) -> impl Iterator<Item = Stated> + 'a {
+        dicts.iter().filter(move |d| d.from == lang && states(d)).filter_map(|d| self.stated(&d.info))
+    }
+    /// How much of it is to be believed, for each of them in their order and for each kind of place where they name words: what the first look has found tells
+    /// that. See [`Stated::places`].
+    pub(super) fn trust(&self, dicts: &[Of], lang: &str, t: &Tongue, rows: &Rows, threads: usize) -> Trust {
+        let alike = origins::Alike::of_tongue(t);
+        let books: Vec<Stated> = self.all_stated(dicts, lang).collect();
+        let places = each(threads, books.len(), |i| books[i].places(t, rows, &alike, |head| of_web(lang, head)));
+        let trust = origins::trust(&places);
+        done(&format!("{lang}: {} of {} kinds of places in {} books are of little worth", trust.iter().flatten().filter(|t| **t < 0.5).count(), trust.iter().map(Vec::len).sum::<usize>(), books.len()));
+        trust
     }
     /// All of it together.
-    pub(super) fn told_by(&self, dicts: &[Of], lang: &str, t: &Tongue) -> Told {
+    pub(super) fn told_by(&self, dicts: &[Of], lang: &str, t: &Tongue, trust: &Trust) -> Told {
         let mut told = Told::default();
-        self.each_stated(dicts, lang, |s| told.add(t, &s, |head| of_web(lang, head)));
+        self.all_stated(dicts, lang).enumerate().for_each(|(i, s)| told.add(t, &s, trust.get(i).map_or(&[], |t| &t[..]), |head| of_web(lang, head)));
         told
     }
     /// Which signs of Chinese its words are made of, if it is a language of such words.
     pub(super) fn tell_signs(&self, dicts: &[Of], lang: &str, t: &mut Tongue, threads: usize) {
         if signs::speaks(lang) {
-            let mut books = Vec::new();
-            self.each_stated(dicts, lang, |s| {
-                let mut told = Told::default();
-                told.add(t, &s, |head| of_web(lang, head));
-                books.push(told.signs());
-            });
+            let books = self.all_stated(dicts, lang).map(|s| origins::signs(t, &s, |head| of_web(lang, head))).collect();
             t.roots = Roots::find(t, books, threads);
             done(&format!("{lang}: {} words have signs of Chinese", t.roots.len()));
         }
@@ -123,10 +132,10 @@ fn of_web(lang: &str, head: &str) -> Vec<u16> {
 pub(super) fn file_of(d: &Of) -> String {
     Engine::cache_name(&d.info, KINDS[!signs::speaks(&d.from) as usize])
 }
-/// Dictionaries of one language state origins, and of some languages others too. Whole Wiktionaries do that for the language that explains
-/// their words: for all others that gave no better lists.
+/// Those of one language state origins, and many of those that translate name the word that another one is made of: "ac-cipio [capio]". Whole Wiktionaries
+/// are only asked about the language that explains their words: for all others that gave no better lists.
 fn states(d: &Of) -> bool {
-    !d.from.is_empty() && (d.from == d.to && (d.only.is_none() || d.level > 0) || d.only.is_none() && signs::speaks(&d.from))
+    !d.from.is_empty() && (d.only.is_none() || d.from == d.to && d.level > 0)
 }
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())

@@ -23,7 +23,7 @@ The app does this once all webs are there: [`elsewhere.rs`](../../../crates/core
    have a stretch of at least three letters in common that is half of the shorter one, only those relatives speak that go with at least half of this stretch.
 4. **The question.** For each other language: how likely are the best two of these relatives akin, one of either side, as the web of that language
    has it? A relative that the letters are not sure of has less of a say.
-5. **The answer.** 15 numbers, and trees that add something to the belief that the web has already or take something from it. They have never seen
+5. **The answer.** 21 numbers, two of them what dictionaries state of the two words themselves, and trees that add something to the belief that the web has already or take something from it. They have never seen
    the language that they judge nor a near one (`teach.cpp`), and they can only go one way: more languages in which the two families
    meet never make a pair less likely.
 
@@ -34,6 +34,35 @@ what is needed. *absorber* is *абсорбер* in one article of one book, and
 reason. New dictionaries keep these words in a small file beside the others (`.lone`). Of those that were prepared before, the app reads the ones
 that have something to tell once more in the background: a sixteenth of the words is looked up, and a dictionary is read if words that no other one
 has translated are a fiftieth of its articles. Out of 287 free ones that were 189, read in two and a half minutes on four cores, 17 MB in all.
+
+## What words come from
+
+*œil* and *oculaire* share two letters, and nothing translates them alike. But dictionaries say that the one comes from *oculus* and the other from *ocularis*,
+and the web of Latin has these two in one family. So what a word comes from is one more relative in another language, found by what is stated and not by
+letters, and two words that come from akin ones are laid beside each other even if nothing else has brought them together. The file of a web keeps up to
+16 such names for each word until the other languages have been asked; each name is looked up in the webs of all of them.
+
+Most names in an article are no sources. How sure it is that a name is one, in the logarithm of the odds (`comes` and `come` in `related/elsewhere.rs`):
+
+| | it begins with | the place | the letters | the length of the word | its own dictionaries that have the name | the other language's |
+|---|---|---|---|---|---|---|
+| no dictionary of the language has the name | 3.3 | 0.19 | 0.20 | −1.6 | | |
+| some have it | 0.7 | 0.17 | 0.13 | −1.5 | −0.85 | +0.57 |
+
+The place counts as the logarithm of its odds, the letters by the [table for cognates](../abroad), the rest as logarithms of the number of letters and of the part of the
+dictionaries. All but the first column is measured against the English Wiktionary (`sources.py`; without what is rounded there the two other languages teach the third one the same).
+The first numbers are higher than what comes out there, by 1.0 and 2.2: Wiktionary lacks many a true source. They were chosen by reading, and by how often two
+words are akin that only akin sources have laid beside each other. With 2.8 and 0.2 that was about as often as the numbers promised, and more often where these were low (free
+dictionaries, the sources of one of the two being less likely than that, 9,000 pairs of known origin in French, 4,700 in Spanish, 36,000 in English). So names count from 0.15 on, and
+sources as akin from 0.2 on. With 3.3 and 0.7 a quarter of the strangers from a belief of 0.5 on are gone, with 2.8 and 0.2 it was 22 of a hundred, and without sources 20:
+
+| as likely as the sources are and as they are akin | 0.15 to 0.25 | to 0.35 | to 0.45 | to 0.55 | to 0.65 | to 0.75 | more |
+|---|---|---|---|---|---|---|---|
+| akin, French | 0.36 | 0.35 | 0.42 | 0.39 | 0.47 | 0.61 | 0.75 |
+| Spanish | 0.36 | 0.41 | 0.42 | 0.39 | 0.56 | 0.56 | 0.82 |
+| English | 0.49 | 0.58 | 0.61 | 0.61 | 0.64 | 0.69 | 0.87 |
+
+What makes no difference: in which kind of place the name stands, how many books have it, and which language it is a word of.
 
 ## How much it helps
 
@@ -113,6 +142,9 @@ left 22 to 18 % fewer strangers instead of 26 to 23. How much all pairs of a lan
 - **Relatives by their letters alone**, without a dictionary that translates the one by the other. There are too many look-alikes among languages too.
 - **A second round** with the webs that came out of the first one: 3 to 7 % more strangers at as many right ones.
 - **Asking when a list is shown**, for the words that only a third word brings: the pairs that matter are in the file already.
+- **A web that knows no relative of a word is no witness**: where one of two words has none at all there, nothing was said instead of "not akin". It left a
+  little more strangers (−30 % instead of −32 from 0.5 on, free dictionaries).
+- **The four surest sources by their place alone**: half of the gain, for the letters tell better.
 - **Vectors of meaning** out of all translations of all languages (random projections of the graph) as another witness: they tell synonyms from others, not
   relatives.
 - **How alike the letters of the two families are elsewhere** instead of what the web there believes.

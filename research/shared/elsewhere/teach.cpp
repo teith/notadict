@@ -20,7 +20,7 @@ using namespace std;
 /// Languages of one branch share too much to judge one by the other.
 const vector<string> BRANCHES = {"de nl sv da no nb nn is af en gsw nds yi fy lb fo ang", "fr es it pt la oc ca ro gl scn ast an", "ru pl cs sk sl hr sr sh bs mk uk bg be dsb hsb", "fi et hu", "tr az uz kk ky tt tk", "lt lv", "ga gd cy br"};
 /// As the core has them, see `NAMES` in related/elsewhere.rs, and which way each may go.
-const vector<int> WAY = {0, 1, -1, 1, -1, 1, 1, 1, 1, -1, 1, -1, 1, 1, 1};
+const vector<int> WAY = {0, 1, -1, 1, -1, 1, 1, 1, 1, -1, 1, -1, 1, 1, 1, 1, -1, 1, -1, 1, 1};
 /// Pairs of a language that others say something of weigh so much together at most.
 const double MOST = 1500;
 const array<double, 5> CUTS = {.95, .9, .8, .65, .5};

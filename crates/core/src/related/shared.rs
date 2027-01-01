@@ -2020,7 +2020,11 @@ impl Hints {
         Hints(voices | ([0.1501, 0.3, 0.55].iter().filter(|r| rate >= **r).count() as u8) << 2)
     }
     pub(super) fn numbers(self) -> [f32; 2] {
-        [(self.0 & 3) as f32, (self.0 >> 2) as f32]
+        [(self.0 & 3) as f32, (self.0 >> 2 & 3) as f32]
+    }
+    /// What dictionaries state of the two words themselves, see [`super::origins::Origins::said`]. Only the file has it, in four more bits.
+    pub fn said(self) -> [f32; 2] {
+        [(self.0 >> 4 & 3) as f32, (self.0 >> 6) as f32]
     }
 }
 /// From here on a pair is taken for akin: only these teach laws, families and stems and lead on to further words, and the first look keeps no others. It

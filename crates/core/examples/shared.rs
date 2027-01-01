@@ -192,7 +192,7 @@ fn circles(cache: &str, words: &str, out: &Path, flag: &dyn Fn(&str) -> Option<S
                 s.spawn(|| loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(word) = words.get(i) else { break };
-                    let key = shared::headword(lang, word, &dict_core::fold(word)).into_owned();
+                    let key = key_of(lang, word);
                     let Some(row) = web.near(&key, None, folds.get(lang).or(models.as_ref()).unwrap_or(&own[1]), Some(&own[2]), least) else { continue };
                     let all: Vec<String> = std::iter::once(key.clone()).chain(row.iter().map(|r| r.word.clone())).collect();
                     let mut lines = format!("{lang}\t{word}\t{}\n", all.len());
@@ -222,16 +222,25 @@ fn main() {
         ["dump", dir, cache, out] => dump(dir, cache, Path::new(out), part_of(flag("--part"))),
         ["ask", dir, cache, words, out] => ask(dir, cache, words, Path::new(out), flag("--sets"), flag("--plain").is_none(), part_of(flag("--part"))),
         ["prepare", dir, cache] => prepare(dir, cache, flag("--mode").map_or(0, |m| m.parse().unwrap()), part_of(flag("--part"))),
+        // How well the letters of two words go together that stand in each line of the file.
+        ["between", pairs] => {
+            let table = dict_core::related::abroad::Letters::own();
+            for l in std::fs::read_to_string(pairs).unwrap().lines() {
+                let (a, b) = l.split_once('\t').unwrap();
+                println!("{l}\t{:.3}", table.odds(&shared::plain_text(a), &shared::plain_text(b)).unwrap_or(-99.0));
+            }
+        }
         ["letters", dump, plan, words, out] => letters_of(Path::new(dump), plan, words, Path::new(out)),
         ["dicts", dir, cache, out] => dicts(dir, cache, Path::new(out)),
         ["texts", dir, cache, out, ..] => texts(dir, cache, Path::new(out), &rest[4..]),
         ["web", dir, cache, dicts, out] => web(dir, cache, dicts, out, &flag),
         ["near", file, models, ..] => near(file, models, &rest[3..]),
+        // With how many dictionaries have each of them, in some steps.
         ["words", file] => {
             let web = web::Web::open(Arc::new(File::open(file).unwrap())).unwrap();
-            let words = web.words(4).unwrap();
+            let (words, known) = (web.words(4).unwrap(), web.known(4).unwrap());
             let mut out = BufWriter::new(std::io::stdout().lock());
-            (0..words.len()).for_each(|i| writeln!(out, "{}", shared::plain_text(&String::from_utf16_lossy(words.get(i)))).unwrap());
+            (0..words.len()).for_each(|i| writeln!(out, "{}\t{}", shared::plain_text(&String::from_utf16_lossy(words.get(i))), known[i]).unwrap());
         }
         ["paths", file, word, ..] => paths(file, word, &rest[3..]),
         ["led", cache, pairs, out] => led(cache, pairs, out),
@@ -303,6 +312,10 @@ fn main() {
 }
 
 /// Pairs that somebody has judged by eye, lines of a language, two words, and 1 if these are akin and 0 if not, for each language.
+/// How the webs write a word: "ß" is "ss" there.
+fn key_of(lang: &str, word: &str) -> String {
+    shared::headword(lang, word, &dict_core::fold(word)).replace('ß', "ss")
+}
 fn judged(file: &str) -> std::collections::BTreeMap<String, Vec<[String; 3]>> {
     let mut all: std::collections::BTreeMap<String, Vec<[String; 3]>> = Default::default();
     for l in std::fs::read_to_string(file).unwrap().lines() {
@@ -326,6 +339,9 @@ fn heads(cache: &str, flag: &dyn Fn(&str) -> Option<String>) {
     let mut out = flag("--out").map(sheet);
     let (eye, mut seen) = (flag("--pairs").map(|f| judged(&f)).unwrap_or_default(), flag("--pairs").and_then(|_| flag("--out")).map(|o| sheet(o + ".eye")));
     let asked: usize = flag("--asked").map_or(3000, |n| n.parse().unwrap());
+    // Pairs of words that everybody knows, which the others are not: of so many best known ones.
+    let well: usize = flag("--well").map_or(0, |n| n.parse().unwrap());
+    let mut both = flag("--out").filter(|_| well > 0).map(|o| sheet(o + ".well"));
     for lang in &langs {
         let t = Instant::now();
         let web = web::Web::open(Arc::new(File::open(Path::new(cache).join(format!("web-{lang}.web"))).unwrap())).unwrap();
@@ -346,9 +362,18 @@ fn heads(cache: &str, flag: &dyn Fn(&str) -> Option<String>) {
                     heads.numbers(w, place, &mut room).iter().for_each(|x| numbers.write_all(&x.to_le_bytes()).unwrap());
                 }
             }
+            if let Some([names, numbers]) = &mut both {
+                let best: std::collections::HashSet<u32> = all.iter().take(well).copied().collect();
+                for w in all.iter().take(well) {
+                    for (c, place) in heads.row(*w).filter(|x| best.contains(&x.0) && (x.0 > *w || heads.pair(x.0, *w).is_none_or(|p| p.0 != x.0))) {
+                        writeln!(names, "{lang}\t{}\t{}", name(*w), name(c)).unwrap();
+                        heads.numbers(*w, place, &mut room).iter().for_each(|x| numbers.write_all(&x.to_le_bytes()).unwrap());
+                    }
+                }
+            }
         }
         if let Some([names, numbers]) = &mut seen {
-            let key = |w: &str| web.number(&shared::headword(lang, w, &dict_core::fold(w)));
+            let key = |w: &str| web.number(&key_of(lang, w));
             for [a, b, akin] in eye.get(lang).into_iter().flatten() {
                 let Some((w, place)) = key(a).zip(key(b)).and_then(|(a, b)| heads.pair(a, b)) else { continue };
                 writeln!(names, "{lang}\t{a}\t{b}\t{akin}").unwrap();
@@ -359,7 +384,7 @@ fn heads(cache: &str, flag: &dyn Fn(&str) -> Option<String>) {
         if let Some(file) = trees.as_ref().and_then(|t| t.get(lang)) {
             let trees = shared::Trees::read(&std::fs::read_to_string(file).unwrap()).unwrap();
             heads.settle(0..web.len(), &trees, threads);
-            let rows = web.again(0..web.blocks(), threads, true, related::heads::Close::default, |near, w, c, _| heads.kept(w, c, near)).unwrap();
+            let rows = web.again(0..web.blocks(), threads, true, |_, _| (), related::heads::Close::default, |near, w, c, _, _| heads.kept(w, c, near)).unwrap();
             (many, at) = (heads.len(), heads.bytes());
             // As the app does it.
             drop(heads);
@@ -382,7 +407,7 @@ fn ways(cache: &str, words: &str, out: &str, eye: std::collections::BTreeMap<Str
     for lang in langs {
         let Ok(file) = File::open(format!("{cache}/web-{lang}.web")) else { continue };
         let web = web::Web::open(Arc::new(file)).unwrap();
-        let key = |word: &str| shared::headword(lang, word, &dict_core::fold(word)).into_owned();
+        let key = |word: &str| key_of(lang, word);
         // What only third words lead to, each with its numbers.
         let led = |key: &str, told: &mut dyn FnMut(&str, &[f32], f32, &str)| _ = web.near_told(key, None, &own[1], None, 0.3, &mut |c, way, by, through| told(c, way, by, through));
         for [a, b, akin] in eye.get(lang).into_iter().flatten() {
@@ -1189,7 +1214,7 @@ fn paronyms(cache: &str, pairs: &str, out: &Path, flag: &dyn Fn(&str) -> Option<
             s.spawn(|| {
                 while let Some(((lang, a), others)) = asked.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let Some(web) = webs.get(lang) else { continue };
-                    let id = |w: &str| web.number(&shared::headword(lang, w, &dict_core::fold(w)));
+                    let id = |w: &str| web.number(&key_of(lang, w));
                     let mut lines = String::new();
                     let own = id(a);
                     let near: HashMap<String, f32> = own.and_then(|w| web.near(&web.word(w)?, None, folds.get(*lang).unwrap_or(two), Some(three), 0.2)).unwrap_or_default().into_iter().map(|n| (n.word, n.likely)).collect();
@@ -1217,7 +1242,7 @@ fn times(cache: &str, words: &str) {
         let Ok(file) = File::open(format!("{cache}/web-{lang}.web")) else { continue };
         let web = web::Web::open(Arc::new(file)).unwrap();
         let mut all: Vec<f64> = words.iter().filter_map(|word| {
-            let key = shared::headword(lang, word, &dict_core::fold(word)).into_owned();
+            let key = key_of(lang, word);
             let t = Instant::now();
             web.near(&key, None, two, Some(three), 0.65)?;
             Some(t.elapsed().as_secs_f64() * 1000.0)

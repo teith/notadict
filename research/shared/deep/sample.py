@@ -9,8 +9,8 @@ langs = sorted(f[:-4] for f in os.listdir(folder) if f.endswith(".tsv"))
 
 def step(p, best):
     if p < 0.05:
-        # From 1 on other forms of one of the two have led there.
-        return 5 if best >= 1 else 0 if best >= 0.25 else 9
+        # From 1 on other forms of one of the two have led there, and from 3 on a dictionary names the one where it speaks of the other.
+        return 7 if best >= 3 else 5 if best >= 1 else 0 if best >= 0.25 else 9
     # Below 0.2 the first look only keeps a pair for the next one.
     return 6 if p < 0.2 else 1 if p < 0.5 else 2 if p < 0.8 else 3 if p < 0.95 else 4
 

@@ -46,7 +46,7 @@ impl Engine {
     pub fn members(&self, lang: &str, words: &[String]) -> Vec<Member> {
         let Some(web) = self.web_of(lang) else { return vec![] };
         let notes = self.notes();
-        let books: Vec<Stated> = self.active().into_iter().filter(|d| notes.has(lang, &d.0.id)).filter_map(|d| self.stated(&d.0)).filter(|s| !s.lists_forms()).collect();
+        let books: Vec<Stated> = self.active().into_iter().filter(|d| notes.has(lang, &d.0.id)).filter_map(|d| self.stated(&d.0)).filter(|s| !s.lists_forms() && !s.own).collect();
         let plain: Vec<String> = words.iter().map(|w| net::plain_text(w)).collect();
         let at: HashMap<&str, usize> = plain.iter().enumerate().map(|(i, w)| (&w[..], i)).collect();
         let mut names: HashMap<String, u32> = HashMap::new();

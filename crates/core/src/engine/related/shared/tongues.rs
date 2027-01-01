@@ -14,6 +14,12 @@ const BOTH: f32 = 0.2;
 const SIDE: f32 = 0.15;
 /// So much of the words of each side the letters have to tell from those of the other, and so much if others speak against it.
 const APART: [f32; 2] = [0.75, 0.95];
+/// A side with less than this part of the words of the other one has to prove that it is one: many dictionaries of one language have words of another one in
+/// their articles, and old spellings or proper names look like a language of their own. Its articles speak the language of the other side by so much, as far
+/// as others know the words of so many of them, or else others know this part of its words in its language.
+const SMALL: f32 = 0.7;
+const SPEAKS: (f32, usize) = (0.2, 20);
+const PROVED: f32 = 0.5;
 /// A word is of one language alone if so many times more dictionaries of that have it, or so many times a greater part of them, and
 /// neither speaks for another. Where there are few they count less.
 const ALONE: f32 = 3.0;
@@ -529,27 +535,24 @@ impl Engine {
         }
         drop((texts, by));
         let others = own.clone();
-        own.iter_mut().zip(around).for_each(|(o, a)| *o += a.clamp(-2.0, 2.0));
+        own.iter_mut().zip(&around).for_each(|(o, a)| *o += a.clamp(-2.0, 2.0));
         let z = sides(&heads, &own, &links, threads);
         let many = [1.0, -1.0].map(|s| z.iter().filter(|z| **z * s >= 1.0).count());
-        let all = (many[0] + many[1]).max(1);
-        // What others know of the words of a side must not speak against it, unless letters are very sure: of some languages others know
-        // hardly anything.
         let votes = [1.0, -1.0].map(|s| z.iter().zip(&others).filter(|(z, _)| **z * s >= 1.0).map(|(_, o)| o * s).sum::<f32>());
         let apart = apart(&heads, &z);
-        let least = |i: usize| (many[i] as f32) < SIDE * all as f32;
-        let sure = |least: f32| apart.iter().all(|a| *a >= least);
-        let against = |i: usize| -votes[i] / many[i].max(1) as f32;
-        let two = !least(0) && !least(1) && sure(APART[0]) && [0, 1].iter().all(|i| against(*i) <= 0.0 || against(*i) < 0.1 && sure(APART[1]));
+        let seen = [0, 1].map(|i| {
+            let s = [1.0, -1.0][i];
+            let said: Vec<f32> = z.iter().zip(&around).filter(|(z, a)| **z * s >= 1.0 && **a != 0.0).map(|(_, a)| (a * s).clamp(-1.0, 1.0)).collect();
+            Seen { many: many[i], votes: votes[i], apart: apart[i], speaks: (said.iter().sum::<f32>() / said.len().max(1) as f32, said.len()) }
+        });
         // Where nobody else knows words of its language, all that others know is of the other one.
-        let turned = least(0) && votes[1] > 0.0 && !one.words.is_empty() && !guess;
-        done(&format!(
-            "  both ways: {} | {n} entries, {} to {}: {:.3} and {:.3} of them, votes {:.0} and {:.0}, letters {:.2} and {:.2}, {} links, {}",
-            d.info.meta.name, d.from, d.to, many[0] as f32 / n as f32, many[1] as f32 / n as f32, votes[0], votes[1], apart[0], apart[1], links.len(),
-            if two { "two" } else if turned { "turned round" } else { "whole" }
-        ));
-        if !two {
-            return if turned { whole(&d.to, &d.from) } else { whole(&d.from, &d.to) };
+        let goes = goes(&seen, !one.words.is_empty() && !guess);
+        let tell = |s: &Seen| format!("{:.3} of them, votes {:.0}, letters {:.2}, articles {:.2} of {}", s.many as f32 / n as f32, s.votes, s.apart, s.speaks.0, s.speaks.1);
+        done(&format!("  both ways: {} | {n} entries, {} to {}: {}; {}; {} links, {goes:?}", d.info.meta.name, d.from, d.to, tell(&seen[0]), tell(&seen[1]), links.len()));
+        match goes {
+            Goes::Two => (),
+            Goes::Round => return whole(&d.to, &d.from),
+            Goes::Whole => return whole(&d.from, &d.to),
         }
         let half = |from: &str, to: &str, s: f32| {
             let mine = |i: usize| z[i] * s >= 1.0;
@@ -637,6 +640,42 @@ impl Engine {
         let mut i = 0;
         dicts.retain(|_| (gone.binary_search(&i).is_err(), i += 1).0);
         dicts.extend(parts.into_iter().flatten());
+    }
+}
+
+/// What is known of one side of a dictionary that may go both ways: how many words it has, what others say of them (more than nothing if they are of its
+/// language), how much of them letters tell from those of the other side, and how much its articles speak the language of that one, as far as others know the
+/// words of so many of them.
+struct Seen {
+    many: usize,
+    votes: f32,
+    apart: f32,
+    speaks: (f32, usize),
+}
+#[derive(Debug, PartialEq)]
+enum Goes {
+    Two,
+    /// It is of the other language, and explains its words in the one that it names first.
+    Round,
+    Whole,
+}
+/// `known`: whether others have words of the first language, and it says itself what the other one is.
+fn goes(sides: &[Seen; 2], known: bool) -> Goes {
+    let all = (sides[0].many + sides[1].many).max(1) as f32;
+    let none = |i: usize| {
+        let (own, other) = (&sides[i], &sides[1 - i]);
+        let proved = if own.speaks.1 >= SPEAKS.1 { own.speaks.0 >= SPEAKS.0 } else { own.votes >= PROVED * own.many as f32 };
+        (own.many as f32) < SIDE * all || (own.many as f32) < SMALL * other.many as f32 && !proved
+    };
+    // What others know of the words of a side must not speak against it, unless letters are very sure: of some languages others know hardly anything.
+    let sure = |least: f32| sides.iter().all(|s| s.apart >= least);
+    let against = |s: &Seen| -s.votes / s.many.max(1) as f32;
+    if !none(0) && !none(1) && sure(APART[0]) && sides.iter().all(|s| against(s) <= 0.0 || against(s) < 0.1 && sure(APART[1])) {
+        Goes::Two
+    } else if none(0) && sides[1].votes > 0.0 && known {
+        Goes::Round
+    } else {
+        Goes::Whole
     }
 }
 
@@ -771,6 +810,28 @@ fn guests(d: &Of, mut all: Vec<Guests>, mine: &[u64], own: usize, rich: &[bool],
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Many dictionaries of one language look as if they had two in their list: a Latin one has the English words of its articles in an index, another one old
+    /// spellings that a neighbour has too.
+    #[test]
+    fn a_small_side_has_to_prove_that_it_is_one() {
+        let side = |many, votes, apart, speaks| Seen { many, votes, apart, speaks };
+        // Two of about the same size are two, whatever their articles say.
+        assert_eq!(goes(&[side(9_000, 7_000.0, 0.97, (1.0, 900)), side(11_000, 9_000.0, 0.97, (-0.7, 400))], true), Goes::Two);
+        // A small one is one if its articles speak the other language, or if nobody knows that and others have its words.
+        let large = || side(20_000, 15_000.0, 0.97, (0.9, 5_000));
+        assert_eq!(goes(&[large(), side(7_000, 900.0, 0.97, (0.8, 500))], true), Goes::Two);
+        assert_eq!(goes(&[large(), side(7_000, 5_000.0, 0.97, (0.0, 3))], true), Goes::Two);
+        assert_eq!(goes(&[large(), side(7_000, 5_000.0, 0.97, (-0.9, 500))], true), Goes::Whole);
+        assert_eq!(goes(&[large(), side(7_000, 900.0, 0.97, (0.0, 3))], true), Goes::Whole);
+        // If the first one is none, it explains words of the other language, but where nobody has words of the first one that is not known.
+        assert_eq!([true, false].map(|known| goes(&[side(4_000, 100.0, 0.97, (-0.9, 300)), large()], known)), [Goes::Round, Goes::Whole]);
+        // Hardly any words are no side, and where letters do not tell the two apart or others say that the words are of the other language there are none.
+        assert_eq!(goes(&[large(), side(1_000, 900.0, 0.97, (1.0, 300))], true), Goes::Whole);
+        assert_eq!(goes(&[large(), side(18_000, 9_000.0, 0.7, (1.0, 300))], true), Goes::Whole);
+        assert_eq!(goes(&[large(), side(18_000, -9_000.0, 0.97, (1.0, 300))], true), Goes::Whole);
+        assert_eq!([0.9, 0.97].map(|a| goes(&[side(18_000, -900.0, a, (1.0, 300)), large()], true)), [Goes::Whole, Goes::Two]);
+    }
 
     /// "ban" is a word of both, though more dictionaries of the one have it; one of many may have "nguoi" by chance.
     #[test]

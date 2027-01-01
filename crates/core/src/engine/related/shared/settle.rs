@@ -66,7 +66,7 @@ impl Engine {
         }
         let some = *at - all..(*at - all + BLOCKS).min(all);
         *at = all + some.end;
-        let Some(new) = web.again(some, with.threads, true, Close::default, |near, w, c, _| heads.kept(w, c, near)) else {
+        let Some(new) = web.again(some, with.threads, true, |_, _| (), Close::default, |near, w, c, _, _| heads.kept(w, c, near)) else {
             s.now = None;
             return Ok(true);
         };

@@ -9,7 +9,7 @@
 //
 // <sheet>.eye.tsv and <sheet>.eye.x have pairs that somebody has judged by eye, most of them words of whose origins nobody has written. What is taught by
 // known origins alone is too sure of the others, so these weigh twice as much as all known ones in the heads, and for the ways they tell how much of their
-// odds is to be believed.
+// odds is to be believed. Pairs marked with "1*" and "0*" were not taken by chance: many of them are there because a web was wrong about them.
 //
 // The first sheet is of all dictionaries, the others of collections with only a few: a rule that has only seen large ones is too bold in small ones.
 // Each language is judged by trees that saw neither it nor a near one, <out>/<branch>.<9 or 2>.txt; <out>/folds has the file for each language, as
@@ -41,13 +41,14 @@ struct Kind {
     How how() const { return file == 9 ? How{trees, leaves, .06, 10, 100, way} : How{trees, leaves, .06, 5, 200, way}; }
 };
 const map<string, Kind> KINDS = {
-    {"heads", {9, {0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 150, 12, 1000}},
+    {"heads", {9, {0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1}, 150, 12, 1000}},
     {"ways", {2, {1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 240, 15, 8000}},
 };
 /// Pairs of a sheet of few dictionaries weigh this part of the others.
 const double FEW = getenv("FEW") ? atof(getenv("FEW")) : .5;
-/// The pairs judged by eye weigh so many times as much as all others, and one of known origins this part of one of unknown ones.
-const double EYE = getenv("EYE") ? atof(getenv("EYE")) : 2, KNOWN = .3;
+/// The pairs judged by eye weigh so many times as much as all others, one of known origins this part of one of unknown ones, and a picked one that of one
+/// taken by chance.
+const double EYE = getenv("EYE") ? atof(getenv("EYE")) : 2, KNOWN = .3, PICKED = .5;
 /// So many pairs of a word at most are among those that teach the heads.
 const int EACH = 4;
 /// How many dictionaries there are says nothing any more from here on. The two numbers of this stand here among those of the ways.
@@ -72,8 +73,8 @@ int main(int n, char** v) {
     vector<pair<string, uint32_t>> parts;
     vector<pair<string, string>> words;
     vector<float> x, start;
-    // 1: akin, 0: strangers, 2: nobody knows. What somebody has judged by eye comes after all the others.
-    vector<uint8_t> y;
+    // 1: akin, 0: strangers, 2: nobody knows. What somebody has judged by eye comes after all the others. `picked`: and was not taken by chance.
+    vector<uint8_t> y, picked;
     map<string, uint32_t> number;
     size_t rows = 0;
     for (uint32_t s = 0; s < 2 * sheets.size(); s++) {
@@ -89,7 +90,7 @@ int main(int n, char** v) {
             auto [at, fresh] = number.emplace(lang, langs.size());
             if (fresh) langs.push_back(lang);
             sheet.push_back(s % sheets.size()), part.push_back(parts.size() - 1), of.push_back(at->second), words.emplace_back(row[1], row[2]);
-            start.push_back(heads ? 0 : atof(row[3].c_str())), y.push_back(eye ? row.back() == "1" : 2);
+            start.push_back(heads ? 0 : atof(row[3].c_str())), y.push_back(eye ? row.back()[0] == '1' : 2), picked.push_back(eye && row.back().size() > 1);
         }
         const size_t before = x.size();
         x.resize(of.size() * k);
@@ -139,6 +140,7 @@ int main(int n, char** v) {
     });
     vector<double> weight(of.size());
     for (size_t i = 0; i < rows; i++) weight[i] = (sheet[i] ? FEW : 1.) * min(1., kind.most / max(1., many[part[i]]));
+    for (size_t i = rows; i < of.size(); i++) weight[i] = (sheet[i] ? FEW : 1.) * (origins[i] ? KNOWN : 1) * (picked[i] ? PICKED : 1);
     // Those that teach, and how much each weighs in it.
     vector<uint32_t> told;
     vector<double> heavy;
@@ -151,14 +153,33 @@ int main(int n, char** v) {
         map<pair<uint32_t, string>, int> of_word;
         for (uint32_t i : all)
             if (taken[part[i]] < kind.most && of_word[{part[i], words[i].first}]++ < EACH) taken[part[i]]++, told.push_back(i), heavy.push_back(sheet[i] ? FEW : 1.);
-        double known = accumulate(heavy.begin(), heavy.end(), 0.), judged = 0;
-        for (size_t i = rows; i < of.size(); i++) judged += weight[i] = (sheet[i] ? FEW : 1.) * (origins[i] ? KNOWN : 1);
+        const double known = accumulate(heavy.begin(), heavy.end(), 0.), judged = accumulate(weight.begin() + rows, weight.end(), 0.);
         for (size_t i = rows; i < of.size(); i++) told.push_back(i), heavy.push_back(weight[i] * EYE * known / judged);
         printf("taught by %zu pairs of known origins and %zu judged by eye, one of these weighs %.1f\n", size_t(known), of.size() - rows, EYE * known / judged);
     } else {
         for (uint32_t i = 0; i < rows; i++)
             if (y[i] < 2) told.push_back(i), heavy.push_back(weight[i]);
     }
+    // At the same belief more of the picked pairs are strangers. That is laid beside while the trees learn, or they would take it for something that all
+    // pairs have: two numbers for either kind say how much its belief is worth, by Newton's method, held near to 0 and 1.
+    auto worth = [&](bool some) {
+        double a = 0, b = 1;
+        for (int round = 0; round < 50; round++) {
+            double ga = .1 * a, gb = b - 1, aa = .1, ab = 0, bb = 1;
+            for (size_t i = rows; i < of.size(); i++) {
+                if (picked[i] != some || origins[i]) continue;
+                const double z = start[i], p = 1 / (1 + exp(-a - b * z)), h = p * (1 - p);
+                ga += p - y[i], gb += (p - y[i]) * z, aa += h, ab += h * z, bb += h * z * z;
+            }
+            const double d = aa * bb - ab * ab;
+            // No step is long, or it may run away.
+            a -= clamp((bb * ga - ab * gb) / d, -.5, .5), b -= clamp((aa * gb - ab * ga) / d, -.5, .5);
+        }
+        return pair(a, b);
+    };
+    const auto [a, b] = worth(false);
+    const auto [c, d] = worth(true);
+    if (heads) printf("a belief is worth %.2f %+.2f of itself, and where pairs were picked %.2f %+.2f\n", a, b, c, d);
     // Which branch a language is of. Those of none are in two more groups.
     vector<string> group(langs.size());
     for (size_t l = 0; l < langs.size(); l++) {
@@ -175,13 +196,15 @@ int main(int n, char** v) {
     vector<float> own(told.size() * k), begin(told.size());
     vector<uint8_t> yes(told.size());
     for (size_t j = 0; j < told.size(); j++) copy_n(x.begin() + told[j] * k, k, own.begin() + j * k), begin[j] = start[told[j]], yes[j] = y[told[j]];
+    for (size_t j = 0; heads && j < told.size(); j++)
+        if (picked[told[j]]) begin[j] += c - a + (d - b) * begin[j];
     const How how = kind.how();
     const Steps steps(own, k, thread::hardware_concurrency());
     vector<Model> models(groups.size());
     vector<int> numbers(k);
     iota(numbers.begin(), numbers.end(), 0);
-    // Which part of the odds of the trees is to be believed, and what comes to it, by some pairs that were judged by eye: two numbers that are held near
-    // to 1 and 0, by Newton's method.
+    // Which part of the odds of the trees is to be believed, and what comes to it, by some pairs that were judged by eye and taken by chance: two numbers
+    // that are held near to 1 and 0, by Newton's method.
     auto believed = [&](const vector<uint32_t>& eye, const Model& m) {
         double part = 1, more = 0;
         vector<double> z;
@@ -209,7 +232,7 @@ int main(int n, char** v) {
             else {
                 vector<uint32_t> eye;
                 for (uint32_t i = rows; i < of.size(); i++)
-                    if (group[of[i]] != groups[m]) eye.push_back(i);
+                    if (group[of[i]] != groups[m] && !picked[i]) eye.push_back(i);
                 const auto [part, more] = believed(eye, models[m]);
                 models[m].base = models[m].base * part + more;
                 for (auto& t : models[m].trees)
@@ -254,8 +277,8 @@ int main(int n, char** v) {
     };
     for (uint32_t s = 0; s < sheets.size(); s++) {
         tell("all, sheet " + to_string(s + 1), [&](uint32_t i) { return i < rows && sheet[i] == s; });
-        tell("judged by eye, of unknown origins", [&](uint32_t i) { return i >= rows && sheet[i] == s && !origins[i]; }, 50);
-        tell("judged by eye, of known origins", [&](uint32_t i) { return i >= rows && sheet[i] == s && origins[i]; }, 50);
+        tell("judged by eye, taken by chance, of unknown origins", [&](uint32_t i) { return i >= rows && sheet[i] == s && !picked[i] && !origins[i]; }, 50);
+        tell("judged by eye, taken by chance, of known origins", [&](uint32_t i) { return i >= rows && sheet[i] == s && !picked[i] && origins[i]; }, 50);
     }
     for (size_t l = 0; l < langs.size(); l++) tell(langs[l], [&](uint32_t i) { return i < rows && !sheet[i] && of[i] == l; });
     if (heads) return 0;

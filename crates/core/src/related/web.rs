@@ -19,7 +19,7 @@
 //!        dictionaries tell signs of Chinese, how many it has and these, see [`signs`]
 //! table of the rows: u32 place of the block | blocks, packed: how many relatives each word has | how far they are from
 //!        one another in the list | how likely, and whether an article names it | where the piece begins | how long it is |
-//!        why it is there, see [`Hints`]
+//!        why it is there, and what dictionaries state of the two, see [`Hints`]
 //! table and blocks of the words of the same meaning: how many each word has | how far they are from it | in how many
 //!        languages the two are one word, and whether a dictionary calls them synonyms | the number of the meaning
 //! what is stated of the origins of families, packed, see [`Turned`]: what comes of it if two have nothing in common, by how much is stated
@@ -27,6 +27,7 @@
 //! table and blocks of families with which it is not so: how many others each has | how far these are from one another | how much more or less
 //!        likely, from 128 on
 //! words that only marks tell apart, packed, see [`Goes::write`]
+//! until other languages were asked: words that those of the language come from, packed, see [`Sources`], and how many bytes that is
 //! ```
 
 use super::{
@@ -35,7 +36,7 @@ use super::{
     forms::{Rule, NONE},
     laws::{Laws, Like},
     nest::Changes,
-    origins::{self, Origins, Side, Told, FAMILIES},
+    origins::{self, Origins, Side, Sources, Told, FAMILIES},
     pieces::Morph,
     same::Same,
     shared::{fill, gather, has, likely, lists, put_var, shape, share, skip, step, var, Hints, Letters, Piece, Rows, Tongue, Trees, Ways, AKIN, ASKED, FAMILY, LIKELY, NEW, SIZE, THIRD, UNSEEN, WAYS},
@@ -67,6 +68,8 @@ const SIGNED: u32 = 1;
 /// that its words are in, see [`super::heads`].
 pub const BY_LANGUAGES: u32 = 2;
 pub const BY_FAMILIES: u32 = 4;
+/// There are [`Sources`] at the end.
+const SOURCED: u32 = 8;
 
 fn zigzag(n: i64) -> u32 {
     (n << 1 ^ n >> 63) as u32
@@ -158,6 +161,8 @@ pub struct Turned {
     at: Vec<u32>,
     /// For each family those behind it that have something in common with it, and what comes of that, see [`turn`].
     all: Vec<u32>,
+    /// What is stated of each word and its relatives in the order of the rows, see [`Origins::said`], and where those of each word begin.
+    said: (Vec<u32>, Vec<u8>),
 }
 /// A family and what comes of it, in one number. There are at most as many families as words.
 fn turn(family: u32, by: i8) -> u32 {
@@ -196,6 +201,7 @@ impl Turned {
         let families = Families::both(t, rows, threads);
         let origins = Origins::new(t, told, [&families[0], &families[1]], threads);
         let close = &families[0];
+        let said = lists(threads, t.words.len(), || (), |_, w, out| out.extend(rows.all(w as u32).map(|(c, p)| if p >= AKIN { origins.said(w as u32, c) } else { 0 })));
         let first = |f: u32| close.words(f)[0];
         let weigh = |x: &[f32; FAMILIES.len()]| trees.odds(&then(x, origins.books));
         let nothing: Vec<i8> = fill(threads, SUMS * SUMS, |i| {
@@ -254,6 +260,10 @@ impl Turned {
                 names[*f as usize] = order.len() as u32;
             }
         }
+        // What is stated may be of no word that is here.
+        if order.is_empty() {
+            return Turned { said, ..Turned::default() };
+        }
         // Each pair is put down at the one that comes first. Most were met from both sides.
         let (mut ends, mut pairs) = (vec![0u32; order.len() + 2], vec![0u32; all.len()]);
         let each = |f: &mut dyn FnMut(usize, u32)| {
@@ -288,7 +298,7 @@ impl Turned {
         }
         pairs.truncate(end);
         pairs.shrink_to_fit();
-        Turned { of: close.of.iter().map(|f| names[*f as usize]).collect(), sums: order.iter().map(|f| sums(*f)).collect(), apart: nothing, at, all: pairs }
+        Turned { of: close.of.iter().map(|f| names[*f as usize]).collect(), sums: order.iter().map(|f| sums(*f)).collect(), apart: nothing, at, all: pairs, said }
     }
     /// How many families it knows, and how many pairs of them that have something in common.
     pub fn len(&self) -> (usize, usize) {
@@ -296,6 +306,10 @@ impl Turned {
     }
     fn row(&self, family: usize) -> &[u32] {
         &self.all[self.at[family] as usize..self.at[family + 1] as usize]
+    }
+    /// What is stated of a word and the relatives in its row.
+    fn said(&self, w: usize) -> &[u8] {
+        if self.said.1.is_empty() { &[] } else { &self.said.1[self.said.0[w] as usize..self.said.0[w + 1] as usize] }
     }
 }
 /// Where [`FAMILIES`] has how much is stated of them.
@@ -309,7 +323,8 @@ fn then(x: &[f32; FAMILIES.len()], books: f32) -> [f32; FAMILIES.len() + 1] {
 
 /// Writes the file. `rows` have to be marked. `forms`: for each word the one that it is a form of, or [`NONE`], and how forms are made.
 #[allow(clippy::too_many_arguments)]
-pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), (laws, changes): (&Laws, &Changes), goes: &Goes, turned: &Turned, threads: usize, out: &mut dyn Draft) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), (laws, changes): (&Laws, &Changes), goes: &Goes, turned: &Turned, sources: &Sources, threads: usize, out: &mut dyn Draft) -> Result<()> {
     let words = &t.words;
     let l = &t.letters;
     let mut letters = (l.size as u32).to_le_bytes().to_vec();
@@ -363,11 +378,12 @@ pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), (law
     let kin = out.blocks(blocks, threads, |b| {
         let mut columns = Columns::default();
         for i in of(b) {
-            let mut row: Vec<((u32, f32, Piece), Hints)> = rows.all_marked(i as u32).zip(rows.hints(i as u32)).collect();
+            let said = turned.said(i).iter().copied().chain(std::iter::repeat(0));
+            let mut row: Vec<((u32, f32, Piece), u8)> = rows.all_marked(i as u32).zip(rows.hints(i as u32).zip(said).map(|(h, s)| h.0 | s << 4)).collect();
             row.sort_unstable_by_key(|r| r.0.0);
             let named = |c: u32| t.stated.get(i as u32, c).is_some_and(|s| s.says(FAMILY));
             // Nobody asks what speaks for a word that was refused.
-            let row = row.into_iter().map(|((c, p, piece), hints)| (c, step(p) | if named(c) { NAMED } else { 0 }, [piece.from, piece.n], if p >= AKIN { hints.0 } else { 0 }));
+            let row = row.into_iter().map(|((c, p, piece), hints)| (c, step(p) | if named(c) { NAMED } else { 0 }, [piece.from, piece.n], if p >= AKIN { hints } else { 0 }));
             columns.add(i as u32, &row.collect::<Vec<_>>());
         }
         columns.0
@@ -402,8 +418,25 @@ pub fn save(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), (law
         columns
     })?;
     out.out.write_all(&packed(&[goes.write()]))?;
+    if !sources.is_empty() {
+        let mut all = Vec::new();
+        for (name, words) in sources {
+            put_var(&mut all, name.len() as u32);
+            all.extend(name.as_bytes());
+            put_var(&mut all, words.len() as u32);
+            let mut last = 0;
+            for (w, sure) in words {
+                put_var(&mut all, w - last);
+                all.push(*sure);
+                last = *w;
+            }
+        }
+        let all = packed(&[all]);
+        out.out.write_all(&all)?;
+        out.out.write_all(&(all.len() as u32).to_le_bytes())?;
+    }
     let [dicts, voices] = t.size().map(|n| n as usize);
-    let signed = if t.roots.is_empty() { 0 } else { SIGNED as usize };
+    let signed = (if t.roots.is_empty() { 0 } else { SIGNED } | if sources.is_empty() { 0 } else { SOURCED }) as usize;
     let sizes = [words.len(), dicts, letters.len(), rules.len(), firsts.len(), texts.len(), kin, alike, laws.len(), turns, families, sums.len(), signed, voices, changes.len()];
     out.later.push((head, sizes.map(|n| n as u32).to_vec()));
     out.finish()
@@ -585,7 +618,7 @@ pub struct Web {
     src: Source,
     words: usize,
     /// How large the collection is, see [`Tongue::size`].
-    size: [f32; SIZE.len()],
+    pub size: [f32; SIZE.len()],
     letters: Letters,
     /// What goes and what comes instead in forms.
     rules: Vec<(String, String)>,
@@ -604,6 +637,8 @@ pub struct Web {
     signed: bool,
     /// Which of these was done: [`BY_LANGUAGES`] and [`BY_FAMILIES`].
     pub by: u32,
+    /// How many bytes its [`Sources`] take at the end.
+    sourced: u64,
     twins: Goes,
     /// How many blocks of rows and of texts were read so far.
     pub read: Mutex<[usize; 2]>,
@@ -654,10 +689,12 @@ impl Web {
         let sums = close.iter().zip(wide).map(|(a, b)| [*a, *b]).collect();
         let at = alike.to + sums_len as u64;
         let turns = Table::open(&src, at, at + turns as u64, (families as u64).div_ceil(BLOCK as u64))?;
+        let sourced = if signed & SOURCED != 0 { num(&read_vec(&*src, src.len() - 4, 4)?) as u64 + 4 } else { 0 };
+        let Some(goes) = (src.len() - turns.to).checked_sub(sourced) else { return bad("the web is cut") };
         let mut data = Vec::new();
-        DeflateDecoder::new(&read_vec(&*src, turns.to, src.len() - turns.to)?[..]).read_to_end(&mut data)?;
+        DeflateDecoder::new(&read_vec(&*src, turns.to, goes)?[..]).read_to_end(&mut data)?;
         let Some(twins) = Goes::read(&data) else { return bad("the web is cut") };
-        Ok(Web { src, words: words as usize, size: [dicts, voices].map(|n| n as f32), letters: kept, rules, laws, changes, table, firsts, texts, kin, alike, turns, sums, apart, signed: signed & SIGNED != 0, by: signed & (BY_LANGUAGES | BY_FAMILIES), twins, read: Mutex::default() })
+        Ok(Web { src, words: words as usize, size: [dicts, voices].map(|n| n as f32), letters: kept, rules, laws, changes, table, firsts, texts, kin, alike, turns, sums, apart, signed: signed & SIGNED != 0, by: signed & (BY_LANGUAGES | BY_FAMILIES), sourced, twins, read: Mutex::default() })
     }
     fn first(&self, block: usize) -> &[u8] {
         let to = self.table.get(block + 1).map_or(self.firsts.len(), |t| t.0 as usize);
@@ -777,6 +814,10 @@ impl Web {
     pub fn kin(&self, w: u32) -> Option<Vec<(u32, f32)>> {
         Some(self.row(&self.rows(w as usize / BLOCK)?, w)?.into_iter().map(|r| (r.word, r.likely)).collect())
     }
+    /// The same with what dictionaries state of the two words, see [`Hints::said`].
+    pub fn kin_said(&self, w: u32) -> Option<Vec<(u32, f32, [f32; 2])>> {
+        Some(self.row(&self.rows(w as usize / BLOCK)?, w)?.into_iter().map(|r| (r.word, r.likely, r.hints.said())).collect())
+    }
     /// Of some words: how many dictionaries have each and how many sources speak of it, and those of the others that are akin to it, by their places. A form is
     /// akin to what its word is akin to, and to that one itself.
     pub fn among(&self, words: &[String]) -> Vec<Option<([f32; 2], Vec<(usize, f32)>)>> {
@@ -877,10 +918,11 @@ impl Web {
     }
     /// Some blocks of the rows once more, with something else as how likely two words are akin, and without those that `f` has nothing for. `start`: what each
     /// thread needs for `f`. `last`: nothing is done with them after this, so a word that was refused needs no piece any more.
-    pub fn again<S: Send>(&self, blocks: Range<usize>, threads: usize, last: bool, start: impl Fn() -> S + Sync, f: impl Fn(&mut S, u32, u32, f32) -> Option<f32> + Sync) -> Option<Blocks> {
+    /// `more`: puts down others that are laid beside a word, in their order.
+    pub fn again<S: Send>(&self, blocks: Range<usize>, threads: usize, last: bool, more: impl Fn(u32, &mut Vec<u32>) + Sync, start: impl Fn() -> S + Sync, f: impl Fn(&mut S, u32, u32, f32, Hints) -> Option<f32> + Sync) -> Option<Blocks> {
         let done = share(threads, blocks.len(), 8, || (start(), Vec::new()), |(own, out), i| {
             let b = blocks.start + i;
-            out.push((b, self.block_again(b, last, &mut |w, c, p| f(own, w, c, p))));
+            out.push((b, self.block_again(b, last, &more, &mut |w, c, p, h| f(own, w, c, p, h))));
         });
         let mut all: Vec<(usize, Option<Vec<u8>>)> = gather(done.into_iter().map(|d| d.1).collect());
         all.sort_unstable_by_key(|x| x.0);
@@ -892,18 +934,29 @@ impl Web {
         out.data.shrink_to_fit();
         Some(out)
     }
-    fn block_again(&self, block: usize, last: bool, f: &mut dyn FnMut(u32, u32, f32) -> Option<f32>) -> Option<Vec<u8>> {
+    fn block_again(&self, block: usize, last: bool, more: &dyn Fn(u32, &mut Vec<u32>), f: &mut dyn FnMut(u32, u32, f32, Hints) -> Option<f32>) -> Option<Vec<u8>> {
         let before = self.kin.packed(&self.src, block)?;
         let data = unpacked(&before)?;
         let part = self.part(&data, block)?;
         let named = &data[data.len() - 4 * part.all.len()..];
-        let (mut columns, mut new) = (Columns::default(), Vec::new());
+        let (mut columns, mut new, mut others) = (Columns::default(), Vec::new(), Vec::new());
         for (w, row) in part.rows() {
             new.clear();
+            more(w, &mut others);
             for (i, (c, s)) in row {
-                let Some(p) = f(w, *c, likely(*s)) else { continue };
+                let Some(p) = f(w, *c, likely(*s), Hints(part.hints[i])) else { continue };
                 let piece = if last && p < AKIN { [0; 2] } else { part.pieces[i] };
                 new.push((*c, named[i] & NAMED | step(p), piece, part.hints[i]));
+            }
+            // Nobody has to remember that these were refused: nothing else has brought them together.
+            let own = new.len();
+            for c in &others {
+                if new[..own].binary_search_by_key(c, |x| x.0).is_err() {
+                    new.extend(f(w, *c, UNSEEN, Hints::default()).filter(|p| *p >= AKIN).map(|p| (*c, step(p), [0; 2], 0)));
+                }
+            }
+            if new.len() > own {
+                new.sort_unstable_by_key(|x| x.0);
             }
             columns.add(w, &new);
         }
@@ -911,21 +964,46 @@ impl Web {
     }
     /// The file once more with these rows, all of them. `by`: what was done with them.
     pub fn with(&self, rows: Vec<Blocks>, by: u32) -> Result<Vec<u8>> {
+        // Other languages are asked once, and nobody else needs to know what they were asked with.
+        let end = self.src.len() - if by & BY_LANGUAGES != 0 { self.sourced } else { 0 };
         let table = self.kin.from - 4 * self.blocks() as u64;
         let len = 4 * self.blocks() + rows.iter().map(|b| b.data.len()).sum::<usize>();
         let mut out = Vec::with_capacity(self.src.len() as usize - (self.kin.to - table) as usize + len);
         out.extend(read_vec(&*self.src, 0, table)?);
         let mut put = |place: usize, n: u32| out[8 + 4 * place..12 + 4 * place].copy_from_slice(&n.to_le_bytes());
         put(ROWS, len as u32);
-        put(FLAGS, self.signed as u32 * SIGNED | by);
+        put(FLAGS, self.signed as u32 * SIGNED | if self.sourced > 0 && end == self.src.len() { SOURCED } else { 0 } | by);
         let mut before = 0;
         for b in &rows {
             b.places.iter().for_each(|x| out.extend((before + x).to_le_bytes()));
             before += b.data.len() as u32;
         }
         rows.into_iter().for_each(|b| out.extend(b.data));
-        out.extend(read_vec(&*self.src, self.kin.to, self.src.len() - self.kin.to)?);
+        out.extend(read_vec(&*self.src, self.kin.to, end - self.kin.to)?);
         Ok(out)
+    }
+    /// What its words come from, if other languages are still to be asked.
+    pub fn sources(&self) -> Option<Sources> {
+        let mut data = Vec::new();
+        if self.sourced > 0 {
+            DeflateDecoder::new(&read_vec(&*self.src, self.src.len() - self.sourced, self.sourced - 4).ok()?[..]).read_to_end(&mut data).ok()?;
+        }
+        let (mut rest, mut all) = (&data[..], Vec::new());
+        while !rest.is_empty() {
+            let n = var(&mut rest)? as usize;
+            let (name, tail) = rest.split_at_checked(n)?;
+            rest = tail;
+            let mut last = 0;
+            let words = (0..var(&mut rest)?).map(|_| {
+                last += var(&mut rest)?;
+                let (sure, tail) = rest.split_first()?;
+                rest = tail;
+                Some((last, *sure))
+            });
+            let words = words.collect::<Option<Vec<_>>>()?;
+            all.push((String::from_utf8(name.to_vec()).ok()?, words));
+        }
+        Some(all)
     }
     /// What stands between words that are surely akin.
     pub fn changes(&self) -> Option<Changes> {
@@ -1135,17 +1213,28 @@ pub(super) fn small(names: &[&str], pairs: &[(&str, &str, f32)]) -> Web {
 /// The same where so many dictionaries have each word.
 #[cfg(test)]
 pub(super) fn small_known(names: &[(&str, u8)], pairs: &[(&str, &str, f32)]) -> Web {
+    small_said(names, pairs, 0)
+}
+/// The same with what dictionaries state of each two of them, see [`Origins::said`].
+#[cfg(test)]
+pub(super) fn small_said(names: &[(&str, u8)], pairs: &[(&str, &str, f32)], said: u8) -> Web {
     use super::{same, shared::joined};
     let (t, rows) = small_rows(names, pairs);
     let none = || joined(names.len(), vec![]);
     let same = same::find(names.len(), &[], &none(), &none(), 1);
-    saved(&t, &rows, &same, (&vec![NONE; names.len()], &[]), &Turned::default())
+    let said = lists(1, names.len(), || (), |_, w, out| out.extend(rows.all(w as u32).map(|_| said)));
+    saved(&t, &rows, &same, (&vec![NONE; names.len()], &[]), &Turned { said, ..Turned::default() })
 }
 /// The file of these, opened.
 #[cfg(test)]
 fn saved(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), turned: &Turned) -> Web {
+    sourced(t, rows, same, forms, turned, &vec![])
+}
+/// The same with what its words come from.
+#[cfg(test)]
+fn sourced(t: &Tongue, rows: &Rows, same: &Same, forms: (&[u32], &[Rule]), turned: &Turned, sources: &Sources) -> Web {
     let mut out = std::io::Cursor::new(Vec::new());
-    save(t, rows, same, forms, (&Laws::default(), &Changes::default()), &Goes::default(), turned, 2, &mut out).unwrap();
+    save(t, rows, same, forms, (&Laws::default(), &Changes::default()), &Goes::default(), turned, sources, 2, &mut out).unwrap();
     Web::open(std::sync::Arc::new(out.into_inner())).unwrap()
 }
 /// What such a web is made of.
@@ -1185,7 +1274,7 @@ mod tests {
         let id = |w: &str| names.iter().position(|n| *n == w).unwrap() as u32;
         // In two parts, as the app does it.
         let once = |web: &Web, f: &(dyn Fn(u32, u32, f32) -> Option<f32> + Sync)| {
-            let parts = [0..1, 1..3].map(|some| web.again(some, 2, false, || (), |_, w, c, p| f(w, c, p)).unwrap());
+            let parts = [0..1, 1..3].map(|some| web.again(some, 2, false, |_, _| (), || (), |_, w, c, p, _| f(w, c, p)).unwrap());
             Web::open(Arc::new(web.with(parts.into(), BY_FAMILIES).unwrap())).unwrap()
         };
         let same = once(&web, &|_, _, p| Some(p));
@@ -1200,6 +1289,28 @@ mod tests {
         let less = once(&web, &|w, c, p| (w != id("aod") || c != id("aob")).then_some(p));
         let kin = |w: &str| less.kin(id(w)).unwrap().into_iter().map(|k| k.0).collect::<Vec<_>>();
         assert_eq!((less.pairs(2), kin("aod"), kin("aob"), kin("zob")), (Some(5), vec![], vec![id("aoc"), id("aod")], vec![id("zoc")]));
+    }
+
+    /// What words come from is there until other languages were asked. What these bring together is there from then on.
+    #[test]
+    fn sources_are_kept_until_they_are_asked() {
+        let names = [("oculaire", 1), ("oeil", 1), ("oeillet", 1)];
+        let (t, rows) = small_rows(&names, &[("oeil", "oeillet", 0.95)]);
+        let same = same::find(3, &[], &joined(3, vec![]), &joined(3, vec![]), 1);
+        let from: Sources = vec![("ocularis".into(), vec![(0, 230)]), ("oculus".into(), vec![(0, 128), (1, 255)])];
+        let web = sourced(&t, &rows, &same, (&[NONE; 3], &[]), &Turned::default(), &from);
+        assert_eq!(web.sources().unwrap(), from);
+        let more = |w: u32, out: &mut Vec<u32>| *out = [&[1][..], &[0, 2], &[]][w as usize].to_vec();
+        let asked = |by: u32| {
+            let rows = web.again(0..1, 1, false, more, || (), |_, w, c, p, _| Some(if w.min(c) == 0 { 0.9 } else if p == UNSEEN { 0.1 } else { p })).unwrap();
+            Web::open(Arc::new(web.with(vec![rows], by).unwrap())).unwrap()
+        };
+        assert_eq!(asked(BY_FAMILIES).sources().unwrap(), from);
+        let after = asked(BY_LANGUAGES);
+        assert!(after.sources().unwrap().is_empty() && after.src.len() < web.src.len());
+        let kin = |w: u32| after.kin(w).unwrap().into_iter().map(|k| (k.0, (k.1 * 20.0).round() as u32)).collect::<Vec<_>>();
+        assert_eq!((kin(0), kin(1), kin(2)), (vec![(1, 18)], vec![(0, 18), (2, 19)], vec![(1, 19)]));
+        assert!(small(&["oculaire", "oeil"], &[]).sources().unwrap().is_empty());
     }
 
     #[test]
@@ -1292,7 +1403,7 @@ mod tests {
         [("fliegen", 1), ("fliege", 1), ("abflug", 2), ("flug", 3)].iter().for_each(|(w, f)| of[id(w) as usize] = *f);
         // The first and the second one have nothing in common, and that is worth the more the more is stated of both.
         let apart = (0..SUMS * SUMS).map(|i| -((i / SUMS + i % SUMS) as i8)).collect();
-        let turned = Turned { of, sums: vec![[9, 31], [20, 7], [1, 1]], apart, at: vec![0, 1, 1, 1], all: vec![turn(3, 4)] };
+        let turned = Turned { of, sums: vec![[9, 31], [20, 7], [1, 1]], apart, at: vec![0, 1, 1, 1], all: vec![turn(3, 4)], ..Turned::default() };
         let web = saved(&t, &rows, &same, (&of_none, &rules), &turned);
         let of_two = |a: u32, b: u32| web.turned(a, b, &mut Map::default()).unwrap();
         assert_eq!([(1, 3), (3, 1), (1, 2), (3, 2)].map(|(a, b)| of_two(a, b)), [0.5, 0.5, -2.0, -0.25]);
@@ -1344,10 +1455,10 @@ mod tests {
         rows.mark(&t, 1);
         let mut marks = super::super::origins::Marks::default();
         for (w, from) in [("leaf", "loub"), ("leafy", "loub"), ("leave", "laefan"), ("leaver", "laefan")] {
-            marks.all.push(super::super::origins::Mark { of: marks.heads.id(w), item: marks.names.id(from), rate: 0.9 });
+            marks.all.push(super::super::origins::Mark { of: marks.heads.id(w), item: marks.names.id(from), rate: 0.9, place: 0 });
         }
         let mut told = Told::default();
-        told.add(&t, &super::super::origins::Stated::open(Arc::new(marks.write())).unwrap(), |w| super::super::shared::letters(w).unwrap());
+        told.add(&t, &super::super::origins::Stated::open(Arc::new(marks.write())).unwrap(), &[], |w| super::super::shared::letters(w).unwrap());
         // The best way decides, and then whether the families have an origin in common, and a little how many dictionaries state any.
         let two = Trees::read("0 1 3  1 0.3 1 2 0  -1 0 0 0 -3  -1 0 0 0 2").unwrap();
         let last = Trees::read(&format!("0 2 5  0 -0.5 1 2 0  -1 0 0 0 0  0 0.5 3 4 0  -1 0 0 0 -3  -1 0 0 0 1  3  {} 0.5 1 2 0  -1 0 0 0 0  -1 0 0 0 -0.5", FAMILIES.len())).unwrap();
@@ -1363,11 +1474,28 @@ mod tests {
         assert!(!has(&web(&turned), "leave").contains(&"leaf".to_string()));
         let by = |of: &Turned, a: &str, b: &str| web(of).turned(of.of[id(a) as usize], of.of[id(b) as usize], &mut Map::default()).unwrap();
         assert_eq!([("leave", "leaf"), ("leaf", "leave"), ("leaf", "leafy")].map(|(a, b)| by(&turned, a, b)), [-3.5, -3.5, 0.0]);
+        // What is stated of two words themselves goes with them, also when their rows are written once more.
+        let said = |web: &Web, a: &str, b: &str| web.kin_said(id(a)).unwrap().into_iter().find(|k| k.0 == id(b)).unwrap().2;
+        let first = web(&turned);
+        let rows_again = first.again(0..first.blocks(), 1, false, |_, _| (), || (), |_, w, c, p, hints| (hints.said() == said(&first, &names[w as usize], &names[c as usize])).then_some(p)).unwrap();
+        let second = Web::open(Arc::new(first.with(vec![rows_again], BY_LANGUAGES).unwrap())).unwrap();
+        for web in [&first, &second] {
+            assert_eq!([("leaf", "leafy"), ("leafy", "leaf"), ("leaf", "leaves")].map(|(a, b)| said(web, a, b)), [[0.0, 3.0], [0.0, 3.0], [0.0; 2]]);
+        }
         // With one origin that both have, that is what is kept.
-        marks.all.push(super::super::origins::Mark { of: marks.heads.id("leave"), item: marks.names.id("loub"), rate: 0.9 });
+        marks.all.push(super::super::origins::Mark { of: marks.heads.id("leave"), item: marks.names.id("loub"), rate: 0.9, place: 0 });
         let mut told = Told::default();
-        told.add(&t, &super::super::origins::Stated::open(Arc::new(marks.write())).unwrap(), |w| super::super::shared::letters(w).unwrap());
+        told.add(&t, &super::super::origins::Stated::open(Arc::new(marks.write())).unwrap(), &[], |w| super::super::shared::letters(w).unwrap());
         let turned = Turned::find(&t, &rows, told, &last, 1);
         assert_eq!((turned.len().1, by(&turned, "leave", "leaf"), by(&turned, "leaf", "leave")), (1, 0.5, 0.5));
+        // An article that names only a form of its own word says nothing of any family.
+        let mut marks = super::super::origins::Marks::default();
+        marks.all.push(super::super::origins::Mark { of: marks.heads.id("leave"), item: marks.names.id("leaver"), rate: 0.9, place: 0 });
+        let mut told = Told::default();
+        told.add(&t, &super::super::origins::Stated::open(Arc::new(marks.write())).unwrap(), &[], |w| super::super::shared::letters(w).unwrap());
+        assert!(!told.is_empty());
+        let turned = Turned::find(&t, &rows, told, &last, 1);
+        assert_eq!((turned.len(), said(&web(&turned), "leave", "leaver")), ((0, 0), [3.0, 0.0]));
+        assert!(has(&web(&turned), "leave").contains(&"leaver".to_string()));
     }
 }

@@ -22,6 +22,14 @@ Two kinds of trees work on webs that are there already, so they are taught on wh
   and more, not in 98. Worse, this stage took one guess by letters for the witness of another one (*docker ~ Dockendorf* for *dock ~ Dockendorf*), and
   lifted every third pair from .8 to .95 up to .99. Now beliefs say what they mean for both kinds, and at any precision the lists have 5 to 8 % more right
   words. For trees 2 the same pairs only tell how much of their odds is to be believed: there are too few of them that only third words lead to.
+- **Most of the pairs judged by eye were picked**: they come out of the lists of the first trials, and many were read because something was wrong with them. Where
+  the web says 0.95, 67 of a hundred of these are right and 77 of those that were taken by chance. The trees took that for something that holds for all pairs,
+  and believed in every pair less: *stehen ~ Stand* fell from 0.99 to 0.60. So two numbers for either kind now say how much its belief is worth, the
+  difference is laid beside the picked ones while the trees learn, and they weigh half as much. With as many right ones of a hundred shown, 96, lists have a
+  tenth more right words (free dictionaries), and among as many right words there are as many strangers as before. Only pairs taken by chance tell how much of the odds
+  of trees 2 is to be believed.
+- **What dictionaries state of two words** goes along to the last stage: whether the article of the one names the other, whether both come from a word that
+  few others have, and the same of the best known words of both families. Where an article surely names the other word 99 of a hundred are akin.
 - Four pairs of a word at most and 1,000 of a language are enough beside those: with 250 or 3,000, or with half or twice the weight of the pairs judged by
   eye, all numbers stay within a tenth.
 - **Trees 2 never see a pair that a look has judged**, and are not asked about one. Before they were, and spoiled it: of the pairs of a word's own row the
