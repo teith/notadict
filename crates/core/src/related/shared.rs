@@ -1995,9 +1995,10 @@ impl Hints {
         [(self.0 & 3) as f32, (self.0 >> 2) as f32]
     }
 }
-/// From here on a pair is a relative that others learn from, and that the web has. Of less likely ones the rows of the first look have some, that
-/// another look may see more in them.
+/// From here on a pair is a relative that the web has. Of less likely ones the rows of the first look have some, that another look may see more in them.
 pub const AKIN: f32 = 0.2;
+/// From here on what the first look believes of a pair teaches laws, families and stems.
+const TEACHES: f32 = 0.15;
 /// Relatives of each word, the likeliest first: their [`Hints`], how many [`step`]s are missing, and the number of the word.
 #[derive(Default)]
 pub struct Rows {
@@ -2089,7 +2090,7 @@ impl Rows {
         }
         to.truncate(end);
         to.shrink_to_fit();
-        Rows { at: cut, to, marks: vec![], least: knob("count", AKIN) }
+        Rows { at: cut, to, marks: vec![], least: knob("count", TEACHES) }
     }
     pub fn mark(&mut self, t: &Tongue, threads: usize) {
         let l = &t.letters;

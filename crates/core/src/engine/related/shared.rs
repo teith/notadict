@@ -45,9 +45,9 @@ pub(super) use steps::State;
 
 /// Dictionaries that say what others say count for less, and from here on not at all.
 const COUNTS: f32 = 0.3;
-/// From here on the first look keeps a pair for another one. It knows little: of the relatives of Spanish or Russian it holds 81 to 84 % for likely by
-/// [`net::AKIN`], and 93 to 94 % from here on.
-const FIRST: f32 = 0.05;
+/// From here on the first look keeps a pair for another one. It knows little and is asked not to trust letters: 98 of a hundred relatives of the sixteen
+/// largest languages are believed this much, and 86 of a hundred of all pairs that it is asked of.
+const FIRST: f32 = 0.15;
 /// From here on a list has a word.
 const LAST: f32 = 0.2;
 /// Relatives of a word that the first look keeps. With 80 the files are a tenth smaller, but roots with hundreds of compounds lose

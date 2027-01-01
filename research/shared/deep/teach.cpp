@@ -8,6 +8,8 @@
 // teach look <out> <sheets> [<trees>]: trees 1, for the first look, out of sheets that were made without any trees: all pairs that it sees of some
 //     words. With other trees it is said what these make of the same pairs.
 //
+// Before look and first trees are taught that know nothing but letters, 0, and a part of what they say is laid beside while the others are taught, see ASIDE.
+//
 // Each language is judged by trees that saw neither it nor a near one: <lang>.<n>.txt. all.<n>.txt is taught by everything. Then it is said how
 // many strangers are among as many pairs as hold 50, 70, 85 and 95 % of the relatives, in each language, and how many are right by belief.
 // Beside <lang>.x there are <lang>.gold, what origins say of each pair (see gold.cpp), and <lang>.w, what each one stands for.
@@ -54,6 +56,15 @@ const vector<Strings> NEAR = {words("nno dan swe nor nob isl"),
                               words("tur aze kaz uzb tat")};
 const Strings WAYS = words("p1 best second sum ways inside over begins ends alike short voice rule vowels coda gain scarce rest own first last lists voices");
 const Strings FAMILIES = words("offcos offbest offmany offown owidecos owidebest owideown ofsmin owsmin offlike");
+/// What letters alone say of two words: none of these numbers knows what any dictionary says of either.
+const Strings LETTERS = words("none z after before turn front comp least gap start su al pa pb samep often odds whole cut rare trust");
+/// Words that look alike are akin more often than not. Trees that are taught with all pairs of some words find that out at once and trust it: they held rat
+/// and rate, foi and foie for relatives, and not rogar and ruego, which is the other way round for a linguist, to whom likeness is only where the question
+/// begins. So trees that know nothing but letters are taught before. While the others are taught, what those say is laid beside, and it is not there when
+/// they are asked: they learn what is known beyond the letters (He, Zha and Wang 2019, "Unlearn Dataset Bias in Natural Language Inference by Fitting the
+/// Residual"). But where no dictionary has both words nobody could say anything else, and letters are all there is. So all of it is laid beside only
+/// where BOTH dictionaries have both words, and a part where fewer do. ASIDE=<part> and BOTH=<dictionaries> try others; with ASIDE=0 nothing is.
+const double ASIDE = getenv("ASIDE") ? atof(getenv("ASIDE")) : 1, BOTH = getenv("BOTH") ? atof(getenv("BOTH")) : 8;
 /// Origins are the last numbers, and this is the first of them. The last one is how many dictionaries state any.
 const string STATED = "owner", BOOKS = "obooks";
 /// How large a collection is says something as far as this. Beyond it the number would only tell which language it is, as only English has four
@@ -192,6 +203,11 @@ struct Step {
         for (size_t s = 0; s < now.size(); s++)
             for (uint32_t i: all.sheets[s].known) now[s].push_back(first(all.sheets[s].row(i)));
     }
+    /// The odds that are laid beside while trees are taught, if there are any, which part of them at most, and which number says how many dictionaries
+    /// have both words.
+    const vector<vector<float>>* beside = nullptr;
+    double part = 0;
+    size_t both = 0;
     /// `view`: what the trees get of a pair with such odds, or nothing if they are not asked. `adds`: they add to these odds.
     void teach(const string& out, int number, const How& how, bool adds, const function<bool(const float*, float, vector<float>&)>& view, const vector<int>& numbers) {
         mt19937 dice(1);
@@ -209,7 +225,7 @@ struct Step {
             for (uint32_t j: some) {
                 uint32_t i = sheet.known[j];
                 if (!view(all.row(sheet.row(i)).data(), now[s][j], x)) continue;
-                y.push_back(sheet.akin(i)), weight.push_back(sheet.test ? 1 : sheet.weight[i]), start.push_back(now[s][j]), fold.push_back(all.fold.at(sheet.lang));
+                y.push_back(sheet.akin(i)), weight.push_back(sheet.test ? 1 : sheet.weight[i]), start.push_back((adds ? now[s][j] : 0) + (beside ? float(part * min(1.0, sheet.row(i)[both] / BOTH) * (*beside)[s][j]) : 0)), fold.push_back(all.fold.at(sheet.lang));
             }
             double sum = accumulate(weight.begin() + from, weight.end(), 0.0);
             for (size_t i = from; i < y.size(); i++) weight[i] *= min(1.0, WEIGHT * share / sum);
@@ -226,7 +242,7 @@ struct Step {
                 vector<uint32_t> rows;
                 for (size_t i = 0; i < y.size(); i++)
                     if (fold[i] != f) rows.push_back(i);
-                models[f] = Learner(steps, how).learn(rows, y, weight, adds ? start : vector<float>());
+                models[f] = Learner(steps, how).learn(rows, y, weight, adds || beside ? start : vector<float>());
             }
         });
         const string end = "." + to_string(number) + ".txt";
@@ -335,13 +351,33 @@ int main(int n, char** v) {
         iota(all.begin(), all.end(), int(from));
         return all;
     };
+    // What letters alone say of each pair, by trees that saw no language near to it.
+    vector<vector<float>> letters;
+    const double part = step == "look" || step == "first" ? ASIDE : 0;
+    if (part > 0) {
+        vector<int> of;
+        for (auto& l: LETTERS) of.push_back(int(all.at(l)));
+        Step alone(all, [](const float*) { return 0; });
+        alone.teach(
+            out, 0, {150, 15, .1, 5, 60, vector<int>(of.size())}, false,
+            [&](const float* x, float, vector<float>& to) {
+                for (int i: of) to.push_back(x[i]);
+                return true;
+            },
+            of);
+        letters = std::move(alone.now);
+    }
+    auto lay_beside = [&](Step& s) {
+        if (part > 0) s.beside = &letters, s.part = part, s.both = all.at("nb");
+    };
     if (step == "look") {
         if (n == 5) {
             const Model m = model(v[4]);
             Step(all, [&](const float* x) { return m.odds([&](int i) { return x[i]; }); }).say("these trees");
         }
         Step now(all, [](const float*) { return 0; });
-        const int trees = getenv("TREES") ? atoi(getenv("TREES")) : 150, leaves = getenv("LEAVES") ? atoi(getenv("LEAVES")) : 15;
+        lay_beside(now);
+        const int trees = getenv("TREES") ? atoi(getenv("TREES")) : 255, leaves = getenv("LEAVES") ? atoi(getenv("LEAVES")) : 31;
         now.teach(
             out, 1, {trees, leaves, .1, 5, 60, vector<int>(all.names.size())}, false,
             [&](const float* x, float, vector<float>& to) { return to.insert(to.end(), x, x + all.names.size()), true; }, range(0, all.names.size()));
@@ -349,6 +385,7 @@ int main(int n, char** v) {
     }
     Step now(all, [first = all.at("p1")](const float* x) { return odds(x[first]); });
     now.say("by itself");
+    lay_beside(now);
     if (step == "first") {
         const size_t end = all.names.size(), stated = find(all.names.begin(), all.names.end(), STATED) - all.names.begin();
         now.teach(
