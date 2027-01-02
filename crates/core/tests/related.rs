@@ -1153,4 +1153,8 @@ fn cards() {
     assert_eq!(card(&b, "retrieve"), some("", "to find and bring back something", false));
     let strict = b.engine.call("card", &json!({ "word": "retrieve", "strict": true })).unwrap();
     assert_eq!(strict["text"], "to find and bring back something");
+    let b = Book::new("a.dsl", &dsl("English", "English", "retrieve\n\t[p]verb[/p]\n\t1) to find and bring back something\n\t2) to get back what was lost\n"));
+    let text = |most: u64| b.engine.call("card", &json!({ "word": "retrieve", "most": most })).unwrap()["text"].as_str().unwrap().to_string();
+    assert_eq!(text(4), "to find and bring back something; to get back what was lost");
+    assert_eq!(text(1), "to find and bring back something");
 }

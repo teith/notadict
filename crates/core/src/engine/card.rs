@@ -60,7 +60,7 @@ impl Engine {
                     name = info.meta.name.clone();
                 }
                 if said.is_none() && begins.is_none() {
-                    begins = definition(&articles, form).or_else(|| articles.iter().find_map(|h| beginning(&defs::without_menus(h), form)));
+                    begins = definition(&articles, form, most).or_else(|| articles.iter().find_map(|h| beginning(&defs::without_menus(h), form)));
                     if begins.is_some() {
                         name = info.meta.name.clone();
                     }
@@ -111,10 +111,12 @@ fn translation(info: &Info, live: &Live, word: &str, articles: &[&str], most: us
 }
 
 /// The first definitions that have room on a card.
-fn definition(articles: &[&str], word: &str) -> Option<String> {
+fn definition(articles: &[&str], word: &str, most: usize) -> Option<String> {
     let mut all = articles.iter().flat_map(|h| defs::find(h, word));
     let mut out = shorten(&all.next()?);
-    for d in all {
+    // Without a wish for fewer there are as many as have room.
+    let more = if most < MEANINGS { most.max(1) - 1 } else { usize::MAX };
+    for d in all.take(more) {
         if out.chars().count() + d.chars().count() + 2 > TEXT {
             break;
         }

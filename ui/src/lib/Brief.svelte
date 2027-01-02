@@ -136,7 +136,7 @@
     display: block;
     font-size: calc(var(--size) * 0.82);
     line-height: 1.35;
-    opacity: 0.75;
+    opacity: 0.88;
     text-align: start;
     overflow-wrap: break-word;
   }
