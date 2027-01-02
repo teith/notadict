@@ -9,15 +9,17 @@
   // "ten". See `related_grades` and `related_sounds` in the core.
   import { backend, type Answer, type Grade } from './backend';
   import { number, t } from './i18n';
+  import Icon from './Icon.svelte';
   import { languageName } from './lang';
   import Variants from './Variants.svelte';
 
-  let { langs, among, onopen, onfail }: {
+  let { langs, among, onopen, onsay, onfail }: {
     /** Of the word that the list was opened from, the likeliest one first. */
     langs: string[];
     /** The dictionaries that the reader searches in. */
     among: string[];
     onopen: (word: string, e: Event) => void;
+    onsay: (text: string) => void;
     onfail: (e: unknown) => void;
   } = $props();
 
@@ -27,9 +29,11 @@
   /** For what one of two languages has lost. */
   const NOTHING = '∅';
 
-  /** A line of the table. */
-  interface Row { key: string; turn: string; pairs: [string, string][]; sure: number; roots: string }
-  interface Part { name: string; rows: Row[]; usual: Row[] }
+  /** A line of the table: what stands in the roots of two words, and how many roots show it, of how many that could. */
+  interface Row { key: string; turn: string; two: [string, string]; pairs: [string, string][]; sure: number; roots: number; of?: number }
+  interface Part { name: 'gradesVowels' | 'gradesConsonants' | 'soundsBefore' | 'soundsVowel' | 'soundsAfter'; rows: Row[]; usual: Row[] }
+  /** The same places in a file, where programs look for them. */
+  const PLACES = { gradesVowels: 'vowel', gradesConsonants: 'after', soundsBefore: 'before', soundsVowel: 'vowel', soundsAfter: 'after' };
 
   // svelte-ignore state_referenced_locally
   let lang = $state(langs[0]);
@@ -57,16 +61,31 @@
 
   async function grades(of: string): Promise<Part[]> {
     const found = await backend.call('related_grades', { lang: of, dicts: among });
-    const row = (g: Grade): Row => ({ key: g.vowels + g.turn.join(), turn: g.turn.join(' ~ '), pairs: g.pairs, sure: g.sure, roots: number(g.roots) });
-    return ([['gradesVowels', true], ['gradesConsonants', false]] as const).map(([name, vowels]) => ({ name: t(name), rows: found.filter((g) => g.vowels === vowels).map(row), usual: [] }));
+    const row = (g: Grade): Row => ({ key: g.vowels + g.turn.join(), turn: g.turn.join(' ~ '), two: g.turn, pairs: g.pairs, sure: g.sure, roots: g.roots });
+    return ([['gradesVowels', true], ['gradesConsonants', false]] as const).map(([name, vowels]) => ({ name, rows: found.filter((g) => g.vowels === vowels).map(row), usual: [] }));
   }
   async function sounds(of: string, by: string): Promise<Part[]> {
     const found = await backend.call('related_sounds', { lang: of, other: by, dicts: among });
-    const row = (a: Answer): Row => ({ key: a.place + a.two.join(), turn: a.two.map((x) => x || NOTHING).join(' ~ '), pairs: a.pairs, sure: a.sure, roots: `${number(a.roots)}/${number(a.of)}` });
+    const row = (a: Answer): Row => ({ key: a.place + a.two.join(), turn: a.two.map((x) => x || NOTHING).join(' ~ '), two: a.two, pairs: a.pairs, sure: a.sure, roots: a.roots, of: a.of });
     return (['soundsBefore', 'soundsVowel', 'soundsAfter'] as const).map((name, place) => {
       const [rows, usual] = [false, true].map((u) => found.filter((a) => a.place === place && a.usual === u).map(row));
-      return { name: t(name), rows, usual };
+      return { name, rows, usual };
     });
+  }
+
+  /** For a spreadsheet: a line for each pair of words. */
+  async function save() {
+    const [of, by] = [lang, other];
+    const cell = (x: string | number | undefined) => (typeof x === 'string' ? `"${x.replace(/"/g, '""')}"` : x ?? '');
+    const names = by ? [of, by] : ['1', '2'];
+    const lines = [['place', ...names.map((n) => `sound_${n}`), 'roots', 'of', 'sure', ...names.map((n) => `word_${n}`)].join(',')];
+    for (const { name, rows, usual } of all ?? []) {
+      for (const g of [...rows, ...usual]) {
+        g.pairs.forEach((pair, n) => lines.push([PLACES[name], ...g.two, g.roots, g.of, n < g.sure ? 1 : 0, ...pair].map(cell).join(',')));
+      }
+    }
+    const file = by ? `correspondences-${of}-${by}.csv` : `alternations-${of}.csv`;
+    if (await backend.save(file, lines.join('\n') + '\n').catch(onfail)) onsay(t('saved'));
   }
 </script>
 
@@ -76,7 +95,7 @@
     <button aria-expanded={open} onclick={() => (opened = open ? '' : g.key)}>
       <b dir="auto">{g.turn}</b>
       {#if !open}<span dir="auto">{g.pairs.slice(0, SOME).map((p) => p.join(' ~ ')).join(', ')}</span>{/if}
-      <small>{g.roots}</small>
+      <small>{number(g.roots)}{#if g.of}/{number(g.of)}{/if}</small>
     </button>
     {#if open}
       {#each [g.pairs.slice(0, g.sure), g.pairs.slice(g.sure)] as pairs, maybe (maybe)}{#if pairs.length}
@@ -102,8 +121,9 @@
     </label>
   {/if}
   <p>{t(other ? (all ? (all.length ? 'soundsAbout' : 'soundsNone') : 'soundsBusy') : all ? (all.length ? 'gradesAbout' : 'gradesNone') : 'gradesBusy')}</p>
+  {#if all?.length}<button class="save" onclick={save}><Icon name="bottom" />{t('statsSave')}</button>{/if}
   {#each all as { name, rows, usual } (name)}
-    <h3>{name}</h3>
+    <h3>{t(name)}</h3>
     {#each rows as g (g.key)}{@render line(g)}{/each}
     {#if usual.length}
       {const open = $derived(unfolded === name)}
@@ -144,8 +164,25 @@
     font-size: 14px;
     line-height: 1.4;
   }
+  .save {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 0 12px 0 9px;
+    border-radius: 12px;
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .save:active {
+    background: var(--soft);
+  }
+  .save :global(svg) {
+    width: 20px;
+    height: 20px;
+  }
   h3 {
-    margin: 16px 12px 4px;
+    margin: 8px 12px 4px;
     color: var(--accent);
     font-size: 14px;
     font-weight: 600;

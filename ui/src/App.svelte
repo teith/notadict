@@ -2010,7 +2010,7 @@
   {:else if overlay === 'note'}
     <Sheet title={noting} onclose={lower}><NoteEdit word={noting} onclose={lower} /></Sheet>
   {:else if overlay === 'grades'}
-    <Sheet title={t('grades')} onclose={lower}><Grades langs={graded} among={leaves.map((d) => d.id)} onopen={(word, e) => { lower(); open(word, e); }} onfail={fail} /></Sheet>
+    <Sheet title={t('grades')} onclose={lower}><Grades langs={graded} among={leaves.map((d) => d.id)} onopen={(word, e) => { lower(); open(word, e); }} onsay={say} onfail={fail} /></Sheet>
   {:else if overlay === 'folders'}
     <Sheet title={t('folderOther')} onclose={lower}>
       {#each favorites.folders as f (f.id)}
