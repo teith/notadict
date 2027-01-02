@@ -22,13 +22,13 @@
     onclose: () => void;
   } = $props();
 
-  let card = $state.raw<{ sound: string; text: string }>();
+  let text = $state.raw<string>();
   $effect(() => {
     let late = false;
     const mine = noteOf(word)?.mine;
     backend.call('card', { word, ...within(dicts) }).then(
-      (c) => late || (card = { sound: c.sound, text: mine || c.text }),
-      () => late || (card = { sound: '', text: mine ?? '' }),
+      (c) => late || (text = mine || c.text),
+      () => late || (text = mine ?? ''),
     );
     return () => (late = true);
   });
@@ -38,6 +38,8 @@
   let over = $derived(box.top - height - 10 >= above);
   let top = $derived(over ? box.top - height - 10 : Math.min(box.bottom + 10, innerHeight - below - height - 8));
   let left = $derived(Math.max(8, Math.min((box.left + box.right - width) / 2, innerWidth - width - 8)));
+  /** Where its tip is, to point at the word also at the edge of the screen. */
+  let tip = $derived(Math.max(14, Math.min((box.left + box.right) / 2 - left, width - 14)));
 
   $effect(() => {
     const close = () => onclose();
@@ -58,9 +60,10 @@
   });
 </script>
 
-<button class={['brief', { there: !!card && height > 0 }]} bind:offsetWidth={width} bind:offsetHeight={height} style:top={`${top}px`} style:--x={`${left}px`} onclick={() => { onopen(); onclose(); }}>
-  <span class="word" dir="auto"><b>{word}</b>{#if card?.sound}<small dir="ltr">[{card.sound}]</small>{/if}</span>
-  <span class={['text', { none: !card?.text }]} dir="auto" role="status">{card ? card.text || t('briefNone') : ''}</span>
+<!-- The word itself has a mark in the article, so there is nothing here but what it means. -->
+<button class={['brief', { there: text !== undefined && height > 0, under: !over }]} aria-label={`${word}: ${text || t('briefNone')}`} bind:offsetWidth={width} bind:offsetHeight={height}
+  style:top={`${top}px`} style:--x={`${left}px`} style:--tip={`${tip}px`} onclick={() => { onopen(); onclose(); }}>
+  <span class={{ none: !text }} dir="auto">{text === undefined ? '' : text || t('briefNone')}</span>
 </button>
 
 <style>
@@ -70,39 +73,46 @@
     left: var(--x);
     z-index: 4;
     width: max-content;
-    max-width: 340px;
-    max-width: min(340px, calc(100vw - 16px));
-    padding: 10px 16px 12px;
-    border-radius: 16px;
+    max-width: 280px;
+    max-width: min(280px, calc(100vw - 16px));
+    padding: 8px 14px;
+    border-radius: 12px;
     background: var(--m3-inverse-surface);
     color: var(--m3-inverse-on-surface);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
-    text-align: start;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.28);
     opacity: 0;
+  }
+  .brief::after {
+    content: '';
+    position: absolute;
+    /*rtl:ignore*/
+    left: calc(var(--tip) - 7px);
+    top: 100%;
+    border: 7px solid transparent;
+    border-bottom-width: 0;
+    border-top-color: var(--m3-inverse-surface);
+  }
+  .under::after {
+    top: auto;
+    bottom: 100%;
+    border-width: 0 7px 7px;
+    border-top-color: transparent;
+    border-bottom-color: var(--m3-inverse-surface);
   }
   .there {
     opacity: 1;
     transition: opacity 0.1s;
   }
-  .word {
-    display: block;
-    font-size: 13px;
-    opacity: 0.8;
-  }
-  small {
-    margin: 0 8px;
-    font-size: 13px;
-  }
-  .text {
+  span {
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 5;
-    line-clamp: 5;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
     overflow: hidden;
-    margin-top: 2px;
-    font-size: 16px;
+    font-size: 15px;
     line-height: 1.35;
-    overflow-wrap: anywhere;
+    text-align: start;
+    overflow-wrap: break-word;
   }
   .none {
     opacity: 0.7;
