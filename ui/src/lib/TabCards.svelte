@@ -5,14 +5,41 @@
   import { prefs } from './settings.svelte.ts';
   import type { Tab } from './tabs';
 
-  let { tabs, tab, onopen, onclose, onnew }: {
+  let { tabs, tab, onseen, onopen, onclose, onnew }: {
     tabs: Tab[];
     /** The one being read. */
     tab: number;
+    /** Those on the screen, whenever it comes to rest. */
+    onseen: (t: Tab[]) => void;
     onopen: (t: Tab) => void;
     onclose: (t: Tab) => void;
     onnew: () => void;
   } = $props();
+
+  let grid: HTMLElement;
+  $effect(() => {
+    void tabs.length;
+    void prefs.tabsAll;
+    const box = grid.parentElement!;
+    let resting = 0;
+    const rest = (ms: number) => {
+      clearTimeout(resting);
+      resting = window.setTimeout(() => {
+        const cards = grid.querySelectorAll<HTMLElement>('.card');
+        onseen(tabs.filter((_, i) => {
+          const r = cards[i]?.getBoundingClientRect();
+          return r && r.bottom > 0 && r.top < innerHeight;
+        }));
+      }, ms);
+    };
+    const scrolled = () => rest(150);
+    box.addEventListener('scroll', scrolled, { passive: true });
+    rest(0);
+    return () => {
+      clearTimeout(resting);
+      box.removeEventListener('scroll', scrolled);
+    };
+  });
 
   let held = $state(0);
   let shift = $state(0);
@@ -45,7 +72,7 @@
   }
 </script>
 
-<div class={['grid', { list: prefs.tabsAll === 'list' }]}>
+<div bind:this={grid} class={['grid', { list: prefs.tabsAll === 'list' }]}>
   {#each tabs as item (item.id)}
     <div class={['card', { on: item.id === tab, held: held === item.id }]} style:transform={held === item.id && shift ? `translateX(${shift}px)${prefs.tabsAll === 'list' ? '' : ` rotate(${shift / 40}deg)`}` : null}
       style:opacity={held === item.id ? Math.max(0.2, 1 - Math.abs(shift) / 260) : null} role="presentation"

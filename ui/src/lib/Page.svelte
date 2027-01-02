@@ -301,10 +301,12 @@
     });
   }
   const come = new Set<string>();
+  /** The first two, or all down to the place that the reader will come back to. */
+  const few = () => Math.max(2, page.spot ? open.findIndex((d) => d.id === page.spot!.id) + 1 : 0);
   /** How many cards may load. While somebody waits for the page, only those that will be seen: the others would hold them up. */
-  let turns = $derived.by(() => (void page, untrack(() => (onwhole ? Math.max(1, page.made) : Infinity))));
+  let turns = $derived.by(() => (void page, untrack(() => (onwhole ? Math.max(1, page.made) : page.ahead && !active ? few() : Infinity))));
   $effect(() => {
-    if (!onwhole) later(() => (turns = Infinity));
+    if (!onwhole && (active || !page.ahead)) later(() => (turns = Infinity));
   });
   function ready(id: string) {
     come.add(id);

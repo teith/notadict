@@ -16,7 +16,7 @@
   import { WordList } from './lib/headwords.svelte.ts';
   import Icon from './lib/Icon.svelte';
   import { learnNames } from './lib/lang';
-  import { later } from './lib/later';
+  import { idle, later } from './lib/later';
   import { loadPictures } from './lib/pictures';
   import { noted, noteOf } from './lib/notes.svelte';
   import { asked, parts, type PartId } from './lib/options/parts.svelte.ts';
@@ -212,12 +212,63 @@
   }
   function showTabs() {
     go({ at: 'tabs' });
-    tabs.forEach(sum);
   }
   /** How the first article of a tab begins. */
-  function sum(x: Tab) {
-    if (x.gist === undefined) void backend.call('gist', { word: x.word, ...within(dicts) }).then((g) => Object.assign(x, { gist: g.text, dict: g.name }), () => {});
+  async function sum(x: Tab) {
+    const { word } = x;
+    if (x.gist !== undefined) return;
+    const g = await backend.call('gist', { word, ...within(dicts) }).catch(() => undefined);
+    if (g && x.word === word) Object.assign(x, { gist: g.text, dict: g.name });
   }
+  let glance = 0;
+  /**
+   * These tabs are on the screen with all of them, and one is likely to be chosen: their pages are made
+   * while the reader looks. A page that is not in memory takes many times longer to open.
+   */
+  async function ahead(seen: Tab[]) {
+    const mine = ++glance;
+    const wanted = () => mine === glance && screen.at === 'tabs';
+    await Promise.all(seen.map(sum));
+    // The nearest to the one being read first. That one keeps its page anyway.
+    const here = seen.findIndex((x) => x.id === tab);
+    const near = seen.map((x, i) => ({ x, far: Math.abs(i - Math.max(0, here)) })).sort((a, b) => a.far - b.far).map((o) => o.x).filter((x) => x.id !== tab).slice(0, ROOM - 1);
+    // Others make room for the new ones.
+    await prepare(near, wanted);
+    // One by one: whatever is asked for meanwhile does not wait for all of them.
+    for (const x of [...tabs]) {
+      if (!wanted()) return;
+      await sum(x);
+    }
+  }
+  /** Makes the pages of these tabs, as long as they are wanted. */
+  async function prepare(near: Tab[], wanted: () => boolean) {
+    const has = (x: Tab) => pages.find((p) => p.tab === x.id && p.word === x.word && p.from === x.from);
+    for (const x of near) {
+      const p = has(x);
+      if (p) p.seen = ++clock;
+    }
+    // Asked anew each time: a change of colours or dictionaries throws the pages away.
+    const next = () => near.find((x) => !has(x) && tabs.some((y) => y.id === x.id));
+    while (next()) {
+      // With pauses, or a tab that is chosen at once would wait for the articles of the others.
+      await new Promise((r) => setTimeout(r, 150));
+      await new Promise<void>(idle);
+      if (!wanted()) return;
+      const x = next();
+      if (!x) break;
+      const p = pageOf(x);
+      p.ahead = true;
+      await fill(p);
+    }
+  }
+  /** The tabs on both sides of the one being read: a swipe leads there at once. Phones with little memory are busy enough. */
+  $effect(() => {
+    if (!tabSwipes || !reading || ROOM < 8) return;
+    const id = tab, i = tabs.findIndex((x) => x.id === id);
+    const near = [tabs[i + 1], tabs[i - 1]].filter(Boolean);
+    const wait = setTimeout(() => void prepare(near, () => tab === id && screen.at === 'word' && !peek), 1200);
+    return () => clearTimeout(wait);
+  });
 
   /** A finger goes over the buttons under an article: tabs pass by above them, see TabPeek.svelte. The last that is known of it. */
   let peek = $state.raw<Swipe>();
@@ -254,7 +305,7 @@
    */
   let pages = $state.raw<WordPage[]>([]);
   const memory = (navigator as { deviceMemory?: number }).deviceMemory ?? 4;
-  const ROOM = memory <= 1 ? 2 : memory <= 2 ? 4 : 8;
+  const ROOM = memory <= 1 ? 2 : memory <= 2 ? 4 : memory < 8 ? 8 : 12;
   let clock = 0;
 
   function pageOf(x: Tab) {
@@ -1898,7 +1949,7 @@
             <Settings part={screen.at === 'setting' ? screen.part : undefined} {wide} onpart={(part) => go({ at: 'setting', part })}
               history={recent.length} onsave={saveHistory} onclear={clearHistory} onsay={say} onbars={() => go({ at: 'bars' })} onhelp={() => raise('help')} ondicts={() => { managed = ''; go({ at: 'dicts' }); }} ontexts={inTexts} />
           {:else if screen.at === 'tabs'}
-            <TabCards {tabs} {tab} onopen={(x) => openTab(x.id)} onclose={closeTab} onnew={newTab} />
+            <TabCards {tabs} {tab} onseen={ahead} onopen={(x) => openTab(x.id)} onclose={closeTab} onnew={newTab} />
           {:else if screen.at === 'favorites'}
             <Favorites {dicts} onopen={open} onnote={note} onsay={say} />
           {:else if screen.at === 'progress'}
@@ -1952,7 +2003,7 @@
   {#if edges.buttons}<div class="fade buttons"></div>{/if}
   {#if prefs.reader && footed}<div class="fade paper"></div>{/if}
   <div class={['foot', { alone: !footed }]} {@attach tall((h) => footed && cover('below', h), at, stripAt, iconsAt, edges.bottom)}>
-    {#if peek && TabPeek}{#key peeks}<TabPeek {tabs} {tab} swipe={peek} onrest={sum} onpick={(x) => openTab(x.id)} ondone={() => (peek = undefined)} />{/key}{/if}
+    {#if peek && TabPeek}{#key peeks}<TabPeek {tabs} {tab} swipe={peek} article={stage} onrest={sum} onpick={(x) => openTab(x.id)} ondone={() => (peek = undefined)} />{/key}{/if}
     <div class={{ dock: docked }} bind:this={dock} style:transform={shift ? `translateY(${-shift}px)` : null}
       onfocusin={guess} onfocusout={fallBack}>
       {#if iconsAt === 'bottom'}{@render dictIcons()}{/if}
@@ -2211,6 +2262,11 @@
   }
   form .icon {
     width: 44px;
+  }
+  /* As far from the round end as the picture at the other one. */
+  form .icon:last-child {
+    width: 50px;
+    padding-right: 6px;
   }
   form .icon.on {
     color: var(--accent);
