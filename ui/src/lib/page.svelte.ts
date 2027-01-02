@@ -78,6 +78,8 @@ export class WordPage {
   voices: Record<string, string> = {};
   /** Opened, not returned to, and not read aloud yet. */
   fresh = true;
+  /** Made before anybody has chosen it: only what will be seen at first is loaded until then. */
+  ahead = false;
   /** The part of the article a link leads to, and how many times it was followed. */
   place = $state({ name: '', times: 0 });
   /** How many times it was followed when each dictionary last went there. */

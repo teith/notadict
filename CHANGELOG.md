@@ -36,6 +36,7 @@
 - "Close…" in the tab overview closes the tabs you haven't opened today, for a week or for a month, or all except the current one. "Undo" brings them back.
 - The tab count always stays a square, and turns into :P from 100 tabs on.
 - The tab overview can be a list instead of cards. Switch with the button at the top of that screen.
+- Tabs open faster from the tab overview: the ones you can see are prepared while you look at them.
 
 ## 0.8.2
 
