@@ -766,6 +766,10 @@ impl Index {
     /// Visits entries whose key is one of `keys`, with the place of that key among them. They are in order, and so is
     /// the reading: hundreds of them take little longer than one.
     pub fn among(&self, keys: &[&str], mut f: impl FnMut(usize, Seen)) -> Result<()> {
+        self.numbered(keys, |at, _, e| f(at, e))
+    }
+    /// The same with the numbers of entries.
+    pub fn numbered(&self, keys: &[&str], mut f: impl FnMut(usize, u32, Seen)) -> Result<()> {
         let table = self.table()?;
         // Blocks that follow one another are read together.
         let mut parts: Vec<Range<usize>> = Vec::new();
@@ -792,13 +796,16 @@ impl Index {
                 self.fetch(&parts[i + 1..])?;
             }
             let mut p = Parser(&data);
-            while !p.0.is_empty() {
+            for n in (part.start * BLOCK) as u32.. {
+                if p.0.is_empty() {
+                    break;
+                }
                 let e = p.entry()?;
                 while keys.get(at).is_some_and(|key| key.as_bytes() < e.key) {
                     at += 1;
                 }
                 match keys.get(at) {
-                    Some(key) if key.as_bytes() == e.key => f(at, e.see()?),
+                    Some(key) if key.as_bytes() == e.key => f(at, n, e.see()?),
                     Some(_) => {}
                     None => return Ok(()),
                 }
@@ -1134,6 +1141,14 @@ mod tests {
         assert!(reads.windows(2).all(|r| r[0].end <= r[1].start), "{reads:?}");
         reads.retain(|r| r.is_empty());
         assert!(reads.is_empty());
+
+        // With their numbers.
+        let mut many = 0;
+        ix.numbered(&keys, |i, n, e| {
+            many += 1;
+            assert!(e.own() == ix.get(n).unwrap().unwrap() && ix.exact(keys[i]).unwrap().contains(&e.own()), "{} {n}", keys[i]);
+        }).unwrap();
+        assert!(many > 150 + 2000 / 7);
 
         assert_eq!(["w0005", "w00055", "w2", "w19999", "v", "x", "w0", "wort"].map(|k| ix.common(k).unwrap()), [5, 5, 1, 5, 0, 0, 2, 1]);
     }

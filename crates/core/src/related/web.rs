@@ -53,6 +53,9 @@ use std::{
     sync::Mutex,
 };
 
+mod grades;
+pub use grades::{Change, Grades};
+
 const MAGIC: &[u8; 8] = b"DICTWEBE";
 const HEAD: u64 = 68;
 /// Words in a block.
@@ -492,8 +495,8 @@ const POP: usize = 10;
 const VOP: usize = 11;
 /// So much less each further relative of a kind counts in the order.
 const AGAIN: f32 = 0.85;
-/// From here on a word stands in the list of relatives: one of 25 is a stranger, be its origins written anywhere or not.
-pub const SURE: f32 = 0.9;
+/// From here on a word stands in the list of relatives: one of 40 is a stranger, be its origins written anywhere or not.
+pub const SURE: f32 = 0.95;
 /// The word is in it ("abfliegen" at "fliegen"), its beginning is ("flieger"), it is in the word, or it has another form of
 /// the root ("Flug"). German verbs have dozens of the first kind, and these would fill the front of the list.
 fn kind(word: &[u16], other: &[u16]) -> usize {

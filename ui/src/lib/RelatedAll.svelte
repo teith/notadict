@@ -9,11 +9,11 @@
   import { languageName, languageNames } from './lang';
   import { language } from './language.svelte.ts';
   import { grown, met } from './prepare.svelte.ts';
-  import { ABROAD, abroadBy, compared, groupNames, made, MAYBE, reasons, SURE, TOLD, variants, verdict } from './related.svelte.ts';
+  import { ABROAD, abroadBy, compared, groupNames, made, MAYBE, reasons, TOLD, variants, verdict } from './related.svelte.ts';
   import { prefs, webOn } from './settings.svelte.ts';
   import Variants from './Variants.svelte';
 
-  let { of, among, names, chosen, read, goes, nameOf, sizing = false, onname, onopen, onapart, onfail }: {
+  let { of, among, names, chosen, read, goes, nameOf, sizing = false, onname, onopen, ongrades, onapart, onfail }: {
     /** The dictionaries, and how each writes the word that the list belongs to. */
     of: Book[];
     /** All that the reader searches in. */
@@ -31,6 +31,8 @@
     sizing?: boolean;
     onname: (name: string) => void;
     onopen: (word: string) => void;
+    /** How roots change in these languages. */
+    ongrades: (langs: string[]) => void;
     /** In a tab of its own. */
     onapart: (word: string, e: Event) => void;
     onfail: (e: unknown) => void;
@@ -116,7 +118,7 @@
   const NONE: Why = { likely: null, said: [], named: [], like: [], by: null, from: null };
   const whyOf = (kind: string, word: string): Why | undefined => (isOwn(word) ? NONE : whys[`${kind === 'near'} ${word}`]);
   /** Nobody can be entirely sure of either. */
-  const likely = (p: number, least = 0.01) => percent(Math.min(Math.max(p, least), 0.99));
+  const likely = (p: number) => percent(Math.min(Math.max(p, 0.01), 0.99));
   let untold = $derived.by(() => {
     if (!prefs.relatedWhy) return;
     for (const g of groups.filter((g) => TOLD.includes(g.kind))) for (const p of g.parts) {
@@ -246,6 +248,9 @@
 {#snippet asks()}
   {#if webOn()}<button class="why" aria-expanded={comparing} onclick={() => (comparing = !comparing)}>{t('relTwo')}</button>{/if}
 {/snippet}
+{#snippet grades()}
+  {#if webOn() && got?.langs.length}<button class="why" onclick={() => ongrades(got!.langs.map((l) => l.lang))}>{t('grades')}</button>{/if}
+{/snippet}
 {#snippet field()}
   {#if comparing}
     <form onsubmit={compare}><input bind:value={typed} {@attach focus} type="text" dir="auto" enterkeyhint="search" placeholder={t('relTwoWith')} aria-label={t('relTwoWith')} autocomplete="off" autocapitalize="off" spellcheck="false" /></form>
@@ -271,7 +276,7 @@
         <section data-kind={g.kind}>
           {@render head(g.kind, g.count, g.open)}
           {#if g.open && TOLD.includes(g.kind)}
-            <div class="asks">{@render why()}{#if g.kind === 'family'}{@render tree()}{@render asks()}{/if}</div>
+            <div class="asks">{@render why()}{#if g.kind === 'family'}{@render tree()}{@render asks()}{@render grades()}{/if}</div>
             {#if g.kind === 'family'}{@render field()}{/if}
           {/if}
           {#each g.parts as p, i (i)}
@@ -282,7 +287,7 @@
             {#if p.by}<h3 dir="auto">{title(g.kind, p.by)}</h3>{/if}
             {#snippet reason(w: string, by?: Nested['by'])}
               {const why = $derived(whyOf(kind, w) ?? NONE)}
-              {#if why.likely !== null && kind !== 'near'}{' '}<em>{likely(why.likely, g.kind === 'family' && p.by !== MAYBE ? SURE : 0)}</em>{/if}{#if by}<small dir={way}>{made(by)}</small>{/if}{#if !isOwn(w)}{#each reasons(why, got?.word ?? chosen, w, kind, nameOf) as line (line)}<small dir={way}>{line}</small>{/each}{/if}
+              {#if why.likely !== null && kind !== 'near'}{' '}<em>{likely(why.likely)}</em>{/if}{#if by}<small dir={way}>{made(by)}</small>{/if}{#if !isOwn(w)}{#each reasons(why, got?.word ?? chosen, w, kind, nameOf) as line (line)}<small dir={way}>{line}</small>{/each}{/if}
             {/snippet}
             {#if p.nest}
               <div class="words told">

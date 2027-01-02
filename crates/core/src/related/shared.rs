@@ -2046,10 +2046,12 @@ pub struct Rows {
 }
 /// Of the two words of a packed pair the second one has found it.
 const LATE: u64 = 1 << 10;
+/// What a place is worth grows with this power of how many dictionaries have the other word, where a word has more relatives than places.
+const KNOWN: f32 = 0.25;
 impl Rows {
     /// `all`: pairs as [`Rows::pack`] makes them. Words that more dictionaries have come first among those as likely, and
-    /// each word keeps so many. A list full of trains leaves no place for what "Zug" comes from, so words that have the
-    /// word in them get only a part of the places if there are more.
+    /// each word keeps so many. Out of a thousand dictionaries "ziehen" has thousands of relatives like "Hebelbeziehung", which a single one of them
+    /// has, and they left no place for "Zug". So a place goes to what is worth most: how likely a pair is, by how well known the other word is.
     pub fn new(t: &Tongue, mut all: Vec<u64>, most: usize, threads: usize) -> Rows {
         let (known, words) = (&t.known, t.words.len());
         all.sort_unstable_by_key(|x| (x ^ (SURE as u64) << 4) & !LATE);
@@ -2091,34 +2093,19 @@ impl Rows {
         let number = |x: u32| (x & (WORDS as u32 - 1)) as usize;
         let sure = (SURE - step(sure())) as u32;
         let order = |x: &u32| (less(*x).max(sure), Reverse(known[number(*x)]), less(*x), number(*x));
-        let inside = (most as f32 * knob("inside", 1.0)) as usize;
-        let choose = |word: &[u16], row: &mut [u32]| {
-            let (mut left, mut some, mut more) = (inside, Vec::with_capacity(most), Vec::new());
-            for x in row.iter().copied() {
-                if !has(t.words.get(number(x)), word) {
-                    some.push(x);
-                } else if left > 0 {
-                    left -= 1;
-                    some.push(x);
-                } else {
-                    more.push(x);
-                }
-                if some.len() == most {
-                    break;
-                }
-            }
-            some.extend(more.into_iter().take(most - some.len()));
-            some.sort_unstable_by_key(order);
-            row[..most].copy_from_slice(&some);
-        };
+        // How likely a pair is, by how many dictionaries have the other word.
+        let power = knob("known", KNOWN);
+        let by: Vec<f32> = (0..=u8::MAX).map(|k| (k.max(1) as f32).powf(power)).collect();
+        let worth = |x: u32| likely(SURE - less(x) as u8) * by[known[number(x)] as usize];
         let pieces = Mutex::new(rows.chunks_mut(PIECE).enumerate());
         let work = || loop {
             let next = pieces.lock().unwrap().next();
-            let Some((i, piece)) = next else { return };
-            for (j, row) in piece.iter_mut().enumerate() {
+            let Some((_, piece)) = next else { return };
+            for row in piece {
                 row.sort_unstable_by_key(order);
-                if row.len() > most && inside < most {
-                    choose(t.words.get(i * PIECE + j), row);
+                if row.len() > most {
+                    row.sort_by(|x, y| worth(*y).total_cmp(&worth(*x)));
+                    row[..most].sort_unstable_by_key(order);
                 }
             }
         };
@@ -2470,7 +2457,18 @@ mod tests {
         assert_eq!(x[7..15], [0.0, 1.0, 0.0, 4.0, 2.0, 1.0, -1.0, -1.0]);
     }
 
-    /// "un" leaves words when it is taken away, "con" what others leave too, "ve" and "co" do so once in a while.
+    #[test]
+    fn well_known_relatives_have_places_of_their_own() {
+        let mut words = Words::default();
+        ["abziehen", "drahtziehen", "hebelbeziehung", "winkelbeziehung", "zeichnen", "ziehbrunnen", "ziehen", "ziehstrumpf", "zug"].iter().for_each(|w| _ = words.push(&w.encode_utf16().collect::<Vec<_>>()));
+        let t = Tongue::new(words, vec![60, 1, 1, 1, 90, 2, 90, 1, 70], 1, 1);
+        let pairs = [(0, 0.95), (1, 0.99), (2, 0.98), (3, 0.98), (4, 0.05), (5, 0.97), (7, 0.97), (8, 0.6)].map(|(c, p)| Rows::pack(6, c, p, Hints(0)));
+        let of = |most: usize| Rows::new(&t, pairs.to_vec(), most, 1).all(6).map(|x| x.0).collect::<Vec<_>>();
+        // Those that most dictionaries have come before the likeliest ones, but not if hardly anything speaks for them. All stand by how likely they are.
+        assert_eq!(of(4), [1, 5, 0, 8]);
+        assert_eq!(of(7), [1, 2, 3, 5, 7, 0, 8]);
+    }
+
     #[test]
     fn each_pair_has_one_turn() {
         let mut words = Words::default();
@@ -2493,6 +2491,7 @@ mod tests {
         assert!(rows.due(3, 0) && !rows.due(2, 0) && rows.due(0, 2));
     }
 
+    /// "un" leaves words when it is taken away, "con" what others leave too, "ve" and "co" do so once in a while.
     #[test]
     fn beginnings_that_are_more_than_letters() {
         let roots: Vec<&str> = "able arm bend bolt cover do fair fold hand happy kind lace lawful like load lock pack real safe seen sold tie true usual wise".split(' ').collect();

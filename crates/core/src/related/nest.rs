@@ -9,9 +9,11 @@
 use super::{
     family::{mix, Map, BASE},
     shared::{put_var, share, var, Rows, Tongue, Trees},
-    web::SURE,
 };
 use crate::crew::each;
+
+/// How the words of a language are changed is learned from relatives that are this likely.
+const SURE: f32 = 0.9;
 
 /// A word of a family.
 #[derive(Default)]

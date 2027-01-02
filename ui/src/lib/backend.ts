@@ -141,6 +141,13 @@ export interface Nested {
   deep: number;
   by: { gone: string; put: string; end: boolean; often: number } | null;
 }
+/** What changes in the roots of a language, the vowel or the consonants after it: how many roots do it, and two words for each of these. */
+export interface Grade {
+  vowels: boolean;
+  turn: [string, string];
+  roots: number;
+  pairs: [string, string][];
+}
 /** Words that belong together with a word, as several dictionaries have them. `langs`: how each language writes that word. */
 export type All = Pick<Related, 'word' | 'groups'> & { langs: { lang: string; word: string | null }[]; left: number };
 interface Methods {
@@ -199,6 +206,8 @@ interface Methods {
   related_abroad: [{ of: Book[] } & Within, Abroad[]];
   /** A word and the main list of its family, each word behind the one that it is made of. None where nothing is known of the word. */
   related_nest: [{ lang: string; words: string[] }, Nested[]];
+  /** How the roots of a language change between related words, by the web of that language. */
+  related_grades: [{ lang: string } & Within, Grade[]];
   /** Words that belong together with a word, as one dictionary has them. */
   related: [{ id: string; word: string }, Related];
   /** One step of the work that `related` needs to know what other articles say. `done` is of the stage, 1 when all.

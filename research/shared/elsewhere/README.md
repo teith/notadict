@@ -144,6 +144,11 @@ left 22 to 18 % fewer strangers instead of 26 to 23. How much all pairs of a lan
 - **Asking when a list is shown**, for the words that only a third word brings: the pairs that matter are in the file already.
 - **A web that knows no relative of a word is no witness**: where one of two words has none at all there, nothing was said instead of "not akin". It left a
   little more strangers (−30 % instead of −32 from 0.5 on, free dictionaries).
+- **Whether the same accident has only been repeated.** *Series* and *serious* are *série* and *sérieux* in French, as alike there as at home. So it was counted in how many
+  languages the two families are akin though their letters go together less than at home, where as alike words are known to be no relatives, and where dictionaries of that language
+  state it, for the families and for the two words alone. With these six numbers pairs of known origins had 1 % fewer strangers, pairs that were read by eye and
+  taken by chance 6, 6, 0, 2 and 1 % from the five beliefs on (free dictionaries). Every relative would need a byte more.
+- **Pairs read by eye** to teach with beside those of known origins: more strangers among both.
 - **The four surest sources by their place alone**: half of the gain, for the letters tell better.
 - **Vectors of meaning** out of all translations of all languages (random projections of the graph) as another witness: they tell synonyms from others, not
   relatives.

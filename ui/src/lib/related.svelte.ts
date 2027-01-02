@@ -63,10 +63,10 @@ function shared(a: string, b: string) {
   }
   return best;
 }
-/** In the main list are words that are this likely, and less likely ones that the lists of the dictionaries have too: as many of those are right. */
-export const SURE = 0.9;
+/** In the main list are words that are this likely, and from 0.9 on those that the lists of the dictionaries have too. */
+const SURE = 0.95;
 /** Where two words are this likely to be akin it is nothing against them that another language does not know their relatives to be. */
-const AGREED = 0.8;
+const AGREED = 0.9;
 /** That in a few lines. `word`: the one that the list belongs to, `other`: one of its group `kind`, `nameOf`: how a dictionary is called. */
 export function reasons(why: Why, word: string, other: string, kind: string, nameOf: (id: string) => string): string[] {
   const out = spoken(why, word, other, kind, nameOf);
@@ -116,7 +116,7 @@ export function verdict(two: Two | null, sure: boolean): { is: Key; likely?: num
   const likely = two?.likely ?? undefined;
   if (!two) return { is: 'notIn' };
   if (two.same) return { is: 'relTwoSame' };
-  if (sure) return { is: 'relTwoAkin', likely: Math.max(likely ?? 0, SURE) };
+  if (sure) return { is: 'relTwoAkin', likely };
   if (likely !== undefined) return { is: likely >= SURE ? 'relTwoAkin' : likely >= 0.5 ? 'relTwoMaybe' : 'relTwoHardly', likely };
   const [one, other] = two.langs;
   return { is: two.lang ? 'relTwoNone' : one && other && one !== other ? 'relTwoLangs' : 'relTwoFew' };

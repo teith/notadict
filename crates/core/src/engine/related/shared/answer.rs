@@ -8,17 +8,18 @@ use crate::{fold_marks, has_letter_marks, related::{syllables, web::{Alike, Near
 /// Words that are [`SURE`] stand in the list. With so many of them there is enough to read.
 const ENOUGH: usize = 10;
 /// This is enough for a word that the dictionaries themselves have in their lists.
-const AGREED: f32 = 0.8;
+const AGREED: f32 = 0.9;
 /// What a list of the dictionaries themselves has and no web can judge: phrases, words of a new dictionary.
 const UNKNOWN: f32 = 0.7;
 /// How much the place in the list of the web counts, and that in the list of the dictionaries.
 const PLACES: [f32; 2] = [1.0, 0.5];
 const AT: f32 = 10.0;
-/// Of what is only possible every fifth word is a stranger, so little of it is shown: of one root those that are this likely, more so
-/// where there is enough without them, and no more than so many, and so many of the same meaning.
-const POSSIBLE: [f32; 2] = [0.65, 0.8];
-const FAMILY: usize = 10;
-const NEAR: usize = 20;
+/// Of what is only possible every eighth word is a stranger, so little of it is shown: of one root those that are this likely, more so
+/// where there is enough without them, and no more than so many, or a third of those that stand in the list if that is more, and so many of
+/// the same meaning.
+const POSSIBLE: [f32; 2] = [0.75, 0.8];
+const FAMILY: [usize; 2] = [10, 3];
+const NEAR: [usize; 2] = [20, usize::MAX];
 /// So many relatives are looked at beyond those that are shown, for some have no article.
 const MORE: usize = 100;
 /// Another language is asked too if its claim to the word is at least such a part of the first one's, and so many languages are at most.
@@ -118,16 +119,17 @@ fn score(set: usize, at: usize) -> f32 {
     PLACES[set] / (AT + at as f32)
 }
 /// Both lists as one: those that are sure, and those that are only possible. `least`: how likely these have to be below a few sure ones,
-/// and beside enough of them.
-fn parted(mut all: Vec<Word>, least: [f32; 2], some: usize) -> [Vec<Word>; 2] {
+/// and beside enough of them, `some`: how many of them there may be, or which part of the sure ones. The most likely ones are taken, and
+/// stand where they belong.
+fn parted(mut all: Vec<Word>, least: [f32; 2], some: [usize; 2]) -> [Vec<Word>; 2] {
     all.sort_by(|a, b| b.score.total_cmp(&a.score));
     let (sure, mut maybe): (Vec<Word>, Vec<Word>) = all.into_iter().partition(|w| w.likely >= SURE);
-    let (least, mut left) = (least[(sure.len() >= ENOUGH) as usize], some);
-    maybe.retain(|w| {
-        let there = !w.judged || w.likely >= least && left > 0;
-        left -= (w.judged && there) as usize;
-        there
-    });
+    let (least, some) = (least[(sure.len() >= ENOUGH) as usize], some[0].max(sure.len() / some[1]));
+    maybe.retain(|w| !w.judged || w.likely >= least);
+    let mut best: Vec<usize> = (0..maybe.len()).filter(|i| maybe[*i].judged).collect();
+    best.sort_by(|a, b| maybe[*b].likely.total_cmp(&maybe[*a].likely));
+    let (out, mut at) = (best.into_iter().skip(some).collect::<HashSet<_>>(), 0..);
+    maybe.retain(|_| !at.next().is_some_and(|i| out.contains(&i)));
     [sure, maybe]
 }
 fn words(all: Vec<Word>) -> Vec<String> {
@@ -294,9 +296,11 @@ impl Engine {
         // Words of one root.
         let mut all: Vec<Word> = Vec::new();
         let mut at: HashMap<String, usize> = HashMap::new();
-        // What the webs think of words that no dictionary has under just this name: it may be "umziehen (1)" there.
-        let mut unwritten: HashMap<&str, f32> = HashMap::new();
-        for r in near.iter().take(SHOWN + MORE) {
+        // What the webs think of words that no dictionary has under just this name: it may be "umziehen (1)" there. Nor are those looked up that
+        // are not likely enough to be shown.
+        let (likely, rest): (Vec<&Near>, Vec<&Near>) = near.iter().partition(|r| r.likely >= POSSIBLE[0]);
+        let mut unwritten: HashMap<&str, f32> = rest.iter().map(|r| (&r.word[..], r.likely)).collect();
+        for r in likely.into_iter().take(SHOWN + MORE) {
             if own.contains(&r.word) || at.contains_key(&r.word) {
                 continue;
             }
@@ -309,7 +313,7 @@ impl Engine {
                 unwritten.insert(&r.word, r.likely);
             }
         }
-        let alone = all.is_empty();
+        let alone = all.is_empty() && !rest.iter().take(MORE).any(|r| !own.contains(&r.word) && written(&there, &r.word, &r.ways, false).is_some());
         for (j, w) in family.into_iter().flat_map(|p| p.1).enumerate() {
             let k = key(&w);
             let i = match at.get(&k) {
@@ -401,6 +405,22 @@ mod tests {
     fn what_no_web_knows_has_to_be_a_word() {
         let is_whole = |word: &str| is_whole(word, &key("de", word));
         assert_eq!(["Zugluft", "Zug um Zug", "fly;flyvemaskine", "новини<новина", "gro괞ziehen"].map(is_whole), [true, true, false, false, false]);
+    }
+
+    #[test]
+    fn of_what_is_only_possible_the_likeliest_stays() {
+        let word = |i: usize, likely: f32, judged: bool| Word { shown: i.to_string(), likely, score: score(0, i), sense: 0, judged };
+        let names = |all: Vec<Word>| words(all).join(" ");
+        // Few are sure: more may be possible, and what no web can judge stays too.
+        let few = vec![word(0, 0.97, true), word(1, 0.76, true), word(2, 0.94, true), word(3, 0.7, true), word(4, UNKNOWN, false), word(5, 0.79, true)];
+        let [sure, maybe] = parted(few, POSSIBLE, [2, 3]);
+        assert_eq!((names(sure), names(maybe)), ("0".into(), "2 4 5".into()));
+        // With enough of them more is asked of the others, and a third of many may be more than ten. Of equal ones the first stay.
+        let many = |n: usize| (0..n).map(|i| word(i, if i % 2 == 0 { 0.96 } else if i % 4 == 1 { 0.78 } else { 0.9 }, true)).collect::<Vec<_>>();
+        let [sure, maybe] = parted(many(60), POSSIBLE, FAMILY);
+        assert_eq!((sure.len(), names(maybe)), (30, "3 7 11 15 19 23 27 31 35 39".into()));
+        let [sure, maybe] = parted(many(160), POSSIBLE, FAMILY);
+        assert_eq!((sure.len(), maybe.len(), maybe.last().unwrap().shown.as_str()), (80, 26, "103"));
     }
 
     #[test]

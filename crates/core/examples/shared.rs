@@ -38,10 +38,15 @@
 //! `shared pieces <words> <pairs> <out>`: what the pieces that a list of words is made of say of pairs;
 //! `shared near <file of a web> <folder of models> <word>…`: the relatives of a word;
 //! `shared words <file of a web>`: its words;
+//! `shared believed <cache> <words> <out>`: all that the webs of the cache believe of these words, lines of a language and a word: each relative as a
+//! question finds it and as it stands in the row, with what dictionaries state of the two and how many have it;
+//! `shared row <file of a web> <word>…`: how many words these were laid beside, and how likely they are akin;
+//! `shared sizes <file of a web>`: how many relatives the words have that few dictionaries know, and those that many do, and how many of their rows are long;
 //! `shared paths <file of a web> <word> <word>…`: what the web believes of the first word and each of the others, and which words lead from the one to the
 //! other;
 //! `shared paronyms <cache> <pairs> <out> [--folds=<file>]`: what the webs of the cache make of pairs of words that look alike, see
-//! `research/shared/paronyms`, with lines of a language and a file of trees in place of those of the app for what a third word leads to;
+//! `research/shared/paronyms`, with lines of a language and a file of trees in place of those of the app for what a third word leads to, and with
+//! `--said=1` how surely dictionaries name the one in the article about the other, and one origin for both, before what the webs make of them;
 //! `shared led <cache> <pairs> <out>`: for lines of a language and two words what they are forms of, and through which words the web comes from the one
 //! to the other;
 //! `shared heads <cache> [--asked=<n> --out=<files>] [--trees=<file> --to=<folder>] [--langs=<lang>,…]`: what the best known words of two families say of
@@ -236,6 +241,34 @@ fn main() {
         ["web", dir, cache, dicts, out] => web(dir, cache, dicts, out, &flag),
         ["near", file, models, ..] => near(file, models, &rest[3..]),
         // With how many dictionaries have each of them, in some steps.
+        // How long the rows are of words that so many dictionaries have.
+        ["sizes", file] => {
+            let web = web::Web::open(Arc::new(File::open(file).unwrap())).unwrap();
+            let known = web.known(4).unwrap();
+            let rows: Vec<usize> = web.parts(4, |p| p.ends.iter().scan(0, |last, end| Some((*end - std::mem::replace(last, *end)) as usize)).collect::<Vec<_>>()).unwrap().concat();
+            println!("{} words, {} relatives, {} MB\nbooks words relatives, of them in rows from 300, from 1000 | rows from 300, from 1000", known.len(), rows.iter().sum::<usize>(), web.bytes() >> 20);
+            for (from, to) in [(0, 1), (2, 2), (3, 4), (5, 8), (9, 16), (17, 32), (33, 255)] {
+                let of: Vec<usize> = known.iter().zip(&rows).filter(|(k, _)| (from..=to).contains(*k)).map(|x| *x.1).collect();
+                let all = |least: usize| of.iter().filter(|n| **n >= least).sum::<usize>();
+                println!("{from}-{to}: {} {} {} {} | {} {}", of.len(), all(0), all(300), all(1000), of.iter().filter(|n| **n >= 300).count(), of.iter().filter(|n| **n >= 1000).count());
+            }
+        }
+        ["believed", cache, words, out] => believed(cache, words, Path::new(out), &flag),
+        ["row", file, ..] => {
+            let web = web::Web::open(Arc::new(File::open(file).unwrap())).unwrap();
+            for word in &rest[2..] {
+                let w = web.number(word).unwrap();
+                let mut all = web.kin_said(w).unwrap();
+                all.sort_by(|a, b| b.1.total_cmp(&a.1));
+                let from = |p: f32| all.iter().filter(|r| r.1 >= p).count();
+                println!("{word} ({} books): {} in the row, {} from .95, {} from .9, {} from .8, {} from .5, {} from .1", web.books(w).unwrap(), all.len(), from(0.95), from(0.9), from(0.8), from(0.5), from(0.1));
+                let mut books: Vec<usize> = all.iter().map(|r| web.books(r.0).unwrap()).collect();
+                books.sort_unstable();
+                println!("    books of these: a tenth {}, half {}, nine tenths {}", books[books.len() / 10], books[books.len() / 2], books[books.len() * 9 / 10]);
+                let some = |x: &[(u32, f32, [f32; 2])]| x.iter().map(|r| format!("{}({},{:.2})", web.word(r.0).unwrap(), web.books(r.0).unwrap(), r.1)).collect::<Vec<_>>().join(" ");
+                println!("    first {}\n    last {}", some(&all[..all.len().min(12)]), some(&all[all.len().saturating_sub(25)..]));
+            }
+        }
         ["words", file] => {
             let web = web::Web::open(Arc::new(File::open(file).unwrap())).unwrap();
             let (words, known) = (web.words(4).unwrap(), web.known(4).unwrap());
@@ -243,6 +276,19 @@ fn main() {
             (0..words.len()).for_each(|i| writeln!(out, "{}\t{}", shared::plain_text(&String::from_utf16_lossy(words.get(i))), known[i]).unwrap());
         }
         ["paths", file, word, ..] => paths(file, word, &rest[3..]),
+        // All changes of the roots of a language.
+        ["grades", dir, cache, lang] => {
+            let engine = engine(dir, cache);
+            let since = std::time::Instant::now();
+            call(&engine, "refresh", Value::Null);
+            let all = call(&engine, "related_grades", json!({ "lang": lang }));
+            eprintln!("{:?}", since.elapsed());
+            for c in all.as_array().unwrap() {
+                let text = |v: &Value| v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect::<Vec<_>>();
+                let pairs: Vec<String> = c["pairs"].as_array().unwrap().iter().map(|p| text(p).join("~")).collect();
+                println!("{}\t{}\t{}\t{}", if c["vowels"] == true { "vowel" } else { "consonant" }, text(&c["turn"]).join(" ~ "), c["roots"], pairs.join(", "));
+            }
+        }
         ["led", cache, pairs, out] => led(cache, pairs, out),
         ["times", cache, words] => {
             knobs(&flag);
@@ -1195,7 +1241,7 @@ fn lists(webs: &Path, words: &str, models: &Path, out: &Path) {
 /// how likely the second is akin in the list of the first, as the web shows it and by itself. A minus where the web lacks one of them.
 fn paronyms(cache: &str, pairs: &str, out: &Path, flag: &dyn Fn(&str) -> Option<String>) {
     knobs(flag);
-    let folds = folds_of(flag);
+    let (folds, marks) = (folds_of(flag), flag("--said").is_some());
     let text = std::fs::read_to_string(pairs).unwrap();
     let mut asked: std::collections::BTreeMap<(&str, &str), Vec<(&str, &str)>> = Default::default();
     for l in text.lines() {
@@ -1219,7 +1265,9 @@ fn paronyms(cache: &str, pairs: &str, out: &Path, flag: &dyn Fn(&str) -> Option<
                     let own = id(a);
                     let near: HashMap<String, f32> = own.and_then(|w| web.near(&web.word(w)?, None, folds.get(*lang).unwrap_or(two), Some(three), 0.2)).unwrap_or_default().into_iter().map(|n| (n.word, n.likely)).collect();
                     let kin: HashMap<u32, f32> = own.and_then(|w| web.kin(w)).unwrap_or_default().into_iter().collect();
+                    let said: HashMap<u32, [f32; 2]> = own.filter(|_| marks).and_then(|w| web.kin_said(w)).unwrap_or_default().into_iter().map(|r| (r.0, r.2)).collect();
                     for (line, b) in others {
+                        let line = id(b).and_then(|c| said.get(&c)).filter(|_| marks).map_or_else(|| line.to_string(), |s| format!("{line}\t{}\t{}", s[0], s[1]));
                         lines += &match (own, id(b)) {
                             (Some(w), Some(c)) if w == c => format!("{line}\t1\t1\n"),
                             (Some(_), Some(c)) => format!("{line}\t{:.3}\t{:.3}\n", near.get(&web.word(c).unwrap()).unwrap_or(&0.0), kin.get(&c).unwrap_or(&0.0)),
@@ -1231,6 +1279,39 @@ fn paronyms(cache: &str, pairs: &str, out: &Path, flag: &dyn Fn(&str) -> Option<
             });
         }
     });
+}
+/// All that the webs believe of some words: for each relative how likely it is as a question finds it, and in the row, what dictionaries state, and
+/// how many have it. A minus where the row or the question lacks it.
+fn believed(cache: &str, words: &str, out: &Path, flag: &dyn Fn(&str) -> Option<String>) {
+    knobs(flag);
+    let text = std::fs::read_to_string(words).unwrap();
+    let mut asked: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+    text.lines().filter_map(|l| l.split_once('\t')).for_each(|(l, w)| asked.entry(l).or_default().push(w.split('\t').next().unwrap()));
+    let [_, two, three, ..] = shared::Trees::own();
+    let mut to = BufWriter::new(File::create(out).unwrap());
+    for (lang, words) in asked {
+        let Ok(file) = File::open(format!("{cache}/web-{lang}.web")) else { continue };
+        let web = web::Web::open(Arc::new(file)).unwrap();
+        let (next, found) = (AtomicUsize::new(0), Mutex::<Vec<(usize, String)>>::default());
+        std::thread::scope(|s| {
+            for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+                s.spawn(|| while let Some((i, word)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|i| Some((i, *words.get(i)?))) {
+                    let Some(w) = web.number(&key_of(lang, word)) else { continue };
+                    let mut all: HashMap<u32, [String; 4]> = web.kin_said(w).unwrap().into_iter().map(|(c, p, said)| (c, ["-".into(), format!("{p:.3}"), said[0].to_string(), said[1].to_string()])).collect();
+                    for n in web.near(&web.word(w).unwrap(), None, two, Some(three), 0.2).unwrap_or_default() {
+                        all.entry(web.number(&n.word).unwrap()).or_insert_with(|| std::array::from_fn(|_| "-".into()))[0] = format!("{:.3}", n.likely);
+                    }
+                    let mut all: Vec<_> = all.into_iter().collect();
+                    all.sort_by_key(|x| x.0);
+                    let lines = all.iter().map(|(c, x)| format!("{lang}\t{word}\t{}\t{}\t{}\n", web.word(*c).unwrap(), x.join("\t"), web.books(*c).unwrap())).collect();
+                    found.lock().unwrap().push((i, lines));
+                });
+            }
+        });
+        let mut found = found.into_inner().unwrap();
+        found.sort();
+        found.iter().for_each(|f| to.write_all(f.1.as_bytes()).unwrap());
+    }
 }
 /// How long a question takes, one after another: the mean, half of them, and 95 of 100.
 fn times(cache: &str, words: &str) {

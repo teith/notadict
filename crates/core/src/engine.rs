@@ -605,6 +605,7 @@ impl Engine {
             "related_beside" => self.related_beside(&args["of"], &args["with"], s("lang")),
             "related_abroad" => self.related_abroad(&args["of"], &self.among(args)),
             "related_nest" => self.related_nest(s("lang"), &args["words"]),
+            "related_grades" => self.related_grades(s("lang"), &self.among(args)),
             "related" => self.related(s("id"), s("word")),
             "related_ready" => Ok(self.related_ready()),
             // For experiments.

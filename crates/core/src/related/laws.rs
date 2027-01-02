@@ -4,6 +4,7 @@
 //! "Zug" are a rule for themselves. Here each word is taken apart: a beginning, the consonants before the vowel of the root, this
 //! vowel, the consonants after it, an ending. What changes between two words with the same consonants before the vowel is
 //! counted by roots: of so many roots that have both forms the first look believes in so many. A pair is judged by the other roots alone.
+//! A root may also begin with its vowel, "amicus" and "inimicus"; then the consonants after it have to be the same.
 //! Which beginnings and endings there are is learned from the list of words. Nothing here belongs to a certain language, but for
 //! the letters that are vowels in the Latin, Greek and Cyrillic alphabets and in the scripts of India and Southeast Asia, where an "a"
 //! that nobody writes is one too.
@@ -36,6 +37,15 @@ const LIKE: f32 = 0.9;
 const EXAMPLES: usize = 5;
 const OUT_OF: usize = 20;
 const ALSO: u32 = 3;
+
+/// So many endings are kept, if so many words have them, and how long they are at most. The same for beginnings.
+const ENDS: (usize, usize, usize) = (60, 20, 4);
+const STARTS: (usize, usize, usize) = (120, 15, 6);
+
+/// A beginning of so many letters may be the word that two others are made of.
+const STEM: usize = 3;
+/// An ending that one word of so many has.
+const OFTEN: usize = 33;
 
 /// Between the laws and the pieces in the file.
 const APART: &str = "\x0c\n";
@@ -80,7 +90,24 @@ pub struct Like {
     /// So many roots have it.
     pub many: u32,
 }
-type Set = HashSet<Vec<u16>, BuildHasherDefault<Quick>>;
+/// A root that two words share, see [`Laws::grade`].
+pub struct Grade {
+    /// Where its vowel begins in either word, where the consonants after that do, and where these end.
+    pub at: [[usize; 3]; 2],
+    /// The consonants that it begins with.
+    pub begin: Vec<u16>,
+    /// Whether the letters are the same in both, so that only marks can tell them apart: "Haus" and "häuslich".
+    pub same: bool,
+    /// Whether both only go on with usual endings where they part, so that nothing of a root is seen to change.
+    pub only: bool,
+    /// If both have the same first vowel: the root up to where they part, and with which letter either goes on, 0 at its end, and whether that is a usual ending.
+    pub parted: Option<(Vec<u16>, [(u16, bool); 2])>,
+    /// Whether the consonants after the vowel are of the root in both words, and none of them begins an ending: "ть" in "мыть".
+    pub after: bool,
+    /// How much stands around the root in both.
+    pub around: usize,
+}
+pub type Set = HashSet<Vec<u16>, BuildHasherDefault<Quick>>;
 #[derive(Default, Debug, PartialEq)]
 pub struct Laws {
     starts: Set,
@@ -117,7 +144,7 @@ fn unwritten(a: u16, b: u16) -> bool {
     consonant(a) && after(b)
 }
 /// A vowel by itself: the letter for a sign of the scripts of India, and "a" for what is not written. `after`: the letter before it.
-fn letter(vowel: Letters, after: u16) -> String {
+pub fn letter(vowel: Letters, after: u16) -> String {
     let a = match after {
         0x900..=0xd7f => after & 0xff80 | 5,
         0xd80..=0xdff => 0xd85,
@@ -195,6 +222,10 @@ impl Turn<'_> {
 }
 
 impl Laws {
+    #[cfg(test)]
+    pub fn with_ends(ends: Set) -> Laws {
+        Laws { ends, ..Laws::default() }
+    }
     /// `rows`: what the first look has found.
     pub fn learn(t: &Tongue, rows: &Rows, threads: usize) -> Laws {
         let mut best: Vec<u32> = (0..t.words.len() as u32).collect();
@@ -241,9 +272,6 @@ impl Laws {
     }
     /// The beginnings and endings that many of these words have.
     fn parts_of<'a>(words: impl Iterator<Item = Letters<'a>>) -> Laws {
-        /// So many are kept, if so many words have them, and how long they are at most.
-        const ENDS: (usize, usize, usize) = (60, 20, 4);
-        const STARTS: (usize, usize, usize) = (120, 15, 6);
         let words: HashSet<Letters> = words.collect();
         let mut stems: HashMap<Letters, Vec<Letters>> = HashMap::new();
         let mut starts: HashMap<Letters, usize> = HashMap::new();
@@ -281,6 +309,14 @@ impl Laws {
                 }
             }
             from = vowels;
+        }
+        // Those that begin with their vowel. A beginning that is no syllable does not count there, for "gold" is not made of "old".
+        let behind = (1..w.len().min(STARTS.2 + 1)).filter(|n| self.starts.contains(&w[..*n]) && w[..*n].iter().any(|c| vowel(*c)));
+        for at in std::iter::once(0).chain(behind).filter(|at| w.get(*at).is_some_and(|c| vowel(*c))) {
+            let vowels = run(at, true);
+            for end in (vowels + 1..=run(vowels, false)).rev().filter(|e| self.ends.contains(&w[*e..])) {
+                out.push(Part { from: at, at, vowel: &w[at..vowels], after: &w[vowels..end], end: &w[end..] });
+            }
         }
         out
     }
@@ -340,11 +376,95 @@ impl Laws {
             let l = self.all.get(key)?;
             let own = l.roots.iter().any(|r| r.0 == k.root && r.1) || l.like.iter().any(|e| e.0 == k.root);
             let pairs: Vec<[String; 2]> = l.like.iter().filter(|e| e.0 != k.root).map(|e| { let [a, b] = e.1.clone(); if turned { [b, a] } else { [a, b] } }).collect();
-            let turn = [t.one[at], t.two[at]].map(|v| if at == 0 { letter(v, t.before[t.before.len() - 1]) } else { String::from_utf16_lossy(v) });
+            let turn = [t.one[at], t.two[at]].map(|v| if at == 0 { letter(v, t.before.last().copied().unwrap_or(0)) } else { String::from_utf16_lossy(v) });
             (pairs.len() > 1).then(|| Like { turn, pairs, many: l.yes - own as u32 })
         };
         let vowels = k.vowels.as_ref().and_then(|v| of(&v[0], ends, 0).or_else(|| of(&v[1], alone, 0)));
         vowels.into_iter().chain(k.after.as_ref().and_then(|a| of(a, after, 1))).collect()
+    }
+    /// The root of two relatives, for a list of all changes that a language has. That is stricter than [`Laws::like`], for the list is to have nothing that
+    /// is no root: a syllable may only stand before it if a relative is left without that, and words that have more in common elsewhere, as "Wortwitz" and
+    /// "Vorwort", show nothing. Nor do those that are the same but for their endings. `akin`: whether a part of the two words is akin to them, if it is a word.
+    /// `often`: the endings that the most words have, see [`Laws::often`].
+    pub fn grade(&self, x: &Taken, y: &Taken, often: &Set, akin: impl Fn(Letters) -> Option<bool>) -> Option<Grade> {
+        let t = turn(&self.starts, (x.word, &x.parts), (y.word, &y.parts))?;
+        let (same, [one, two]) = (t.same(), t.fronts);
+        // What is left of both without so many letters at their beginnings: a relative of them, and no other word, or "arbetsmarknad" and "arbetsminne" were one root.
+        let left = |fronts: [usize; 2]| {
+            let rests = [(x.word, fronts[0]), (y.word, fronts[1])].map(|(w, n)| if n == 0 { Some(true) } else { w.get(n..).and_then(&akin) });
+            rests.contains(&Some(true)) && !rests.contains(&Some(false))
+        };
+        let front = if one == two {
+            let before = [one, t.before].concat();
+            let front = (1..=before.len()).rev().find(|n| self.starts.contains(&before[..*n]) && left([*n; 2])).unwrap_or(0);
+            if before[front..].iter().any(|c| vowel(*c)) || (STEM..=before.len()).any(|n| akin(&before[..n]) == Some(true)) {
+                return None;
+            }
+            [front; 2]
+        } else if left([one.len(), two.len()]) {
+            [one.len(), two.len()]
+        } else {
+            return None;
+        };
+        let begin = &x.word[front[0]..one.len() + t.before.len()];
+        // Nothing of their roots is the same: "szak-ember" and "szak-ács".
+        if begin.is_empty() && t.one[0] != t.two[0] && t.one[1] != t.two[1] {
+            return None;
+        }
+        let at = [(one, t.one), (two, t.two)].map(|(front, [vowel, after, end])| {
+            let v = front.len() + t.before.len();
+            // The second "t" of "Ritt" beside "reiten" is none of an ending.
+            let twice = t.one[0] != t.two[0] && end.first().is_some_and(|c| Some(c) == after.last());
+            [v, v + vowel.len(), v + vowel.len() + after.len() + twice as usize]
+        });
+        // The vowel is one of a beginning: "пре-дать" and "про-дать", or "пре-дание" and "при-дание", where the rest is no word by itself.
+        let [a, b] = [(x.word, at[0]), (y.word, at[1])].map(|(w, at)| (at[0] + 1..w.len().min(STARTS.2 + 1)).filter(|n| self.starts.contains(&w[..*n])).map(|n| &w[n..]).collect::<Vec<_>>());
+        if !same && (a.iter().chain(&b).any(|w| akin(w) == Some(true)) || a.iter().any(|w| w.len() >= STEM && w.iter().any(|c| vowel(*c)) && b.contains(w))) {
+            return None;
+        }
+        let (ours, theirs) = (&x.word[front[0]..], &y.word[front[1]..]);
+        let common = ours.iter().zip(theirs).take_while(|(a, b)| a == b).count();
+        let ends = [ours, theirs].map(|w| self.ends_with(&w[common..]));
+        let only = !same && common > begin.len() && ends == [true; 2];
+        if !same && !only && (self.ends_with(&x.word[at[0][0]..]) && self.ends_with(&y.word[at[1][0]..])
+            // The vowel is one of an ending in "лгать" and "лгун", but not in "sing" and "song".
+            || t.one[1] != t.two[1] && [(x.word, at[0]), (y.word, at[1])].iter().any(|(w, at)| often.contains(&w[at[0]..]))
+            || ours.len() == common || theirs.len() == common
+            // "Kern" and "Kirschkern": the root of the one stands in the other as it is.
+            || [(ours, y.word), (theirs, x.word)].iter().any(|(root, word)| root.len() >= STEM && word.ends_with(root))
+            // "gaan" is what "ondergaan" and "doorgaan" have in common.
+            || (at[0][1]..x.word.len()).map(|n| &x.word[n..]).any(|w| w.len() >= STEM && y.word[at[1][1]..].ends_with(w) && akin(w) == Some(true))
+            || shared_elsewhere([x.word, y.word], [[front[0], at[0][1]], [front[1], at[1][1]]]))
+        {
+            return None;
+        }
+        let next = |w: Letters| w.get(common).copied().unwrap_or(0);
+        Some(Grade {
+            at,
+            begin: begin.to_vec(),
+            same,
+            only,
+            parted: (common > begin.len()).then(|| (ours[..common].to_vec(), [(next(ours), ends[0]), (next(theirs), ends[1])])),
+            after: ![(x.word, at[0]), (y.word, at[1])].iter().any(|(w, at)| often.contains(&w[at[1]..])),
+            around: [one, two, t.one[2], t.two[2]].iter().map(|p| p.len()).sum(),
+        })
+    }
+    /// The endings that one of [`OFTEN`] of these words have or more. One that begins with a consonant has to be what most words have that go on so after a
+    /// vowel: "ть" is one, but "ка" is not, for it has as many roots before the "а" as it has endings.
+    pub fn often<'a>(&self, words: impl Iterator<Item = Letters<'a>>) -> Set {
+        let (mut count, mut all): (HashMap<&[u16], usize>, usize) = Default::default();
+        // Words by what stands behind the last consonant but one of them, if a vowel is before that.
+        let mut after: HashMap<&[u16], usize> = HashMap::new();
+        for w in words {
+            all += 1;
+            (1..=ENDS.2.min(w.len())).for_each(|n| if let Some(e) = self.ends.get(&w[w.len() - n..]) { *count.entry(e).or_default() += 1 });
+            (2..=w.len().min(ENDS.2 + 1)).map(|n| &w[w.len() - n..]).filter(|e| vowel(e[0]) && !vowel(e[1])).for_each(|e| *after.entry(&e[2..]).or_default() += 1);
+        }
+        count.into_iter().filter(|(e, n)| n * OFTEN >= all && (vowel(e[0]) || after.get(&e[1..]).is_none_or(|all| n * 2 > *all))).map(|c| c.0.to_vec()).collect()
+    }
+    /// Whether that is a usual ending, or two of them, and nothing of a root: "igkeit", but not "chst". Nothing is one too.
+    pub fn ends_with(&self, rest: Letters) -> bool {
+        self.ends.contains(rest) || (1..rest.len()).any(|n| (n > 1 || vowel(rest[0])) && self.ends.contains(&rest[..n]) && self.ends.contains(&rest[n..]))
     }
     /// Lines: the beginnings, the endings, and each change with its numbers, its roots and examples; and then the pieces.
     pub fn write(&self) -> String {
@@ -379,19 +499,34 @@ impl Laws {
         Some(Laws { starts, ends, all: all.collect::<Option<_>>()?, pieces: Pieces::read(pieces)? })
     }
 }
+/// Whether two words have a syllable in common that is not at their roots: "wort" in "Wortwitz" and "Vorwort", if these are laid beside each other by "witz" and
+/// "wort". `at`: where the root of each begins and its vowel ends. What both have behind that is an ending.
+fn shared_elsewhere(words: [Letters; 2], at: [[usize; 2]; 2]) -> bool {
+    let [x, y] = words;
+    // If the roots stand beside each other, so does what is before them.
+    let beside = |i: usize, j: usize| i + at[1][0] == j + at[0][0];
+    (0..at[0][1]).any(|i| {
+        (0..at[1][1]).filter(|j| !beside(i, *j)).any(|j| {
+            let run = x[i..].iter().zip(&y[j..]).take_while(|(a, b)| a == b).count();
+            let run = &x[i..i + run];
+            run.len() >= STEM && run.iter().position(|c| vowel(*c)).is_some_and(|v| run[v..].iter().any(|c| !vowel(*c)))
+        })
+    })
+}
 /// The best way to see both as one root: with the same consonants after the vowel, as many of them as there can be, and as little around
-/// it as there can be. What stands before the root is the same in both or usual (`starts`).
+/// it as there can be. What stands before the root is the same in both or usual (`starts`). If it begins with its vowel, that has to change and
+/// nothing else: with other consonants after it nothing would be left in common, and the same root without any change the letters tell already.
 fn turn<'a>(starts: &Set, (x, ours): (Letters<'a>, &[Part<'a>]), (y, theirs): (Letters<'a>, &[Part<'a>])) -> Option<Turn<'a>> {
-    let mut best: Option<((bool, usize, Reverse<usize>, Reverse<usize>), Turn)> = None;
+    let mut best: Option<((bool, bool, usize, Reverse<usize>, Reverse<usize>), Turn)> = None;
     for a in ours {
         for b in theirs {
             let same = x[a.from..a.at].iter().rev().zip(y[b.from..b.at].iter().rev()).take_while(|(a, b)| a == b).count();
             let (pa, pb) = (&x[..a.at - same], &y[..b.at - same]);
-            let alike = a.after == b.after;
-            if same == 0 || pa != pb && [pa, pb].iter().any(|p| !p.is_empty() && !starts.contains(*p)) || !alike && a.after[0] != b.after[0] && a.after.len() + b.after.len() > 5 {
+            let (alike, bare) = (a.after == b.after, a.from == a.at && b.from == b.at);
+            if (if bare { !alike || a.vowel == b.vowel } else { same == 0 }) || pa != pb && [pa, pb].iter().any(|p| !p.is_empty() && !starts.contains(*p)) || !alike && a.after[0] != b.after[0] && a.after.len() + b.after.len() > 5 {
                 continue;
             }
-            let how = (alike, same + if alike { a.after.len() } else { 0 }, Reverse(a.end.len() + b.end.len()), Reverse(pa.len() + pb.len()));
+            let how = (!bare, alike, same + if alike { a.after.len() } else { 0 }, Reverse(a.end.len() + b.end.len()), Reverse(pa.len() + pb.len()));
             if best.as_ref().is_none_or(|x| how > x.0) {
                 best = Some((how, Turn { fronts: [pa, pb], before: &x[a.at - same..a.at], one: [a.vowel, a.after, a.end], two: [b.vowel, b.after, b.end] }));
             }
@@ -445,6 +580,95 @@ mod tests {
         let plain = |x: &str, y: &str| turn(&laws.starts, (&of(x), &laws.parts(&of(x))), (&of(y), &laws.parts(&of(y)))).and_then(|t| t.plain(&laws.starts, &of(x), &of(y)));
         assert_eq!([("fliegen", "flug"), ("ziehen", "zug"), ("fliegen", "abflug"), ("gebiert", "geburt"), ("ab", "abfliegen"), ("datieren", "datum")].map(|(x, y)| plain(x, y)), [Some(0), Some(2), Some(4), Some(1), None, None]);
         assert_eq!(Laws::read(&laws.write()).unwrap(), laws);
+    }
+
+    #[test]
+    fn a_root_may_begin_with_its_vowel() {
+        let of = |w: &str| w.encode_utf16().collect::<Vec<u16>>();
+        let set = |w: &[&str]| w.iter().map(|w| of(w)).collect::<Set>();
+        let mut laws = Laws { starts: set(&["in", "g", "per"]), ends: set(&["", "us", "io"]), ..Laws::default() };
+        let mut all = Changes::new();
+        for (x, y) in [("canus", "incinus"), ("tagus", "intigus"), ("rapio", "perripio")] {
+            laws.see((&of(x), &laws.parts(&of(x))), &of(y), true, Some(9), &mut all);
+        }
+        laws.all = laws_of(all);
+        let changes = |x: &str, y: &str| laws.changes((&of(x), &laws.parts(&of(x))), (&of(y), &laws.parts(&of(y))));
+        let [vowels, after] = changes("amicus", "inimicus");
+        assert!(vowels < 0.0 && after < 0.0, "no ending {vowels} {after}");
+        let [vowels, after] = changes("amus", "inimus");
+        assert!(vowels > 0.4 && after == 1.0, "{vowels} {after}");
+        assert_eq!(changes("inimus", "amus"), [vowels, after]);
+        // Only its letters can tell that, or nothing does.
+        for (x, y) in [("amus", "inamus"), ("amus", "inipus"), ("amus", "gimus"), ("amus", "canus"), ("amus", "incimus")] {
+            assert_eq!(changes(x, y), [-1.0; 2], "{x} {y}");
+        }
+        let like = laws.like(&laws.take(&of("amus")), &laws.take(&of("inimus")), |_| true);
+        assert_eq!(like.iter().map(|l| (l.turn.join(">"), l.pairs.len())).collect::<Vec<_>>(), [("a>i".to_string(), 2)]);
+    }
+
+    #[test]
+    fn a_list_of_changes_takes_only_roots() {
+        let of = |w: &str| w.encode_utf16().collect::<Vec<u16>>();
+        let set = |w: &[&str]| w.iter().map(|w| of(w)).collect::<Set>();
+        let laws = Laws { starts: set(&["um", "on", "vor", "wort", "zeit", "szak", "be", "пре", "при"]), ends: set(&["", "en", "e", "er", "t", "ten", "ich", "lich", "ung", "ern", "aan", "ать", "ание", "ун", "et", "ω", "ο"]), ..Laws::default() };
+        let often = set(&["en", "ать", "ун"]);
+        let grade = |x: &str, y: &str, akin: &[&str]| {
+            // "!": a word that is none of their relatives.
+            let (x, y, [other, akin]) = (of(x), of(y), [true, false].map(|o| akin.iter().filter(|w| w.starts_with('!') == o).map(|w| of(w.trim_start_matches('!'))).collect::<Set>()));
+            laws.grade(&laws.take(&x), &laws.take(&y), &often, |w| if akin.contains(w) { Some(true) } else { other.contains(w).then_some(false) })
+        };
+        // What of each word is the vowel of the root and the consonants after it.
+        let show = |x: &str, y: &str, akin: &[&str]| grade(x, y, akin).filter(|g| !g.only).map(|g| {
+            let [a, b] = [(x, g.at[0]), (y, g.at[1])].map(|(w, at)| { let w = of(w); [&w[at[0]..at[1]], &w[at[1]..at[2]]].map(String::from_utf16_lossy).join("-") });
+            format!("{}: {a} {b}{}", String::from_utf16_lossy(&g.begin), if g.same { " same" } else { "" })
+        });
+        for (x, y, akin, root) in [
+            ("fliessen", "fluss", &[][..], "fl: ie-ss u-ss"),
+            ("reiten", "ritt", &[], "r: ei-t i-tt"),
+            ("haus", "hauslich", &[], "h: au-s au-s same"),
+            ("sing", "song", &[], "s: i-ng o-ng"),
+            // Both have "um" before their root, and a relative is left without it.
+            ("umziehen", "umzug", &["ziehen", "zug"], "z: ie-h u-g"),
+            ("umziehen", "umzug", &["ziehen"], "z: ie-h u-g"),
+            ("bezug", "ziehen", &["zug"], "z: u-g ie-h"),
+        ] {
+            assert_eq!(show(x, y, akin).as_deref(), Some(root), "{x} {y}");
+        }
+        for (x, y, akin) in [
+            ("umziehen", "umzug", &[][..]),
+            ("umziehen", "umzug", &["ziehen", "!zug"]),
+            ("bezug", "ziehen", &["!zug"]),
+            // What stands before the same word is no root.
+            ("ondergaan", "doorgaan", &["gaan"]),
+            ("предать", "продание", &["дать"]),
+            ("предание", "придание", &[]),
+            // What they have in common is a word, and the rest is none of it.
+            ("zeitalter", "zeitung", &["zeit", "alter"]),
+            ("zeitalter", "zeitulter", &["zeit", "alter"]),
+            ("szakember", "szakacs", &["ember"]),
+            ("kern", "kirschkern", &[]),
+            // "Wort" stands elsewhere in them.
+            ("wortwitz", "vorwort", &["witz", "wort"]),
+            // That is the vowel of an ending.
+            ("лгать", "лгун", &[]),
+            ("лгать", "лгуч", &[]),
+        ] {
+            assert_eq!(show(x, y, akin), None, "{x} {y}");
+        }
+        // Nothing is seen to change, but usual endings begin there.
+        let bauten = grade("bauten", "baulich", &[]).unwrap();
+        assert!(bauten.only && bauten.parted == Some((of("bau"), [(of("t")[0], true), (of("l")[0], true)])));
+        // Here none does, though they part as well.
+        let writes = grade("γραφω", "γραπτο", &[]).unwrap();
+        assert!(!writes.only && writes.parted == Some((of("γρα"), [(of("φ")[0], false), (of("π")[0], false)])));
+    }
+
+    #[test]
+    fn endings_that_begin_with_a_consonant_are_what_follows_a_vowel() {
+        let words: Vec<Vec<u16>> = ["мыть", "пить", "бить", "рука", "щека", "наука", "луга", "нога", "беда", "воля"].iter().map(|w| w.encode_utf16().collect()).collect();
+        let laws = Laws { ends: ["ть", "ка", "а", "я"].iter().map(|w| w.encode_utf16().collect()).collect(), ..Laws::default() };
+        let often = laws.often(words.iter().map(|w| &w[..]));
+        assert_eq!(often.iter().map(|w| String::from_utf16_lossy(w)).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>(), ["а", "ть", "я"]);
     }
 
     #[test]

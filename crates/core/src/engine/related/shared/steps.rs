@@ -535,7 +535,7 @@ impl Engine {
             }
             // What the first look has found takes much room, and new rows and the file do as well.
             let over = now.first.take().is_some();
-            let mut rows = Rows::new(t, gather(std::mem::take(&mut now.pairs)), KEEP as usize, threads);
+            let mut rows = Rows::new(t, gather(std::mem::take(&mut now.pairs)), net::knob("keep", KEEP) as usize, threads);
             rows.mark(t, threads);
             if !over {
                 now.trust = self.trust(&w.dicts, &now.lang, t, &rows, threads);
@@ -700,7 +700,7 @@ fn takes(r: &Ready, whole: bool) -> u64 {
     each.sum::<u64>() + if whole { LEAST } else { 0 }
 }
 /// One core is left for the reader.
-fn threads() -> usize {
+pub(super) fn threads() -> usize {
     cores().saturating_sub(1).clamp(1, 4)
 }
 /// Which dictionaries say something of a language.

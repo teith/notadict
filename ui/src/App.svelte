@@ -46,14 +46,14 @@
     | { at: 'setting'; part: PartId }
     | { at: 'texts'; query: string }
     | { at: 'reading'; text: string };
-  type Overlay = '' | 'menu' | 'toc' | 'find' | 'groups' | 'dict' | 'folders' | 'note' | 'help' | 'article' | 'copy' | 'share' | 'whose' | 'close';
+  type Overlay = '' | 'menu' | 'toc' | 'find' | 'groups' | 'dict' | 'folders' | 'note' | 'help' | 'article' | 'copy' | 'share' | 'whose' | 'close' | 'grades';
 
   /**
    * All that the first frame does without. The browser reads it after that, or when somebody is
    * quicker; until then nothing is where these belong.
    */
   let more = $state.raw<Partial<typeof import('./lib/more')>>({});
-  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, CloseTabs, DictInfo, Dicts, Ends, Favorites, Film, getSeen, goOn, GroupPick, Headwords, Help, lookDaily, NoteEdit,
+  let { ArticleMenu, ArticlePick, ask, attend, BarsEdit, CloseTabs, DictInfo, Dicts, Ends, Favorites, Film, getSeen, goOn, Grades, GroupPick, Headwords, Help, lookDaily, NoteEdit,
     Progress, Reading, RelatedWords, Review, Settings, Sheet, TabCards, TabPeek, Texts, wish, WordPanel } = $derived(more);
   const read = () => import('./lib/more').then((all) => void (more = all), () => {});
 
@@ -93,6 +93,8 @@
   let managed = $state('');
   /** The word whose note is being written. */
   let noting = $state('');
+  /** Languages of which the reader wants to see how roots change. */
+  let graded = $state.raw<string[]>([]);
   /** A small window over another app. */
   let popup = $state(false);
   let side = $state<Start['side']>();
@@ -1881,7 +1883,7 @@
     {#if leafing || (moving && !popup)}
       <div class={['leaves', { still: !moving }]} style:width={`${edging ? sizing : panelWidth}px`} style:transition={gliding ? `transform ${pace}, opacity ${pace}` : null}
         style:transform={moving ? across((out - 1) * 32) : null} style:opacity={moving ? 0.3 + 0.7 * out : null}>
-        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} names={leafNames} meant={!!leaningTo || !!now && now.word !== now.word.toLowerCase()} onname={(name) => (leaning = { of: now!.word, name })} {found} reached={page?.reached ?? ''} width={panelWidth} {sizing} {most} {lined} {dark} {below} onsize={resize} onopen={leafTo} onapart={(word, e, id) => { e.preventDefault(); aside(word, undefined, id, stays(id)); }} onfail={fail} />
+        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} names={leafNames} meant={!!leaningTo || !!now && now.word !== now.word.toLowerCase()} onname={(name) => (leaning = { of: now!.word, name })} {found} reached={page?.reached ?? ''} width={panelWidth} {sizing} {most} {lined} {dark} {below} onsize={resize} onopen={leafTo} ongrades={(langs) => { graded = langs; raise('grades'); }} onapart={(word, e, id) => { e.preventDefault(); aside(word, undefined, id, stays(id)); }} onfail={fail} />
       </div>
     {/if}
     {#if showList && !leafing}<nav class="list" bind:this={list} {onscroll}>{@render words()}</nav>{/if}
@@ -2007,6 +2009,8 @@
     <Sheet title={t('groups')} onclose={lower}><GroupPick {dicts} onchoose={choose} onmanage={() => { managed = prefs.group; go({ at: 'dicts' }); }} /></Sheet>
   {:else if overlay === 'note'}
     <Sheet title={noting} onclose={lower}><NoteEdit word={noting} onclose={lower} /></Sheet>
+  {:else if overlay === 'grades'}
+    <Sheet title={t('grades')} onclose={lower}><Grades langs={graded} among={leaves.map((d) => d.id)} onopen={(word, e) => { lower(); open(word, e); }} onfail={fail} /></Sheet>
   {:else if overlay === 'folders'}
     <Sheet title={t('folderOther')} onclose={lower}>
       {#each favorites.folders as f (f.id)}

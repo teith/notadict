@@ -55,6 +55,10 @@ pub fn marks(word: &str, letters: &[u16]) -> Option<Marks> {
 fn mark(m: Marks, at: usize) -> u16 {
     (0..3).map(|i| m >> (BITS * i)).find(|x| *x as u16 != 0 && (*x >> 16) as usize % PLACES == at).map_or(0, |x| x as u16)
 }
+/// Which letters stand where.
+pub fn letters_of(m: Marks) -> impl Iterator<Item = (usize, u16)> {
+    (0..3).map(move |i| m >> (BITS * i)).filter(|x| *x as u16 != 0).map(|x| ((x >> 16) as usize % PLACES, x as u16))
+}
 /// A folded word with its marks.
 pub fn written(word: &str, m: Marks) -> String {
     // "ß" stands for two letters.

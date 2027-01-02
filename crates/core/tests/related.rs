@@ -1295,6 +1295,37 @@ fn woven(engine: &Engine) -> Value {
     }
 }
 
+/// How the roots of a language change, as its dictionaries write them.
+#[test]
+fn changes_of_the_roots() {
+    let roots: Vec<[String; 2]> = "bl br f fl gr kl kn kr m p pf s schl schn schr st str tr w z".split(' ').flat_map(|a| ["ck", "ld", "ng", "rt"].map(|b| [a.to_string(), b.to_string()])).collect();
+    let book = |n: usize| {
+        let mut all = String::new();
+        for (i, [a, b]) in roots.iter().enumerate() {
+            for (j, word) in [format!("{a}a{b}en"), format!("ver{a}a{b}en"), format!("{}ä{b}er", a[..1].to_uppercase() + &a[1..]), format!("{a}a{b}ung")].iter().enumerate() {
+                all += &format!("{word}\n\t[m1]1) [trn]meaning{i}x{j}[/trn][/m]\n\t[m1]2) [trn]other{i}[/trn], [trn]thing{i}[/trn], [trn]n{n}x{i}[/trn][/m]\n");
+            }
+        }
+        dsl("German", "English", &all)
+    };
+    let files = Mem::default();
+    (0..3).for_each(|n| files.put(&format!("{n}.dsl"), book(n).as_bytes()).unwrap());
+    let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+    let ids = prepared(&engine);
+    let grades = |args: Value| engine.call("related_grades", &args).unwrap();
+    assert_eq!(grades(json!({ "lang": "de" })), json!([]));
+    woven(&engine);
+    let all = grades(json!({ "lang": "de" }));
+    let of = |all: &Value| all.as_array().unwrap().iter().map(|c| (c["vowels"] == true, c["turn"][0].as_str().unwrap().to_string() + "~" + c["turn"][1].as_str().unwrap(), c["roots"].as_u64().unwrap())).collect::<Vec<_>>();
+    assert_eq!(of(&all), [(true, "a~ä".to_string(), 80)]);
+    let pairs: Vec<[&str; 2]> = all[0]["pairs"].as_array().unwrap().iter().map(|p| [0, 1].map(|i| p[i].as_str().unwrap())).collect();
+    assert!(pairs.len() == 80 && pairs.iter().all(|[a, b]| a.contains('a') && b.starts_with(char::is_uppercase) && b.contains('ä')), "{pairs:?}");
+    // As one dictionary writes them, and nothing out of those that are not asked.
+    assert_eq!(grades(json!({ "lang": "de", "dicts": [ids[0]] })), all);
+    assert_eq!(grades(json!({ "lang": "de", "dicts": ["none"] })), json!([]));
+    assert_eq!(grades(json!({ "lang": "fr" })), json!([]));
+}
+
 /// A language that there is too little memory for keeps no other one from its web, and gets its own as soon as there is more.
 #[test]
 fn webs_within_the_memory() {
@@ -1525,8 +1556,9 @@ fn guests_in_the_list_of_a_dictionary() {
         assert_eq!((&two["lang"], &two["langs"]), (&json!("en"), &json!(["en", "en"])), "{two}");
         let ask = |word: &str, ids: &[Value]| {
             let all = engine.call("related_all", &json!({ "of": of(word, ids), "web": true })).unwrap();
-            let family = all["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "family").unwrap().clone();
-            family["parts"].as_array().unwrap().iter().map(|p| p["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect::<BTreeSet<_>>()).collect::<Vec<_>>()
+            // The sure ones, and those that are only possible, which stand apart where there are enough of the others.
+            let parts = all["groups"].as_array().unwrap().iter().flat_map(|g| g["parts"].as_array().unwrap().iter().filter(move |p| g["kind"] == "family" || g["kind"] == "maybe" && p["by"] == "family"));
+            parts.map(|p| p["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect::<BTreeSet<_>>()).collect::<Vec<_>>()
         };
         // As if only dictionaries of English were asked, but for words that the little one lacks.
         let whose = |path: &&str| all_of(&engine).iter().find(|d| d["path"] == *path).unwrap()["id"].clone();
@@ -1539,7 +1571,7 @@ fn guests_in_the_list_of_a_dictionary() {
             assert!(known == *own || i == 1 && all.len() == 10 && known.is_subset(own), "{own:?} {all:?}");
         }
         let pali = ask("dhammati", &ids);
-        assert!(pali.len() == 1 && pali[0].contains("dhammassa") && !pali[0].contains("blachting"), "{pali:?}");
+        assert!(pali[0].contains("dhammassa") && !pali.iter().any(|p| p.contains("blachting")), "{pali:?}");
     }
 }
 
