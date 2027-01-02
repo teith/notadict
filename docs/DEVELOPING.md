@@ -109,7 +109,7 @@ The row of languages on the Dictionaries screen is counted by `langsOf` in `grou
 
 A group with conditions has a `rule` (`rules.ts`, `GroupBuild.svelte`). `dicts` holds what came of it, so searching knows nothing of conditions, and `keepRules` looks for new dictionaries after each look into the folders. `own` and `out` are what the reader put in or took out by hand. What a dictionary is about is guessed from its name by the lists of words in `kinds.ts`: a word that is missing goes there.
 
-A group or a language can have an icon on the home screen (`Pins.kt`, from Android 8 on). It opens the app with the id of the group in the intent, which reaches the page as `group` of `Start`, once like a word; `use` in `App.svelte` then chooses the group. Until the page is there the sketch leaves out the name of the group, for it knows only the last one. The Dictionaries screen keeps names of the icons up to date and turns off those of deleted groups.
+A group or a language can have an icon on the home screen (`Pins.kt`, from Android 8 on). It opens the app with the id of the group in the intent, which reaches the page as `group` of `Start`, once like a word; `use` in `App.svelte` then chooses the group. Until the page is there the sketch leaves out the name of the group, for it knows only the last one. An icon is asked for on the Dictionaries screen or in the sheet with the groups (`pins.ts`). Some phones accept the wish and do nothing, so a hint about the permission follows when the app kept the focus. The Dictionaries screen keeps names of the icons up to date and turns off those of deleted groups.
 
 ## Cards for other apps
 
