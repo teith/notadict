@@ -9,7 +9,7 @@
   import { languageName, languageNames } from './lang';
   import { language } from './language.svelte.ts';
   import { grown, met } from './prepare.svelte.ts';
-  import { ABROAD, abroadBy, compared, groupNames, made, MAYBE, reasons, TOLD, variants, verdict } from './related.svelte.ts';
+  import { ABROAD, abroadBy, compared, groupNames, made, MAYBE, ownWord, PARTED, reasons, TOLD, variants, verdict } from './related.svelte.ts';
   import { prefs, webOn } from './settings.svelte.ts';
   import Variants from './Variants.svelte';
 
@@ -115,7 +115,7 @@
   }).filter((g) => g.count));
   const kindOf = (kind: string, by: string) => (kind === 'maybe' && by && by !== MAYBE ? by : kind);
   /** A word may be in two groups, and for each there are other reasons. */
-  const NONE: Why = { likely: null, said: [], named: [], like: [], by: null, from: null };
+  const NONE: Why = { likely: null, own: null, said: [], named: [], like: [], by: null, from: null };
   const whyOf = (kind: string, word: string): Why | undefined => (isOwn(word) ? NONE : whys[`${kind === 'near'} ${word}`]);
   /** Nobody can be entirely sure of either. */
   const likely = (p: number) => percent(Math.min(Math.max(p, 0.01), 0.99));
@@ -133,6 +133,30 @@
       if (list === got) whys = { ...whys, ...Object.fromEntries(ask.words.map((w) => [`${ask.meaning} ${w}`, r[w] ?? NONE])) };
     }).catch(onfail);
   });
+  /** The reader says himself what is akin: a tap does not open a word then, it parts it from this one, and another one joins the two. What he
+      has said so far, by the language and the word. The list keeps to it from the next time on: nothing moves while he is at it. */
+  let marking = $state(false);
+  let marks = $state.raw<Record<string, boolean | undefined>>({});
+  let marked = false;
+  let telling = Promise.resolve();
+  let parted = $derived((got?.langs ?? []).flatMap(({ lang, apart = [] }) => apart.map((word) => ({ lang, word }))));
+  const markOf = (lang: string | null | undefined, word: string) => (lang ? marks[`${lang} ${word}`] : undefined);
+  function mark() {
+    marking = !marking;
+    if (!marking && marked) void telling.then(show);
+  }
+  function judge(lang: string, other: string) {
+    const [list, was] = [got!, markOf(lang, other)], akin = was === undefined ? false : was ? undefined : true;
+    const set = (to?: boolean) => void (list === got && (marks = { ...marks, [`${lang} ${other}`]: to }));
+    const word = list.langs.find((l) => l.lang === lang)?.word ?? list.word!;
+    marked = true;
+    set(akin);
+    // One after another: whoever taps quickly means the last one.
+    telling = telling.then(() => backend.call('related_judge', { lang, word, other, akin: akin ?? null })).then(() => {}, (e) => {
+      set(was);
+      onfail(e);
+    });
+  }
   /** Words that the reader compares with this one, the last one first, and the field for them. */
   let pairs = $state.raw<{ word: string; two: Two | null; beside?: Beside[] }[]>([]);
   let comparing = $state(false);
@@ -149,6 +173,7 @@
       const two = other ? await backend.call('related_two', { of, with: other.books, dicts: among, typed: query }) : null;
       if (list !== got) return;
       pairs = [{ word, two }, ...pairs.filter((p) => p.word !== word)];
+      if (two?.lang && two.own !== null) marks = { ...marks, [`${two.lang} ${word}`]: two.own };
       typed = '';
       // The keyboard would cover it.
       field.blur();
@@ -191,6 +216,8 @@
   }
   function put(r: All) {
     [got, fresh, more, others, whys, pairs, comparing, abroad, nests] = [r, undefined, {}, names, {}, [], false, [], {}];
+    const said = r.langs.flatMap(({ lang, akin = [], apart = [] }) => [...akin.map((w) => [`${lang} ${w}`, true] as const), ...apart.map((w) => [`${lang} ${w}`, false] as const)]);
+    [marking, marks, marked] = [false, Object.fromEntries(said), false];
     turn++;
     void tick().then(() => box && (box.scrollTop = 0));
   }
@@ -237,7 +264,7 @@
 </script>
 
 {#snippet head(kind: string, count: number, open: boolean)}
-  <h2><button aria-expanded={open} onclick={() => flip(kind)}><span>{t(groupNames[kind])}</span> <small>{number(count)}<i class={{ open }}><Icon name="down" /></i></small></button></h2>
+  <h2><button aria-expanded={open} onclick={() => flip(kind)}><span>{t(kind === PARTED ? 'relParted' : groupNames[kind])}</span> <small>{number(count)}<i class={{ open }}><Icon name="down" /></i></small></button></h2>
 {/snippet}
 {#snippet why()}
   <button class="why" aria-pressed={prefs.relatedWhy} onclick={() => (prefs.relatedWhy = !prefs.relatedWhy)}>{t('relWhy')}</button>
@@ -251,22 +278,27 @@
 {#snippet grades()}
   {#if webOn() && got?.langs.length}<button class="why" onclick={() => ongrades(got!.langs.map((l) => l.lang))}>{t('grades')}</button>{/if}
 {/snippet}
+{#snippet judges()}
+  {#if webOn() && got?.langs.length}<button class="why" aria-pressed={marking} onclick={mark}>{t('relMark')}</button>{/if}
+{/snippet}
 {#snippet field()}
   {#if comparing}
     <form onsubmit={compare}><input bind:value={typed} {@attach focus} type="text" dir="auto" enterkeyhint="search" placeholder={t('relTwoWith')} aria-label={t('relTwoWith')} autocomplete="off" autocapitalize="off" spellcheck="false" /></form>
     <div class="words told" aria-live="polite">
       {#each pairs as { word, two, beside = [] } (word)}
-        {const { is, likely: p } = $derived(verdict(two, listed(word)))}
+        {const { is, likely: p } = $derived(verdict(two, listed(word), markOf(two?.lang, word)))}
         {#snippet reason()}
           <small class="is">{t(is)}{#if two?.lang && two.langs[0] !== two.langs[1]}{` (${languageName(two.lang)})`}{/if}{#if p !== undefined}{' '}<em>{likely(p)}</em>{/if}</small>{#each two && !two.same ? compared(two, beside, got?.word ?? chosen, word, nameOf) : [] as line (line)}<small dir={way}>{line}</small>{/each}
         {/snippet}
-        {@render button(word, reason)}
+        {@render button(word, reason, two?.same ? null : two?.lang)}
       {/each}
     </div>
   {/if}
 {/snippet}
-{#snippet button(w: string, more?: Snippet)}
-  <button data-word={w} class={{ on: same(w) }} aria-current={same(w) || undefined} dir="auto" onclick={() => onopen(w)} oncontextmenu={(e) => onapart(w, e)}>{w}{@render more?.()}{#if goes && same(w)}<Icon name="forward" />{/if}</button>
+<!-- `lang`: the language that it is of, if the reader may say whether it is akin. -->
+{#snippet button(w: string, more?: Snippet, lang?: string | null)}
+  {const said = $derived(markOf(lang, w))}
+  <button data-word={w} class={{ on: same(w), akin: said, apart: said === false }} aria-current={same(w) || undefined} dir="auto" onclick={() => (marking && lang && !isOwn(w) ? judge(lang, w) : onopen(w))} oncontextmenu={(e) => onapart(w, e)}><span>{w}</span>{#if said !== undefined && !more}<i class="said">{t(ownWord(said))}</i>{/if}{@render more?.()}{#if goes && same(w)}<Icon name="forward" />{/if}</button>
 {/snippet}
 <div class={['box', { waits: fresh }]} bind:this={box}>
   {#if others.length > 1}<Variants names={others} {chosen} onchoose={onname} />{/if}
@@ -276,37 +308,39 @@
         <section data-kind={g.kind}>
           {@render head(g.kind, g.count, g.open)}
           {#if g.open && TOLD.includes(g.kind)}
-            <div class="asks">{@render why()}{#if g.kind === 'family'}{@render tree()}{@render asks()}{@render grades()}{/if}</div>
-            {#if g.kind === 'family'}{@render field()}{/if}
+            <div class="asks">{@render why()}{#if g.kind === 'family'}{@render tree()}{@render asks()}{@render judges()}{@render grades()}{/if}</div>
+            {#if g.kind === 'family'}{#if marking}<p class="how">{t('relMarkAbout')}</p>{/if}{@render field()}{/if}
           {/if}
           {#each g.parts as p, i (i)}
             {const kind = $derived(kindOf(g.kind, p.by))}
+            {const lang = $derived(['family', 'maybe'].includes(kind) && webOn() ? langOf(p) : null)}
             <!-- From the first word on, so that nothing moves but what stands below. -->
             {const told = $derived(prefs.relatedWhy && TOLD.includes(g.kind) ? (p.words.findIndex((w) => !whyOf(kind, w)) + 1 || p.words.length + 1) - 1 : 0)}
             {#if p.lang && p.lang !== g.parts[i - 1]?.lang}<h3 class="lang">{nameIn(p.lang)}</h3>{/if}
             {#if p.by}<h3 dir="auto">{title(g.kind, p.by)}</h3>{/if}
             {#snippet reason(w: string, by?: Nested['by'])}
               {const why = $derived(whyOf(kind, w) ?? NONE)}
-              {#if why.likely !== null && kind !== 'near'}{' '}<em>{likely(why.likely)}</em>{/if}{#if by}<small dir={way}>{made(by)}</small>{/if}{#if !isOwn(w)}{#each reasons(why, got?.word ?? chosen, w, kind, nameOf) as line (line)}<small dir={way}>{line}</small>{/each}{/if}
+              {const said = $derived(markOf(lang, w))}
+              {#if said !== undefined}<small class="is">{t(ownWord(said))}</small>{:else if why.likely !== null && kind !== 'near'}{' '}<em>{likely(why.likely)}</em>{/if}{#if by}<small dir={way}>{made(by)}</small>{/if}{#if !isOwn(w)}{#each reasons(why, got?.word ?? chosen, w, kind, nameOf) as line (line)}<small dir={way}>{line}</small>{/each}{/if}
             {/snippet}
             {#if p.nest}
               <div class="words told">
                 {#each p.nest as { word, deep, by }, i (word)}
-                  {#snippet more()}{#if i < told}{@render reason(word, by)}{/if}{/snippet}
-                  <div class={['step', { own: isOwn(word) }]} style:--deep={Math.min(deep, DEEP)}>{@render button(word, more)}</div>
+                  {#snippet more()}{@render reason(word, by)}{/snippet}
+                  <div class={['step', { own: isOwn(word) }]} style:--deep={Math.min(deep, DEEP)}>{@render button(word, i < told ? more : undefined, lang)}</div>
                 {/each}
               </div>
             {:else if told}
               <div class={['words', 'told', { next: isNext(g.parts, i) }]}>
                 {#each p.words.slice(0, told) as w (w)}
                   {#snippet more()}{@render reason(w)}{/snippet}
-                  {@render button(w, more)}
+                  {@render button(w, more, lang)}
                 {/each}
               </div>
             {/if}
             {#if !p.nest && told < p.words.length}
               <div class={['words', { next: isNext(g.parts, i) && !told }]}>
-                {#each p.words.slice(told) as w (w)}{@render button(w)}{/each}
+                {#each p.words.slice(told) as w (w)}{@render button(w, undefined, lang)}{/each}
               </div>
             {/if}
           {/each}
@@ -315,7 +349,13 @@
       {:else}
         {#if got}<p>{!got.word ? t('notIn') : got.groups.length ? t('relHidden') : t('relNothingAll')}</p>{/if}
       {/each}
-      {#if got?.word && !groups.some((g) => g.kind === 'family')}<div class="asks">{@render asks()}</div>{@render field()}{/if}
+      {#if got?.word && !groups.some((g) => g.kind === 'family')}<div class="asks">{@render asks()}{@render judges()}</div>{#if marking}<p class="how">{t('relMarkAbout')}</p>{/if}{@render field()}{/if}
+      {#if parted.length}
+        <section data-kind={PARTED}>
+          {@render head(PARTED, parted.length, isOpen(PARTED))}
+          {#if isOpen(PARTED)}<div class="words">{#each parted as { lang, word } (`${lang} ${word}`)}{@render button(word, undefined, lang)}{/each}</div>{/if}
+        </section>
+      {/if}
       {#if far}
         <section data-kind={ABROAD}>
           {@render head(ABROAD, far, isOpen(ABROAD))}
@@ -521,6 +561,28 @@
   .told .is em {
     margin: 0;
     font-weight: 400;
+  }
+  /* What the reader has said himself. The words keep their width. */
+  .apart > span {
+    color: var(--dim);
+    text-decoration: line-through;
+  }
+  .akin > span {
+    text-decoration: underline;
+    text-decoration-color: var(--accent);
+    text-decoration-thickness: 2px;
+    text-underline-offset: 3px;
+  }
+  .said {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .how {
+    margin: 2px 6px 8px 12px;
+    font-size: 13px;
   }
   input {
     width: calc(100% - 8px);

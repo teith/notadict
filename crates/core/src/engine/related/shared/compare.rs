@@ -81,7 +81,7 @@ impl Engine {
             let shown: Vec<String> = near.iter().filter_map(|n| written(&there, &n.word, &n.ways, false)).filter(|w| w != word).take(SHOWN).collect();
             (near.into_iter().map(|n| n.word).collect::<HashSet<_>>(), shown)
         };
-        let kin = both.zip(web.as_ref()).filter(|_| !same && out["likely"].as_f64().is_none_or(|p| p < SURE as f64)).and_then(|(l, web)| {
+        let kin = both.zip(web.as_ref()).filter(|_| !same && out["own"] != json!(true) && out["likely"].as_f64().is_none_or(|p| p < SURE as f64)).and_then(|(l, web)| {
             let [(a, one), (b, other)] = [(&one, x), (&other, y)].map(|(all, word)| sure(web, l, all, word));
             (a.is_disjoint(&b) && !(one.is_empty() && other.is_empty())).then_some([one, other])
         });

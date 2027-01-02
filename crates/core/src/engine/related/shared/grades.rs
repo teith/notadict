@@ -1,6 +1,6 @@
 //! All changes of the roots of a language, for a table. See [`crate::related::web::Grades`].
 
-use super::{steps::threads, *};
+use super::{steps::threads, verdicts, *};
 use crate::{crew::each, related::web::Grades};
 
 /// So many dictionaries are asked how they write words, those with the most of them.
@@ -45,7 +45,9 @@ impl Engine {
     /// words of some of these. Empty for a language that has none or no web.
     pub(in crate::engine) fn related_grades(&self, lang: &str, among: &HashSet<String>) -> Result<Value> {
         let Some(web) = self.web_of(lang) else { return Ok(json!([])) };
-        let grades: Grades = web.grades(threads()).unwrap_or_default();
+        let mut grades: Grades = web.grades(threads()).unwrap_or_default();
+        let parted = verdicts::parted(&self.said_of(lang), &web);
+        grades.retain(|a, b| !parted.contains(&[a, b].map(String::from)));
         let notes = self.notes();
         let mut books: Vec<(Arc<Open>, Arc<Live>)> = self.active().into_iter().filter(|d| among.contains(&d.0.id) && notes.has(lang, &d.0.id)).filter_map(|d| Some((self.open_related(&d.0, &d.1)?, d.1))).collect();
         books.sort_by_key(|b| std::cmp::Reverse(b.0.count));
@@ -62,7 +64,7 @@ impl Engine {
         }).collect();
         let marks: Vec<Option<Marks>> = written.iter().map(|w| w.as_ref().map(|w| w.marks)).collect();
         let text = |i: &usize| written[*i].as_ref().map(|w| &w.word[..]);
-        Ok(grades.table(|e| web.is_ending(e), &marks).iter().map(|c| json!({ "vowels": c.vowels, "turn": c.turn, "roots": c.roots, "pairs": c.pairs.iter().map(|p| p.each_ref().map(text)).collect::<Vec<_>>() })).collect())
+        Ok(grades.table(|e| web.is_ending(e), &marks).iter().map(|c| json!({ "vowels": c.vowels, "turn": c.turn, "roots": c.roots, "sure": c.sure, "pairs": c.pairs.iter().map(|p| p.each_ref().map(text)).collect::<Vec<_>>() })).collect())
     }
 }
 /// The one that comes most often, of several the first one.

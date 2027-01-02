@@ -1210,7 +1210,7 @@ impl Web {
 
 /// A web of these words, which are in their order, with so much belief in these pairs.
 #[cfg(test)]
-pub(super) fn small(names: &[&str], pairs: &[(&str, &str, f32)]) -> Web {
+pub(crate) fn small(names: &[&str], pairs: &[(&str, &str, f32)]) -> Web {
     small_known(&names.iter().map(|w| (*w, 1)).collect::<Vec<_>>(), pairs)
 }
 /// The same where so many dictionaries have each word.

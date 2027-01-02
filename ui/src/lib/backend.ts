@@ -52,6 +52,8 @@ export interface DictSettings {
   langs: Record<string, [string, string]>;
   /** Not in backups of 0.8.2 and older. */
   names?: Record<string, string>;
+  /** Words that the reader calls akin, or not akin. */
+  akin?: { lang: string; one: string; other: string; akin: boolean }[];
 }
 export interface Folder {
   id: string;
@@ -97,6 +99,8 @@ export interface Book {
 export interface Why {
   /** How likely that is, from 0 to 1, where the web of its language knows. */
   likely: number | null;
+  /** What the reader has said of the two himself: akin, or not. */
+  own: boolean | null;
   /** Up to three languages, and what stands for either word there: one translation, or two that are related themselves. */
   said: [lang: string, one: string, other: string][];
   /** Ids of dictionaries with an article that names one beside the other. */
@@ -146,10 +150,13 @@ export interface Grade {
   vowels: boolean;
   turn: [string, string];
   roots: number;
+  /** The first ones are surely akin, so many of them. */
   pairs: [string, string][];
+  sure: number;
 }
-/** Words that belong together with a word, as several dictionaries have them. `langs`: how each language writes that word. */
-export type All = Pick<Related, 'word' | 'groups'> & { langs: { lang: string; word: string | null }[]; left: number };
+/** Words that belong together with a word, as several dictionaries have them. `langs`: how each language writes that word, and which others the
+    reader has called akin to it, or parted from it. */
+export type All = Pick<Related, 'word' | 'groups'> & { langs: { lang: string; word: string | null; akin?: string[]; apart?: string[] }[]; left: number };
 interface Methods {
   /** Looks for dictionaries; `quick` trusts the last look at the folders. */
   /** `quick`: as they were the last time. `again`: also those that could not be read. */
@@ -159,7 +166,8 @@ interface Methods {
   /** Those that are new among them. Several calls at a time get their work done sooner. */
   index_all: [{ ids: string[] }, Dict[]];
   arrange: [{ order: string[]; off: string[] }, Dict[]];
-  /** What the reader has chosen for dictionaries, for a backup: ids in order, those turned off, languages, names. */
+  /** What the reader has chosen for dictionaries, for a backup: ids in order, those turned off, languages, names, and what he has said of
+      related words. */
   settings: [{}, DictSettings];
   /** Puts them back. Dictionaries that are not there yet take their places when they come. */
   restore: [DictSettings, Dict[]];
@@ -206,6 +214,8 @@ interface Methods {
   related_abroad: [{ of: Book[] } & Within, Abroad[]];
   /** A word and the main list of its family, each word behind the one that it is made of. None where nothing is known of the word. */
   related_nest: [{ lang: string; words: string[] }, Nested[]];
+  /** The reader says whether two words of a language are akin, or takes that back. It holds for the families of both. */
+  related_judge: [{ lang: string; word: string; other: string; akin: boolean | null }, null];
   /** How the roots of a language change between related words, by the web of that language. */
   related_grades: [{ lang: string } & Within, Grade[]];
   /** Words that belong together with a word, as one dictionary has them. */

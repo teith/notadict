@@ -16,8 +16,9 @@ const WIDE: usize = 60_000;
 /// How likely a relative is that shows a change, and how likely a part of a word is one.
 const SURE: f32 = 0.9;
 const PART: f32 = 0.5;
-/// What is this likely is shown before the others.
-const BEFORE: f32 = 0.95;
+/// What is this likely is shown before the others, which are only possible: read by eye, of pairs out of free dictionaries nine of ten were right here, and
+/// three of four below.
+const BEFORE: f32 = super::SURE;
 /// So many roots make a change. So many changes of each kind are told, each with so many roots.
 const ROOTS: usize = 3;
 const MOST: usize = 40;
@@ -38,8 +39,10 @@ pub struct Change {
     pub vowels: bool,
     pub turn: [String; 2],
     pub roots: usize,
-    /// Two words for each of some roots, by their numbers in [`Grades::words`], the best known ones first.
+    /// Two words for each of some roots, by their numbers in [`Grades::words`]: first those that are surely akin, so many of them, the best known ones of
+    /// either part before the others.
     pub pairs: Vec<[usize; 2]>,
+    pub sure: usize,
 }
 /// Words of a language, the best known ones first, and which of them have a root in common.
 #[derive(Default)]
@@ -200,16 +203,22 @@ impl Grades {
             }
         }
         let mut out: Vec<Change> = rows.into_iter().filter_map(|((vowels, turn), pairs)| {
-            let pairs = self.roots(pairs, vowels);
-            (pairs.len() >= ROOTS).then(|| Change { vowels, turn, roots: pairs.len(), pairs: pairs.into_iter().take(SHOWN).collect() })
+            let (pairs, sure) = self.roots(pairs, vowels);
+            (pairs.len() >= ROOTS).then(|| Change { vowels, turn, roots: pairs.len(), pairs: pairs.into_iter().take(SHOWN).collect(), sure: sure.min(SHOWN) })
         }).collect();
         out.sort_by_key(|c| Reverse(c.roots));
         let mut left = [MOST; 2];
         out.retain(|c| { let n = &mut left[c.vowels as usize]; *n = n.saturating_sub(1); *n > 0 });
         out
     }
-    /// One pair for each root: the one with the least around it. Words of one family have one root, and so have those that begin and end it alike.
-    fn roots(&self, pairs: Vec<(usize, bool)>, vowels: bool) -> Vec<[usize; 2]> {
+    /// Without the pairs that somebody knows better.
+    pub fn retain(&mut self, keep: impl Fn(&str, &str) -> bool) {
+        let words = &self.words;
+        self.pairs.retain(|(p, ..)| keep(&words[p[0]], &words[p[1]]));
+    }
+    /// One pair for each root, and how many are sure: the one with the least around it. Words of one family have one root, and so have those that begin and
+    /// end it alike.
+    fn roots(&self, pairs: Vec<(usize, bool)>, vowels: bool) -> (Vec<[usize; 2]>, usize) {
         let mut of: Vec<usize> = (0..pairs.len()).collect();
         fn top(of: &mut [usize], mut i: usize) -> usize {
             while of[i] != i {
@@ -240,7 +249,8 @@ impl Grades {
         }
         let mut all: Vec<(bool, usize, [usize; 2])> = best.into_values().map(|b| (b.0, b.2, b.3)).collect();
         all.sort_unstable();
-        all.into_iter().map(|b| b.2).collect()
+        let sure = all.partition_point(|b| !b.0);
+        (all.into_iter().map(|b| b.2).collect(), sure)
     }
 }
 fn sorted([a, b]: [String; 2]) -> [String; 2] {
@@ -250,6 +260,9 @@ fn sorted([a, b]: [String; 2]) -> [String; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pairs of these are only possible.
+    const UNSURE: &[&str] = &["Schluss"];
 
     /// Words as dictionaries write them with what each pair has in common: the consonants before the vowel of the root, and then the vowels and the consonants
     /// after them.
@@ -265,7 +278,7 @@ mod tests {
                 [from, from + vowel, from + vowel + after]
             });
             let grade = Grade { at, begin: of(begin), same: false, only: false, parted: None, after: true, around: x.len() + y.len() };
-            ([number(x), number(y)], grade, true)
+            ([number(x), number(y)], grade, !UNSURE.contains(x))
         }).collect();
         let folded: Vec<String> = written.iter().map(|w| crate::fold(w).replace('ß', "ss")).collect();
         let letters: Vec<Vec<u16>> = folded.iter().map(|w| of(w)).collect();
@@ -309,10 +322,16 @@ mod tests {
         ], &[]);
         // Each pair stands as the change does, whichever word was found first.
         assert_eq!(show(&all, |_| false), [
-            "ie~u 4: fließen Fluss, schließen Schluss, gießen Guss, ziehen Zug",
-            "ss~ß 3: Fluss fließen, Schluss schließen, Guss gießen",
+            "ie~u 4: fließen Fluss, gießen Guss, ziehen Zug, schließen Schluss",
+            "ss~ß 3: Fluss fließen, Guss gießen, Schluss schließen",
             "o~ö 3: Hof höflich, Brot Brötchen, horchen hören",
         ]);
+        // What is only possible stands at the end.
+        assert_eq!(all.0.table(|_| false, &all.1).iter().map(|c| c.sure).collect::<Vec<_>>(), [3, 2, 3]);
+        // And what the reader knows better is not there.
+        let mut less = all;
+        less.0.retain(|a, b| [a, b] != ["hof", "hoflich"]);
+        assert_eq!(show(&less, |_| false).len(), 2);
     }
 
     #[test]

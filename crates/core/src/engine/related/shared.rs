@@ -38,11 +38,13 @@ mod stated;
 mod steps;
 mod tongues;
 mod translated;
+mod verdicts;
 mod whole;
 mod why;
 
 pub(super) use answer::names_of_meanings;
 pub(super) use steps::State;
+pub(in crate::engine) use verdicts::Verdict;
 
 /// Dictionaries that say what others say count for less, and from here on not at all.
 const COUNTS: f32 = 0.3;

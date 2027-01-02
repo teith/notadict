@@ -1210,6 +1210,32 @@ fn one_web_of_all_dictionaries() {
     for w in words(&all) {
         assert!(!call(&engine, "lookup", json!({ "word": w }))["dicts"].as_array().unwrap().is_empty(), "{w}");
     }
+    // The reader knows better: what he has parted is in no list of the two, also after a start, and a backup has it.
+    let judge = |engine: &Engine, other: &str, akin: Value| call(engine, "related_judge", json!({ "lang": "de", "word": "blachten", "other": other, "akin": akin }));
+    let of = |word: &str| json!(ids.iter().map(|id| json!({ "id": id, "word": word })).collect::<Vec<_>>());
+    judge(&engine, "beblachten", json!(false));
+    let kept = call(&engine, "settings", Value::Null);
+    assert_eq!(kept["akin"], json!([{ "lang": "de", "one": "blachten", "other": "beblachten", "akin": false }]));
+    let engine = Engine::new(files.clone(), store.clone());
+    call(&engine, "refresh", Value::Null);
+    let parted = ask(&engine, true);
+    assert_eq!((words(&parted).contains(&"beblachten".to_string()), &parted["langs"][0]["apart"]), (false, &json!(["beblachten"])), "{parted}");
+    let why = call(&engine, "related_why", json!({ "of": of("blachten"), "words": ["beblachten", "verblachten"] }));
+    assert_eq!([&why["beblachten"]["own"], &why["beblachten"]["likely"], &why["verblachten"]["own"]], [&json!(false), &json!(0.0), &Value::Null], "{why}");
+    let other = call(&engine, "related_all", json!({ "of": of("beblachten"), "web": true }));
+    assert_eq!((words(&other).contains(&"blachten".to_string()), &other["langs"][0]["apart"]), (false, &json!(["blachten"])), "{other}");
+    // What he joins stands in the list with its whole family.
+    judge(&engine, "grockten", json!(true));
+    judge(&engine, "strocken", json!(true));
+    let joined = ask(&engine, true);
+    assert!(["strocken", "verstrocken"].iter().all(|w| words(&joined).contains(&w.to_string())) && joined["langs"][0]["akin"] == json!(["grockten", "strocken"]), "{joined}");
+    // Taken back, all is as it was.
+    ["beblachten", "grockten", "strocken"].iter().for_each(|w| _ = judge(&engine, w, Value::Null));
+    assert_eq!((ask(&engine, true), &call(&engine, "settings", Value::Null)["akin"]), (all.clone(), &Value::Null));
+    call(&engine, "restore", kept);
+    assert_eq!(ask(&engine, true), parted);
+    judge(&engine, "beblachten", Value::Null);
+    assert!(engine.call("related_judge", &json!({ "lang": "de", "word": "blachten", "other": "blachten", "akin": true })).is_err());
     // They are there after a start, and a dictionary that is turned off or on again needs no others.
     let engine = Engine::new(files.clone(), store.clone());
     call(&engine, "refresh", Value::Null);
@@ -1324,6 +1350,10 @@ fn changes_of_the_roots() {
     assert_eq!(grades(json!({ "lang": "de", "dicts": [ids[0]] })), all);
     assert_eq!(grades(json!({ "lang": "de", "dicts": ["none"] })), json!([]));
     assert_eq!(grades(json!({ "lang": "fr" })), json!([]));
+    assert!(all[0]["sure"].as_u64().is_some_and(|n| n <= 80), "{}", all[0]["sure"]);
+    // What the reader has parted shows nothing.
+    engine.call("related_judge", &json!({ "lang": "de", "word": pairs[0][1], "other": pairs[0][0], "akin": false })).unwrap();
+    assert_eq!(of(&grades(json!({ "lang": "de" })))[0].2, 79);
 }
 
 /// A language that there is too little memory for keeps no other one from its web, and gets its own as soon as there is more.

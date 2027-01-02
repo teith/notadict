@@ -14,6 +14,8 @@ export const groupNames: Record<string, Key> = {
 export const MAYBE = '?';
 /** Words of other languages. They are asked for by themselves. */
 export const ABROAD = 'abroad';
+/** Words that the reader has parted from the one he looks at. They are no group of the core, and cannot be turned off. */
+export const PARTED = 'parted';
 
 type Part = Related['groups'][number]['parts'][number];
 /** A group as it stands on the screen. */
@@ -111,11 +113,15 @@ export function made({ gone, put, end, often }: NonNullable<Nested['by']>): stri
 export const abroadBy = (w: Abroad['words'][number], nameOf: (id: string) => string): string[] =>
   [w.named.length && t('relAbroadNamed', book(w.named, nameOf)), w.by.length && t('relAbroadBy', book(w.by, nameOf))].filter((x) => x !== 0);
 
-/** How likely it is that two words are akin, as far as anybody can say. `sure`: the other one is in the main list of the first. */
-export function verdict(two: Two | null, sure: boolean): { is: Key; likely?: number } {
+/** What the reader has said of two words himself. */
+export const ownWord = (akin: boolean): Key => (akin ? 'relOwnAkin' : 'relOwnApart');
+/** How likely it is that two words are akin, as far as anybody can say. `sure`: the other one is in the main list of the first, `own`: what the
+    reader has said of them. */
+export function verdict(two: Two | null, sure: boolean, own?: boolean): { is: Key; likely?: number } {
   const likely = two?.likely ?? undefined;
   if (!two) return { is: 'notIn' };
   if (two.same) return { is: 'relTwoSame' };
+  if (own !== undefined) return { is: ownWord(own) };
   if (sure) return { is: 'relTwoAkin', likely };
   if (likely !== undefined) return { is: likely >= SURE ? 'relTwoAkin' : likely >= 0.5 ? 'relTwoMaybe' : 'relTwoHardly', likely };
   const [one, other] = two.langs;

@@ -320,6 +320,9 @@ struct Settings {
     /// Names given by the user instead of those the dictionaries have.
     #[serde(default)]
     names: HashMap<String, String>,
+    /// Words that the reader calls akin, or not akin.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    akin: Vec<related::Verdict>,
 }
 
 /// A Hunspell dictionary among the user's files, read when first needed.
@@ -606,6 +609,7 @@ impl Engine {
             "related_abroad" => self.related_abroad(&args["of"], &self.among(args)),
             "related_nest" => self.related_nest(s("lang"), &args["words"]),
             "related_grades" => self.related_grades(s("lang"), &self.among(args)),
+            "related_judge" => self.related_judge(s("lang"), s("word"), s("other"), args["akin"].as_bool()),
             "related" => self.related(s("id"), s("word")),
             "related_ready" => Ok(self.related_ready()),
             // For experiments.

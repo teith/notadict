@@ -209,10 +209,12 @@ impl Engine {
         let notes = self.notes();
         let langs = self.tongues_of(&notes, &asked, among).langs;
         // And how likely each of them is there.
-        let webs: Vec<(&str, String, Arc<Web>, HashMap<String, f32>)> = langs.iter().take(answer::LANGUAGES).filter_map(|l| {
-            let (web, x) = (self.web_of(l.0)?, answer::key(l.0, &word));
-            let near = web.near(&x, None, &Trees::own()[1], None, 0.0).unwrap_or_default();
-            Some((l.0, x, web, near.into_iter().map(|n| (n.word, n.likely)).collect()))
+        let webs: Vec<(&str, String, Arc<Web>, HashMap<String, f32>, HashMap<String, bool>)> = langs.iter().take(answer::LANGUAGES).filter_map(|l| {
+            let (web, x, said) = (self.web_of(l.0)?, answer::key(l.0, &word), self.said_of(l.0));
+            let mut near = web.near(&x, None, &Trees::own()[1], None, 0.0).unwrap_or_default();
+            verdicts::heed(&said, &web, &x, &mut near);
+            let said = verdicts::others(&said, &web, &x).into_iter().collect();
+            Some((l.0, x, web, near.into_iter().map(|n| (n.word, n.likely)).collect(), said))
         }).collect();
         let of = langs.first().map_or("", |l| l.0);
         let origins: Vec<Origin> = asked.iter().zip(stated).filter_map(|(asked, stated)| {
@@ -272,15 +274,16 @@ impl Engine {
             said.sort_by(|a, b| b.much.total_cmp(&a.much));
             said.truncate(SHOWN);
 
-            let (mut like, mut by, mut likely) = (Vec::new(), None, None);
+            let (mut like, mut by, mut likely, mut own) = (Vec::new(), None, None, None);
             // A language that both are words of, rather one where they are akin.
-            let both = webs.iter().filter_map(|(lang, x, web, near)| {
+            let both = webs.iter().filter_map(|(lang, x, web, near, said)| {
                 let y = answer::key(lang, other);
                 let two = web.number(&y)?;
-                Some((near.get(&web.word(two)?).copied(), web.number(x)?, two, web, x, y))
+                let other = web.word(two)?;
+                Some((near.get(&other).copied(), web.number(x)?, two, web, x, y, said.get(&other).copied()))
             });
-            if let Some((near, one, two, web, x, y)) = both.rev().max_by(|a, b| a.0.is_some().cmp(&b.0.is_some())) {
-                (like, likely) = (web.like(x, &y), near);
+            if let Some((near, one, two, web, x, y, judged)) = both.rev().max_by(|a, b| a.0.is_some().cmp(&b.0.is_some())) {
+                (like, likely, own) = (web.like(x, &y), near, judged);
                 // A word that has nothing to do with the other one by itself, or nobody knows what.
                 if said.is_empty() && named.is_empty() && like.is_empty() || web.kin(one).is_some_and(|k| !k.iter().any(|k| k.0 == two)) {
                     by = web.between(one, two).and_then(|w| shown(&w)).filter(|w| w != other);
@@ -291,7 +294,7 @@ impl Engine {
                 (!pairs.is_empty()).then(|| json!({ "turn": turn, "pairs": pairs, "many": many }))
             }).collect();
             let said: Vec<Value> = said.into_iter().map(|s| json!([s.lang, s.texts[0], s.texts[1]])).collect();
-            (other.to_string(), json!({ "likely": likely, "said": said, "named": named, "like": like, "by": by, "from": from(&origins, form, of, &word, other) }))
+            (other.to_string(), json!({ "likely": likely, "own": own, "said": said, "named": named, "like": like, "by": by, "from": from(&origins, form, of, &word, other) }))
         });
         Ok(Value::Object(all.into_iter().collect()))
     }

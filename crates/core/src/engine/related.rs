@@ -25,6 +25,8 @@ use std::{
 
 mod shared;
 
+pub(super) use shared::Verdict;
+
 /// For experiments: what is known of each pair of words that is looked at, as lines of a table.
 pub(super) static SAID: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
@@ -958,7 +960,7 @@ impl Engine {
 
     /// The same for several dictionaries: how the first of them writes the word, and the first one of each language, all groups as
     /// one list, and how many dictionaries have files that are still to be made. `of` has pairs of an id and the word as that
-    /// dictionary writes it.
+    /// dictionary writes it. Beside the word of a language are those that the reader has called akin to it, and those that he has parted from it.
     /// With `web` they are asked together too, see [`shared`], and meanings are named in the language `reads`, if they can be. `among`: ids of all
     /// dictionaries that the reader searches in.
     pub(super) fn related_all(&self, of: &Value, among: &HashSet<String>, web: bool, reads: &str) -> Result<Value> {
@@ -978,7 +980,12 @@ impl Engine {
         let several = langs.len() > 1;
         let there: Vec<String> = langs.iter().map(|l| l.0.clone()).collect();
         // "Gift" of a German dictionary beside "gift" of an English one.
-        let ways: Vec<Value> = langs.iter().map(|(lang, all)| json!({ "lang": lang, "word": all.iter().find_map(|a| a.shown.as_ref()) })).collect();
+        let ways: Vec<Value> = langs.iter().map(|(lang, all)| {
+            let mut way = json!({ "lang": lang, "word": all.iter().find_map(|a| a.shown.as_ref()) });
+            let said = if web { self.said_at(lang, all) } else { Default::default() };
+            ["akin", "apart"].iter().zip(said).filter(|s| !s.1.is_empty()).for_each(|(name, words)| way[name] = json!(words));
+            way
+        }).collect();
         let mut parts: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
         for (lang, mut answers) in langs {
             alike::without_forms(&mut answers);

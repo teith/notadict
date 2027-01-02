@@ -48,11 +48,14 @@
           <small>{number(g.roots)}</small>
         </button>
         {#if open}
+          {#each [g.pairs.slice(0, g.sure), g.pairs.slice(g.sure)] as pairs, maybe (maybe)}{#if pairs.length}
+          {#if maybe}<h4>{t('relMaybe')}</h4>{/if}
           <div class="pairs">
-            {#each g.pairs as pair, n (n)}
+            {#each pairs as pair, n (n)}
               <div dir="auto">{#each pair as w, i (i)}{#if i}<i>~</i>{/if}<button onclick={(e) => onopen(w, e)} oncontextmenu={(e) => onopen(w, e)}>{w}</button>{/each}</div>
             {/each}
           </div>
+          {/if}{/each}
         {/if}
       </div>
     {/each}
@@ -117,6 +120,12 @@
     padding-left: 10px;
     color: var(--dim);
     font-size: 13px;
+  }
+  h4 {
+    margin: 2px 12px 0;
+    color: var(--dim);
+    font-size: 13px;
+    font-weight: 400;
   }
   .pairs {
     display: flex;

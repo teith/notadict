@@ -2,7 +2,7 @@
 //! dictionaries that have the word tell which of these can be opened and how they are written.
 
 use super::*;
-use super::{steps::claim, whole::{Page, Told}};
+use super::{steps::claim, verdicts, whole::{Page, Told}};
 use crate::{fold_marks, has_letter_marks, related::{syllables, web::{Alike, Near, SURE}}};
 
 /// Words that are [`SURE`] stand in the list. With so many of them there is enough to read.
@@ -68,7 +68,7 @@ impl Asked {
         own
     }
     /// The word that its article is about, as the webs have it. Folded words do not tell the marks that are letters in some scripts.
-    fn about(&self) -> String {
+    pub(super) fn about(&self) -> String {
         let own = self.shown.as_deref().filter(|w| self.keys[0] == self.keys[1] && (syllables::apart(&self.from) || has_letter_marks(w)));
         key(&self.from, own.unwrap_or_else(|| bare(&self.keys[1])))
     }
@@ -269,13 +269,16 @@ impl Engine {
             return list;
         }
         let marks = a.shown.as_ref().and_then(|w| twins::marks(w, &word.encode_utf16().collect::<Vec<_>>()));
-        let near: Vec<Near> = web.near(&word, marks, two, Some(three), LAST).unwrap_or_default();
+        let mut near: Vec<Near> = web.near(&word, marks, two, Some(three), LAST).unwrap_or_default();
+        let said = self.said_of(lang);
+        verdicts::heed(&said, &web, &word, &mut near);
+        let gone: HashSet<String> = verdicts::others(&said, &web, &word).into_iter().filter(|w| !w.1).map(|w| w.0).collect();
         let same: Vec<Alike> = web.same(&word, marks).unwrap_or_default();
         if near.is_empty() && same.is_empty() {
             return list;
         }
         let mut own: HashSet<String> = answers.iter().flat_map(|a| a.keys.iter().map(|k| self::key(&a.from, k)).chain([a.about()])).collect();
-        own.insert(word);
+        own.insert(word.clone());
         // A noun has nouns of its meaning.
         let large = answers.iter().find_map(|a| a.shown.as_ref()).is_some_and(|w| w.starts_with(char::is_uppercase));
         let there: Vec<&Asked> = answers.iter().filter(|a| a.open.is_some()).collect();
@@ -316,6 +319,10 @@ impl Engine {
         let alone = all.is_empty() && !rest.iter().take(MORE).any(|r| !own.contains(&r.word) && written(&there, &r.word, &r.ways, false).is_some());
         for (j, w) in family.into_iter().flat_map(|p| p.1).enumerate() {
             let k = key(&w);
+            // Nobody else would know it of a phrase.
+            if !gone.is_empty() && gone.contains(&verdicts::main_of(&web, &k)) {
+                continue;
+            }
             let i = match at.get(&k) {
                 Some(i) => *i,
                 None => {

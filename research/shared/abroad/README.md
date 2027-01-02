@@ -50,7 +50,7 @@ because the book does. Whether an article tells of origins or only translates in
 alike. Forms of one word (huis, huizen) are shown once, written as the dictionaries of that language write them, and what these know only as a form
 gives way to its word: таблица, though the page of table has таблице.
 
-2,086 words of 29 languages, 287 free dictionaries: 11,969 relatives, 96.2 % of the 5,775 that the lists know are right (98.4 % where a book names the word
+2,128 words of 29 languages, 287 free dictionaries: 12,033 relatives, 96.2 % of the 5,448 that the lists know are right (98.4 % where a book names the word
 and another translates it, 96.1 and 95.7 % where only one of the two is so). A third or more of the “strangers” are relatives whose origin the lists do
 not follow far enough (хмурый and chmura, tripod and trípode).
 
