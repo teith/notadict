@@ -445,7 +445,8 @@
     }, { passive: true });
     addEventListener('contextmenu', (e) => {
       const el = e.target;
-      if (!from || held || (el.closest && el.closest('input,select,textarea,audio,video'))) return;
+      // A second one comes when the finger has gone on and is lifted: that is the menu of the selected text.
+      if (!from || held || brief || (el.closest && el.closest('input,select,textarea,audio,video'))) return;
       const found = {}, say = apart(...from.at, found);
       if (!say) return;
       // The menu comes later, when text is selected indeed.
