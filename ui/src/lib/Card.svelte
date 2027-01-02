@@ -33,6 +33,8 @@
     | { type: 'open'; url: string }
     | { type: 'pictures'; id: string; word: string; urls: string[] }
     | { type: 'select'; text: string; clear: () => void }
+    /** A word is held, and the place where it is on the screen; without a word the finger went on to select. */
+    | { type: 'brief'; from: string; word?: string; place?: string; box?: { left: number; right: number; top: number; bottom: number }; done?: () => void }
     | { type: 'scroll'; top: number; center?: boolean }
     /** Two fingers have changed the size of its text, in percent. */
     | { type: 'scale'; id: string; value: number }
@@ -178,6 +180,9 @@
   $effect(() => {
     if (ready) send({ type: 'wordSwipe', way: wordSwipe, phrases: prefs.swipePhrase });
   });
+  $effect(() => {
+    if (ready) send({ type: 'brief', on: prefs.holdBrief && !prefs.holdTab });
+  });
   let searched = '';
   $effect(() => {
     if (!open) return void (searched && onmessage({ type: 'found', id, count: 0 }));
@@ -312,6 +317,16 @@
     }
     else if (m.type === 'select') {
       if (typeof m.text === 'string') onmessage({ type: 'select', text: m.text, clear: () => send({ type: 'unselect' }) });
+    }
+    else if (m.type === 'brief') {
+      if (typeof m.word !== 'string') return onmessage({ type: 'brief', from: id });
+      if (![m.left, m.right, m.top, m.bottom].every(Number.isFinite)) return;
+      const { left, top } = frame.getBoundingClientRect(), { turn } = m;
+      onmessage({
+        type: 'brief', from: id, word: m.word, place: typeof m.place === 'string' ? m.place : undefined,
+        box: { left: left + m.left, right: left + m.right, top: top + m.top, bottom: top + m.bottom },
+        done: () => send({ type: 'briefly', turn }),
+      });
     }
     else if (m.type === 'twice') {
       if (prefs.doubleTap && touched()) onmessage({ type: 'twice', id });

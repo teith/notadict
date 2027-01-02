@@ -195,6 +195,8 @@ const defaults = {
   eachTab: false,
   /** Holding a word in an article opens it in a new tab instead of selecting it. */
   holdTab: false,
+  /** Holding a word shows its short translation; the finger selects when it goes on from there. */
+  holdBrief: false,
   /** Whose text two fingers make larger or smaller: of the article under them, or of all; empty for nobody's. */
   pinch: 'one' as 'one' | 'all' | '',
   /** A swipe from a word, the way that closes the side panel, opens it in a new tab. Holding can select meanwhile. */

@@ -99,7 +99,8 @@ export const options: Option[] = [
   { part: 'panel', name: 'setRelated', about: 'setRelatedAbout', find: 'findRelated', when: () => panelOn() && prefs.panelTied, kind: 'view', view: RelatedGroups, block: true },
 
   { part: 'touch', head: 'headWord', name: 'setTap', about: 'setTapAbout', find: 'findTap', kind: 'toggle', key: 'tapWord' },
-  { part: 'touch', head: 'headWord', name: 'setHoldTab', about: () => (prefs.holdTab ? 'setHoldTabOn' : 'setHoldTabOff'), find: 'findHold', kind: 'toggle', key: 'holdTab' },
+  { part: 'touch', head: 'headWord', name: 'setHoldTab', about: () => (prefs.holdTab ? 'setHoldTabOn' : prefs.holdBrief ? 'setHoldTabBrief' : 'setHoldTabOff'), find: 'findHold', kind: 'toggle', key: 'holdTab' },
+  { part: 'touch', head: 'headWord', name: 'setHoldBrief', about: 'setHoldBriefAbout', find: 'findHold', when: () => !prefs.holdTab, kind: 'toggle', key: 'holdBrief' },
   { part: 'touch', head: 'headWord', name: 'setSwipeTab', about: 'setSwipeTabAbout', find: 'findSwipe', kind: 'toggle', key: 'swipeTab' },
   { part: 'touch', head: 'headWord', name: 'setSwipePhrase', about: 'setSwipePhraseAbout', find: 'findSwipe', when: () => prefs.swipeTab && !prefs.holdTab, kind: 'toggle', key: 'swipePhrase' },
   { part: 'touch', head: 'headGestures', name: 'setDouble', about: 'setDoubleAbout', find: 'findDouble', kind: 'toggle', key: 'doubleTap' },
