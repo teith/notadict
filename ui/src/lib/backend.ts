@@ -154,6 +154,19 @@ export interface Grade {
   pairs: [string, string][];
   sure: number;
 }
+/** What answers to what in words of one origin of two languages, and nothing for what one of them has lost there: 0 before the vowel of a root, 1 that
+    vowel, 2 after it. `usual`: this is just what one script has most often for a letter of the other one. */
+export interface Answer {
+  place: 0 | 1 | 2;
+  two: [string, string];
+  usual: boolean;
+  /** So many roots show it, of so many that have there what the first language has. */
+  roots: number;
+  of: number;
+  /** The first ones are surely of one origin, so many of them. */
+  pairs: [string, string][];
+  sure: number;
+}
 /** Words that belong together with a word, as several dictionaries have them. `langs`: how each language writes that word, and which others the
     reader has called akin to it, or parted from it. */
 export type All = Pick<Related, 'word' | 'groups'> & { langs: { lang: string; word: string | null; akin?: string[]; apart?: string[] }[]; left: number };
@@ -218,6 +231,9 @@ interface Methods {
   related_judge: [{ lang: string; word: string; other: string; akin: boolean | null }, null];
   /** How the roots of a language change between related words, by the web of that language. */
   related_grades: [{ lang: string } & Within, Grade[]];
+  /** The languages that one may be compared with, those with the most to say first. */
+  sound_langs: [{ lang: string } & Within, string[]];
+  related_sounds: [{ lang: string; other: string } & Within, Answer[]];
   /** Words that belong together with a word, as one dictionary has them. */
   related: [{ id: string; word: string }, Related];
   /** One step of the work that `related` needs to know what other articles say. `done` is of the stage, 1 when all.

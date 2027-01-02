@@ -1960,12 +1960,12 @@ impl Trees {
     }
     /// Those of the app: for the first look, for words that only a third one leads to, for the order, for another look with all that
     /// families have in common, two for what dictionaries state of origins, after that other look and after the ways through third
-    /// words, one for which word of a family another one is made of, one for what other languages say, and one for what the best known
-    /// words of two families do. Made by `teach.cpp` in the folders of `research/shared`.
-    pub fn own() -> &'static [Trees; 9] {
-        static OWN: OnceLock<[Trees; 9]> = OnceLock::new();
+    /// words, one for which word of a family another one is made of, one for what other languages say, one for what the best known words
+    /// of two families do, and one for two words of one meaning in two languages. Made by `teach.cpp` in the folders of `research/shared`.
+    pub fn own() -> &'static [Trees; 10] {
+        static OWN: OnceLock<[Trees; 10]> = OnceLock::new();
         OWN.get_or_init(|| {
-            [&include_bytes!("trees/1.z")[..], include_bytes!("trees/2.z"), include_bytes!("trees/3.z"), include_bytes!("trees/4.z"), include_bytes!("trees/5.z"), include_bytes!("trees/6.z"), include_bytes!("trees/7.z"), include_bytes!("trees/8.z"), include_bytes!("trees/9.z")].map(|file| {
+            [&include_bytes!("trees/1.z")[..], include_bytes!("trees/2.z"), include_bytes!("trees/3.z"), include_bytes!("trees/4.z"), include_bytes!("trees/5.z"), include_bytes!("trees/6.z"), include_bytes!("trees/7.z"), include_bytes!("trees/8.z"), include_bytes!("trees/9.z"), include_bytes!("trees/10.z")].map(|file| {
                 let mut text = String::new();
                 flate2::read::DeflateDecoder::new(file).read_to_string(&mut text).unwrap();
                 Trees::read(&text).unwrap()

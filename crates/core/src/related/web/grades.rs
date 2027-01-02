@@ -54,6 +54,19 @@ pub struct Grades {
     families: Vec<u32>,
     pairs: Vec<Pair>,
 }
+/// The best known words of a language that are no forms, the best first.
+pub struct Best(Vec<Known>);
+impl Best {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub fn letters(&self, i: usize) -> &[u16] {
+        &self.0[i].4
+    }
+}
 /// The places of two words, their root, and whether that is surely one.
 type Pair = ([usize; 2], Grade, bool);
 /// How well known a word is, the best first, its number, its family, and its letters.
@@ -77,6 +90,36 @@ impl Web {
         }
         all.sort_unstable();
         Some(all)
+    }
+    /// The best known words that are no forms, `most` of them.
+    pub fn best_words(&self, most: usize, threads: usize) -> Option<Best> {
+        let mut all = self.best(threads)?;
+        all.truncate(most);
+        Some(Best(all))
+    }
+    /// For each of some of these words, by their places: whether it is another one with more in front, "Haustür" for "Tür", and which ones are akin to it,
+    /// as far as `least`.
+    pub fn around(&self, best: &Best, of: &[usize], least: f32, threads: usize) -> Vec<(bool, Vec<usize>)> {
+        let place: HashMap<u32, usize> = best.0.iter().enumerate().map(|(i, k)| (k.2, i)).collect();
+        let number: HashMap<&[u16], u32> = best.0.iter().map(|k| (&k.4[..], k.2)).collect();
+        let mut blocks: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        of.iter().enumerate().for_each(|(n, i)| blocks.entry(best.0[*i].2 as usize / BLOCK).or_default().push(n));
+        let blocks: Vec<(usize, Vec<usize>)> = blocks.into_iter().collect();
+        let mut out = vec![(false, vec![]); of.len()];
+        for (n, own) in gather(share(threads, blocks.len(), 4, Vec::new, |found, b| {
+            let Some(data) = self.rows(blocks[b].0) else { return };
+            for n in &blocks[b].1 {
+                let word = &best.0[of[*n]];
+                let row: HashMap<u32, f32> = self.row(&data, word.2).unwrap_or_default().iter().map(|r| (r.word, r.likely)).collect();
+                let begun = (1..word.4.len().saturating_sub(1)).any(|cut| number.get(&word.4[cut..]).and_then(|w| row.get(w)).is_some_and(|p| *p >= PART));
+                let mut akin: Vec<usize> = row.iter().filter(|r| *r.1 >= least).filter_map(|r| place.get(r.0).copied()).collect();
+                akin.sort_unstable();
+                found.push((*n, (begun, akin)));
+            }
+        })) {
+            out[n] = own;
+        }
+        out
     }
     /// Which of the best known words have a root in common, and where it stands in them.
     pub fn grades(&self, threads: usize) -> Option<Grades> {
@@ -142,18 +185,23 @@ fn has_stress(c: u16) -> bool {
     char::from_u32(c as u32).is_some_and(|c| c.nfd().any(is_stress))
 }
 
+/// Words as the dictionaries write them, as far as marks tell one letter from another and not where the stress is. `marks`: of each word, if any dictionary
+/// has it.
+pub fn with_marks(words: &[Vec<u16>], marks: &[Option<Marks>]) -> Vec<Option<Vec<u16>>> {
+    // Whether such marks tell the stress and nothing else the words show themselves.
+    let many = marks.iter().flatten().map(|m| twins::letters_of(*m).filter(|c| has_stress(c.1)).count()).fold([0, 0], |n, many| [n[0] + (many > 0) as usize, n[1] + (many > 1) as usize]);
+    let stress = many[1] * STRESS <= many[0];
+    words.iter().zip(marks).map(|(word, m)| m.map(|m| {
+        let mut word = word.clone();
+        twins::letters_of(m).filter(|(at, _)| *at < word.len()).collect::<Vec<_>>().into_iter().for_each(|(at, c)| word[at] = if stress { without_stress(c) } else { c });
+        word
+    })).collect()
+}
 impl Grades {
     /// The changes, those of the most roots first. `marks`: which letters of each word have marks, if any dictionary has it. `is_ending`: whether that may
     /// stand behind a root, see [`Web::is_ending`].
     pub fn table(&self, is_ending: impl Fn(&[u16]) -> bool, marks: &[Option<Marks>]) -> Vec<Change> {
-        // Whether such marks tell the stress and nothing else the words show themselves.
-        let many = marks.iter().flatten().map(|m| twins::letters_of(*m).filter(|c| has_stress(c.1)).count()).fold([0, 0], |n, many| [n[0] + (many > 0) as usize, n[1] + (many > 1) as usize]);
-        let stress = many[1] * STRESS <= many[0];
-        let letters: Vec<Option<Vec<u16>>> = self.letters.iter().zip(marks).map(|(word, m)| m.map(|m| {
-            let mut word = word.clone();
-            twins::letters_of(m).filter(|(at, _)| *at < word.len()).collect::<Vec<_>>().into_iter().for_each(|(at, c)| word[at] = if stress { without_stress(c) } else { c });
-            word
-        })).collect();
+        let letters = with_marks(&self.letters, marks);
         // "ß" stands for two letters.
         let text = |w: &[u16]| { let mut sharp = false; String::from_utf16_lossy(&w.iter().copied().filter(|c| !std::mem::replace(&mut sharp, *c == 'ß' as u16)).collect::<Vec<_>>()) };
         // What is there in the one word and in the other one of each pair: the vowel, the consonants.

@@ -58,6 +58,10 @@ impl Letters {
         let all: Vec<u16> = word.encode_utf16().map(number).collect::<Option<_>>()?;
         (2..=LONG).contains(&all.len()).then_some(all)
     }
+    /// How many times oftener than by chance two letters go together, by the numbers that [`Letters::word`] gives them.
+    pub fn two(&self, a: u16, b: u16) -> f64 {
+        self.two[a as usize * self.lost.len() + b as usize]
+    }
     /// The logarithm of how many times likelier it is that two words are written like this if one has become both than if they have nothing to
     /// do with each other. All ways to lay one beside the other count: letters that go together, some that are lost, other endings.
     pub fn odds(&self, one: &str, other: &str) -> Option<f32> {

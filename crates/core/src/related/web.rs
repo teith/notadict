@@ -54,7 +54,7 @@ use std::{
 };
 
 mod grades;
-pub use grades::{Change, Grades};
+pub use grades::{with_marks, Best, Change, Grades};
 
 const MAGIC: &[u8; 8] = b"DICTWEBE";
 const HEAD: u64 = 68;

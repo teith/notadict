@@ -116,7 +116,7 @@ pub struct Laws {
     pieces: Pieces,
 }
 
-fn vowel(c: u16) -> bool {
+pub fn vowel(c: u16) -> bool {
     match c {
         // The scripts of India from Devanagari to Malayalam are laid out alike: vowels by themselves, and their signs behind a consonant.
         0x900..=0xd7f => matches!(c & 0x7f, 0x05..=0x14 | 0x3e..=0x4c | 0x55..=0x57 | 0x60..=0x63),

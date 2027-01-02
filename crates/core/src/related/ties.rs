@@ -46,6 +46,10 @@ pub fn key_of(bytes: impl Iterator<Item = u8>) -> u64 {
     h ^ (h >> 29)
 }
 
+/// As much of a key as [`Part::all`] tells.
+pub fn short(key: u64) -> u64 {
+    key >> (64 - TOP - REST)
+}
 /// The place among the shards, and what a pair begins with.
 fn cut(key: u64) -> (usize, u64) {
     ((key >> (64 - TOP)) as usize, (key << TOP) >> (64 - REST) << (NUMBER + NOTE))
@@ -217,7 +221,7 @@ impl Part {
         Ok(read_vec(&*self.src, at + from * 8, n * 8)?.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect())
     }
 
-    /// For experiments: all pairs in their order, by the 38 bits of the hash, the headword and the note.
+    /// All pairs in their order: as much of the key as [`short`] leaves, the headword, and the note.
     pub fn all(&self, mut f: impl FnMut(u64, u32, u16)) -> Result<()> {
         const MANY: u64 = 1 << 17;
         let starts = read_vec(&*self.src, HEAD, ((1u64 << self.bits) + 1) * 4)?;

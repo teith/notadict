@@ -289,6 +289,46 @@ fn main() {
                 println!("{}\t{}\t{}\t{}", if c["vowels"] == true { "vowel" } else { "consonant" }, text(&c["turn"]).join(" ~ "), c["roots"], pairs.join(", "));
             }
         }
+        // What answers to what in words of one origin of two languages, or which other languages have something to say.
+        ["sounds", dir, cache, lang, ..] => {
+            let engine = engine(dir, cache);
+            call(&engine, "refresh", Value::Null);
+            let since = std::time::Instant::now();
+            let all = match rest.get(4) {
+                Some(other) => call(&engine, "related_sounds", json!({ "lang": lang, "other": other })),
+                None => call(&engine, "sound_langs", json!({ "lang": lang })),
+            };
+            eprintln!("{:?}", since.elapsed());
+            let text = |v: &Value| v.as_str().unwrap_or("?").to_string();
+            for a in all.as_array().unwrap() {
+                let Some(place) = a["place"].as_u64() else { print!("{} ", text(a)); continue };
+                let two = |v: &Value| v.as_array().unwrap().iter().map(text).map(|t| if t.is_empty() { "–".into() } else { t }).collect::<Vec<_>>();
+                let pairs: Vec<String> = a["pairs"].as_array().unwrap().iter().map(|p| two(p).join("~")).collect();
+                println!("{}\t{}\t{}/{}\t{}\t{}\t{}", ["before", "vowel", "after"][place as usize], two(&a["two"]).join(" ~ "), a["roots"], a["of"], a["sure"], pairs.join(", "), if a["usual"] == true { "usual" } else { "" });
+            }
+        }
+        // Words of one meaning in two languages, for a judge, and what the trees get to know of them: of each two that are named, "de-en", or of each
+        // language and those `near` others that it has the most in common with. Every so many of them, if there are more than `most`.
+        ["sound-pairs", dir, cache, ..] => {
+            let engine = engine(dir, cache);
+            call(&engine, "refresh", Value::Null);
+            let number = |name: &str, other: usize| flag(name).and_then(|n| n.parse().ok()).unwrap_or(other);
+            let (most, near) = (number("--most", usize::MAX), number("--near", 6));
+            let langs = |of: &str| call(&engine, "sound_langs", json!({ "lang": of })).as_array().unwrap().iter().map(|l| l.as_str().unwrap().to_string()).collect::<Vec<_>>();
+            let named: std::collections::BTreeSet<(String, String)> = match &rest[3..] {
+                [] => langs("en").into_iter().chain(["en".to_string()]).flat_map(|a| langs(&a).into_iter().take(near).map(move |b| if a < b { (a.clone(), b) } else { (b, a.clone()) })).collect(),
+                named => named.iter().map(|two| two.split_once('-').unwrap()).map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+            };
+            for (a, b) in named {
+                let all = call(&engine, "sound_pairs", json!({ "lang": a, "other": b }));
+                let all = all.as_array().unwrap();
+                for p in all.iter().step_by(all.len().div_ceil(most).max(1)) {
+                    let numbers: Vec<String> = p[2].as_array().unwrap().iter().map(|x| ((x.as_f64().unwrap() * 1000.0).round() / 1000.0).to_string()).collect();
+                    println!("{a}\t{}\t{b}\t{}\t{}", p[0].as_str().unwrap(), p[1].as_str().unwrap(), numbers.join("\t"));
+                }
+                eprintln!("{a}-{b} {}", all.len());
+            }
+        }
         ["led", cache, pairs, out] => led(cache, pairs, out),
         ["times", cache, words] => {
             knobs(&flag);

@@ -48,7 +48,7 @@ const FOREIGN: f32 = 4.0;
 const OWN: f32 = 0.1;
 
 /// From here on two words of another language are akin, and below that they are not. So many languages are told.
-const AKIN: f32 = 0.8;
+pub(super) const AKIN: f32 = 0.8;
 const APART: f32 = 0.2;
 const BESIDE: usize = 4;
 /// A word that so many dictionaries have would have relatives if there were some.

@@ -1356,6 +1356,48 @@ fn changes_of_the_roots() {
     assert_eq!(of(&grades(json!({ "lang": "de" })))[0].2, 79);
 }
 
+/// What answers to what in words of one origin of two languages, as dictionaries between them have it, or such as lead from both to a third one.
+#[test]
+fn letters_that_answer_to_each_other() {
+    let same = "b bl br d dr f fl fr g gl gr h j k kl kn kr l m n r s sl st str w".split(' ').map(|a| [a, a]);
+    let ends = "acht aght eld ield ing inge ock ocke und ound erm erme irb irve olf olve ust oust att atte".split(' ').collect::<Vec<_>>();
+    let words: Vec<[String; 2]> = [["z", "t"], ["pf", "p"]].into_iter().chain(same).flat_map(|two| ends.chunks(2).map(move |end| [0, 1].map(|s| two[s].to_string() + end[s])).collect::<Vec<_>>()).collect();
+    // Each of two dictionaries has every word and one that is made of it.
+    let book = |n: usize, langs: [&str; 2], s: usize, by: &dyn Fn(usize) -> String| {
+        let all = words.iter().enumerate().map(|(i, two)| format!("{0}\n\t[m1]{1}[/m]\n\t[m1]{1}{2}[/m]\n{0}lich\n\t[m1]{1}ly[/m]\n\t[m1]{1}[/m]\n", two[s], by(i), ["ing", "er", "ness", "or"][n])).collect::<String>();
+        dsl(langs[0], langs[1], &all)
+    };
+    let [direct, third] = [0, 1].map(|_| Mem::default());
+    for n in 0..2 {
+        direct.put(&format!("de{n}.dsl"), book(n, ["German", "English"], 0, &|i| words[i][1].clone()).as_bytes()).unwrap();
+        direct.put(&format!("en{n}.dsl"), book(n + 2, ["English", "German"], 1, &|i| words[i][0].clone()).as_bytes()).unwrap();
+        // "llave" and "chiave" are both "ключ".
+        let russian = |i: usize| "кртлсмнвзд".chars().nth(i % 10).unwrap().to_string() + ["ало", "ена", "иво", "оша"][i / 10 % 4] + ["м", "т", "р", "ск", "ж", "нь", "ль"][i / 40];
+        third.put(&format!("de{n}.dsl"), book(n, ["German", "Russian"], 0, &russian).as_bytes()).unwrap();
+        third.put(&format!("en{n}.dsl"), book(n + 2, ["English", "Russian"], 1, &russian).as_bytes()).unwrap();
+    }
+    for files in [direct, third] {
+        let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+        prepared(&engine);
+        let sounds = |args: Value| engine.call("related_sounds", &args).unwrap();
+        assert_eq!(sounds(json!({ "lang": "de", "other": "en" })), json!([]));
+        woven(&engine);
+        assert_eq!(engine.call("sound_langs", &json!({ "lang": "de" })).unwrap(), json!(["en"]));
+        let all = sounds(json!({ "lang": "de", "other": "en" }));
+        // What is before the vowel, if most of the ten roots show it.
+        let before = |all: &Value| all.as_array().unwrap().iter().filter(|a| a["place"] == 0 && a["roots"].as_u64().unwrap() > 6).map(|a| format!("{}~{}", a["two"][0].as_str().unwrap(), a["two"][1].as_str().unwrap())).collect::<BTreeSet<_>>();
+        assert_eq!(before(&all), ["pf~p", "z~t"].map(String::from).into());
+        let z = all.as_array().unwrap().iter().find(|a| a["two"][0] == "z").unwrap();
+        assert!(z["pairs"].as_array().unwrap().contains(&json!(["zing", "tinge"])) && z["sure"].as_u64() <= z["roots"].as_u64() && z["of"] == z["roots"] && z["usual"] == false, "{z}");
+        // The other way round it is the same.
+        assert_eq!(before(&sounds(json!({ "lang": "en", "other": "de" }))), ["p~pf", "t~z"].map(String::from).into());
+        // Nothing out of dictionaries that are not asked, and nothing of a language without a web.
+        assert_eq!(sounds(json!({ "lang": "de", "other": "en", "dicts": ["none"] })), json!([]));
+        assert_eq!(sounds(json!({ "lang": "de", "other": "fr" })), json!([]));
+        assert_eq!(engine.call("sound_langs", &json!({ "lang": "de", "dicts": ["none"] })).unwrap(), json!([]));
+    }
+}
+
 /// A language that there is too little memory for keeps no other one from its web, and gets its own as soon as there is more.
 #[test]
 fn webs_within_the_memory() {
