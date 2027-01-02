@@ -261,9 +261,9 @@
       await fill(p);
     }
   }
-  /** The tabs on both sides of the one being read: a swipe leads there at once. */
+  /** The tabs on both sides of the one being read: a swipe leads there at once. Phones with little memory are busy enough. */
   $effect(() => {
-    if (!tabSwipes || !reading || ROOM < 4) return;
+    if (!tabSwipes || !reading || ROOM < 8) return;
     const id = tab, i = tabs.findIndex((x) => x.id === id);
     const near = [tabs[i + 1], tabs[i - 1]].filter(Boolean);
     const wait = setTimeout(() => void prepare(near, () => tab === id && screen.at === 'word' && !peek), 1200);

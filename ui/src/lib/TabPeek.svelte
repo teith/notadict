@@ -86,19 +86,24 @@
       return void (over = window.setTimeout(ondone, 180));
     }
     if (prefs.tickPower) backend.tick(prefs.tickPower);
-    onpick(tabs[to]);
-    // The other article comes in from where the finger has pulled it.
-    drag(-way * 48);
-    requestAnimationFrame(() => requestAnimationFrame(() => drag(0, 180)));
+    const chosen = tabs[to];
+    // Not from inside an effect of this component: what Svelte makes there, the page of a word too, dies with it.
+    requestAnimationFrame(() => {
+      onpick(chosen);
+      // The other article comes in from where the finger has pulled it.
+      drag(-way * 48);
+      requestAnimationFrame(() => requestAnimationFrame(() => drag(0, 180)));
+    });
     over = window.setTimeout(ondone, 260);
   }
   function run(now: number) {
     // A late frame may tell a time from before the touch; counted backwards, tabs would jump the wrong way.
-    const past = before ? Math.max(0, Math.min(50, now - before)) : 0;
+    const late = before ? Math.max(0, now - before) : 0, past = Math.min(50, late);
     before = now;
-    if (!seeks && past) {
-      age += past;
-      slow = Math.abs(swipe.x - lastX) < SLOWLY * past ? slow + past : 0;
+    if (!seeks && late) {
+      // By the clock: a busy phone draws few frames.
+      age += late;
+      slow = Math.abs(swipe.x - lastX) < SLOWLY * late ? slow + late : 0;
       lastX = swipe.x;
       if (slow > MOMENT || age > LONG) {
         seeks = true;
@@ -139,13 +144,14 @@
   });
   onMount(() => {
     put();
+    if (article && !prefs.reader) article.style.willChange = 'transform';
     frame = requestAnimationFrame(run);
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(resting);
       // The next swipe may have begun.
       clearTimeout(over);
-      if (article) article.style.transition = article.style.transform = '';
+      if (article) article.style.transition = article.style.transform = article.style.willChange = '';
     };
   });
 </script>
