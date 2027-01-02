@@ -8,7 +8,7 @@ use jni::{
     JNIEnv, JavaVM, NativeMethod,
 };
 use std::{
-    ffi::c_void,
+    ffi::{c_char, c_int, c_void},
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{Barrier, Condvar, Mutex, OnceLock},
 };
@@ -18,6 +18,24 @@ use tauri::wry::prelude::{
 };
 
 pub static ENGINE: OnceLock<Arc<Engine>> = OnceLock::new();
+
+/// The system gets back what the program has let go of. Else it counts as taken until the program wants it again, and whoever asks
+/// how much memory is free hears that there is little.
+pub fn give_back() {
+    unsafe extern "C" {
+        fn dlsym(of: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+    /// All libraries that are there, see dlfcn.h.
+    const ANY: *mut c_void = if cfg!(target_pointer_width = "64") { 0 } else { 0xffff_ffff_usize } as *mut c_void;
+    /// See malloc.h.
+    const M_PURGE: c_int = -101;
+    // Android 8 is the first one that has it, and 9 the first one that knows this option, so it cannot be linked.
+    let found = unsafe { dlsym(ANY, c"mallopt".as_ptr()) };
+    if !found.is_null() {
+        let mallopt = unsafe { std::mem::transmute::<*mut c_void, extern "C" fn(c_int, c_int) -> c_int>(found) };
+        mallopt(M_PURGE, 0);
+    }
+}
 
 /// Activities with this number need no page, they have got that of a closed one, see Spare.kt.
 pub const GUEST: jint = jint::MAX;

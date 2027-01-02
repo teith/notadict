@@ -1,10 +1,11 @@
 <script lang="ts">
   // What dictionaries are prepared for besides looking words up: two things that do not depend on
-  // each other, each with a switch of its own and with what has become of it.
+  // each other, and what all of them know together, each with a switch of its own and with what has become of it.
   import { backend, type Dict, type Room } from './backend';
   import { number, problem, size, t } from './i18n';
+  import { languageName } from './lang';
   import { cannot, clear, failed, learnRead, now, over, read, roomOf, wanted, wish, type Kind } from './prepare.svelte.ts';
-  import { prefs, tiedOn } from './settings.svelte.ts';
+  import { prefs, tiedOn, webOn } from './settings.svelte.ts';
 
   let { dicts, onsay }: { dicts: Dict[]; onsay: (text: string) => void } = $props();
 
@@ -18,7 +19,7 @@
 
   /** What the files take. It grows with each dictionary that gets ready. */
   let room = $state.raw<Room>();
-  let grows = $derived(`${known} ${read.size} ${dicts.filter((d) => d.texts).length}`);
+  let grows = $derived(`${known} ${read.size} ${dicts.filter((d) => d.texts).length} ${over.web}`);
   $effect(() => {
     void grows;
     let gone = false;
@@ -27,7 +28,7 @@
   });
   let clearing = $state<Kind>();
   async function empty(kind: Kind, name: string) {
-    if (!confirm(t('prepClearAsk', name))) return;
+    if (!confirm(t(kind === 'web' ? 'prepClearWeb' : 'prepClearAsk', name))) return;
     clearing = kind;
     try {
       room = await clear(kind);
@@ -44,6 +45,7 @@
     const about = left.length || !some.length ? t('prepTextsAbout', roomOf(left)) : t(some.every((d) => d.texts) ? 'prepAll' : 'prepFailed');
     return [
       row('related', t('prepRelated'), t('prepRelatedAbout'), tiedOn(), ready, (d) => read.has(d.id), over.related),
+      ...(tiedOn() && prefs.panelAllTied ? [web()] : []),
       row('texts', t('prepTexts'), about, prefs.textsAhead, some, (d) => d.texts, !left.length),
     ];
   });
@@ -51,6 +53,14 @@
     wish(kind, on);
     // It takes long, so it will be left alone with it.
     if (on) backend.askToTell?.();
+  }
+  /** It is of all dictionaries, and comes after them. */
+  function web() {
+    const on = webOn(), part = now.kind === 'web' ? now.part : undefined;
+    const line = part !== undefined ? t('prepNow', `${Math.round(part * 100)}%${now.id ? `: ${languageName(now.id)}` : ''}`)
+      : !on ? t('prepWebAbout') : over.web ? t('prepAll') : t(over.later ? 'prepLater' : 'prepWaits');
+    const short = on && over.web && over.short.length ? [t('prepShort', over.short.map(languageName).join(', '))] : [];
+    return { kind: 'web' as Kind, name: t('prepWeb'), on, part, lines: [line, ...short] };
   }
   /** `over`: nothing more will come. */
   function row(kind: Kind, name: string, about: string, on: boolean, all: Dict[], has: (d: Dict) => boolean, over: boolean) {

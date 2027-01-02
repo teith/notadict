@@ -124,12 +124,18 @@ const defaults = {
   /** Each of the two lists is that of all dictionaries that have the word, not of one. */
   panelAllWords: true,
   panelAllTied: true,
+  /** The list of related words of all dictionaries is made of what they know together. */
+  tiedWeb: false,
   /** A word of such a list first shows the dictionaries that have it. */
   panelAsk: false,
   /** Groups of related words that are open in it. */
   panelOpened: [] as string[],
   /** Kinds of related words that are not shown. */
   relatedOff: [] as string[],
+  /** That list tells of each word why it is there. */
+  relatedWhy: false,
+  /** Words of one root stand there below those that they are made of. */
+  relatedTree: false,
   /** There is a side panel, and it has a list of related words. */
   panel: true,
   panelTied: true,
@@ -248,6 +254,8 @@ if ((kept.version ?? 0) < 10) delete kept.updates;
 export const prefs: Prefs & { version: number } = $state({ ...defaults, theme: load('theme', ''), ...kept, version: VERSION });
 /** Whether all dictionaries are to be read for related words. */
 export const tiedOn = () => tiedMay() && prefs.tiedUsed;
+/** Whether what all dictionaries know together is wanted. */
+export const webOn = () => prefs.tiedWeb && prefs.panelAllTied && tiedOn();
 /** A side panel that the reader has turned off stays so. */
 export function setTied(on: boolean) {
   if (on) prefs.tiedUsed = true;

@@ -93,6 +93,8 @@ pub trait Store: Send + Sync {
     fn free(&self) -> Option<u64> {
         None
     }
+    /// Memory that was freed goes back to the system, which `free` does not see otherwise.
+    fn give_back(&self) {}
     /// Asked for only when `free` tells of too little.
     fn scratch(&self) -> std::io::Result<Arc<dyn Scratch>> {
         Err(std::io::ErrorKind::Unsupported.into())
@@ -318,6 +320,9 @@ struct Settings {
     /// Names given by the user instead of those the dictionaries have.
     #[serde(default)]
     names: HashMap<String, String>,
+    /// Words that the reader calls akin, or not akin.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    akin: Vec<related::Verdict>,
 }
 
 /// A Hunspell dictionary among the user's files, read when first needed.
@@ -496,12 +501,13 @@ const AWAY: &str = "away.json";
 const AWAY_FOR: u64 = 30 * 24 * 60 * 60;
 
 /// What a file of a dictionary is for, by the end of its name: "words", without which it cannot be used, or one of the
-/// two things that are prepared apart. None for the small rest.
+/// things that are prepared apart. None for the small rest.
 fn purpose(kind: &str) -> Option<&'static str> {
     match kind.trim_end_matches(|c: char| c.is_ascii_digit()) {
         "words" | "inner" | "files" => Some("words"),
-        "kin" | "ties" | "tiesat" | "tries" => Some("related"),
+        "kin" | "ties" | "tiesat" | "lone" | "tries" => Some("related"),
         "texts" | "text" | "list" => Some("texts"),
+        "from" | "signs" | "langs" => Some("web"),
         _ => None,
     }
 }
@@ -596,9 +602,27 @@ impl Engine {
             "headwords" => self.headwords(s("id"), s("filter"), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
             "neighbours" => self.neighbours(s("id"), args["word"].as_str(), args["from"].as_u64().unwrap_or(0) as u32, args["limit"].as_u64().unwrap_or(200) as usize),
             "leaf" => self.leaf(args),
-            "related_all" => self.related_all(&args["of"]),
+            "related_all" => self.related_all(&args["of"], &self.among(args), args["web"] == true, args["reads"].as_str().unwrap_or("")),
+            "related_why" => self.related_why(&args["of"], &self.among(args), &args["words"], args["meaning"] == true),
+            "related_two" => self.related_two(&args["of"], &args["with"], &self.among(args), args["typed"].as_str()),
+            "related_beside" => self.related_beside(&args["of"], &args["with"], s("lang")),
+            "related_abroad" => self.related_abroad(&args["of"], &self.among(args)),
+            "related_nest" => self.related_nest(s("lang"), &args["words"]),
+            "related_grades" => self.related_grades(s("lang"), &self.among(args)),
+            "related_sounds" => self.related_sounds(s("lang"), s("other"), &self.among(args)),
+            "sound_langs" => self.sound_langs(s("lang"), &self.among(args)),
+            "related_judge" => self.related_judge(s("lang"), s("word"), s("other"), args["akin"].as_bool()),
             "related" => self.related(s("id"), s("word")),
             "related_ready" => Ok(self.related_ready()),
+            // For experiments.
+            "dump" => self.dump(s("id"), s("path")),
+            "dump_texts" => self.dump_texts(s("id"), s("path")),
+            "web" => self.web(args),
+            "elsewhere" => self.elsewhere(args),
+            "sound_pairs" => self.sound_pairs([s("lang"), s("other")]),
+            "translations" => self.translations(s("path"), args["most"].as_u64().unwrap_or(200_000) as usize, args["threads"].as_u64().unwrap_or(4) as usize),
+            "weave" => self.weave_step(args["again"] == true),
+            "said" => Ok(json!(related::SAID.lock().unwrap().replace(vec![]))),
             "relate" if args["keep"] == true => self.relate_later(),
             "relate" if args["id"].is_null() => self.relate_next(),
             "relate" => self.relate(s("id")),
@@ -820,13 +844,20 @@ impl Engine {
 
     /// How many bytes the files for each purpose take.
     fn room(&self) -> Value {
-        ["words", "related", "texts"].iter().map(|kind| (kind.to_string(), json!(self.files_for(kind).map(|name| self.store.size(&name)).sum::<u64>()))).collect()
+        let mut room: Value = ["words", "related", "texts"].iter().map(|kind| (kind.to_string(), json!(self.files_for(kind).map(|name| self.store.size(&name)).sum::<u64>()))).collect();
+        room["web"] = json!(self.web_room());
+        room
     }
 
     /// Deletes for all dictionaries what was prepared apart, and answers what is left as `room` does.
     fn clear(&self, kind: &str) -> Result<Value> {
         match kind {
-            "related" => self.clear_related(),
+            // What all of them know together is made of it.
+            "related" => {
+                self.clear_related();
+                self.clear_web();
+            }
+            "web" => self.clear_web(),
             "texts" => self.clear_texts(),
             _ => return bad("nothing else can be cleared"),
         }
@@ -1098,9 +1129,9 @@ impl Engine {
     fn chosen(&self, args: &Value) -> Dicts {
         let mut all = self.active();
         if let Some(ids) = args["dicts"].as_array() {
-            let place = |d: &(Info, Arc<Live>)| ids.iter().position(|id| *id == *d.0.id);
-            all.retain(|d| place(d).is_some());
-            all.sort_by_key(place);
+            let place: HashMap<&str, usize> = ids.iter().filter_map(Value::as_str).zip(0..).collect();
+            all.retain(|d| place.contains_key(&d.0.id[..]));
+            all.sort_by_key(|d| place[&d.0.id[..]]);
         }
         // The one whose list the word comes from, also when it is off or not among the others.
         if let Some(first) = args["first"].as_str().and_then(|id| self.live(id).ok()) {
@@ -1108,6 +1139,11 @@ impl Engine {
             all.insert(0, first);
         }
         all
+    }
+
+    /// The ids of these.
+    fn among(&self, args: &Value) -> HashSet<String> {
+        self.chosen(args).into_iter().map(|d| d.0.id).collect()
     }
 
     /// Hunspell dictionaries and how many words each has: none when it cannot be read.

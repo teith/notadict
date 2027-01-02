@@ -11,7 +11,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 
 /// Shorter words have too many chance neighbours.
 pub const SHORT: usize = 3;
-const LONG: usize = 40;
+pub(super) const LONG: usize = 40;
 /// Endings and beginnings longer than this say nothing about word formation.
 const END: usize = 7;
 
@@ -31,16 +31,39 @@ impl Hasher for Plain {
         self.0 = n;
     }
 }
-type Map<V> = HashMap<u64, V, BuildHasherDefault<Plain>>;
+pub(super) type Map<V> = HashMap<u64, V, BuildHasherDefault<Plain>>;
 
-const BASE: u64 = 0x9e37_79b9_7f4a_7c15;
-fn mix(h: u64) -> u64 {
+/// For keys of some letters.
+#[derive(Default)]
+pub struct Quick(u64);
+impl Hasher for Quick {
+    fn finish(&self) -> u64 {
+        mix(self.0)
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes.chunks(8) {
+            let mut n = [0; 8];
+            n[..b.len()].copy_from_slice(b);
+            self.write_u64(u64::from_le_bytes(n));
+        }
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(29) ^ n).wrapping_mul(BASE);
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.write_u64(n as u64);
+    }
+}
+pub(super) type Texts<K, V> = HashMap<K, V, BuildHasherDefault<Quick>>;
+
+pub(super) const BASE: u64 = 0x9e37_79b9_7f4a_7c15;
+pub(super) fn mix(h: u64) -> u64 {
     let h = (h ^ (h >> 32)).wrapping_mul(0xd6e8_feb8_6659_fd93);
     h ^ (h >> 29)
 }
 /// The first letter weighs least, so all beginnings and all ends of a word
 /// are counted in one pass.
-fn sum(word: &[u16]) -> u64 {
+pub(super) fn sum(word: &[u16]) -> u64 {
     word.iter().rev().fold(0, |h, c| h.wrapping_mul(BASE).wrapping_add(*c as u64 + 1))
 }
 fn key(kind: u64, a: u64, b: u64) -> u64 {
@@ -52,7 +75,7 @@ fn key(kind: u64, a: u64, b: u64) -> u64 {
 pub fn letters(fold: &str) -> Option<Vec<u16>> {
     let mut o = Vec::with_capacity(fold.len());
     for c in fold.chars() {
-        if !c.is_alphabetic() || c as u32 > 0xffff || o.len() == LONG {
+        if !(c.is_alphabetic() || crate::is_letter_mark(c)) || c as u32 > 0xffff || o.len() == LONG {
             return None;
         }
         o.push(c as u16);
@@ -68,8 +91,8 @@ pub fn common(a: &[u16], b: &[u16]) -> usize {
 /// The single headwords of a dictionary in their order.
 #[derive(Default)]
 pub struct Words {
-    text: Vec<u16>,
-    at: Vec<u32>,
+    pub(super) text: Vec<u16>,
+    pub(super) at: Vec<u32>,
 }
 impl Words {
     /// Answers whether the word is not the one before it once more.
@@ -81,6 +104,12 @@ impl Words {
         self.text.extend_from_slice(word);
         true
     }
+    /// The words of another list behind these.
+    pub fn append(&mut self, more: &Words) {
+        let before = self.text.len() as u32;
+        self.at.extend(more.at.iter().map(|x| before + x));
+        self.text.extend_from_slice(&more.text);
+    }
     pub fn len(&self) -> usize {
         self.at.len()
     }
@@ -90,6 +119,15 @@ impl Words {
     pub fn get(&self, i: usize) -> &[u16] {
         let to = self.at.get(i + 1).map_or(self.text.len(), |x| *x as usize);
         &self.text[self.at[i] as usize..to]
+    }
+    /// The number of a word.
+    pub fn find(&self, word: &[u16]) -> Option<usize> {
+        let (mut from, mut to) = (0, self.len());
+        while from < to {
+            let mid = (from + to) / 2;
+            if self.get(mid) < word { from = mid + 1 } else { to = mid }
+        }
+        (from < self.len() && self.get(from) == word).then_some(from)
     }
 }
 
@@ -164,27 +202,45 @@ fn log(x: f32) -> f32 {
 #[derive(Default)]
 pub struct Rules {
     /// Pairs of endings after a beginning.
-    ends: Vec<u64>,
+    ends: Sorted,
     /// Beginnings that may be put before a word or taken away.
-    starts: Vec<u64>,
+    starts: Sorted,
     /// How likely a letter is after two others, from the beginning of words and from their end.
-    letters: Vec<u64>,
+    letters: Sorted,
     /// Letters that join two words into one, as "s" and "en" in German.
-    joints: Vec<Vec<u16>>,
+    pub(super) joints: Vec<Vec<u16>>,
     /// Which part of the longer words are two other words, as a logarithm: a third in German, one in fifty in French.
-    compounds: f32,
+    pub(super) compounds: f32,
     /// How many words there are.
     size: u32,
 }
 const LOW: u64 = 0xffff;
-fn table(rows: impl Iterator<Item = (u64, [u8; 2])>) -> Vec<u64> {
+/// Hashes in their order, and where those with the same first bits begin: some four each.
+#[derive(Default)]
+struct Sorted {
+    all: Vec<u64>,
+    first: Vec<u32>,
+    shift: u32,
+}
+impl Sorted {
+    /// `all`: in their order.
+    fn new(all: Vec<u64>) -> Sorted {
+        let bits = all.len().max(8).ilog2() - 2;
+        let mut first = vec![0; (1 << bits) + 1];
+        all.iter().for_each(|x| first[(x >> (64 - bits)) as usize + 1] += 1);
+        (0..1 << bits).for_each(|i| first[i + 1] += first[i]);
+        Sorted { all, first, shift: 64 - bits }
+    }
+    fn get(&self, key: u64) -> Option<[u8; 2]> {
+        let at = (key >> self.shift) as usize;
+        let some = &self.all[*self.first.get(at)? as usize..self.first[at + 1] as usize];
+        some.iter().find(|x| **x & !LOW == key & !LOW).map(|x| (*x as u16).to_le_bytes())
+    }
+}
+fn table(rows: impl Iterator<Item = (u64, [u8; 2])>) -> Sorted {
     let mut out: Vec<u64> = rows.map(|(k, v)| k & !LOW | u16::from_le_bytes(v) as u64).collect();
     out.sort_unstable();
-    out
-}
-fn find(table: &[u64], key: u64) -> Option<[u8; 2]> {
-    let i = table.partition_point(|x| *x < key & !LOW);
-    table.get(i).filter(|x| **x & !LOW == key & !LOW).map(|x| (*x as u16).to_le_bytes())
+    Sorted::new(out)
 }
 /// Logarithms take a byte in a file.
 fn small(x: f32) -> u8 {
@@ -238,7 +294,7 @@ pub struct Learner {
     compounds: (u32, u32),
 }
 /// Both parts of a compound are at least so long.
-const PART: usize = 4;
+pub(super) const PART: usize = 4;
 /// Words that are compared with their neighbours, in stretches of the list.
 const STRETCH: usize = 1024;
 const STRETCHES: usize = 40;
@@ -420,7 +476,7 @@ fn backwards(words: &Words) -> Vec<u32> {
 
 impl Rules {
     pub fn end(&self, stem: usize, a: &[u16], b: &[u16]) -> Seen {
-        Self::seen(find(&self.ends, turn(stem, mix(sum(a)), mix(sum(b)))))
+        Self::seen(self.ends.get(turn(stem, mix(sum(a)), mix(sum(b)))))
     }
     /// How often two words took turns as these do, and among how many words.
     pub fn turns(&self, a: &[u16], b: &[u16]) -> (f32, f32) {
@@ -430,7 +486,7 @@ impl Rules {
     }
     /// `start` before words of some length.
     pub fn start(&self, start: &[u16], rest: usize) -> Seen {
-        Self::seen(find(&self.starts, key(level(rest) as u64 + 1, mix(sum(start)), 0)))
+        Self::seen(self.starts.get(key(level(rest) as u64 + 1, mix(sum(start)), 0)))
     }
     /// How many words would begin (or end) with these letters by chance, as a logarithm.
     pub fn crowd(&self, part: &[u16], back: bool) -> f32 {
@@ -438,10 +494,21 @@ impl Rules {
         let mut sum = (self.size as f32).ln();
         for i in 0..part.len() {
             let c = if back { part[part.len() - 1 - i] } else { part[i] };
-            sum -= find(&self.letters, three(back, two[0], two[1], c)).map_or(8.0, |x| x[0] as f32 / 20.0);
+            sum -= self.letters.get(three(back, two[0], two[1], c)).map_or(8.0, |x| x[0] as f32 / 20.0);
             two = [two[1], c];
         }
         sum
+    }
+    /// [`Self::crowd`] of all beginnings of a word at once, or of all its ends.
+    pub(super) fn crowds(&self, word: &[u16], back: bool) -> [f32; LONG + 1] {
+        let mut out = [(self.size as f32).ln(); LONG + 1];
+        let mut two = [0u16; 2];
+        for i in 0..word.len().min(LONG) {
+            let c = if back { word[word.len() - 1 - i] } else { word[i] };
+            out[i + 1] = out[i] - self.letters.get(three(back, two[0], two[1], c)).map_or(8.0, |x| x[0] as f32 / 20.0);
+            two = [two[1], c];
+        }
+        out
     }
     fn seen(x: Option<[u8; 2]>) -> Seen {
         x.map_or(NEVER, |x| Seen { times: large(x[0]), chance: large(x[1]) })
@@ -456,7 +523,7 @@ impl Rules {
             out.push(j.len() as u8);
             j.iter().for_each(|c| out.extend(c.to_le_bytes()));
         }
-        for t in [&self.ends, &self.starts, &self.letters] {
+        for t in [&self.ends.all, &self.starts.all, &self.letters.all] {
             out.extend((t.len() as u32).to_le_bytes());
             t.iter().for_each(|x| out.extend(x.to_le_bytes()));
         }
@@ -481,7 +548,7 @@ impl Rules {
             let n = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
             *t = take(n.checked_mul(8)?)?.chunks(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect();
         }
-        let [ends, starts, letters] = tables;
+        let [ends, starts, letters] = tables.map(Sorted::new);
         Some(Rules { ends, starts, letters, joints, compounds, size })
     }
 }
@@ -527,7 +594,7 @@ pub struct Kin {
 /// `part`: the length of the rest when it is a word itself, and how usual the
 /// other word is beside it.
 #[allow(clippy::too_many_arguments)]
-fn grown(p: usize, rest: usize, seen: Seen, part: Option<(usize, Seen)>, k: usize, crowd: f32, w: &[f32; 16]) -> f32 {
+pub(super) fn grown(p: usize, rest: usize, seen: Seen, part: Option<(usize, Seen)>, k: usize, crowd: f32, w: &[f32; 16]) -> f32 {
     let mut z = w[0] + w[1] * p.min(8) as f32 + w[4] * rest.min(8) as f32 + w[6] * seen.times + w[7] * seen.chance;
     z += [w[2], w[3]].get(p.wrapping_sub(SHORT)).copied().unwrap_or(0.0);
     z += w[14] * (k.max(1) as f32).ln() + w[15] * crowd.clamp(-3.0, 12.0);
@@ -539,9 +606,9 @@ fn grown(p: usize, rest: usize, seen: Seen, part: Option<(usize, Seen)>, k: usiz
     }
     z
 }
-const AFTER: [f32; 16] = [1.598, -0.078, -0.690, -0.777, -0.034, -0.316, 0.630, -0.298, 0.818, 1.099, 1.280, -0.857, -0.146, 0.040, -0.168, -0.344];
-const BEFORE: [f32; 16] = [1.859, -0.454, -1.037, -0.807, 0.069, -0.405, 0.510, -0.167, 1.322, 1.746, 1.829, -0.629, 0.620, -0.587, -0.098, -0.420];
-fn turned(n: usize, m: usize, p: usize, seen: Seen, k: usize, stem: bool, crowd: f32) -> f32 {
+pub(super) const AFTER: [f32; 16] = [1.598, -0.078, -0.690, -0.777, -0.034, -0.316, 0.630, -0.298, 0.818, 1.099, 1.280, -0.857, -0.146, 0.040, -0.168, -0.344];
+pub(super) const BEFORE: [f32; 16] = [1.859, -0.454, -1.037, -0.807, 0.069, -0.405, 0.510, -0.167, 1.322, 1.746, 1.829, -0.629, 0.620, -0.587, -0.098, -0.420];
+pub(super) fn turned(n: usize, m: usize, p: usize, seen: Seen, k: usize, stem: bool, crowd: f32) -> f32 {
     let w = &TURN;
     let share = 2.0 * p as f32 / (n + m) as f32;
     w[0] + w[1] * p.min(8) as f32
@@ -561,7 +628,7 @@ const TURN: [f32; 12] = [5.824, 0.051, -0.860, -0.169, -5.837, 0.544, -0.080, -0
 /// letters that are both words are hardly ever a chance where the language
 /// makes compounds, unless the word comes apart in another place too ("hard-shell"
 /// has no "hell" in it), and a word of three letters begins others by chance.
-fn weighed(z: f32, p: usize, part: usize, after: bool, compounds: f32, elsewhere: impl Fn() -> bool) -> f32 {
+pub(super) fn weighed(z: f32, p: usize, part: usize, after: bool, compounds: f32, elsewhere: impl Fn() -> bool) -> f32 {
     z + match (p, part) {
         (PART.., PART..) if elsewhere() => 0.0,
         (PART.., PART..) => (1.6 + 0.5 * compounds).clamp(0.0, 1.2) + (1.9 * (compounds + 2.1)).clamp(0.0, 1.6),
@@ -679,7 +746,7 @@ pub fn direct(rules: &Rules, list: &dyn Headwords, w: &[u16], least: f32) -> Vec
 }
 
 /// Letters of alphabets, not rules of languages. Folded words have no marks.
-fn is_vowel(c: u16) -> bool {
+pub(super) fn is_vowel(c: u16) -> bool {
     char::from_u32(c as u32).is_some_and(|c| "aeiouyаеиоуыэюяіїєαεηιουω".contains(c))
 }
 

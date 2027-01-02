@@ -3,8 +3,8 @@
 use dict_core::{Engine, Error, Look, ReadAt, Result, Source, Store, Vfs};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
-    sync::{atomic::{AtomicBool, Ordering::Relaxed}, Arc, Mutex},
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::{atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, Arc, Mutex},
 };
 
 /// Files and caches in memory.
@@ -390,6 +390,10 @@ fn a_card_that_goes_and_comes_back() {
 
 /// Words, their articles in HTML and their forms.
 fn stardict(name: &str, words: &[(String, String, Vec<&str>)]) -> Book {
+    let files = stardict_files(name, words);
+    Book::of_files(&files.iter().map(|f| (f.0, &f.1[..])).collect::<Vec<_>>())
+}
+fn stardict_files(name: &str, words: &[(String, String, Vec<&str>)]) -> Vec<(&'static str, Vec<u8>)> {
     let (mut idx, mut dict, mut syn) = (Vec::new(), Vec::new(), Vec::new());
     for (n, (word, text, forms)) in words.iter().enumerate() {
         let line = |file: &mut Vec<u8>, word: &str, numbers: &[usize]| {
@@ -403,8 +407,9 @@ fn stardict(name: &str, words: &[(String, String, Vec<&str>)]) -> Book {
     // A file that was not copied to its end.
     dict.truncate(dict.len() - if name.starts_with("Cut") { 5 } else { 0 });
     let ifo = format!("StarDict's dict ifo file\nversion=2.4.2\nbookname={name}\nsametypesequence=h\n");
-    let files: [(&str, &[u8]); 4] = [("d.ifo", ifo.as_bytes()), ("d.idx", &idx), ("d.dict", &dict), ("d.syn", &syn)];
-    Book::of_files(&files[..if syn.is_empty() { 3 } else { 4 }])
+    let mut files = vec![("d.ifo", ifo.into_bytes()), ("d.idx", idx), ("d.dict", dict), ("d.syn", syn)];
+    files.retain(|f| !f.1.is_empty());
+    files
 }
 
 /// An article that cannot be read takes nothing from the others.
@@ -1150,4 +1155,878 @@ fn cards() {
     assert_eq!(card(&b, "retrieve"), some("", "to find and bring back something", false));
     let strict = b.engine.call("card", &json!({ "word": "retrieve", "strict": true })).unwrap();
     assert_eq!(strict["text"], "to find and bring back something");
+}
+
+/// All dictionaries together: the webs are made in steps after everything else, only once, and what they add can be opened.
+#[test]
+fn one_web_of_all_dictionaries() {
+    let roots: Vec<String> = "bl br fl gr kl kr pf schl schn schr st str tr w z".split(' ').flat_map(|a| ["acht", "eld", "ing", "ock", "und", "ehr"].map(|b| format!("{a}{b}"))).collect();
+    let book = |n: usize, more: &str| {
+        let mut all = String::new();
+        for (i, root) in roots.iter().enumerate() {
+            for (j, start) in ["", "be", "ver", "aus"].iter().enumerate() {
+                all += &format!("{start}{root}en\n\t[m1]1) [trn]meaning{i}x{j}[/trn][/m]\n\t[m1]2) [trn]other{i}[/trn][/m]\n");
+            }
+            all += &format!("{root}ung\n\t[m1][trn]other{i}[/trn], [trn]thing{i}n{n}[/trn][/m]\n");
+        }
+        dsl("German", "English", &(all + more))
+    };
+    let files = Mem::default();
+    files.put("a.dsl", book(0, "").as_bytes()).unwrap();
+    files.put("b.dsl", book(1, "blachter\n\t[m1][trn]other0[/trn][/m]\n").as_bytes()).unwrap();
+    let (files, store) = (Arc::new(files), Arc::new(Mem::default()));
+    let engine = Engine::new(files.clone(), store.clone());
+    let call = |engine: &Engine, method: &str, args: Value| engine.call(method, &args).unwrap();
+    let ids: Vec<Value> = call(&engine, "refresh", Value::Null).as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+    // Nothing is there to make one of.
+    assert_eq!(call(&engine, "weave", json!({}))["stage"], "ready");
+    for id in &ids {
+        call(&engine, "index", json!({ "id": id }));
+        while call(&engine, "relate", json!({ "id": id }))["stage"] != "ready" {}
+    }
+    let ask = |engine: &Engine, web: bool| call(engine, "related_all", json!({ "of": ids.iter().map(|id| json!({ "id": id, "word": "blachten" })).collect::<Vec<_>>(), "web": web }));
+    // Without webs the list is what it was.
+    let before = ask(&engine, false);
+    assert_eq!(ask(&engine, true), before);
+    let weave = |engine: &Engine| {
+        let (mut steps, mut last) = (0, 0.0);
+        loop {
+            let step = call(engine, "weave", json!({}));
+            if step["stage"] == "ready" {
+                return steps;
+            }
+            assert_eq!(step["stage"], "web", "{step}");
+            assert!(step["done"].as_f64().unwrap() >= last, "{step}");
+            (steps, last) = (steps + 1, step["done"].as_f64().unwrap());
+        }
+    };
+    assert!(weave(&engine) > 3);
+    assert!(store.get("web-de.web").is_some());
+    assert_eq!(weave(&engine), 0);
+    assert_eq!(ask(&engine, false), before);
+    let all = ask(&engine, true);
+    let words = |all: &Value| all["groups"].as_array().unwrap().iter().flat_map(|g| g["parts"].as_array().unwrap()).flat_map(|p| p["words"].as_array().unwrap()).map(|w| w.as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert!(words(&all).iter().any(|w| w == "beblachten"), "{all}");
+    for w in words(&all) {
+        assert!(!call(&engine, "lookup", json!({ "word": w }))["dicts"].as_array().unwrap().is_empty(), "{w}");
+    }
+    // The reader knows better: what he has parted is in no list of the two, also after a start, and a backup has it.
+    let judge = |engine: &Engine, other: &str, akin: Value| call(engine, "related_judge", json!({ "lang": "de", "word": "blachten", "other": other, "akin": akin }));
+    let of = |word: &str| json!(ids.iter().map(|id| json!({ "id": id, "word": word })).collect::<Vec<_>>());
+    judge(&engine, "beblachten", json!(false));
+    let kept = call(&engine, "settings", Value::Null);
+    assert_eq!(kept["akin"], json!([{ "lang": "de", "one": "blachten", "other": "beblachten", "akin": false }]));
+    let engine = Engine::new(files.clone(), store.clone());
+    call(&engine, "refresh", Value::Null);
+    let parted = ask(&engine, true);
+    assert_eq!((words(&parted).contains(&"beblachten".to_string()), &parted["langs"][0]["apart"]), (false, &json!(["beblachten"])), "{parted}");
+    let why = call(&engine, "related_why", json!({ "of": of("blachten"), "words": ["beblachten", "verblachten"] }));
+    assert_eq!([&why["beblachten"]["own"], &why["beblachten"]["likely"], &why["verblachten"]["own"]], [&json!(false), &json!(0.0), &Value::Null], "{why}");
+    let other = call(&engine, "related_all", json!({ "of": of("beblachten"), "web": true }));
+    assert_eq!((words(&other).contains(&"blachten".to_string()), &other["langs"][0]["apart"]), (false, &json!(["blachten"])), "{other}");
+    // What he joins stands in the list with its whole family.
+    judge(&engine, "grockten", json!(true));
+    judge(&engine, "strocken", json!(true));
+    let joined = ask(&engine, true);
+    assert!(["strocken", "verstrocken"].iter().all(|w| words(&joined).contains(&w.to_string())) && joined["langs"][0]["akin"] == json!(["grockten", "strocken"]), "{joined}");
+    // Taken back, all is as it was.
+    ["beblachten", "grockten", "strocken"].iter().for_each(|w| _ = judge(&engine, w, Value::Null));
+    assert_eq!((ask(&engine, true), &call(&engine, "settings", Value::Null)["akin"]), (all.clone(), &Value::Null));
+    call(&engine, "restore", kept);
+    assert_eq!(ask(&engine, true), parted);
+    judge(&engine, "beblachten", Value::Null);
+    assert!(engine.call("related_judge", &json!({ "lang": "de", "word": "blachten", "other": "blachten", "akin": true })).is_err());
+    // They are there after a start, and a dictionary that is turned off or on again needs no others.
+    let engine = Engine::new(files.clone(), store.clone());
+    call(&engine, "refresh", Value::Null);
+    assert_eq!(ask(&engine, true), all);
+    for off in [vec![ids[1].clone()], vec![]] {
+        call(&engine, "arrange", json!({ "order": ids, "off": off }));
+        assert_eq!(weave(&engine), 0);
+    }
+    // Deleted, they are made anew, and the dictionaries stay prepared.
+    call(&engine, "clear", json!({ "kind": "web" }));
+    assert!(store.get("web-de.web").is_none() && ids.iter().all(|id| call(&engine, "relate", json!({ "id": id }))["stage"] == "ready"));
+    assert_eq!(ask(&engine, true), before);
+    assert!(weave(&engine) > 3);
+    assert_eq!(ask(&engine, true), all);
+    // A new one does.
+    files.put("c.dsl", book(2, "").as_bytes()).unwrap();
+    let id = call(&engine, "refresh", Value::Null).as_array().unwrap().iter().map(|d| d["id"].clone()).find(|id| !ids.contains(id)).unwrap();
+    call(&engine, "index", json!({ "id": id }));
+    while call(&engine, "relate", json!({ "id": id }))["stage"] != "ready" {}
+    assert!(weave(&engine) > 3);
+    // Whoever is stopped at the same place each time is left out some day.
+    files.put("d.dsl", book(3, "").as_bytes()).unwrap();
+    let mut left = 0;
+    loop {
+        let engine = Engine::new(files.clone(), store.clone());
+        let id = call(&engine, "refresh", Value::Null).as_array().unwrap().iter().find(|d| d["path"] == "d.dsl").unwrap()["id"].clone();
+        call(&engine, "index", json!({ "id": id }));
+        while call(&engine, "relate", json!({ "id": id }))["stage"] != "ready" {}
+        if call(&engine, "weave", json!({}))["lang"].is_null() {
+            break;
+        }
+        left += 1;
+        assert!(left < 9);
+    }
+    assert_eq!(left, 5);
+}
+
+/// A phone that tells how much memory it has left. With none told there is as much as anybody wants.
+struct Phone(Mem, AtomicU64);
+impl Store for Phone {
+    fn get(&self, name: &str) -> Option<Source> {
+        self.0.get(name)
+    }
+    fn put(&self, name: &str, data: &[u8]) -> Result<()> {
+        self.0.put(name, data)
+    }
+    fn remove(&self, name: &str) {
+        self.0.remove(name)
+    }
+    fn names(&self) -> Vec<String> {
+        self.0.names()
+    }
+    fn free(&self) -> Option<u64> {
+        Some(self.1.load(Relaxed)).filter(|n| *n > 0)
+    }
+    fn scratch(&self) -> std::io::Result<Arc<dyn dict_core::Scratch>> {
+        Ok(Arc::new(tempfile::tempfile()?))
+    }
+}
+/// Many roots with four beginnings and an ending, each word with a meaning of its own and one that the root has.
+fn made_up(from: &str, starts: [&str; 4], ending: &str) -> String {
+    let roots = "bl br d f fl g gr h k kl kr l m n p pf r s schl schn schr st str t tr w z".split(' ').flat_map(|a| "acht eld ing ock und ehr irb olf ust att".split(' ').map(move |b| format!("{a}{b}")));
+    let words = roots.enumerate().flat_map(|(i, root)| starts.iter().enumerate().map(|(j, start)| format!("{start}{root}{ending}\n\t[m1]1) [trn]meaning{i}x{j}[/trn][/m]\n\t[m1]2) [trn]other{i}[/trn][/m]\n")).collect::<Vec<_>>());
+    dsl(from, "English", &words.collect::<String>())
+}
+fn prepared(engine: &Engine) -> Vec<Value> {
+    let ids: Vec<Value> = engine.call("refresh", &Value::Null).unwrap().as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+    for id in &ids {
+        engine.call("index", &json!({ "id": id })).unwrap();
+        while engine.call("relate", &json!({ "id": id })).unwrap()["stage"] != "ready" {}
+    }
+    ids
+}
+fn all_of(engine: &Engine) -> Vec<Value> {
+    engine.call("refresh", &Value::Null).unwrap().as_array().unwrap().clone()
+}
+fn woven(engine: &Engine) -> Value {
+    loop {
+        let step = engine.call("weave", &json!({})).unwrap();
+        if step["stage"] != "web" {
+            return step;
+        }
+    }
+}
+
+/// How the roots of a language change, as its dictionaries write them.
+#[test]
+fn changes_of_the_roots() {
+    let roots: Vec<[String; 2]> = "bl br f fl gr kl kn kr m p pf s schl schn schr st str tr w z".split(' ').flat_map(|a| ["ck", "ld", "ng", "rt"].map(|b| [a.to_string(), b.to_string()])).collect();
+    let book = |n: usize| {
+        let mut all = String::new();
+        for (i, [a, b]) in roots.iter().enumerate() {
+            for (j, word) in [format!("{a}a{b}en"), format!("ver{a}a{b}en"), format!("{}ä{b}er", a[..1].to_uppercase() + &a[1..]), format!("{a}a{b}ung")].iter().enumerate() {
+                all += &format!("{word}\n\t[m1]1) [trn]meaning{i}x{j}[/trn][/m]\n\t[m1]2) [trn]other{i}[/trn], [trn]thing{i}[/trn], [trn]n{n}x{i}[/trn][/m]\n");
+            }
+        }
+        dsl("German", "English", &all)
+    };
+    let files = Mem::default();
+    (0..3).for_each(|n| files.put(&format!("{n}.dsl"), book(n).as_bytes()).unwrap());
+    let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+    let ids = prepared(&engine);
+    let grades = |args: Value| engine.call("related_grades", &args).unwrap();
+    assert_eq!(grades(json!({ "lang": "de" })), json!([]));
+    woven(&engine);
+    let all = grades(json!({ "lang": "de" }));
+    let of = |all: &Value| all.as_array().unwrap().iter().map(|c| (c["vowels"] == true, c["turn"][0].as_str().unwrap().to_string() + "~" + c["turn"][1].as_str().unwrap(), c["roots"].as_u64().unwrap())).collect::<Vec<_>>();
+    assert_eq!(of(&all), [(true, "a~ä".to_string(), 80)]);
+    let pairs: Vec<[&str; 2]> = all[0]["pairs"].as_array().unwrap().iter().map(|p| [0, 1].map(|i| p[i].as_str().unwrap())).collect();
+    assert!(pairs.len() == 80 && pairs.iter().all(|[a, b]| a.contains('a') && b.starts_with(char::is_uppercase) && b.contains('ä')), "{pairs:?}");
+    // As one dictionary writes them, and nothing out of those that are not asked.
+    assert_eq!(grades(json!({ "lang": "de", "dicts": [ids[0]] })), all);
+    assert_eq!(grades(json!({ "lang": "de", "dicts": ["none"] })), json!([]));
+    assert_eq!(grades(json!({ "lang": "fr" })), json!([]));
+    assert!(all[0]["sure"].as_u64().is_some_and(|n| n <= 80), "{}", all[0]["sure"]);
+    // What the reader has parted shows nothing.
+    engine.call("related_judge", &json!({ "lang": "de", "word": pairs[0][1], "other": pairs[0][0], "akin": false })).unwrap();
+    assert_eq!(of(&grades(json!({ "lang": "de" })))[0].2, 79);
+}
+
+/// What answers to what in words of one origin of two languages, as dictionaries between them have it, or such as lead from both to a third one.
+#[test]
+fn letters_that_answer_to_each_other() {
+    let same = "b bl br d dr f fl fr g gl gr h j k kl kn kr l m n r s sl st str w".split(' ').map(|a| [a, a]);
+    let ends = "acht aght eld ield ing inge ock ocke und ound erm erme irb irve olf olve ust oust att atte".split(' ').collect::<Vec<_>>();
+    let words: Vec<[String; 2]> = [["z", "t"], ["pf", "p"]].into_iter().chain(same).flat_map(|two| ends.chunks(2).map(move |end| [0, 1].map(|s| two[s].to_string() + end[s])).collect::<Vec<_>>()).collect();
+    // Each of two dictionaries has every word and one that is made of it.
+    let book = |n: usize, langs: [&str; 2], s: usize, by: &dyn Fn(usize) -> String| {
+        let all = words.iter().enumerate().map(|(i, two)| format!("{0}\n\t[m1]{1}[/m]\n\t[m1]{1}{2}[/m]\n{0}lich\n\t[m1]{1}ly[/m]\n\t[m1]{1}[/m]\n", two[s], by(i), ["ing", "er", "ness", "or"][n])).collect::<String>();
+        dsl(langs[0], langs[1], &all)
+    };
+    let [direct, third] = [0, 1].map(|_| Mem::default());
+    for n in 0..2 {
+        direct.put(&format!("de{n}.dsl"), book(n, ["German", "English"], 0, &|i| words[i][1].clone()).as_bytes()).unwrap();
+        direct.put(&format!("en{n}.dsl"), book(n + 2, ["English", "German"], 1, &|i| words[i][0].clone()).as_bytes()).unwrap();
+        // "llave" and "chiave" are both "ключ".
+        let russian = |i: usize| "кртлсмнвзд".chars().nth(i % 10).unwrap().to_string() + ["ало", "ена", "иво", "оша"][i / 10 % 4] + ["м", "т", "р", "ск", "ж", "нь", "ль"][i / 40];
+        third.put(&format!("de{n}.dsl"), book(n, ["German", "Russian"], 0, &russian).as_bytes()).unwrap();
+        third.put(&format!("en{n}.dsl"), book(n + 2, ["English", "Russian"], 1, &russian).as_bytes()).unwrap();
+    }
+    for files in [direct, third] {
+        let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+        prepared(&engine);
+        let sounds = |args: Value| engine.call("related_sounds", &args).unwrap();
+        assert_eq!(sounds(json!({ "lang": "de", "other": "en" })), json!([]));
+        woven(&engine);
+        assert_eq!(engine.call("sound_langs", &json!({ "lang": "de" })).unwrap(), json!(["en"]));
+        let all = sounds(json!({ "lang": "de", "other": "en" }));
+        // What is before the vowel, if most of the ten roots show it.
+        let before = |all: &Value| all.as_array().unwrap().iter().filter(|a| a["place"] == 0 && a["roots"].as_u64().unwrap() > 6).map(|a| format!("{}~{}", a["two"][0].as_str().unwrap(), a["two"][1].as_str().unwrap())).collect::<BTreeSet<_>>();
+        assert_eq!(before(&all), ["pf~p", "z~t"].map(String::from).into());
+        let z = all.as_array().unwrap().iter().find(|a| a["two"][0] == "z").unwrap();
+        // A root counts once: "zing ~ tinge" or what is made of them.
+        let starts = |p: &Value, a: &str, b: &str| p[0].as_str().unwrap().starts_with(a) && p[1].as_str().unwrap().starts_with(b);
+        assert_eq!(z["pairs"].as_array().unwrap().iter().filter(|p| starts(p, "zing", "ting")).count(), 1, "{z}");
+        assert!(z["sure"].as_u64() <= z["roots"].as_u64() && z["of"] == z["roots"] && z["usual"] == false, "{z}");
+        // The other way round it is the same.
+        assert_eq!(before(&sounds(json!({ "lang": "en", "other": "de" }))), ["p~pf", "t~z"].map(String::from).into());
+        // Nothing out of dictionaries that are not asked, and nothing of a language without a web.
+        assert_eq!(sounds(json!({ "lang": "de", "other": "en", "dicts": ["none"] })), json!([]));
+        assert_eq!(sounds(json!({ "lang": "de", "other": "fr" })), json!([]));
+        assert_eq!(engine.call("sound_langs", &json!({ "lang": "de", "dicts": ["none"] })).unwrap(), json!([]));
+    }
+}
+
+/// A language that there is too little memory for keeps no other one from its web, and gets its own as soon as there is more.
+#[test]
+fn webs_within_the_memory() {
+    let files = Mem::default();
+    for name in ["a.dsl", "b.dsl"] {
+        files.put(name, made_up("German", ["", "be", "ver", "aus"], "en").as_bytes()).unwrap();
+        // These words are few.
+        let latin = made_up("Latin", ["", "re", "con", "de"], "are");
+        let [head, body] = [0, 1].map(|i| latin.split("\n\n").nth(i).unwrap());
+        let some: String = body.split_inclusive("[/m]\n").take(800).collect();
+        files.put(&name.replace('.', "-la."), format!("{head}\n\n{some}").as_bytes()).unwrap();
+    }
+    let store = Arc::new(Phone(Mem::default(), AtomicU64::new(0)));
+    let engine = Engine::new(Arc::new(files), store.clone());
+    prepared(&engine);
+    let webs = || ["de", "la"].map(|l| store.get(&format!("web-{l}.web")).is_some());
+    let rest = 400 << 20;
+    store.1.store(rest, Relaxed);
+    assert_eq!((&woven(&engine)["stage"], webs()), (&json!("later"), [false; 2]));
+    // What each web takes comes to this.
+    let rest = rest + (30 << 20);
+    store.1.store(rest + (600 << 10), Relaxed);
+    let some = woven(&engine);
+    assert_eq!((&some["stage"], &some["short"], webs()), (&json!("ready"), &json!(["de"]), [false, true]));
+    // As long as there is no more it is not even tried.
+    assert_eq!(engine.call("weave", &json!({})).unwrap(), some);
+    store.1.store(rest + (9 << 20), Relaxed);
+    let all = woven(&engine);
+    assert_eq!((&all["stage"], &all["short"], webs()), (&json!("ready"), &json!([]), [true; 2]));
+}
+
+/// Whenever memory gets short, the webs are made in the end. A dictionary that was just being read for origins is left out then.
+#[test]
+fn origins_within_the_memory() {
+    let files = Mem::default();
+    let german = made_up("German", ["", "be", "ver", "aus"], "en");
+    files.put("a.dsl", german.as_bytes()).unwrap();
+    files.put("own.dsl", german.replace("\"English\"", "\"German\"").replace("[trn]other", "[trn]ein Wort [aus Gor").replace("[/trn]", "um][/trn]").as_bytes()).unwrap();
+    let files = Arc::new(files);
+    let first = Arc::new(Phone(Mem::default(), AtomicU64::new(0)));
+    prepared(&Engine::new(files.clone(), first.clone()));
+    let all = 1 << 30;
+    let mut without = vec![];
+    for short in 0.. {
+        let store = Arc::new(Phone(Mem(Mutex::new(first.0.0.lock().unwrap().clone())), AtomicU64::new(all)));
+        let engine = Engine::new(files.clone(), store.clone());
+        engine.call("refresh", &Value::Null).unwrap();
+        let step = || engine.call("weave", &json!({})).unwrap()["stage"].as_str().unwrap().to_string();
+        let over = (0..short).any(|_| step() == "ready");
+        store.1.store(400 << 20, Relaxed);
+        let told = step();
+        store.1.store(all, Relaxed);
+        // A language that was given up in the middle gets its web the next time.
+        (0..2).for_each(|_| assert_eq!(woven(&engine)["stage"], "ready"));
+        assert!(store.get("web-de.web").is_some(), "{short}: {told}");
+        if !store.names().iter().any(|n| n.ends_with(".from") && store.get(n).unwrap().len() > 1000) {
+            without.push(told);
+        }
+        if over {
+            break;
+        }
+    }
+    assert_eq!(without, ["web"]);
+}
+
+/// "House" and "hose" are in German dictionaries too, but whoever writes them small means the English ones.
+#[test]
+fn words_are_compared_in_the_language_they_are_written_in() {
+    let roots: Vec<String> = "bl br fl gr kl kr pf schl schn schr st str tr w z".split(' ').flat_map(|a| ["acht", "eld", "ing", "ock", "und", "ehr"].map(|b| format!("{a}{b}"))).collect();
+    let book = |from: &str, to: &str, words: [&str; 2], ends: [&str; 4]| {
+        let all = roots.iter().enumerate().flat_map(|(i, r)| ends.map(|e| format!("{r}{e}\n\t[m1]1) [trn]other{i}[/trn][/m]\n\t[m1]2) [trn]thing{i}{e}[/trn][/m]\n")));
+        dsl(from, to, &(all.collect::<String>() + &words.map(|w| format!("{w}\n\t[m1][trn]what {w} is[/trn][/m]\n")).concat()))
+    };
+    let files = Mem::default();
+    files.put("a.dsl", book("English", "French", ["house", "hose"], ["er", "ing", "s", "ed"]).as_bytes()).unwrap();
+    ["b.dsl", "c.dsl"].iter().for_each(|f| files.put(f, book("German", "French", ["House", "Hose"], ["en", "ung", "er", "te"]).as_bytes()).unwrap());
+    let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+    prepared(&engine);
+    while engine.call("weave", &json!({})).unwrap()["stage"] != "ready" {}
+    // Each dictionary's own way to write it, as the interface asks.
+    let of = |word: &str| -> Vec<Value> {
+        let found = engine.call("lookup", &json!({ "word": word })).unwrap();
+        found["dicts"].as_array().unwrap().iter().map(|d| json!({ "id": d["id"], "word": d.get("names").unwrap_or(&d["words"])[0] })).collect()
+    };
+    let lang = |typed: &str| engine.call("related_two", &json!({ "of": of("house"), "with": of(typed), "typed": typed })).unwrap()["lang"].clone();
+    assert_eq!([lang("hose"), lang("Hose")], ["en", "de"]);
+}
+
+/// The words of two languages, where each has one of the other for its only translation, and one meaning in common with others of its root.
+fn two_languages() -> [String; 2] {
+    let roots: Vec<String> = "bl br d f fl g gr k kl kr l m n p pl r s str t tr v".split(' ').flat_map(|a| "ac end ig ol um ast erc in".split(' ').map(move |b| format!("{a}{b}"))).collect();
+    let all: Vec<[String; 2]> = roots.iter().flat_map(|r| ["", "re", "con", "des"].map(|s| [format!("{s}{r}ar"), format!("{s}{r}are")])).collect();
+    [("Spanish", "Italian", 0), ("Italian", "Spanish", 1)].map(|(from, to, own)| {
+        let words = all.iter().enumerate().map(|(i, w)| format!("{}\n\t[m1]1) [trn]{}[/trn][/m]\n\t[m1]2) [trn]of the root {}[/trn][/m]\n", w[own], w[1 - own], i / 4));
+        dsl(from, to, &words.collect::<String>())
+    })
+}
+
+/// When all webs are there each is laid beside the others, once. What single articles say is read for that if an older version has left it out.
+#[test]
+fn webs_beside_each_other() {
+    let files = Arc::new(Mem::default());
+    ["es.dsl", "it.dsl"].iter().zip(two_languages()).for_each(|(name, text)| files.put(name, text.as_bytes()).unwrap());
+    let store = Arc::new(Phone(Mem::default(), AtomicU64::new(0)));
+    let engine = Engine::new(files.clone(), store.clone());
+    prepared(&engine);
+    let read = |name: &str| {
+        let file = store.get(name).unwrap();
+        let mut all = vec![0; file.len() as usize];
+        file.read_at(0, &mut all).unwrap();
+        all
+    };
+    let named = |end: &str| store.names().into_iter().filter(|n| n.ends_with(end)).collect::<BTreeSet<_>>();
+    let webs = ["web-es.web", "web-it.web"];
+    // One bit in the head says that others were asked, and the next one that the best known words have settled the rest.
+    let asked = || webs.map(|w| read(w)[8 + 4 * 12] & 6);
+    let lone: Vec<(String, Vec<u8>)> = named(".lone").into_iter().map(|n| (n.clone(), read(&n))).collect();
+    assert_eq!(lone.len(), 2);
+    lone.iter().for_each(|(name, _)| store.remove(name));
+    // Until the webs are made there is memory, and then there is not.
+    let rest = 400 << 20;
+    store.1.store(rest + (99 << 20), Relaxed);
+    let notes = || serde_json::from_slice::<Value>(&read("webs.json")).unwrap();
+    let mut last = 0.0;
+    while named(".web").len() < 2 || notes()["at"][0] != "all webs" {
+        let step = engine.call("weave", &json!({})).unwrap();
+        assert!(step["stage"] == "web" && step["done"].as_f64().unwrap() >= last, "{step} after {last}");
+        last = step["done"].as_f64().unwrap();
+    }
+    store.1.store(rest, Relaxed);
+    assert_eq!((&woven(&engine)["stage"], asked(), named(".lone").len()), (&json!("ready"), [0; 2], 0));
+    assert!(notes()["wants"].as_u64().unwrap() > 0 && notes()["beside"] == false);
+    store.1.store(rest + (99 << 20), Relaxed);
+    let before = webs.map(read);
+    assert_eq!((&woven(&engine)["stage"], asked()), (&json!("ready"), [6; 2]));
+    assert!(notes()["wants"] == 0 && notes()["beside"] == true);
+    // One was read once more, and that gave the same as when it was prepared. The other one has nothing to add.
+    let again = named(".lone");
+    assert!(again.len() == 1 && lone.iter().filter(|l| again.contains(&l.0)).all(|(name, file)| read(name) == *file));
+    let after = webs.map(read);
+    assert!(before != after);
+    assert_eq!((engine.call("weave", &json!({})).unwrap()["stage"].as_str(), webs.map(read)), (Some("ready"), after));
+    // Two words that are akin, two that only look like it, and what became of them in the other language.
+    let spanish = &all_of(&engine).into_iter().find(|d| d["from"] == "es").unwrap()["id"];
+    let beside = |other: &str| {
+        let [of, with] = ["blacar", other].map(|w| json!([{ "id": spanish, "word": w }]));
+        engine.call("related_beside", &json!({ "of": of, "with": with, "lang": "es" })).unwrap()
+    };
+    let italian = |other: &str, akin: bool| json!([{ "lang": "it", "one": "blacare", "other": other, "akin": akin }]);
+    assert_eq!([beside("reblacar"), beside("bracar")], [italian("reblacare", true), italian("bracare", false)]);
+    // A new dictionary makes the web of its language new, and that one asks again.
+    files.put("la.dsl", two_languages()[0].replace("Italian", "Latin").as_bytes()).unwrap();
+    prepared(&engine);
+    assert_eq!((&woven(&engine)["stage"], asked(), notes()["beside"].as_bool()), (&json!("ready"), [6; 2], Some(true)));
+}
+
+/// Of a dictionary that does not say its language and that no other one can tell it of a web is made too. It goes when one comes that knows.
+#[test]
+fn a_web_of_a_language_nobody_can_name() {
+    let text = made_up("German", ["", "be", "ver", "aus"], "en");
+    let files = Mem::default();
+    files.put("a.dsl", text.replace("#INDEX_LANGUAGE \"German\"", "#INDEX_LANGUAGE \"\"").as_bytes()).unwrap();
+    let (files, store) = (Arc::new(files), Arc::new(Mem::default()));
+    let engine = Engine::new(files.clone(), store.clone());
+    let ids = prepared(&engine);
+    let webs = || store.names().into_iter().filter(|n| n.starts_with("web-")).collect::<Vec<_>>();
+    let ask = || {
+        let all = engine.call("related_all", &json!({ "of": [{ "id": ids[0], "word": "blachten" }], "web": true })).unwrap();
+        all["groups"].as_array().unwrap().iter().filter(|g| g["kind"] == "family").flat_map(|g| g["parts"].as_array().unwrap()).flat_map(|p| p["words"].as_array().unwrap()).any(|w| w == "beblachten")
+    };
+    let step = woven(&engine);
+    assert_eq!((&step["stage"], &step["short"]), (&json!("ready"), &json!([])));
+    assert_eq!(webs(), [format!("web-x_{}.web", ids[0].as_str().unwrap())]);
+    assert!(ask());
+    files.put("b.dsl", text.as_bytes()).unwrap();
+    prepared(&engine);
+    woven(&engine);
+    assert_eq!(webs(), ["web-de.web"]);
+    assert!(ask());
+}
+
+/// The commonest words tell what language a dictionary is of that says it nowhere.
+#[test]
+fn a_language_told_by_its_commonest_words() {
+    let common: String = "der die und in das den von zu mit sich des auf ist für nicht ein im eine als dem auch es an er hat aus bei sie wie nach".split(' ').map(|w| format!("{w}\n\t[m1][trn]small word[/trn][/m]\n")).collect();
+    let files = Mem::default();
+    files.put("a.dsl", (made_up("German", ["", "be", "ver", "aus"], "en") + &common).replace("#INDEX_LANGUAGE \"German\"", "#INDEX_LANGUAGE \"\"").as_bytes()).unwrap();
+    let store = Arc::new(Mem::default());
+    let engine = Engine::new(Arc::new(files), store.clone());
+    prepared(&engine);
+    woven(&engine);
+    assert_eq!(store.names().into_iter().filter(|n| n.starts_with("web-")).collect::<Vec<_>>(), ["web-de.web"]);
+}
+
+/// A dictionary of Pali with an index of English in the same list: these words go to the web of English, where others know them. One other dictionary is
+/// enough for that. If it is a small one letters tell the words that it lacks.
+#[test]
+fn guests_in_the_list_of_a_dictionary() {
+    let guests: String = ["ing", "er", "ness"].iter().map(|end| made_up("English", ["", "over", "under", "out"], end).split_once("\n\n").unwrap().1.to_string()).collect();
+    let english = dsl("English", "German", &guests);
+    let roots = "kamm dhamm gacch pañc viññ citt sutt atth bhikkh nibbān ṭhān ñāṇ sīl samādh vedan saṅkhār magg phal loka rūp".split(' ').flat_map(|a| ["a", "ā", "i", "ī", "u", "ū", "e", "o"].map(|v| format!("{a}{v}")));
+    let mut pali = String::new();
+    for (i, root) in roots.enumerate() {
+        for (j, start) in ["", "anu", "paṭi", "upa", "abhi"].iter().enumerate() {
+            for (k, end) in ["ti", "ssa", "naṃ", "hi"].iter().enumerate() {
+                pali += &format!("{start}{root}{end}\n\t[m1]1) [trn]sense{i}x{j}x{k}[/trn][/m]\n\t[m1]2) [trn]same{i}[/trn][/m]\n");
+            }
+        }
+    }
+    // Of the words that it has the little one lacks each seventh: "blachting", though not "blachter".
+    let first: String = guests.split_inclusive("[/m]\n").collect::<Vec<_>>().chunks(2 * 4).map(|w| w[..2].concat()).collect();
+    let less: String = first.split_inclusive("[/m]\n").collect::<Vec<_>>().chunks(2).enumerate().filter(|(i, _)| i % 7 > 0).map(|w| w.1.concat()).collect();
+    let small = dsl("English", "German", &less);
+    let [all, first] = [guests, first].map(|guests| dsl("Pali", "English", &(pali.clone() + &guests)));
+    for (others, text, pali) in [(&["a.dsl", "b.dsl", "c.dsl"][..], &english, &all), (&["a.dsl"], &english, &all), (&["a.dsl"], &small, &first)] {
+        let files = Mem::default();
+        others.iter().for_each(|name| files.put(name, text.as_bytes()).unwrap());
+        files.put("p.dsl", pali.as_bytes()).unwrap();
+        let store = Arc::new(Mem::default());
+        let engine = Engine::new(Arc::new(files), store.clone());
+        let ids = prepared(&engine);
+        woven(&engine);
+        let mut webs: Vec<String> = store.names().into_iter().filter(|n| n.starts_with("web-")).collect();
+        webs.sort();
+        assert_eq!(webs, ["web-en.web", "web-pi.web"]);
+        let of = |word: &str, ids: &[Value]| ids.iter().map(|id| json!({ "id": id, "word": word })).collect::<Vec<Value>>();
+        let two = engine.call("related_two", &json!({ "of": of("blachter", &ids), "with": of("blachting", &ids), "typed": "blachting" })).unwrap();
+        assert_eq!((&two["lang"], &two["langs"]), (&json!("en"), &json!(["en", "en"])), "{two}");
+        let ask = |word: &str, ids: &[Value]| {
+            let all = engine.call("related_all", &json!({ "of": of(word, ids), "web": true })).unwrap();
+            // The sure ones, and those that are only possible, which stand apart where there are enough of the others.
+            let parts = all["groups"].as_array().unwrap().iter().flat_map(|g| g["parts"].as_array().unwrap().iter().filter(move |p| g["kind"] == "family" || g["kind"] == "maybe" && p["by"] == "family"));
+            parts.map(|p| p["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect::<BTreeSet<_>>()).collect::<Vec<_>>()
+        };
+        // As if only dictionaries of English were asked, but for words that the little one lacks.
+        let whose = |path: &&str| all_of(&engine).iter().find(|d| d["path"] == *path).unwrap()["id"].clone();
+        let [own, all] = [ask("blachter", &others.iter().map(whose).collect::<Vec<_>>()), ask("blachter", &ids)];
+        assert!(own.iter().any(|p| p.contains("flachter")), "{own:?}");
+        assert_eq!(own.len(), all.len());
+        for (i, (own, all)) in own.iter().zip(&all).enumerate() {
+            let known: BTreeSet<String> = all.iter().filter(|w| text.lines().any(|l| l == *w)).cloned().collect();
+            // Words that only the list with the guests has take some of the ten places of possible ones.
+            assert!(known == *own || i == 1 && all.len() == 10 && known.is_subset(own), "{own:?} {all:?}");
+        }
+        let pali = ask("dhammati", &ids);
+        assert!(pali[0].contains("dhammassa") && !pali.iter().any(|p| p.contains("blachting")), "{pali:?}");
+    }
+}
+
+/// English words in a list of Russian ones: the script tells them, though most of what the list has in Latin letters nobody else knows.
+#[test]
+fn guests_in_another_script() {
+    let words = |text: String| text.split_once("\n\n").unwrap().1.to_string();
+    let english = made_up("English", ["", "over", "under", "out"], "ing");
+    let odd = words(made_up("English", ["qu", "xy", "jo", "ux"], "ix"));
+    let russian: String = made_up("Russian", ["", "be", "sa", "na"], "at").split_inclusive('\n').map(|line| {
+        let other = |c: char| c.is_ascii_lowercase().then(|| char::from_u32('а' as u32 + c as u32 - 'a' as u32).unwrap()).unwrap_or(c);
+        if line.starts_with(['\t', '#']) { line.to_string() } else { line.chars().map(other).collect() }
+    }).collect();
+    let files = Mem::default();
+    files.put("en.dsl", english.as_bytes()).unwrap();
+    files.put("ru.dsl", russian.as_bytes()).unwrap();
+    files.put("both.dsl", (russian + &words(english) + &odd).as_bytes()).unwrap();
+    let store = Arc::new(Mem::default());
+    let engine = Engine::new(Arc::new(files), store.clone());
+    prepared(&engine);
+    woven(&engine);
+    let file = store.get("webs.json").unwrap();
+    let mut notes = vec![0; file.len() as usize];
+    file.read_at(0, &mut notes).unwrap();
+    let notes: Value = serde_json::from_slice(&notes).unwrap();
+    let id = |path: &str| all_of(&engine).iter().find(|d| d["path"] == path).unwrap()["id"].clone();
+    let own = |lang: &str, path: &str| notes["langs"][lang]["own"].as_array().unwrap().contains(&id(path));
+    assert!([("en", "en.dsl"), ("en", "both.dsl"), ("ru", "ru.dsl"), ("ru", "both.dsl")].iter().all(|(lang, path)| own(lang, path)), "{notes}");
+}
+
+/// "Blachten" is a word of two languages, and each has relatives of its own for it.
+#[test]
+fn a_word_of_several_languages() {
+    let files = Mem::default();
+    for name in ["a", "b"] {
+        files.put(&format!("{name}-de.dsl"), made_up("German", ["", "be", "ver", "aus"], "en").as_bytes()).unwrap();
+        files.put(&format!("{name}-da.dsl"), made_up("Danish", ["", "be", "for", "ud"], "en").as_bytes()).unwrap();
+    }
+    files.put("c-de.dsl", made_up("German", ["", "be", "ver", "aus"], "en").as_bytes()).unwrap();
+    let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+    prepared(&engine);
+    woven(&engine);
+    let all = |word: &str| {
+        let found = engine.call("lookup", &json!({ "word": word })).unwrap();
+        let of: Vec<Value> = found["dicts"].as_array().unwrap().iter().map(|d| json!({ "id": d["id"], "word": word })).collect();
+        engine.call("related_all", &json!({ "of": of, "web": true })).unwrap()
+    };
+    let ask = |word: &str| {
+        let all = all(word);
+        let family = all["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "family").unwrap();
+        family["parts"].as_array().unwrap().iter().filter(|p| p["by"] == "").map(|p| {
+            let words: BTreeSet<String> = p["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).filter(|w| w.ends_with("blachten")).collect();
+            (p["lang"].as_str().unwrap_or("-").to_string(), words.into_iter().collect::<Vec<_>>().join(" "))
+        }).collect::<Vec<_>>()
+    };
+    let of = |lang: &str, words: &str| (lang.to_string(), words.to_string());
+    assert_eq!(all("blachten")["langs"], json!([{ "lang": "de", "word": "blachten" }, { "lang": "da", "word": "blachten" }]));
+    assert_eq!(ask("blachten"), [of("de", "ausblachten beblachten verblachten"), of("da", "beblachten forblachten udblachten")]);
+    assert_eq!(ask("verblachten"), [of("-", "ausblachten beblachten blachten")]);
+}
+
+/// Not how many dictionaries have a word tells of which languages it is, but how many of those that a language has: of Danish there is only one here.
+#[test]
+fn a_word_of_a_language_with_few_dictionaries() {
+    let files = Mem::default();
+    let german = made_up("German", ["", "be", "ver", "aus"], "en");
+    files.put("a-de.dsl", german.as_bytes()).unwrap();
+    files.put("a-da.dsl", made_up("Danish", ["", "be", "for", "ud"], "en").as_bytes()).unwrap();
+    // Two lines of each word, and four words of each root.
+    let some: String = german.split_inclusive("[/m]\n").take(8 * 10).collect();
+    (0..11).for_each(|n| files.put(&format!("{n}-de.dsl"), some.as_bytes()).unwrap());
+    let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+    prepared(&engine);
+    woven(&engine);
+    let of = |word: &str| -> Vec<Value> {
+        let found = engine.call("lookup", &json!({ "word": word })).unwrap();
+        found["dicts"].as_array().unwrap().iter().map(|d| json!({ "id": d["id"], "word": word })).collect()
+    };
+    let langs = |word: &str| engine.call("related_all", &json!({ "of": of(word), "web": true })).unwrap()["langs"].clone();
+    assert_eq!((of("blachten").len(), langs("blachten")), (13, json!([{ "lang": "de", "word": "blachten" }, { "lang": "da", "word": "blachten" }])));
+    // One of twelve has this, and the only Danish one.
+    let two = engine.call("related_two", &json!({ "of": of("wachten"), "with": of("bewachten") })).unwrap();
+    assert_eq!((of("wachten").len(), &two["lang"]), (2, &json!("da")), "{two}");
+}
+
+/// A whole Wiktionary: words of all languages in one dictionary, and their articles say of which. Each language gets a web of its own out of it.
+#[test]
+fn one_dictionary_of_all_languages() {
+    let roots: Vec<String> = "bl br d f fl g gr h k kl kr l m n p pf r s schl schn schr st str t tr w z".split(' ').flat_map(|a| "acht eld ing ock und ehr irb olf ust att".split(' ').map(move |b| format!("{a}{b}"))).collect();
+    let mut pages: BTreeMap<String, String> = BTreeMap::new();
+    let mut page = |word: String, lang: &str, text: String| *pages.entry(word.clone()).or_default() += &format!("<h2>{word} ({lang})</h2><h3>Verb</h3>{text}");
+    let syns = |i: usize, j: usize, words: &str| if (i, j) == (0, 0) { format!("<p><b>Synonyme:</b> {}</p>", words.split(' ').map(|w| format!("<a href=\"{w}\">{w}</a>")).collect::<Vec<_>>().join(", ")) } else { String::new() };
+    for (i, root) in roots.iter().enumerate() {
+        for (j, start) in ["", "be", "ver", "aus"].iter().enumerate() {
+            page(format!("{start}{root}en"), "Deutsch", format!("<ol><li>Bedeutung{i}x{j} und das ist es</li><li>Sinn{i}</li></ol>{}", syns(i, j, "vergrehren")));
+        }
+        for (j, start) in ["", "be", "for", "ud"].iter().enumerate() {
+            page(format!("{start}{root}en"), "Dänisch", format!("<ol><li>etwas{i}x{j} und nicht mehr</li><li>Ding{i}</li></ol>{}", syns(i, j, "forgrehren udgrehren")));
+        }
+    }
+    // Most words are of a language that has nothing of all this.
+    let letters = |n: usize| (0..4).map(|k| char::from_u32('α' as u32 + (n / 24usize.pow(k) % 24) as u32).unwrap().to_string() + "ο").collect::<String>();
+    (0..19_000).for_each(|n| page(letters(n), "Neugriechisch", format!("<ol><li>Nummer{n}</li></ol>")));
+    let link = |word: &str| format!("<a href=\"{word}\">{word}</a>");
+    pages.insert("blachtens".into(), link("blachten"));
+    pages.insert("udblachtens".into(), link("udblachten"));
+    let words: Vec<(String, String, Vec<&str>)> = pages.into_iter().map(|(word, html)| (word, html, vec![])).collect();
+    let book = stardict("Little Wiktionary", &words).ready();
+    woven(&book.engine);
+    let made: BTreeSet<String> = book.store.names().into_iter().filter(|n| n.ends_with(".web")).collect();
+    assert_eq!(made.into_iter().collect::<Vec<_>>(), ["web-da.web", "web-de.web", "web-el.web"]);
+    let all = |word: &str| book.engine.call("related_all", &json!({ "of": [{ "id": book.id, "word": word }], "web": true })).unwrap();
+    // Words with the same root, by languages.
+    let ask = |word: &str| {
+        let all = all(word);
+        let parts = all["groups"].as_array().unwrap().iter().filter(|g| g["kind"] == "family").flat_map(|g| g["parts"].as_array().unwrap());
+        let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for p in parts {
+            let words = p["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).filter(|w| w.contains("blacht"));
+            out.entry(p["lang"].as_str().unwrap_or("-").to_string()).or_default().extend(words);
+        }
+        out.into_iter().map(|(lang, words)| format!("{lang}: {}", words.into_iter().collect::<Vec<_>>().join(" "))).collect::<Vec<_>>()
+    };
+    assert_eq!(ask("blachten"), ["da: beblachten forblachten udblachten", "de: ausblachten beblachten verblachten"]);
+    assert_eq!((ask("verblachten"), ask("udblachten")), (vec!["-: ausblachten beblachten blachten".to_string()], vec!["-: beblachten blachten forblachten".to_string()]));
+    // Pages that only lead to a word have what that has.
+    assert_eq!(ask("udblachtens"), ["-: beblachten blachten forblachten"]);
+    // The article has synonyms of both languages.
+    let syn = |word: &str| all(word)["groups"].as_array().unwrap().iter().filter(|g| g["kind"] == "syn").flat_map(|g| g["parts"].as_array().unwrap()).map(|p| format!("{} {}", p["lang"].as_str().unwrap_or("-"), p["words"])).collect::<Vec<_>>();
+    assert_eq!(syn("blachten"), [r#"da ["forgrehren","udgrehren"]"#, r#"de ["vergrehren"]"#]);
+}
+
+/// "Beblachten (1)" and "beblachten (2)" are one word for the web, and it stands in the list once, as a dictionary has it.
+#[test]
+fn numbers_behind_words() {
+    let roots: Vec<String> = "bl br fl gr kl kr pf schl schn schr st str tr w z".split(' ').flat_map(|a| ["acht", "eld", "ing", "ock", "und", "ehr"].map(|b| format!("{a}{b}"))).collect();
+    let files = Mem::default();
+    for name in ["a.dsl", "b.dsl"] {
+        let mut all = String::new();
+        for (i, root) in roots.iter().enumerate() {
+            for (j, start) in ["", "be", "ver", "aus"].iter().enumerate() {
+                let numbers: &[&str] = if (i, j) == (0, 1) { &[r" \(1\)", r" \(2\)"] } else { &[""] };
+                let more = if (i, j) == (0, 0) { "\t[m1]Derived words: <<beblachten (1)>>, <<beblachten (2)>>, <<verblachten>>[/m]\n" } else { "" };
+                numbers.iter().for_each(|n| all += &format!("{start}{root}en{n}\n\t[m1]1) [trn]meaning{i}x{j}[/trn][/m]\n\t[m1]2) [trn]other{i}[/trn][/m]\n{more}"));
+            }
+        }
+        files.put(name, dsl("German", "English", &all).as_bytes()).unwrap();
+    }
+    let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+    let call = |method: &str, args: Value| engine.call(method, &args).unwrap();
+    let ids: Vec<Value> = call("refresh", Value::Null).as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+    for id in &ids {
+        call("index", json!({ "id": id }));
+        while call("relate", json!({ "id": id }))["stage"] != "ready" {}
+    }
+    while call("weave", json!({}))["stage"] != "ready" {}
+    let ask = |web: bool| {
+        let all = call("related_all", json!({ "of": ids.iter().map(|id| json!({ "id": id, "word": "blachten" })).collect::<Vec<_>>(), "web": web }));
+        all["groups"].as_array().unwrap().iter().flat_map(|g| g["parts"].as_array().unwrap()).flat_map(|p| p["words"].as_array().unwrap()).filter_map(|w| w.as_str().unwrap().strip_prefix("beblachten")).map(String::from).collect::<Vec<_>>()
+    };
+    assert_eq!((ask(false), ask(true)), (vec![" (1)".to_string(), " (2)".into()], vec![" (1)".to_string()]));
+}
+
+/// An article about a part of words is no word of the web, and joins none of those that have it. But some languages write their words so.
+#[test]
+fn parts_of_words() {
+    let roots: Vec<String> = "bl br fl gr kl kr pf schl schn schr st str tr w z".split(' ').flat_map(|a| ["acht", "eld", "ing", "ock", "und", "ehr"].map(|b| format!("{a}{b}"))).collect();
+    // The words of the list for "blachten" if that is written with `before`, and "blachtung" with `behind`.
+    let shown = |before: &str, behind: &str| {
+        let mut all = String::new();
+        for (i, root) in roots.iter().enumerate() {
+            for (j, start) in ["", "be", "ver", "aus"].iter().enumerate() {
+                all += &format!("{before}{start}{root}en\n\t[m1]1) [trn]meaning{i}x{j}[/trn][/m]\n\t[m1]2) [trn]other{i}[/trn][/m]\n");
+            }
+            all += &format!("{root}ung{}\n\t[m1][trn]other{i}[/trn], [trn]thing{i}[/trn][/m]\n", if i == 0 { behind } else { "" });
+        }
+        let files = Mem::default();
+        ["a.dsl", "b.dsl"].iter().for_each(|name| files.put(name, dsl("German", "English", &all).as_bytes()).unwrap());
+        let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+        let of: Vec<Value> = prepared(&engine).into_iter().map(|id| json!({ "id": id, "word": format!("{before}blachten") })).collect();
+        assert_eq!(woven(&engine)["stage"], "ready");
+        let all = engine.call("related_all", &json!({ "of": of, "web": true })).unwrap();
+        all["groups"].as_array().unwrap().iter().flat_map(|g| g["parts"].as_array().unwrap()).flat_map(|p| p["words"].as_array().unwrap()).map(|w| w.as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    for (before, behind, there) in [("", "", true), ("", "-", false), ("-", "-", true)] {
+        let words = shown(before, behind);
+        let has = |word: String| words.contains(&word);
+        assert!(has(format!("{before}beblachten")) && has(format!("blachtung{behind}")) == there, "{words:?}");
+    }
+}
+
+/// The vowels of Hindi are marks, and folded words have none of them: "कामना" and "कमना" are one key in the files, but two words of the web.
+#[test]
+fn letters_that_are_written_as_marks() {
+    let roots: Vec<String> = "क ग च ज त द न प ब म".split(' ').flat_map(|a| ["", "\u{93e}", "\u{93f}", "\u{94b}"].map(|v| format!("{a}{v}"))).flat_map(|a| ["ट", "ल", "श"].map(|b| format!("{a}{b}"))).collect();
+    let files = Mem::default();
+    for (n, name) in ["a.dsl", "b.dsl"].iter().enumerate() {
+        let mut all = String::new();
+        for (i, root) in roots.iter().enumerate() {
+            for (j, start) in ["", "अनु", "प्रति", "उप"].iter().enumerate() {
+                all += &format!("{start}{root}ना\n\t[m1]1) [trn]meaning{i}x{j}[/trn][/m]\n\t[m1]2) [trn]other{i}[/trn], [trn]thing{i}n{n}[/trn][/m]\n");
+            }
+        }
+        files.put(name, dsl("Hindi", "English", &all).as_bytes()).unwrap();
+    }
+    let store = Arc::new(Mem::default());
+    let engine = Engine::new(Arc::new(files), store.clone());
+    let call = |method: &str, args: Value| engine.call(method, &args).unwrap();
+    let ids: Vec<Value> = call("refresh", Value::Null).as_array().unwrap().iter().map(|d| d["id"].clone()).collect();
+    for id in &ids {
+        call("index", json!({ "id": id }));
+        while call("relate", json!({ "id": id }))["stage"] != "ready" {}
+    }
+    while call("weave", json!({}))["stage"] != "ready" {}
+    assert!(store.get("web-hi.web").is_some());
+    let ask = |word: &str| {
+        let all = call("related_all", json!({ "of": ids.iter().map(|id| json!({ "id": id, "word": word })).collect::<Vec<_>>(), "web": true }));
+        let family = all["groups"].as_array().unwrap().iter().find(|g| g["kind"] == "family").unwrap().clone();
+        family["parts"].as_array().unwrap().iter().flat_map(|p| p["words"].as_array().unwrap()).map(|w| w.as_str().unwrap().to_string()).collect::<BTreeSet<_>>()
+    };
+    for root in ["कटना", "काटना", "किटना", "कोटना"] {
+        assert_eq!(ask(root), ["अनु", "प्रति", "उप"].map(|s| format!("{s}{root}")).into(), "{root}");
+    }
+}
+
+/// A dictionary that says where words come from is read for the web of its language, once, and tells it to whoever asks.
+#[test]
+fn origins_are_read_once() {
+    let roots: Vec<String> = "bl br fl gr kl kr pf schl schn schr st str tr w z".split(' ').flat_map(|a| ["acht", "eld", "ing", "ock", "und", "ehr"].map(|b| format!("{a}{b}"))).collect();
+    let words = |make: &dyn Fn(usize, String) -> String| roots.iter().enumerate().flat_map(|(i, root)| ["", "be", "ver", "aus"].map(|start| (i, format!("{start}{root}en")))).map(|(i, w)| make(i, w)).collect::<String>();
+    // Some sound alike, three at a time, and say so.
+    let sounds: Vec<[String; 3]> = "olg erb umf irk alt onz emp usk ift arg olm ebs".split(' ').map(|b| ["qu", "kw", "cv"].map(|a| format!("{a}{b}en"))).collect();
+    let files = Mem::default();
+    let translated = |w: &String| format!("{w}\n\t[m1][trn]sound{w}[/trn], [trn]{w}ing[/trn][/m]\n");
+    let all = words(&|i, w| format!("{w}\n\t[m1][trn]meaning{i}[/trn], [trn]over{w}[/trn][/m]\n")) + &sounds.iter().flatten().map(translated).collect::<String>();
+    files.put("a.dsl", dsl("German", "English", &all).as_bytes()).unwrap();
+    // Of the roots that end alike each has an origin of its own, and some articles name the word that theirs is made of. The names of places stand in articles that
+    // have nothing to do with one another.
+    let stated = |i: usize, w: &str, [of, note]: [&str; 2], root: &str| {
+        let [a, b] = [30, 29].map(|n| w.bytes().fold(7, |h, b| (h * 31 + b as usize) % 10_007) % n).map(|n| format!("{}{}", (b'a' + n as u8 % 5) as char, (b'a' + n as u8 / 5) as char));
+        format!("{w}\n\t[m1]ein Wort{of}, das {} mit sich bringt [aus Gor{}um]. Es steht hier und da, bei Qu{a}hausen und in Wy{b}dorf.{note}[/m]\n", ["Haus", "Baum", "Tisch"][i % 3], root.chars().rev().collect::<String>())
+    };
+    let notes = sounds.iter().enumerate().flat_map(|(i, three)| (0..3).map(move |k| (i, k, three))).map(|(i, k, three)| {
+        let note = format!(" Mehr darüber weiß in der Gegend niemand. Homophon: {}, {}", three[(k + 1) % 3], three[(k + 2) % 3]);
+        stated(i, &three[k], ["", &note], &three[k])
+    });
+    files.put("own.dsl", dsl("German", "German", &(words(&|i, w| stated(i, &w, [&if w.starts_with("aus") { format!(", zu {}en", roots[i]) } else { String::new() }, ""], &roots[i])) + &notes.collect::<String>())).as_bytes()).unwrap();
+    let (files, store) = (Arc::new(files), Arc::new(Mem::default()));
+    let engine = Engine::new(files.clone(), store.clone());
+    let call = |method: &str, args: Value| engine.call(method, &args).unwrap();
+    let ready = || {
+        let all = call("refresh", Value::Null);
+        for d in all.as_array().unwrap() {
+            call("index", json!({ "id": d["id"] }));
+            while call("relate", json!({ "id": d["id"] }))["stage"] != "ready" {}
+        }
+        let mut steps = 0;
+        while call("weave", json!({}))["stage"] != "ready" {
+            steps += 1;
+        }
+        (all.as_array().unwrap().iter().map(|d| d["id"].clone()).collect::<Vec<_>>(), steps)
+    };
+    let kept = || store.names().into_iter().filter(|n| n.ends_with(".from")).collect::<Vec<_>>();
+    let (ids, steps) = ready();
+    // Both are asked, but the one that translates has nothing to say.
+    let own = call("refresh", Value::Null).as_array().unwrap().iter().find(|d| d["path"] == "own.dsl").unwrap()["id"].clone();
+    let size = |store: &Mem| kept().into_iter().map(|n| (n.starts_with(own.as_str().unwrap()), store.get(&n).unwrap().len() > 1000)).collect::<BTreeSet<_>>();
+    assert_eq!(size(&store), [(false, false), (true, true)].into());
+    let files_then = kept();
+    let of = |word: &str| json!(ids.iter().map(|id| json!({ "id": id, "word": word })).collect::<Vec<_>>());
+    let why = call("related_why", json!({ "of": of("blachten"), "words": ["beblachten", "brachten"] }));
+    assert_eq!(why["beblachten"]["from"], json!({ "in": own, "same": ["Gorthcalbum"], "one": [], "other": [] }), "{why}");
+    assert_eq!(why["brachten"]["from"], json!({ "in": own, "same": [], "one": ["Gorthcalbum"], "other": ["Gorthcarbum"] }), "{why}");
+    // What sounds like both is nothing that they come from.
+    let sound = call("related_why", json!({ "of": of("quolgen"), "words": ["kwolgen"] }));
+    assert_eq!(sound["kwolgen"]["from"], json!({ "in": own, "same": [], "one": ["Gorneglouqum"], "other": ["Gorneglowkum"] }), "{sound}");
+    // The same words as a nest: each stands below the one that it is made of, and every other root of the language is made longer in that way too.
+    let nest = call("related_nest", json!({ "lang": "de", "words": ["beblachten", "verblachten", "blachten", "ausblachten"] }));
+    let made = |put: &str| json!({ "gone": "", "put": put, "end": false, "often": roots.len() });
+    assert_eq!(nest, json!([
+        { "word": "blachten", "deep": 0, "by": null }, { "word": "beblachten", "deep": 1, "by": made("be") },
+        { "word": "verblachten", "deep": 1, "by": made("ver") }, { "word": "ausblachten", "deep": 1, "by": made("aus") },
+    ]), "{nest}");
+    assert_eq!(call("related_nest", json!({ "lang": "de", "words": ["quux", "blachten"] })), json!([]));
+    assert_eq!(call("related_nest", json!({ "lang": "xx", "words": ["blachten"] })), json!([]));
+    // Two words that somebody asks about: what has nothing to do with the other one has relatives of its own, and no translation in common.
+    let two = |word: &str| call("related_two", json!({ "of": of("blachten"), "with": of(word) }));
+    let apart = two("brachten");
+    assert_eq!([&apart["lang"], &apart["langs"], &apart["same"], &apart["apart"], &apart["from"]], [&json!("de"), &json!(["de", "de"]), &json!(false), &json!(1), &why["brachten"]["from"]], "{apart}");
+    for (own, root) in apart["kin"].as_array().unwrap().iter().zip(["blachten", "brachten"]) {
+        let own = own.as_array().unwrap();
+        assert!(!own.is_empty() && own.iter().all(|w| w.as_str().is_some_and(|w| w != root && w.ends_with(root))), "{apart}");
+    }
+    let akin = two("beblachten");
+    assert!(akin["likely"].as_f64().is_some_and(|p| p >= 0.95) && akin["kin"].is_null() && akin["same"] == false, "{akin}");
+    assert_eq!(two("blachten")["same"], true);
+    assert_eq!(call("related_two", json!({ "of": of("blachten"), "with": [] })), Value::Null);
+    // What has the same meaning need not have the same origin.
+    assert_eq!(call("related_why", json!({ "of": of("blachten"), "words": ["brachten"], "meaning": true }))["brachten"]["from"], Value::Null);
+    // Another dictionary needs a new web, and the old ones are not read again.
+    files.put("b.dsl", dsl("German", "English", &words(&|i, w| format!("{w}\n\t[m1][trn]other{i}[/trn][/m]\n"))).as_bytes()).unwrap();
+    let (_, again) = ready();
+    assert!(again < steps && again > 3, "{again} {steps}");
+    assert_eq!((kept().len(), files_then.iter().all(|f| kept().contains(f))), (3, true));
+    call("clear", json!({ "kind": "web" }));
+    assert_eq!((kept().len(), call("room", Value::Null)["web"].as_u64()), (0, Some(0)));
+}
+
+/// Words of other languages that are of the origin of a word: what dictionaries translate it by, if the letters go together, and what its own
+/// articles name, with the name of the language before it.
+#[test]
+fn words_of_other_languages() {
+    let filler: String = "bl br fl gr kl cr pf sl sm sn st str tr w".split(' ').flat_map(|a| ["ack", "eld", "ing", "ock", "und", "ear"].map(|b| format!("{a}{b}"))).flat_map(|root| ["", "be", "out", "over"].map(|s| format!("{s}{root}\n\t[m1][trn]thing of {root}[/trn], [trn]a {s}{root}[/trn][/m]\n"))).collect();
+    let files = Mem::default();
+    let own = "deer\n\t[m1]a wild animal with antlers (C. dama)[/m]\n\t[m1]akin to Dutch dier and Sw. & Dan. djur, German Tier, from Old English deor; the French say cerf, and a German word for it is Hirsch[/m]\n\
+        tide\n\t[m1]the sea, twice a day; German Gezeiten[/m]\n\
+        house\n\t[m1]a building[/m]\n\
+        thing\n\t[m1]something[/m]\n\
+        things\n\t[m1]what one has[/m]\n\
+        mouse\n\t[m1]a small animal[/m]\n\
+        dog\n\t[m1]an animal. Dutch: hond. German: Hund. Swedish: hund, dogg. Danish: hund[/m]\n\
+        hand\n\t[m1]a part of the arm, akin to Scots hand and Old Norse hond[/m]\n\
+        opera\n\t[m1]a play that is sung. Breton: opera[/m]\n\
+        music\n\t[m1]sounds in time, such as Breton music and Italian music[/m]\n";
+    files.put("en.dsl", dsl("English", "English", &format!("{filler}{own}")).as_bytes()).unwrap();
+    // Nobody has a dictionary of Breton, and this one speaks English between the words.
+    files.put("en-br.dsl", dsl("English", "Breton", &("house\n\t[m1][trn]ti, a house of stone ti maen[/trn][/m]\nhand\n\t[m1][trn]dorn; hand in hand dorn-ha-dorn[/trn][/m]\n".to_string() + &filler)).as_bytes()).unwrap();
+    files.put("en-de.dsl", dsl("English", "German", &("house\n\t[m1][trn]Haus, Gebäude[/trn][/m]\ndeer\n\t[m1][trn]Hirsch[/trn][/m]\nthing\n\t[m1][trn]Ding, things[/trn][/m]\nmouse\n\t[m1][trn]Maus[/trn][/m]\n".to_string() + &filler)).as_bytes()).unwrap();
+    for (file, lang, words) in [("de.dsl", "German", "Haus Tier Hirsch Gebäude Raum Ding Hund Gezeiten"), ("nl.dsl", "Dutch", "dier huis hond ding"), ("sv.dsl", "Swedish", "djur hus hund dogg ting"), ("da.dsl", "Danish", "dyr hus hund ting")] {
+        let all: String = words.split(' ').map(|w| format!("{w}\n\t[m1][trn]{}[/trn][/m]\n", if w.starts_with("hus") || w == "huis" { "house" } else { "some thing" })).collect();
+        files.put(file, dsl(lang, "English", &format!("{all}{}", filler.replace("thing of", &format!("{lang} for")).replace("\nbe", "\nge"))).as_bytes()).unwrap();
+    }
+    // The Dutch dictionaries know "huizen" as a form of "huis", and a dictionary into Dutch says nothing but that.
+    let known: Vec<(String, String, Vec<&str>)> = ["dier", "ding", "hond", "huis"].iter().map(|w| (w.to_string(), format!("<i>n</i> {w} in Dutch"), if *w == "huis" { vec!["huizen"] } else { vec![] })).collect();
+    stardict_files("Dutch-English Little", &known).iter().for_each(|(name, data)| files.put(&format!("nl/{name}"), data).unwrap());
+    files.put("en-nl.dsl", dsl("English", "Dutch", &format!("house\n\t[m1][trn]huizen[/trn][/m]\n{filler}")).as_bytes()).unwrap();
+    let engine = Engine::new(Arc::new(files), Arc::new(Mem::default()));
+    let call = |method: &str, args: Value| engine.call(method, &args).unwrap();
+    let dicts = call("refresh", Value::Null);
+    for d in dicts.as_array().unwrap() {
+        call("index", json!({ "id": d["id"] }));
+        while call("relate", json!({ "id": d["id"] }))["stage"] != "ready" {}
+    }
+    while call("weave", json!({}))["stage"] != "ready" {}
+    let ask = |word: &str| {
+        let of: Vec<Value> = dicts.as_array().unwrap().iter().filter(|d| d["from"] == "en").map(|d| json!({ "id": d["id"], "word": word })).collect();
+        let all = call("related_abroad", json!({ "of": of }));
+        let en = all.as_array().unwrap().iter().find(|l| l["lang"] == "en").unwrap_or(&Value::Null)["words"].clone();
+        en.as_array().into_iter().flatten().map(|w| format!("{} {} {} {}", w["word"].as_str().unwrap(), w["langs"], w["named"].as_array().unwrap().len(), w["open"])).collect::<BTreeSet<_>>()
+    };
+    let has = |all: &[&str]| all.iter().map(|w| w.to_string()).collect::<BTreeSet<_>>();
+    // "djur" is no word of the Danish dictionary, and "C." is no language. Nobody has a dictionary of Old English, but the article knows it.
+    assert_eq!(ask("deer"), has(&[r#"Tier ["de"] 1 true"#, r#"deor ["ang"] 1 false"#, r#"dier ["nl"] 1 true"#, r#"djur ["sv"] 1 true"#]));
+    // In the Dutch, the Swedish and the Danish dictionary a single article says "house".
+    assert_eq!(ask("house"), has(&[r#"Haus ["de"] 0 true"#, r#"huis ["nl"] 0 true"#, r#"hus ["da","sv"] 0 true"#]));
+    // The German dictionary is far too small to say that there is no "Maus", but "things" is plainly English.
+    assert_eq!([ask("mouse"), ask("thing")], [has(&[r#"Maus ["de"] 0 false"#]), has(&[r#"Ding ["de"] 0 true"#])]);
+    // "Italian music" is English, but what stands behind a colon or beside words of other languages is not.
+    assert_eq!([ask("hand"), ask("opera"), ask("music")], [has(&[r#"hand ["sco"] 1 true"#, r#"hond ["non"] 1 true"#]), has(&[r#"opera ["br"] 1 true"#]), has(&[])]);
+    // These only mean the same, and a list of translations does not tell of origins.
+    assert_eq!([ask("tide"), ask("dog")], [has(&[]), has(&[])]);
+}
+
+/// A name that two different numbers have would change both at once, and nobody would see it.
+#[test]
+fn each_knob_has_one_meaning() {
+    let (mut folders, mut usual) = (vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))], BTreeMap::new());
+    while let Some(folder) = folders.pop() {
+        for path in std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().path()) {
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let text = std::fs::read(&path).unwrap();
+            for knob in String::from_utf8_lossy(&text).split("knob(\"").skip(1) {
+                let (name, rest) = knob.split_once("\",").unwrap();
+                let value = rest.split(')').next().unwrap().trim();
+                assert_eq!(usual.entry(name.to_string()).or_insert_with(|| value.to_string()), value, "{name} in {}", path.display());
+            }
+        }
+    }
+    assert!(usual.len() > 20);
 }

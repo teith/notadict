@@ -1,14 +1,15 @@
 // What dictionaries are prepared for besides looking words up: their related words, and the search
-// in the text of articles. Each is a thing of its own, made only for those who use it. There is
-// one queue for both, and one dictionary at a time: whatever the reader has asked for last goes
+// in the text of articles. Each is a thing of its own, made only for those who use it. When all have their related words,
+// what they know together comes, for those who want it, see `weave_step` in the core. There is
+// one queue for all, and one dictionary at a time: whatever the reader has asked for last goes
 // first. Nothing of it happens when the app starts.
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { over as ended, turn } from './away';
 import { backend, type Dict } from './backend';
 import { number, t } from './i18n';
-import { prefs, setTied, tiedOn } from './settings.svelte.ts';
+import { prefs, setTied, tiedOn, webOn } from './settings.svelte.ts';
 
-export type Kind = 'related' | 'texts';
+export type Kind = 'related' | 'texts' | 'web';
 
 export interface Work {
   /** First the list of words, then the articles. */
@@ -29,7 +30,7 @@ export const grown = new SvelteMap<string, number>();
 /** Dictionaries whose related words could not be read: there is nothing to wait for. */
 export const failed = new Set<string>();
 
-/** What is being made now, how much of it is done, and of which dictionary. */
+/** What is being made now, how much of it is done, and of which dictionary, or of which language for all of them. */
 export const now = $state<{ kind?: Kind; id: string; part: number }>({ id: '', part: 0 });
 /** Dictionaries whose related words are ready. */
 export const read = new SvelteSet<string>();
@@ -39,8 +40,9 @@ export async function learnRead() {
   for (const id of read) if (!ids.includes(id)) read.delete(id);
   ids.forEach((id) => read.add(id));
 }
-/** Nothing is left to do, though some dictionaries may not be ready. */
-export const over = $state({ related: false });
+/** Nothing is left to do, though some dictionaries may not be ready. `later`: what all of them know together waits for memory, and
+    `short` has the languages that there was too little for. */
+export const over = $state({ related: false, web: false, later: false, short: [] as string[] });
 const unreadable = new SvelteSet<string>();
 
 /** What the rest of the app has to say here. */
@@ -63,6 +65,8 @@ const SOON = 10;
 const QUIET = 2000;
 /** So many dictionaries that fail one after another tell that no other will do better: there is no room, or the card is gone. */
 const WRONG = 3;
+/** In ms. After so long there may be more memory. */
+const LATER = 600_000;
 
 /** Dictionaries whose related words somebody looks at, whose turn it is. */
 let turns: string[] = [];
@@ -72,6 +76,9 @@ let asked = $state.raw<{ id: string; again: boolean }[]>([]);
 let begun = '';
 /** Whether there may be others to read for their related words, for the time when nobody waits. */
 let ahead = false;
+/** The same for what they know together, and whether to try again what has failed. */
+let webAhead = false;
+let webAgain = false;
 /** The kind that goes before the other one. */
 let first: Kind = 'related';
 /** Those told to go on however long it takes. */
@@ -113,15 +120,19 @@ export function leave(id: string) {
 /** The reader wants one of the two for all dictionaries, or no more. What is ready stays. */
 export function wish(kind: Kind, on: boolean) {
   if (kind === 'related') setTied(on);
+  else if (kind === 'web') {
+    prefs.tiedWeb = webAgain = on;
+    if (on) setTied((prefs.panelAllTied = true));
+  }
   else prefs.textsAhead = on;
-  if (on) first = kind;
+  if (on) first = kind === 'texts' ? 'texts' : 'related';
   if (on && kind === 'texts') unreadable.clear();
   goOn();
 }
-/** Deletes one of the two for all dictionaries. It is turned off too, or it would be made anew at once. */
+/** Deletes one of the three for all dictionaries. It is turned off too, or it would be made anew at once. */
 export async function clear(kind: Kind) {
   if (kind === 'texts') asked = [];
-  else turns = [];
+  else if (kind === 'related') turns = [];
   wish(kind, false);
   // The step that is under way would leave its files behind.
   while (now.kind === kind) await new Promise((ok) => setTimeout(ok, 50));
@@ -129,7 +140,7 @@ export async function clear(kind: Kind) {
   if (kind === 'texts') {
     begun = '';
     for (const d of host?.dicts() ?? []) d.texts = false;
-  } else {
+  } else if (kind === 'related') {
     works.clear();
     spent.clear();
     failed.clear();
@@ -158,7 +169,7 @@ export function refuse(id: string) {
 }
 /** Dictionaries may have come, or there is time for them. */
 export function goOn() {
-  [ahead, over.related, wrong] = [true, false, 0];
+  [ahead, webAhead, over.related, over.web, over.later, wrong] = [true, true, false, false, false, 0];
   go();
 }
 function go() {
@@ -194,16 +205,19 @@ async function unread() {
   return host?.dicts().find((d) => d.enabled && d.state === 'ready' && !read.has(d.id))?.id;
 }
 
+const titles = { related: 'prepRelated', texts: 'prepTexts', web: 'prepWeb' } as const;
+
 async function run() {
   running = true;
   document.addEventListener('visibilitychange', look);
   SIGNS.forEach((s) => addEventListener(s, touch, true));
   for (;;) {
     const mine = turns[0] as string | undefined;
-    const may = { related: ahead && tiedOn(), texts: !!text() };
-    if (!mine && !may.related && !may.texts) break;
-    const kind: Kind = mine || (may.related && (first === 'related' || !may.texts)) ? 'related' : 'texts';
-    const others = kind === 'texts' || !mine;
+    const may = { related: ahead && tiedOn(), texts: !!text(), web: !ahead && webAhead && webOn() };
+    if (!mine && !may.related && !may.texts && !may.web) break;
+    const tied = may.related || may.web;
+    const kind: Kind = !mine && !(tied && (first === 'related' || !may.texts)) ? 'texts' : mine || may.related ? 'related' : 'web';
+    const others = kind !== 'related' || !mine;
     if (others && host && !host.free()) {
       now.kind = undefined;
       await rest(QUIET);
@@ -211,10 +225,10 @@ async function run() {
     }
     // Before the first step and before any pause: the reader may turn the screen off right after the switch. Out of
     // sight it goes on when the system lets it.
-    const id = now.kind ? now.id : kind === 'texts' ? text() : (mine ?? (await unread()));
+    const id = kind === 'web' ? kind : now.kind ? now.id : kind === 'texts' ? text() : (mine ?? (await unread()));
     if (id) {
       const name = host?.dicts().find((d) => d.id === id)?.name ?? '';
-      await turn('prepare', t((now.kind ?? kind) === 'related' ? 'prepRelated' : 'prepTexts'), name, now.kind ? now.part : 0, keep);
+      await turn('prepare', t(titles[kind === 'web' ? kind : (now.kind ?? kind)]), name, now.kind ? now.part : 0, keep);
       if (hidden() && performance.now() - kept > KEEP) keep();
     }
     const pause = !others || hidden() || host?.watched() ? 0 : touched + QUIET - performance.now();
@@ -226,6 +240,7 @@ async function run() {
     // It may have changed while nobody looked.
     const next = text();
     if (kind === 'texts') next && (await searchable(next));
+    else if (kind === 'web') await weave();
     else await relate(mine);
     // The rest of the app takes its turn too.
     if (!hidden()) await rest(Math.min(40, (performance.now() - from) / 6));
@@ -249,6 +264,18 @@ async function searchable(id: string) {
   const d = host?.dicts().find((d) => d.id === id);
   if (!step) unreadable.add(id);
   else if (d) d.texts = true;
+}
+
+/** One step of what all dictionaries know together. */
+async function weave() {
+  if (now.kind !== 'web') Object.assign(now, { kind: 'web', id: '', part: 0 });
+  const step = await backend.call('weave', { again: webAgain }).catch((e) => void host?.fail(e));
+  webAgain = false;
+  if (step?.stage === 'web') return void Object.assign(now, { id: step.lang ?? '', part: step.done });
+  webAhead = false;
+  Object.assign(over, { web: step?.stage === 'ready', later: step?.stage === 'later', short: step?.short ?? [] });
+  if (over.web) [...read].forEach(more);
+  else if (over.later) setTimeout(() => over.later && ((webAhead = true), go()), LATER);
 }
 
 /** One step of the reading for related words, of the dictionary that somebody looks at or of any other. */

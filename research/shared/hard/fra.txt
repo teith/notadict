@@ -1,0 +1,71 @@
+recevoir: réception récepteur reçu récipient recette
+décevoir: déception
+concevoir: conception concept
+percevoir: perception percepteur
+voir: vue vision visible prévoir visuel
+pouvoir: puissance puissant possible
+vouloir: volonté volontaire
+mourir: mort mortel mourant
+naître: naissance natal natif
+connaître: connaissance reconnaître
+paraître: apparence apparition parution apparaître
+croire: croyance crédible incroyable
+boire: boisson buveur buvette breuvage
+écrire: écriture écrivain écrit
+lire: lecture lecteur lisible illisible
+dire: diction dicton contredire
+produire: production produit producteur
+conduire: conduite conducteur
+réduire: réduction
+traduire: traduction traducteur
+construire: construction constructeur
+détruire: destruction destructeur
+fleur: floral floraison fleurir
+cœur: cordial courage
+main: manuel manier
+pied: pédale pédestre
+mer: marin maritime marée
+sel: saler salé saline
+peuple: populaire population peupler
+seul: solitude solitaire
+clair: clarté clarifier éclairer éclaircir
+vrai: vérité véritable vérifier
+faux: fausser falsifier
+doux: douceur adoucir
+jaloux: jalousie
+long: longueur allonger
+haut: hauteur hausser
+blanc: blancheur blanchir
+sec: sécher sécheresse
+frais: fraîcheur rafraîchir
+neuf: nouveau nouveauté
+beau: beauté embellir
+vieux: vieillesse vieillir vieillard
+fou: folie affoler
+mou: mollesse amollir
+jour: journée journal
+an: année annuel anniversaire
+tenir: tenue maintien soutien contenir détention
+venir: venue avenir revenu intervention
+mouvoir: mouvement moteur mobile émouvoir émotion
+résoudre: résolution
+dissoudre: dissolution soluble
+absoudre: absolution
+peindre: peinture peintre
+teindre: teinture
+craindre: crainte craintif
+plaindre: plainte
+joindre: jonction jointure
+rompre: rupture corrompre corruption
+courir: course coureur secours parcours
+sentir: sentiment sensation sensible
+tendre: tension extension
+descendre: descente
+vendre: vente vendeur
+perdre: perte
+défendre: défense
+répondre: réponse
+choisir: choix
+cuire: cuisson cuisine
+nuire: nuisance nuisible nocif
+croître: croissance accroissement

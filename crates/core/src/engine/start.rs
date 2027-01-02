@@ -18,7 +18,7 @@ struct Catalogue {
     spellers: Vec<(String, (u64, u64))>,
 }
 const CATALOGUE: &str = "catalogue.json";
-const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " 3");
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " 5");
 
 /// How the indexes of all dictionaries begin and end, those of a kind in one file. With hundreds of dictionaries a start
 /// would wait for a disk that goes from one to the next.

@@ -1,0 +1,30 @@
+bryta: brott avbrott brytning
+sjunga: sång sångare
+dricka: dryck
+flyga: flykt flygare flygplan
+skjuta: skott skytt
+bjuda: bud inbjudan förbud
+skriva: skrift skrivare
+gripa: grepp begrepp angrepp
+bita: bett
+binda: band förband
+springa: språng
+finna: fynd
+ge: gåva
+gå: gång ingång utgång
+stå: stånd avstånd
+dra: drag uppdrag
+slå: slag förslag
+bära: börda bärare
+stjäla: stöld
+välja: val
+sätta: sats säte
+ligga: läge lägga
+se: syn sikt
+komma: ankomst
+veta: vetenskap
+leva: liv levande
+ljuga: lögn
+njuta: njutning
+sova: sömn
+tala: tal talare

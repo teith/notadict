@@ -9,10 +9,33 @@
 //! [`read`] goes through the page of an article once and finds all of them. It never
 //! guesses words: whatever it takes for one has to be `known`, a headword.
 
+pub mod abroad;
+pub mod nest;
+pub mod deep;
+pub mod elsewhere;
+pub mod origins;
+pub mod families;
 pub mod family;
+pub mod forms;
+pub mod heads;
 pub(crate) mod labels;
+pub mod laws;
+pub mod parted;
+pub mod pieces;
+pub mod radicals;
 pub mod roots;
+pub mod same;
+pub mod says;
+pub mod sections;
+pub mod shared;
+pub mod signs;
+pub mod sounds;
+pub mod stems;
+pub mod stretch;
+pub mod syllables;
 pub mod ties;
+pub mod twins;
+pub mod web;
 
 use crate::{
     fold::{is_letter, is_word},

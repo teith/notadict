@@ -7,7 +7,7 @@ import type { Look } from './settings.svelte.ts';
 import type { SystemDynamicColors, SystemFontInfo } from './theme';
 
 /** How many bytes the files for each purpose take. */
-export type Room = Record<'words' | 'related' | 'texts', number>;
+export type Room = Record<'words' | 'related' | 'texts' | 'web', number>;
 
 export interface Dict {
   id: string;
@@ -52,6 +52,8 @@ export interface DictSettings {
   langs: Record<string, [string, string]>;
   /** Not in backups of 0.8.2 and older. */
   names?: Record<string, string>;
+  /** Words that the reader calls akin, or not akin. */
+  akin?: { lang: string; one: string; other: string; akin: boolean }[];
 }
 export interface Folder {
   id: string;
@@ -79,8 +81,9 @@ export interface TextHit {
 export interface Related {
   /** As the dictionary writes it; null when the word is not there. */
   word: string | null;
-  /** `kind` as in the core, `by` is what the words of a part have in common: a translation, a subject. */
-  groups: { kind: string; parts: { by: string; words: string[] }[] }[];
+  /** `kind` as in the core, `by` is what the words of a part have in common: a translation, a subject. `lang`: the language
+      that all of a part are of, where there are several. */
+  groups: { kind: string; parts: { by: string; lang?: string; words: string[] }[] }[];
   /** Whether words of one root, and what other articles say, are among them already. */
   roots: boolean;
   ties: boolean;
@@ -92,6 +95,81 @@ export interface Book {
   word: string;
 }
 
+/** Why a word stands in the common list of another one. */
+export interface Why {
+  /** How likely that is, from 0 to 1, where the web of its language knows. */
+  likely: number | null;
+  /** What the reader has said of the two himself: akin, or not. */
+  own: boolean | null;
+  /** Up to three languages, and what stands for either word there: one translation, or two that are related themselves. */
+  said: [lang: string, one: string, other: string][];
+  /** Ids of dictionaries with an article that names one beside the other. */
+  named: string[];
+  /** How the root changes, and other words where it does the same: so many roots do. */
+  like: { turn: [string, string]; pairs: [string, string][]; many: number }[];
+  /** The word through which the two belong together, where little or nothing speaks for them directly. */
+  by: string | null;
+  /** What a dictionary, by its id, states of where they come from: words that both articles have, or else some of each. */
+  from: { in: string; same: string[]; one: string[]; other: string[] } | null;
+}
+/** The same of two words that the reader compares, and what speaks against it. */
+export interface Two extends Why {
+  /** The language of either, and the one that they are compared in, if there is one that both are of. */
+  langs: [string | null, string | null];
+  lang: string | null;
+  /** They are forms of one word. */
+  same: boolean;
+  /** So many dictionaries translate both, and no translation of the one is among those of the other. */
+  apart: number;
+  /** Words that surely belong to the one, and to the other, where none belongs to both. */
+  kin: [string[], string[]] | null;
+}
+/** What became of two words in another language: a relative of either, and whether these are akin there. */
+export interface Beside {
+  lang: string;
+  one: string;
+  other: string;
+  akin: boolean;
+}
+/** Words of other languages that are most likely of the same origin, for a word of `lang`. */
+export interface Abroad {
+  lang: string;
+  /** Written the same in all of `langs`. `by`: ids of dictionaries that translate one by the other, `named`: of those whose
+      article states it. `open`: some dictionary has the word. */
+  words: { word: string; langs: string[]; likely: number; by: string[]; named: string[]; open: boolean }[];
+}
+/** A word of a nest, and how deep it stands below those that it is made of. `by`: what it has instead of what the one above it has, at the end or at
+    the beginning, and how many pairs of words of the language show the same. */
+export interface Nested {
+  word: string;
+  deep: number;
+  by: { gone: string; put: string; end: boolean; often: number } | null;
+}
+/** What changes in the roots of a language, the vowel or the consonants after it: how many roots do it, and two words for each of these. */
+export interface Grade {
+  vowels: boolean;
+  turn: [string, string];
+  roots: number;
+  /** The first ones are surely akin, so many of them. */
+  pairs: [string, string][];
+  sure: number;
+}
+/** What answers to what in words of one origin of two languages, and nothing for what one of them has lost there: 0 before the vowel of a root, 1 that
+    vowel, 2 after it. `usual`: this is just what one script has most often for a letter of the other one. */
+export interface Answer {
+  place: 0 | 1 | 2;
+  two: [string, string];
+  usual: boolean;
+  /** So many roots show it, of so many that have there what the first language has. */
+  roots: number;
+  of: number;
+  /** The first ones are surely of one origin, so many of them. */
+  pairs: [string, string][];
+  sure: number;
+}
+/** Words that belong together with a word, as several dictionaries have them. `langs`: how each language writes that word, and which others the
+    reader has called akin to it, or parted from it. */
+export type All = Pick<Related, 'word' | 'groups'> & { langs: { lang: string; word: string | null; akin?: string[]; apart?: string[] }[]; left: number };
 interface Methods {
   /** Looks for dictionaries; `quick` trusts the last look at the folders. */
   /** `quick`: as they were the last time. `again`: also those that could not be read. */
@@ -101,7 +179,8 @@ interface Methods {
   /** Those that are new among them. Several calls at a time get their work done sooner. */
   index_all: [{ ids: string[] }, Dict[]];
   arrange: [{ order: string[]; off: string[] }, Dict[]];
-  /** What the reader has chosen for dictionaries, for a backup: ids in order, those turned off, languages, names. */
+  /** What the reader has chosen for dictionaries, for a backup: ids in order, those turned off, languages, names, and what he has said of
+      related words. */
   settings: [{}, DictSettings];
   /** Puts them back. Dictionaries that are not there yet take their places when they come. */
   restore: [DictSettings, Dict[]];
@@ -122,7 +201,7 @@ interface Methods {
   /** How many bytes our files take, by what they are for. All 0 where nobody can tell. */
   room: [{}, Room];
   /** Deletes what was prepared for all dictionaries. */
-  clear: [{ kind: 'related' | 'texts' }, Room];
+  clear: [{ kind: 'related' | 'texts' | 'web' }, Room];
   /** Articles of one dictionary without their markup. */
   text: [{ id: string; word: string }, string];
   headwords: [{ id: string; filter?: string; from?: number; limit?: number }, { words: string[]; next: number | null }];
@@ -131,8 +210,30 @@ interface Methods {
   /** The same for several dictionaries as one list, where a word stands once. Also rows around the number `middle`,
       or those before the number `to`. */
   leaf: [{ ids: string[]; word?: string; middle?: number; from?: number; to?: number; limit: number }, Methods['neighbours'][1]];
-  /** Words that belong together with a word, as several dictionaries have them. `left` of them are not read yet. */
-  related_all: [{ of: Book[] }, Pick<Related, 'word' | 'groups'> & { left: number }];
+  /** Words that belong together with a word, as several dictionaries have them. `left` of them are not read yet. With `web`
+      also what all dictionaries of its language know together: a part named "?", or the group "maybe" with the names of
+      groups for its parts, has words that are only possible. A word of several languages has parts for each of them,
+      with its `lang`, and which ones these are depends on how many of the dictionaries that are searched have it there. `reads`: the
+      language for the names of meanings, if there are some in it. */
+  related_all: [{ of: Book[]; web?: boolean; reads?: string } & Within, All];
+  /** What speaks for some words of that list, by each of them. It is read out of the articles then. `meaning`: they are
+      there for what they mean, not for their root. */
+  related_why: [{ of: Book[]; words: string[]; meaning: boolean } & Within, Record<string, Why>];
+  /** The dictionaries that have the one word, and those that have the other. `typed`: how the reader has written that. */
+  related_two: [{ of: Book[]; with: Book[]; typed: string } & Within, Two | null];
+  /** The same two in other languages. `lang`: the one that they are compared in. */
+  related_beside: [{ of: Book[]; with: Book[]; lang: string }, Beside[]];
+  /** For each language of a word, its relatives in other languages. */
+  related_abroad: [{ of: Book[] } & Within, Abroad[]];
+  /** A word and the main list of its family, each word behind the one that it is made of. None where nothing is known of the word. */
+  related_nest: [{ lang: string; words: string[] }, Nested[]];
+  /** The reader says whether two words of a language are akin, or takes that back. It holds for the families of both. */
+  related_judge: [{ lang: string; word: string; other: string; akin: boolean | null }, null];
+  /** How the roots of a language change between related words, by the web of that language. */
+  related_grades: [{ lang: string } & Within, Grade[]];
+  /** The languages that one may be compared with, those with the most to say first. */
+  sound_langs: [{ lang: string } & Within, string[]];
+  related_sounds: [{ lang: string; other: string } & Within, Answer[]];
   /** Words that belong together with a word, as one dictionary has them. */
   related: [{ id: string; word: string }, Related];
   /** One step of the work that `related` needs to know what other articles say. `done` is of the stage, 1 when all.
@@ -141,6 +242,10 @@ interface Methods {
   /** Ids of dictionaries for which all of that is done. */
   related_ready: [{}, string[]];
   relate: [{ id?: string; keep?: boolean }, { id?: string; stage: 'list' | 'read' | 'ready' | 'failed'; done: number }];
+  /** One step of what all dictionaries know together, when each of them is ready. "later": there is no memory for it now.
+      `lang` is the language whose turn it is, `again` tries once more what has failed, `short` has the languages that there was too
+      little memory for. */
+  weave: [{ again?: boolean }, { stage: 'web' | 'ready' | 'later'; done: number; lang?: string; short?: string[] }];
   codes: [{}, string[]];
   /** Hunspell dictionaries; one without words could not be read. */
   morphology: [{}, { path: string; words: number }[]];

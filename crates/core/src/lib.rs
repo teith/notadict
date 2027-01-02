@@ -5,6 +5,7 @@
 //! ([`Store`]).
 
 mod adapt;
+mod common;
 mod crew;
 mod defs;
 mod engine;
@@ -18,14 +19,14 @@ mod io;
 mod lang;
 mod mask;
 mod morph;
-mod related;
+pub mod related;
 mod render;
 mod script;
 mod sound;
 mod text;
 
 pub use engine::{Engine, Look, Store, Vfs};
-pub use fold::fold;
+pub use fold::{fold, fold_marks, has_letter_marks, is_letter_mark};
 pub use index::{Index, IndexBuilder};
 pub use io::{Draft, ReadAt, Scratch, Source};
 

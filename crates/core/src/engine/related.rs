@@ -13,6 +13,7 @@ use crate::related::{
     self as rel,
     family::{self, letters, Headwords, Learner, Words, SHORT},
     roots::{self, Filter, Habits, Mains, Roots},
+    says::{self, Says},
     ties::{self, Space},
     Custom, Facts, Kind, Manner, Pos,
 };
@@ -21,6 +22,13 @@ use std::{
     rc::Rc,
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
+
+mod shared;
+
+pub(super) use shared::Verdict;
+
+/// For experiments: what is known of each pair of words that is looked at, as lines of a table.
+pub(super) static SAID: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
 /// Headwords, and bytes of articles, that one call goes through.
 const LIST: u32 = 100_000;
@@ -59,6 +67,8 @@ pub(super) struct State {
     open: Mutex<(Vec<(String, Arc<Open>)>, usize)>,
     /// Those that could not be read while nobody looked. After the next start they get another try.
     failed: Mutex<HashSet<String>>,
+    /// What all of them know together.
+    web: shared::State,
 }
 
 /// The Hunspell file for a list, and whether the list is full of forms by it.
@@ -109,6 +119,9 @@ enum Stage {
     Read(Reading),
 }
 type Place = (u64, u64);
+/// How the name of the file ends that has the words which a single article of a dictionary says. The files of older versions lack them, and
+/// they are read once more when somebody asks for them, see `elsewhere`.
+const LONE: &str = "lone";
 
 /// The reading of all articles.
 struct Reading {
@@ -583,7 +596,7 @@ impl Engine {
 
     fn remove_related(&self, info: &Info) {
         self.close_related(info);
-        ["kin", "ties", "tiesat"].iter().for_each(|k| self.store.remove(&Self::cache_name(info, k)));
+        ["kin", "ties", "tiesat", LONE, "from", "signs", "langs"].iter().for_each(|k| self.store.remove(&Self::cache_name(info, k)));
         for name in (0..).map(|i| Self::cache_name(info, &format!("ties{i}"))) {
             if self.store.get(&name).is_none() {
                 break;
@@ -818,8 +831,16 @@ impl Engine {
 
     /// Puts what was read into a file, and beside it where the reading is.
     fn put_part(&self, info: &Info, r: &mut Reading, end: bool) -> Result<()> {
-        let file = std::mem::take(&mut r.part).build(end && r.parts == 0);
-        self.store.put(&Self::cache_name(info, &format!("ties{}", r.parts)), &file)?;
+        let part = std::mem::take(&mut r.part);
+        let whole = end && r.parts == 0 && ties::mode() == 0;
+        if whole && !r.open.roots.habits.own {
+            self.store.put(&Self::cache_name(info, LONE), &part.lone())?;
+        }
+        let (kind, file) = match ties::mode() {
+            2 => ("says", part.says.build()),
+            _ => ("ties", part.build(whole)),
+        };
+        self.store.put(&Self::cache_name(info, &format!("{kind}{}", r.parts)), &file)?;
         r.parts += 1;
         self.got_on(info);
         if end && r.leads.is_none() { Ok(()) } else { self.save(info, r) }
@@ -838,7 +859,15 @@ impl Engine {
         }
     }
 
-    fn finish(&self, info: &Info, parts: usize, large: &[u8]) -> Result<(&'static str, f64)> {
+    fn finish(&self, info: &Info, mut parts: usize, large: &[u8]) -> Result<(&'static str, f64)> {
+        if ties::mode() == 2 {
+            let part = |i: usize| Self::cache_name(info, &format!("says{i}"));
+            let all = (0..parts).map(|i| self.store.get(&part(i)).map_or_else(|| bad("a part is gone"), Says::open)).collect::<Result<Vec<_>>>()?;
+            self.store.put(&Self::cache_name(info, "says"), &says::join(&all)?)?;
+            drop(all);
+            (0..parts).for_each(|i| self.store.remove(&part(i)));
+            parts = 0;
+        }
         let mut file = format!("{}{parts}\n", made()).into_bytes();
         file.extend(large);
         self.store.put(&Self::cache_name(info, "ties"), &file)?;
@@ -846,6 +875,70 @@ impl Engine {
         self.got_on(info);
         self.close_related(info);
         Ok(("ready", 1.0))
+    }
+
+    /// For experiments: the list of headwords as a file, and what is known of the dictionary.
+    pub(super) fn dump(&self, id: &str, path: &str) -> Result<Value> {
+        use std::io::Write;
+        let (info, live) = self.live(id)?;
+        let Some(open) = self.open_related(&info, &live) else { return bad("its files are not made") };
+        let mut out = flate2::write::GzEncoder::new(std::io::BufWriter::new(std::fs::File::create(path)?), flate2::Compression::fast());
+        let mut cards: HashMap<Place, u32> = HashMap::new();
+        let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
+        live.words().walk(0, |n, e| {
+            let next = cards.len() as u32;
+            let card = *cards.entry(e.loc).or_insert(next);
+            let written = match open.large.get(n as usize) {
+                Some(&bits) if bits != 0 && bits != OTHERWISE => with_capitals(e.word, bits),
+                _ => e.word.to_string(),
+            };
+            let _ = writeln!(out, "{n}\t{}\t{card}\t{}\t{}", open.roots.mains.has(n) as u8, clean(e.fold), clean(&written));
+            true
+        })?;
+        out.finish()?.flush()?;
+        let h = &open.roots.habits;
+        let bytes = |kind: &str| self.store.get(&Self::cache_name(&info, kind)).map_or(0, |s| s.len());
+        let ties: u64 = (0..).map(|i| bytes(&format!("ties{i}"))).take_while(|n| *n > 0).sum();
+        Ok(json!({
+            "path": info.path, "name": info.meta.name, "from": info.meta.from, "to": info.meta.to, "entries": live.words().count, "mains": open.count, "articles": cards.len(),
+            "own": h.own, "told": h.told, "apart": h.apart, "prose": h.prose, "heads": h.heads, "small": h.small, "leads": h.leads, "capitals": h.capitals, "wrapped": h.wrapped,
+            "usual": h.usual, "bytes": { "words": bytes("words"), "kin": bytes("kin"), "ties": ties }, "parts": open.ties.as_ref().map(|t| t.len()),
+        }))
+    }
+
+    /// For experiments: the text of every article, a line for each: its first entry, the folded word, the text.
+    pub(super) fn dump_texts(&self, id: &str, path: &str) -> Result<Value> {
+        use std::io::Write;
+        let (info, live) = self.live(id)?;
+        let open = self.open_related(&info, &live);
+        let mut all: Vec<(Place, u32)> = vec![];
+        live.words().places(|n, loc| all.push((loc, n)))?;
+        all.sort_unstable();
+        let mut out = flate2::write::GzEncoder::new(std::io::BufWriter::new(std::fs::File::create(path)?), flate2::Compression::fast());
+        let mut many = 0;
+        for card in all.chunk_by(|a, b| a.0 == b.0) {
+            let main = open.as_ref().and_then(|o| card.iter().find(|d| o.roots.mains.has(d.1))).unwrap_or(&card[0]).1;
+            let Some(e) = live.words().get(main)? else { continue };
+            if let Ok(Article::Html(html)) = live.dict()?.article(&e.word, card[0].0) {
+                // Folded words and signs, with spaces between them.
+                let (text, mut line) = (crate::text::plain(&html), String::new());
+                let mut rest = &text[..];
+                while let Some(c) = rest.chars().next() {
+                    let word = |c: char| crate::fold::is_word(c) || unicode_normalization::char::is_combining_mark(c);
+                    let end = if word(c) { rest.find(|c| !word(c)).unwrap_or(rest.len()) } else { c.len_utf8() };
+                    let item = if word(c) { fold(&rest[..end]) } else if c == '\n' { "\u{b6}".into() } else { c.to_string() };
+                    if !item.trim().is_empty() {
+                        line.push(' ');
+                        line += &item;
+                    }
+                    rest = &rest[end..];
+                }
+                let _ = writeln!(out, "{main}\t{}\t{}", bare(&e.fold), line.trim_start());
+                many += 1;
+            }
+        }
+        out.finish()?.flush()?;
+        Ok(json!({ "articles": many }))
     }
 
     /// Words that belong together with a word, in groups. `roots` and `ties` tell which
@@ -865,33 +958,55 @@ impl Engine {
         }))
     }
 
-    /// The same for several dictionaries: how the first of them writes the word, all groups as one list, and
-    /// how many dictionaries have files that are still to be made. `of` has pairs of an id and the word as that
-    /// dictionary writes it.
-    pub(super) fn related_all(&self, of: &Value) -> Result<Value> {
+    /// The same for several dictionaries: how the first of them writes the word, and the first one of each language, all groups as
+    /// one list, and how many dictionaries have files that are still to be made. `of` has pairs of an id and the word as that
+    /// dictionary writes it. Beside the word of a language are those that the reader has called akin to it, and those that he has parted from it.
+    /// With `web` they are asked together too, see [`shared`], and meanings are named in the language `reads`, if they can be. `among`: ids of all
+    /// dictionaries that the reader searches in.
+    pub(super) fn related_all(&self, of: &Value, among: &HashSet<String>, web: bool, reads: &str) -> Result<Value> {
         let of: Vec<_> = of.as_array().into_iter().flatten().filter_map(|d| Some((self.live(d["id"].as_str()?).ok()?, d["word"].as_str()?))).collect();
         let answers = each(of, |((info, live), word)| {
             let open = self.open_related(&info, &live);
             let ready = live.words().count >= MOST || is_bank(&info) || open.as_ref().is_some_and(|o| o.ties.is_some());
             // One damaged dictionary is no reason to show nothing of the others.
             let (shown, about, groups) = self.near(&info, &live, open.as_deref(), word).unwrap_or_default();
-            (Asked { keys: [fold(word), about], shown, live, open, groups }, ready)
+            (Asked { id: info.id, from: info.meta.from, to: info.meta.to, keys: [fold(word), about], shown, live, open, groups }, ready)
         });
         let left = answers.iter().filter(|a| !a.1).count();
-        let mut answers: Vec<Asked> = answers.into_iter().map(|a| a.0).collect();
+        let answers: Vec<Asked> = answers.into_iter().map(|a| a.0).collect();
         let word = answers.iter().find_map(|a| a.shown.clone());
-        alike::without_forms(&mut answers);
-        alike::without_outvoted(&mut answers);
-        let part = |(by, words): (String, Vec<String>)| json!({ "by": by, "words": words });
-        let groups: Vec<_> = joined(answers.into_iter().map(|a| a.groups).collect()).into_iter().map(|g| json!({ "kind": g.kind, "parts": g.parts.into_iter().map(part).collect::<Vec<_>>() })).collect();
-        Ok(json!({ "word": word, "groups": groups, "left": left }))
+        // "Kind" is a word of several languages, and each has relatives and meanings of its own for it.
+        let langs = if web { self.by_language(answers, among) } else { vec![(String::new(), answers)] };
+        let several = langs.len() > 1;
+        let there: Vec<String> = langs.iter().map(|l| l.0.clone()).collect();
+        // "Gift" of a German dictionary beside "gift" of an English one.
+        let ways: Vec<Value> = langs.iter().map(|(lang, all)| {
+            let mut way = json!({ "lang": lang, "word": all.iter().find_map(|a| a.shown.as_ref()) });
+            let said = if web { self.said_at(lang, all) } else { Default::default() };
+            ["akin", "apart"].iter().zip(said).filter(|s| !s.1.is_empty()).for_each(|(name, words)| way[name] = json!(words));
+            way
+        }).collect();
+        let mut parts: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
+        for (lang, mut answers) in langs {
+            alike::without_forms(&mut answers);
+            alike::without_outvoted(&mut answers);
+            let names = if web { shared::names_of_meanings(&answers) } else { vec![] };
+            let list = joined(answers.iter_mut().map(|a| std::mem::take(&mut a.groups)).collect());
+            let list = if web { self.with_webs(&lang, &there, &answers, list, &names, reads) } else { list };
+            for g in list {
+                let part = |(by, words)| if several { json!({ "by": by, "lang": lang, "words": words }) } else { json!({ "by": by, "words": words }) };
+                parts.entry(ORDER.iter().position(|k| *k == g.kind).unwrap_or(ORDER.len() - 1)).or_default().extend(g.parts.into_iter().map(part));
+            }
+        }
+        let groups: Vec<_> = parts.into_iter().map(|(kind, parts)| json!({ "kind": ORDER[kind], "parts": parts })).collect();
+        Ok(json!({ "word": word, "langs": ways, "groups": groups, "left": left }))
     }
 
     /// How the dictionary writes a word, if it has it, the folded word that its article is about, and groups of
     /// words near that one.
     fn near(&self, info: &Info, live: &Live, open: Option<&Open>, word: &str) -> Result<(Option<String>, String, Vec<Group>)> {
         let key = fold(word);
-        let near_to = |key: String| Near { live, open, writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), hints: HashMap::new(), forms: HashSet::new(), root: None, groups: Groups::default() };
+        let near_to = |key: String| Near::new(live, open, key);
         let mut near = near_to(key);
         let shown = near.find(info, word)?.map(|w| near.large(&w).unwrap_or(w));
         // "Fand" has an article, and says nothing of "finden". "Befinden" stands apart from "erfinden" without it.
@@ -926,7 +1041,12 @@ impl Engine {
 }
 
 /// What one of several dictionaries answers.
+#[derive(Clone)]
 pub(super) struct Asked {
+    id: String,
+    /// The languages of its words and of its translations.
+    from: String,
+    to: String,
     /// The folded word, and the one that its article is about: "befinden" for "befindet".
     keys: [String; 2],
     shown: Option<String>,
@@ -1227,8 +1347,7 @@ impl Forms {
 
 /// The text of the first bytes of an article, and whether that is all of it.
 fn beginning(html: &str, most: usize) -> (String, bool) {
-    // Formats that know the headwords put them above the text.
-    let html = html.strip_prefix("<div class=\"heads\">").and_then(|h| h.split_once("</div>")).map_or(html, |h| h.1);
+    let html = rel::sections::body(html);
     let mut end = html.len().min(most);
     while !html.is_char_boundary(end) {
         end -= 1;
@@ -1463,7 +1582,7 @@ const WEAK: u8 = 3;
 const PLACES: [f32; 4] = [1.0, 0.8, 0.5, 0.4];
 
 /// Groups on the screen, in their order.
-const ORDER: [&str; 14] = ["syn", "ant", "near", "same", "broader", "narrower", "part", "whole", "family", "phrase", "topic", "card", "see", "link"];
+const ORDER: [&str; 15] = ["syn", "ant", "near", "same", "broader", "narrower", "part", "whole", "family", "maybe", "phrase", "topic", "card", "see", "link"];
 fn name(kind: Kind) -> &'static str {
     match kind {
         Kind::Syn => "syn",
@@ -1543,6 +1662,7 @@ fn turned(note: u8) -> &'static str {
     }
 }
 
+#[derive(Clone)]
 struct Group {
     kind: &'static str,
     /// Words by what they have in common, when that can be told.
@@ -1638,6 +1758,11 @@ struct Own {
 const ARTICLES: usize = 24;
 const SAME: usize = 64;
 
+impl<'a> Near<'a> {
+    fn new(live: &'a Live, open: Option<&'a Open>, key: String) -> Self {
+        Near { live, open, writing: rel::writing(&key), key, shown: String::new(), words: RefCell::default(), beginnings: RefCell::default(), hints: HashMap::new(), forms: HashSet::new(), root: None, groups: Groups::default() }
+    }
+}
 impl Near<'_> {
     /// Whether an entry is a main headword and not a form of another one.
     fn main(&self, n: u32) -> bool {
@@ -1665,6 +1790,15 @@ impl Near<'_> {
             }
         }
         Ok(found)
+    }
+
+    /// Whether so many articles have a translation that it says little about any of them. It may be a mark then: "v irr".
+    fn usual(&self, translation: &str) -> Result<bool> {
+        let mut many = 0;
+        for part in self.ties() {
+            many += part.find(ties::key(Space::Said, translation), COMMON)?.len();
+        }
+        Ok(many > COMMON)
     }
 
     /// The entries of a folded word. A dictionary may have it only with numbers, or "bank" may
@@ -2296,9 +2430,17 @@ impl Near<'_> {
         let mut mine = Speech::default();
         own.html.iter().zip(all).for_each(|(html, facts)| mine.add(html, facts, key, habits));
         let doubtful: Vec<String> = found.iter().filter(|k| k.sure < ALONE).map(|k| String::from_utf16_lossy(&k.word)).collect();
+        let listened = SAID.lock().unwrap().is_some();
+        let mut lines: Vec<(Vec<u16>, String)> = Vec::new();
+        if listened {
+            lines.extend(found.iter().filter(|k| k.sure >= ALONE).map(|k| (k.word.clone(), format!("{:?}\t{}\t{:.2}\t-\t-", k.way, k.compound as u8, k.sure))));
+        }
         for (k, other) in found.iter_mut().filter(|k| k.sure < ALONE).zip(self.speeches(&doubtful, habits)?) {
             let named = other.names(&k.word, &w).max(mine.names(&w, &k.word)) - if k.compound { 0.5 } else { 0.0 };
             let said = mine.echoes(&other, family::common(&k.word, &w)) * if own_language { 0.6 } else { 1.0 };
+            if listened {
+                lines.push((k.word.clone(), format!("{:?}\t{}\t{:.2}\t{named:.2}\t{said:.2}", k.way, k.compound as u8, k.sure)));
+            }
             let help = named.max(said) + 0.4 * named.min(said).max(0.0);
             k.sure += if help > 0.0 { help.max(nothing(k)) } else { nothing(k) };
         }
@@ -2334,6 +2476,11 @@ impl Near<'_> {
         let mut unsaid = Vec::new();
         for (mut k, other) in turned.into_iter().zip(self.speeches(&doubtful, habits)?) {
             k.sure = enough;
+            if listened {
+                let named = other.names(&k.word, &w).max(mine.names(&w, &k.word));
+                let said = mine.echoes(&other, family::common(&k.word, &w)) * if own_language { 0.6 } else { 1.0 };
+                lines.push((k.word.clone(), format!("{:?}\t{}\t-9\t{named:.2}\t{said:.2}", k.way, k.compound as u8)));
+            }
             if one_root(&w, &mine, &k.word, &other, ALIKE) { &mut found } else { &mut unsaid }.push(k);
         }
         // "Состояние" and "данные осмотра" do not tell that they are of one root, but "finden" and "Fund" do.
@@ -2366,6 +2513,13 @@ impl Near<'_> {
         let place = |k: &family::Kin| (k.compound && k.word.len() > w.len(), first.iter().position(|f| *f == k.word).unwrap_or(FIRST));
         found.sort_by(|a, b| place(a).cmp(&place(b)).then(b.sure.total_cmp(&a.sure)));
         found.truncate(SHOWN);
+        if let Some(all) = SAID.lock().unwrap().as_mut() {
+            all.push(format!("#\t{}\t{key}\t{enough:.2}\t{}", self.live.path, own_language as u8));
+            let kept: HashSet<&Vec<u16>> = found.iter().map(|k| &k.word).collect();
+            all.extend(lines.iter().map(|(w, line)| format!("{}\t{line}\t{}", String::from_utf16_lossy(w), kept.contains(w) as u8)));
+            let old: HashSet<&Vec<u16>> = lines.iter().map(|l| &l.0).collect();
+            all.extend(found.iter().filter(|k| !old.contains(&k.word)).map(|k| format!("{}\tMore\t{}\t{:.2}\t-\t-\t1", String::from_utf16_lossy(&k.word), k.compound as u8, k.sure)));
+        }
         let keys: Vec<String> = found.iter().map(|k| String::from_utf16_lossy(&k.word)).collect();
         let entries: Vec<Vec<(u32, Entry)>> = keys.iter().map(|k| self.entries_of(k).unwrap_or_default()).collect();
         let forms = self.only_forms(key, own, &keys, &entries)?;
@@ -2539,9 +2693,7 @@ impl Near<'_> {
                 looked < 5000 && found.len() < 600
             })?;
         }
-        // "Template:happy" is a page of a wiki, but no word.
-        let page = |w: &str| w.split_once(':').is_some_and(|(kind, name)| kind.chars().count() > 3 && kind.chars().all(char::is_alphabetic) && name.starts_with(char::is_alphanumeric));
-        found.retain(|f| !page(&f.1));
+        found.retain(|f| !rel::shared::is_page(&f.1));
         // "Voilé, ée" and "Bank, die" are words with their grammar.
         found.retain(|f| f.1.split_once(", ").is_none_or(|(_, end)| end.chars().filter(|c| c.is_alphabetic()).count() > 4 || end.contains(' ')));
         found.sort_by_cached_key(|f| (f.0.split(' ').count(), f.0.chars().count(), f.0.clone()));
