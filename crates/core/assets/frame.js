@@ -433,13 +433,15 @@
     addEventListener('message', (e) => {
       if (e.source !== parent) return;
       if (e.data.type === 'brief') on = e.data.on;
-      else if (e.data.type === 'briefly' && brief && brief.turn === e.data.turn) shut();
+      else if (!brief || brief.turn !== e.data.turn) return;
+      else if (e.data.type === 'briefly') shut();
+      else if (e.data.type === 'lifted') lift(e.data.far);
     });
     addEventListener('touchstart', (e) => {
       // The app puts its part away by itself, see 'touch'.
       shut();
       const t = e.touches[0];
-      from = on && e.touches.length === 1 && getSelection().isCollapsed ? { x: t.screenX, y: t.screenY, at: [e.target, t.clientX, t.clientY] } : null;
+      from = on && e.touches.length === 1 && getSelection().isCollapsed ? { since: Date.now(), x: t.screenX, y: t.screenY, at: [e.target, t.clientX, t.clientY] } : null;
     }, { passive: true });
     addEventListener('contextmenu', (e) => {
       const el = e.target;
@@ -463,7 +465,7 @@
           return now === word || !now;
         },
       };
-      post({ type: 'brief', turn, word: say.word, place: say.place, left: r.left * k, right: r.right * k, top: r.top * k, bottom: r.bottom * k });
+      post({ type: 'brief', turn, since: from.since, word: say.word, place: say.place, left: r.left * k, right: r.right * k, top: r.top * k, bottom: r.bottom * k });
     });
     /** The finger went on: it selects. */
     const select = () => {
@@ -472,23 +474,27 @@
       post({ type: 'brief' });
       post({ type: 'select', text: String(getSelection()).trim().slice(0, 200) });
     };
-    // While the system selects, it keeps the movements of the finger to itself.
+    /** `far`: it has gone so far from where it came down. */
+    const lift = (far) => {
+      if (from && brief) {
+        if (far > 12) return select();
+        getSelection().removeAllRanges();
+        brief.shown = mark(brief.rects);
+      }
+      from = null;
+    };
+    // While the system selects, it keeps the finger to itself: a touchcancel comes at once, though the finger is
+    // still there, and nothing after it. That it is lifted the app is told by Android then, see `lifted`.
     document.addEventListener('selectionchange', () => { if (from && brief && !brief.still()) select(); });
     addEventListener('touchmove', (e) => {
       const t = e.touches[0];
       if (from && brief && Math.hypot(t.screenX - from.x, t.screenY - from.y) > 12) select();
     }, { passive: true });
-    for (const end of ['touchend', 'touchcancel']) addEventListener(end, (e) => {
+    addEventListener('touchend', (e) => {
       const t = e.changedTouches[0];
-      if (from && brief) {
-        if (t && end === 'touchend' && Math.hypot(t.screenX - from.x, t.screenY - from.y) > 12) select();
-        else {
-          getSelection().removeAllRanges();
-          brief.shown = mark(brief.rects);
-        }
-      }
-      from = null;
+      if (from) lift(Math.hypot(t.screenX - from.x, t.screenY - from.y));
     });
+    addEventListener('touchcancel', () => { if (!brief) from = null; });
   }
 
   // ---- Find on page. The app drives it, since a page is made of many frames.

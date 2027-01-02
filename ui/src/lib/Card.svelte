@@ -34,7 +34,7 @@
     | { type: 'pictures'; id: string; word: string; urls: string[] }
     | { type: 'select'; text: string; clear: () => void }
     /** A word is held, and the place where it is on the screen; without a word the finger went on to select. */
-    | { type: 'brief'; from: string; word?: string; place?: string; box?: { left: number; right: number; top: number; bottom: number }; done?: () => void }
+    | { type: 'brief'; from: string; word?: string; place?: string; box?: { left: number; right: number; top: number; bottom: number }; /** When the finger came down. */ since?: number; done?: () => void; lifted?: (far: number) => void }
     | { type: 'scroll'; top: number; center?: boolean }
     /** Two fingers have changed the size of its text, in percent. */
     | { type: 'scale'; id: string; value: number }
@@ -325,7 +325,9 @@
       onmessage({
         type: 'brief', from: id, word: m.word, place: typeof m.place === 'string' ? m.place : undefined,
         box: { left: left + m.left, right: left + m.right, top: top + m.top, bottom: top + m.bottom },
+        since: +m.since || 0,
         done: () => send({ type: 'briefly', turn }),
+        lifted: (far) => send({ type: 'lifted', turn, far }),
       });
     }
     else if (m.type === 'twice') {

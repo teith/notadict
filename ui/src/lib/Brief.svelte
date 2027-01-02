@@ -58,7 +58,7 @@
   });
 </script>
 
-<button class={['brief', { there: !!card && height > 0 }]} bind:offsetWidth={width} bind:offsetHeight={height} style:top={`${top}px`} style:--x={`${left}px`} onclick={() => { onclose(); onopen(); }}>
+<button class={['brief', { there: !!card && height > 0 }]} bind:offsetWidth={width} bind:offsetHeight={height} style:top={`${top}px`} style:--x={`${left}px`} onclick={() => { onopen(); onclose(); }}>
   <span class="word" dir="auto"><b>{word}</b>{#if card?.sound}<small dir="ltr">[{card.sound}]</small>{/if}</span>
   <span class={['text', { none: !card?.text }]} dir="auto" role="status">{card ? card.text || t('briefNone') : ''}</span>
 </button>

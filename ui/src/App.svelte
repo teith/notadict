@@ -486,6 +486,11 @@
     goBack: () => (!opened.length && !overlay && release()) || back(),
     /** Volume keys. */
     flipPage: (by: number) => leaf(by),
+    /** A finger that was held is lifted, so far from where it came down. Articles do not see it while the system selects. */
+    lifted(far: number) {
+      risen = { at: Date.now(), far };
+      brief?.lifted(far);
+    },
     /** What was typed into the first screen before the page was there, see Cover.kt. `sent`: with the key for that. */
     typed(text: string, from: number, to: number, sent: boolean) {
       if (screen.at !== 'search') go({ at: 'search' });
@@ -736,7 +741,9 @@
     else if (m.type === 'touch') hush();
     else if (m.type === 'brief') {
       hush();
-      brief = m.word && m.box ? { word: m.word, place: m.place, from: m.from, box: m.box, done: m.done! } : undefined;
+      brief = m.word && m.box ? { word: m.word, place: m.place, from: m.from, box: m.box, done: m.done!, lifted: m.lifted! } : undefined;
+      // On a busy phone the finger may be gone before its word comes.
+      if (brief && risen.at >= m.since!) brief.lifted(risen.far);
     }
     else if (m.type === 'pictures') void illustrate(m.id, m.word, m.urls);
     else if (m.type === 'twice') void (muted.only ? all(m.id) : only(m.id));
@@ -746,7 +753,8 @@
     else if (m.type === 'voice' && prefs.autoplay) void pronounce(p);
   }
   /** A word that is held, and its short translation beside it. */
-  let brief = $state.raw<{ word: string; place?: string; from: string; box: Box; done: () => void }>();
+  let brief = $state.raw<{ word: string; place?: string; from: string; box: Box; done: () => void; lifted: (far: number) => void }>();
+  let risen = { at: 0, far: 0 };
   // It belongs to what is on the screen.
   $effect(() => {
     void [page, screen, overlay];
