@@ -814,7 +814,7 @@ fn stated(dir: &str, cache: &str, lang: &str, words: &[&str]) {
         let Some(file) = files.iter().find(|f| f.starts_with(id)) else { continue };
         let Ok(s) = Stated::open(Arc::new(File::open(Path::new(cache).join(file)).unwrap())) else { continue };
         let all: Vec<String> = words.iter().filter_map(|w| {
-            let own: Vec<String> = s.of(&dict_core::fold(w)).iter().map(|(name, rate)| format!("{name} {rate:.2}")).collect();
+            let own: Vec<String> = s.of(&dict_core::fold(w), &[]).iter().map(|(name, rate)| format!("{name} {rate:.2}")).collect();
             (!own.is_empty()).then(|| format!("  {w}: {}", own.join(", ")))
         }).collect();
         if !all.is_empty() {
