@@ -216,7 +216,7 @@
   };
 
   document.addEventListener('selectionchange', () => {
-    post({ type: 'select', text: String(getSelection()).trim().slice(0, 200) });
+    if (!(brief && brief.still())) post({ type: 'select', text: String(getSelection()).trim().slice(0, 200) });
   });
 
   // ---- Text as the reader sees it: text nodes with null wherever a line ends.
@@ -303,6 +303,19 @@
     const real = page.width / (document.body.offsetWidth || 1);
     return { k, page, scale: Math.abs(real - k) < 0.02 ? k : 1 };
   }
+  /** Lays a mark over each of these places. */
+  function mark(rects) {
+    const { page, scale } = inBody();
+    return rects.map((r) => {
+      const b = document.createElement('div');
+      b.className = 'notadict-word';
+      b.style.left = `${(r.left - page.left) / scale - 3}px`;
+      b.style.top = `${(r.top - page.top) / scale - 1}px`;
+      b.style.width = `${r.width / scale + 6}px`;
+      b.style.height = `${r.height / scale + 2}px`;
+      return document.body.appendChild(b);
+    });
+  }
   // What an abbreviation means. There is no mouse to hover with on a phone.
   function tip(el) {
     const b = document.createElement('div');
@@ -324,7 +337,10 @@
   let twice = false;
   /** The last tap on an empty place. */
   let tapped = null;
-  addEventListener('pointerdown', () => (selecting = !getSelection().isCollapsed), true);
+  /** The word whose short translation the app shows, see below. */
+  let brief = null;
+  // The tap that puts the translation away means nothing else.
+  addEventListener('pointerdown', () => (selecting = !!brief || !getSelection().isCollapsed), true);
   addEventListener('click', (e) => {
     const before = tapped;
     tapped = null;
@@ -403,6 +419,89 @@
         setTimeout(() => { select(''); held = false; }, 300);
       });
     }
+  }
+
+  // ---- Holding a word shows what it means in short. The system selects the word under the finger as always, so
+  // that a finger that goes on from there selects text with its handles and its menu. One that is lifted in
+  // place leaves the translation and nothing selected.
+  {
+    let on = false, from = null, turn = 0;
+    const shut = () => {
+      if (brief) for (const b of brief.shown) b.remove();
+      brief = null;
+    };
+    addEventListener('message', (e) => {
+      if (e.source !== parent) return;
+      if (e.data.type === 'brief') on = e.data.on;
+      else if (!brief || brief.turn !== e.data.turn) return;
+      else if (e.data.type === 'briefly') {
+        // The page scrolls under the finger: nothing stays selected without a menu.
+        if (from) getSelection().removeAllRanges();
+        shut();
+      }
+      else if (e.data.type === 'lifted') lift(e.data.far);
+    });
+    addEventListener('touchstart', (e) => {
+      // The app puts its part away by itself, see 'touch'.
+      shut();
+      const t = e.touches[0];
+      from = on && e.touches.length === 1 && getSelection().isCollapsed ? { since: Date.now(), x: t.screenX, y: t.screenY, at: [e.target, t.clientX, t.clientY] } : null;
+    }, { passive: true });
+    addEventListener('contextmenu', (e) => {
+      const el = e.target;
+      // A second one comes when the finger has gone on and is lifted: that is the menu of the selected text.
+      if (brief) brief.menu = true;
+      if (!from || held || brief || (el.closest && el.closest('input,select,textarea,audio,video'))) return;
+      const found = {}, say = apart(...from.at, found);
+      if (!say) return;
+      // The menu comes later, when text is selected indeed.
+      e.preventDefault();
+      const rects = [...found.range.getClientRects()].filter((r) => r.width > 0);
+      if (!rects.length) return;
+      const k = unit(), y = from.at[2];
+      // A word in two lines: the piece under the finger.
+      const r = rects.find((b) => y >= b.top * k - 3 && y <= b.bottom * k + 3) || rects[0];
+      // Filled in late on a busy phone.
+      let word = String(getSelection());
+      brief = {
+        rects, shown: [], turn: ++turn,
+        still() {
+          const now = String(getSelection());
+          word = word || now;
+          return now === word || !now;
+        },
+      };
+      post({ type: 'brief', turn, since: from.since, word: say.word, place: say.place, left: r.left * k, right: r.right * k, top: r.top * k, bottom: r.bottom * k });
+    });
+    /** The finger went on: it selects. */
+    const select = () => {
+      shut();
+      from = null;
+      post({ type: 'brief' });
+      post({ type: 'select', text: String(getSelection()).trim().slice(0, 200) });
+    };
+    /** `far`: it has gone so far from where it came down. */
+    const lift = (far, waited) => {
+      if (from && brief) {
+        const { menu, turn } = brief, text = String(getSelection());
+        // The menu may come a little after the finger is gone.
+        if (far > 12 && text && !menu && !waited) return void setTimeout(() => brief && brief.turn === turn && lift(far, true), 150);
+        // A finger that moves just when the long press comes drags no selection, and no menu follows: then the
+        // translation stays, not a selected word that cannot be copied.
+        if (far > 12 && (menu || !text)) return select();
+        getSelection().removeAllRanges();
+        brief.shown = mark(brief.rects);
+      }
+      from = null;
+    };
+    // While the system selects, it keeps the finger to itself: a touchcancel comes at once, though the finger is
+    // still there, and nothing after it. That it is lifted the app is told by Android then, see `lifted`.
+    document.addEventListener('selectionchange', () => { if (from && brief && !brief.still()) select(); });
+    addEventListener('touchend', (e) => {
+      const t = e.changedTouches[0];
+      if (from) lift(Math.hypot(t.screenX - from.x, t.screenY - from.y));
+    });
+    addEventListener('touchcancel', () => { if (!brief) from = null; });
   }
 
   // ---- Find on page. The app drives it, since a page is made of many frames.
@@ -620,18 +719,6 @@
     let off = null;
     /** Shows which word it is, darker once lifting the finger opens it. */
     let shown = [];
-    const show = (rects) => {
-      const { page, scale } = inBody();
-      shown = rects.map((r) => {
-        const b = document.createElement('div');
-        b.className = 'notadict-word';
-        b.style.left = `${(r.left - page.left) / scale - 3}px`;
-        b.style.top = `${(r.top - page.top) / scale - 1}px`;
-        b.style.width = `${r.width / scale + 6}px`;
-        b.style.height = `${r.height / scale + 2}px`;
-        return document.body.appendChild(b);
-      });
-    };
     /** Where the selected text is, line by line. A range would add the boxes of whole elements. */
     const chosen = () => {
       const all = getSelection().getRangeAt(0), out = [];
@@ -687,7 +774,7 @@
         const found = {};
         off.word = off.phrase ? off.phrase.say : apart(...off.at, found);
         if (!off.word) return drop();
-        show(off.phrase ? off.phrase.rects : [...found.range.getClientRects()]);
+        shown = mark(off.phrase ? off.phrase.rects : [...found.range.getClientRects()]);
       }
       // It turns up or down after all: from here on the page scrolls.
       if (y > 8 && y * 2 > x) return drop();

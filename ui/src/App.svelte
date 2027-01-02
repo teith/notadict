@@ -4,6 +4,7 @@
   import { over, turn as inTurn } from './lib/away';
   import { readable, textOf, type Article } from './lib/article';
   import type { FrameMessage } from './lib/Card.svelte';
+  import Brief, { type Box } from './lib/Brief.svelte';
   import { bar, buttons, places, type ButtonId, type Place } from './lib/bars.svelte';
   import DictIcon, { learn } from './lib/DictIcon.svelte';
   import DictStrip from './lib/DictStrip.svelte';
@@ -485,6 +486,11 @@
     goBack: () => (!opened.length && !overlay && release()) || back(),
     /** Volume keys. */
     flipPage: (by: number) => leaf(by),
+    /** A finger that was held is lifted, so far from where it came down. Articles do not see it while the system selects. */
+    lifted(far: number) {
+      risen = { at: Date.now(), far };
+      brief?.lifted(far);
+    },
     /** What was typed into the first screen before the page was there, see Cover.kt. `sent`: with the key for that. */
     typed(text: string, from: number, to: number, sent: boolean) {
       if (screen.at !== 'search') go({ at: 'search' });
@@ -732,12 +738,34 @@
       const to = m.place && (page?.word === word ? page : pages.find((q) => q.word === word));
       if (to) to.place = { name: m.place!, times: to.place.times + 1 };
     }
+    else if (m.type === 'touch') hush();
+    else if (m.type === 'brief') {
+      hush();
+      brief = m.word && m.box ? { word: m.word, place: m.place, from: m.from, box: m.box, done: m.done!, lifted: m.lifted! } : undefined;
+      // On a busy phone the finger may be gone before its word comes.
+      if (brief && risen.at >= m.since!) brief.lifted(risen.far);
+    }
     else if (m.type === 'pictures') void illustrate(m.id, m.word, m.urls);
     else if (m.type === 'twice') void (muted.only ? all(m.id) : only(m.id));
     else if (m.type === 'open') backend.open(m.url);
     else if (m.type === 'select') [selection, unselect] = [m.text, m.clear];
     else if (m.type === 'scale') sized(m.id, sizeNear(prefs.pinch === 'all' ? (m.value * 100) / sizeOf(m.id) : (m.value * 100) / prefs.scale));
     else if (m.type === 'voice' && prefs.autoplay) void pronounce(p);
+  }
+  /** A word that is held, and its short translation beside it. */
+  let brief = $state.raw<{ word: string; place?: string; from: string; box: Box; done: () => void; lifted: (far: number) => void }>();
+  let risen = { at: 0, far: 0 };
+  // It belongs to what is on the screen.
+  $effect(() => {
+    void [page, screen, overlay];
+    return () => untrack(hush);
+  });
+  function hush() {
+    brief?.done();
+    brief = undefined;
+  }
+  function openBrief({ word, place, from }: { word: string; place?: string; from: string }) {
+    if (page) onmessage(page, { type: 'lookup', word, place, from });
   }
   function pronounce(p: WordPage) {
     const id = Object.keys(p.voices)[0];
@@ -1941,6 +1969,10 @@
       <button onclick={(e) => open(selection, e)}><Icon name="search" /><span>{t('find', selection)}</span></button>
       {#if !popup}<button class="aside" aria-label={t('findAside')} onclick={() => { const word = selection; release(); open(word, true); }}><Icon name="plus" /></button>{/if}
     </div>
+  {/if}
+  {#if brief}
+    {const shown = $derived(brief)}
+    {#key shown}<Brief {...shown} {dicts} above={around.above} below={around.below} onopen={() => openBrief(shown)} onclose={hush} />{/key}
   {/if}
   {#if notice}
     <p class="notice" role="status">{notice.text}{#if notice.action}<button onclick={() => { const run = notice!.action!.run; notice = undefined; run(); }}>{notice.action.label}</button>{/if}</p>

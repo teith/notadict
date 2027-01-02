@@ -111,7 +111,7 @@ interface Methods {
   gist: [{ word: string; whole?: boolean } & Within, { text: string; name: string }];
   /** For a card to learn a word: a transcription without brackets and a short translation, or how an article begins when
       no dictionary translates the word (`whole` is false then). */
-  card: [{ word: string; strict?: boolean } & Within, { sound: string; text: string; whole: boolean }];
+  card: [{ word: string; strict?: boolean; /** Meanings, 4 by default. */ most?: number } & Within, { sound: string; text: string; whole: boolean; /** The dictionary that the text comes from. */ name: string }];
   /** Search in the text of articles; `missing` dictionaries have no index for it. */
   texts: [{ query: string; from?: number[] | null; limit?: number } & Within, { hits: TextHit[]; next: number[] | null; missing: string[] }];
   /** Does a part of the work and tells how much is done, 1 when all. */

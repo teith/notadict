@@ -1,6 +1,7 @@
 <script lang="ts">
   // Words of a folder as cards for apps that teach them: a file for ReWord or Anki, text to paste into Quizlet.
   import { backend, type Dict } from './backend';
+  import DictOrder from './DictOrder.svelte';
   import { type Folder, toAnki, toQuizlet, toReword } from './favorites.svelte.ts';
   import { within } from './groups.svelte';
   import { problem, t } from './i18n';
@@ -16,8 +17,6 @@
   /** Those that the reader has chosen, in their order. One that is off or gone waits in `prefs`. */
   let chosen = $derived(prefs.cards.flatMap((id) => usable.find((d) => d.id === id) ?? []));
   let choosing = $state(false);
-  let filter = $state('');
-  let listed = $derived([...chosen, ...usable.filter((d) => !prefs.cards.includes(d.id))].filter((d) => d.name.toLowerCase().includes(filter.trim().toLowerCase())));
   let busy = $state(false);
   let gone = false;
 
@@ -30,9 +29,6 @@
     };
   });
 
-  function toggle(id: string) {
-    prefs.cards = prefs.cards.includes(id) ? prefs.cards.filter((x) => x !== id) : [...prefs.cards, id];
-  }
   const first = () => (chosen.length ? { dicts: chosen.map((d) => d.id) } : undefined);
   /** What the chosen dictionaries do not know, the others may. The reader's own translation goes before all. */
   async function card(word: string) {
@@ -109,13 +105,7 @@
       </button>
       {#if choosing}
         <p class="about">{t('cardsFromAbout')}</p>
-        {#if usable.length > 9}<input bind:value={filter} type="text" placeholder={t('dictsFilter')} aria-label={t('dictsFilter')} autocomplete="off" autocapitalize="off" spellcheck="false" />{/if}
-        <ul>
-          {#each listed as d (d.id)}
-            {const n = $derived(chosen.indexOf(d) + 1)}
-            <li><button aria-pressed={n > 0} class={{ on: n > 0 }} onclick={() => toggle(d.id)}><i>{n || ''}</i><span dir="auto">{d.name}</span></button></li>
-          {/each}
-        </ul>
+        <DictOrder dicts={usable} bind:ids={prefs.cards} />
       {/if}
     {/if}
     <button class="to" disabled={busy} onclick={() => make('reword')}><b>{t('saveReword')}</b><small>{t('saveRewordAbout')}</small></button>
@@ -202,55 +192,5 @@
     color: var(--dim);
     font-size: 13px;
     line-height: 1.4;
-  }
-  input {
-    height: 44px;
-    padding: 0 16px;
-    border-radius: 14px;
-    border: 1px solid var(--m3-outline-variant);
-    background: transparent;
-    color: var(--fg);
-    font-size: 15px;
-  }
-  ul {
-    max-height: 40vh;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 0;
-    list-style: none;
-  }
-  li button {
-    display: flex;
-    align-items: center;
-    width: 100%;
-    min-height: 48px;
-    padding: 8px 12px;
-    border-radius: 14px;
-    text-align: left;
-    font-size: 15px;
-  }
-  li span {
-    flex: 1;
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  li i {
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    margin-right: 12px;
-    border-radius: 12px;
-    box-shadow: inset 0 0 0 2px var(--m3-outline-variant);
-    font-size: 13px;
-    font-style: normal;
-    font-weight: 600;
-  }
-  .on i {
-    box-shadow: none;
-    background: var(--m3-primary);
-    color: var(--m3-on-primary);
   }
 </style>

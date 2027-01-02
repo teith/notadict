@@ -30,6 +30,7 @@
 
 **Articles**
 - You can open a whole phrase in a new tab with a swipe: select a few words, put your finger on them and swipe left. This is off by default: Settings → Touch and buttons → "Swipe from selected text to open all of it". Turn on the swipe from a word first.
+- A long press on a word can show a quick translation from your dictionaries right next to it. Tap the translation to open the word, or keep holding and drag to select text. This is off by default: Settings → Touch and buttons → "Long-press a word to see a quick translation". You can choose its dictionaries, text size and number of meanings there, and add the word, its pronunciation and the dictionary name.
 
 **Tabs**
 - Swipe across the buttons below an article to switch tabs. A preview above them shows where you will land: a quick swipe goes to the next tab, a longer one skips several, and holding your finger at the edge of the screen keeps going, however many tabs are open. The phone gives a light tick for each tab; a slider in the settings makes it weaker, stronger or turns it off. Turn it off in Settings → Tabs and bars.

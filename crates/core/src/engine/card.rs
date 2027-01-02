@@ -10,7 +10,7 @@ const ARTICLES: usize = 8;
 /// As much of an article as is read, in bytes. What a word means stands at the beginning.
 const LONG: usize = 60_000;
 /// Translations on one card, and how many letters they may have together.
-const MEANINGS: usize = 4;
+pub(super) const MEANINGS: usize = 4;
 const WIDE: usize = 80;
 /// Where no dictionary translates the word, so much of an article is there instead.
 const TEXT: usize = 160;
@@ -39,10 +39,11 @@ impl Manner for Plain<'_> {
 impl Engine {
     /// `sound` is a transcription without its brackets, `text` a translation, or how an article
     /// begins where there is none (`whole` is false then). Dictionaries are asked in their order. A translation goes
-    /// before a definition of an earlier dictionary, unless the reader has put them in this order for cards: `strict`.
-    pub(super) fn card(&self, word: &str, dicts: &Dicts, strict: bool) -> Result<Value> {
+    /// before a definition of an earlier dictionary (`name` is the one that it comes from), at most `most` of them, unless the reader has put them in this order for cards: `strict`.
+    pub(super) fn card(&self, word: &str, dicts: &Dicts, strict: bool, most: usize) -> Result<Value> {
         let found = self.lookup(word, &dicts.iter().filter(|d| !is_bank(&d.0)).cloned().collect())?;
         let (mut sound, mut said, mut begins) = (None, None, None);
+        let mut name = String::new();
         for d in found["dicts"].as_array().into_iter().flatten().take(DICTS) {
             let (Some(id), Some(form)) = (d["id"].as_str(), d["word"].as_str()) else { continue };
             // One that is damaged leaves the word to the others.
@@ -54,21 +55,27 @@ impl Engine {
                 sound = articles.iter().find_map(|h| transcription(&defs::without_menus(h)));
             }
             if said.is_none() && !(strict && begins.is_some()) {
-                said = translation(&info, &live, form, &articles);
+                said = translation(&info, &live, form, &articles, most);
+                if said.is_some() {
+                    name = info.meta.name.clone();
+                }
                 if said.is_none() && begins.is_none() {
-                    begins = definition(&articles, form).or_else(|| articles.iter().find_map(|h| beginning(&defs::without_menus(h), form)));
+                    begins = definition(&articles, form, most).or_else(|| articles.iter().find_map(|h| beginning(&defs::without_menus(h), form)));
+                    if begins.is_some() {
+                        name = info.meta.name.clone();
+                    }
                 }
             }
             if sound.is_some() && (said.is_some() || strict && begins.is_some()) {
                 break;
             }
         }
-        Ok(json!({ "sound": sound.unwrap_or_default(), "whole": said.is_some(), "text": said.or(begins).unwrap_or_default() }))
+        Ok(json!({ "sound": sound.unwrap_or_default(), "whole": said.is_some(), "name": name, "text": said.or(begins).unwrap_or_default() }))
     }
 }
 
 /// The first translations that the articles of one dictionary name.
-fn translation(info: &Info, live: &Live, word: &str, articles: &[&str]) -> Option<String> {
+fn translation(info: &Info, live: &Live, word: &str, articles: &[&str], most: usize) -> Option<String> {
     let (from, to) = (info.meta.from.as_str(), info.meta.to.as_str());
     let named = !from.is_empty() && !to.is_empty();
     let manner = Plain(live, lang::writing(from) != lang::writing(to));
@@ -91,8 +98,8 @@ fn translation(info: &Info, live: &Live, word: &str, articles: &[&str]) -> Optio
     // Some have an article for each meaning, and the usual one is not always the first.
     let mut out = String::new();
     let mut had = HashSet::new();
-    for m in (0..MEANINGS).flat_map(|n| all.iter().filter_map(move |a| a.get(n))) {
-        if had.len() == MEANINGS || (!out.is_empty() && out.chars().count() + m.text.chars().count() + 2 > WIDE) {
+    for m in (0..most).flat_map(|n| all.iter().filter_map(move |a| a.get(n))) {
+        if had.len() >= most || (!out.is_empty() && out.chars().count() + m.text.chars().count() + 2 > WIDE) {
             break;
         }
         if had.insert(&m.key) {
@@ -104,10 +111,12 @@ fn translation(info: &Info, live: &Live, word: &str, articles: &[&str]) -> Optio
 }
 
 /// The first definitions that have room on a card.
-fn definition(articles: &[&str], word: &str) -> Option<String> {
+fn definition(articles: &[&str], word: &str, most: usize) -> Option<String> {
     let mut all = articles.iter().flat_map(|h| defs::find(h, word));
     let mut out = shorten(&all.next()?);
-    for d in all {
+    // Without a wish for fewer there are as many as have room.
+    let more = if most < MEANINGS { most.max(1) - 1 } else { usize::MAX };
+    for d in all.take(more) {
         if out.chars().count() + d.chars().count() + 2 > TEXT {
             break;
         }

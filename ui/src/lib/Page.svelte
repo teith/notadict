@@ -504,7 +504,10 @@
   }
 
   function receive(m: FrameMessage) {
-    if (m.type === 'touch') free();
+    if (m.type === 'touch') {
+      free();
+      onmessage(m);
+    }
     else if (m.type === 'found') page.hits[m.id] = m.count;
     else if (m.type === 'scroll') {
       const top = m.top - main.getBoundingClientRect().top - above;

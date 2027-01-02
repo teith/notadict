@@ -492,6 +492,8 @@ private fun touches(activity: Activity, webView: WebView) {
     val slop = ViewConfiguration.get(webView.context).scaledTouchSlop
     var start = 0f
     var taken = false
+    var downX = 0f
+    var downY = 0f
     webView.setOnTouchListener { view, e ->
         if (drag.take(e)) return@setOnTouchListener true
         val span = if (e.pointerCount == 2) hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)) else 0f
@@ -499,6 +501,8 @@ private fun touches(activity: Activity, webView: WebView) {
             MotionEvent.ACTION_DOWN -> {
                 taken = false
                 start = 0f
+                downX = e.x
+                downY = e.y
             }
             MotionEvent.ACTION_POINTER_DOWN -> if (!taken) start = span
             MotionEvent.ACTION_MOVE -> if (span > 0 && start > 0) {
@@ -515,6 +519,11 @@ private fun touches(activity: Activity, webView: WebView) {
             }
             // A finger lifted and put down again would make the size jump.
             MotionEvent.ACTION_POINTER_UP -> start = 0f
+            // While the browser selects text for a finger that is held, the page does not learn that it is lifted.
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (e.eventTime - e.downTime > 300) {
+                val far = hypot(e.x - downX, e.y - downY) / view.resources.displayMetrics.density
+                webView.evaluateJavascript("window.lifted && lifted($far)", null)
+            }
         }
         taken
     }

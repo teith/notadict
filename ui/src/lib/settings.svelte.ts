@@ -195,6 +195,18 @@ const defaults = {
   eachTab: false,
   /** Holding a word in an article opens it in a new tab instead of selecting it. */
   holdTab: false,
+  /** Holding a word shows its short translation; the finger selects when it goes on from there. */
+  holdBrief: false,
+  /** Size of its letters in pixels. */
+  briefSize: 15 as 13 | 15 | 18 | 22,
+  /** At most so many meanings of a word. */
+  briefMost: 4 as 1 | 2 | 4,
+  /** What stands there beside the translation: the word, how it sounds, the name of the dictionary. */
+  briefWord: false,
+  briefSound: false,
+  briefDict: false,
+  /** Ids of the dictionaries it comes from, the first one first; empty for the order of the search. */
+  briefFrom: [] as string[],
   /** Whose text two fingers make larger or smaller: of the article under them, or of all; empty for nobody's. */
   pinch: 'one' as 'one' | 'all' | '',
   /** A swipe from a word, the way that closes the side panel, opens it in a new tab. Holding can select meanwhile. */
@@ -275,9 +287,9 @@ export const tiedSeen = () => prefs.panelTied && (prefs.panelRelated || !prefs.p
 export const allSeen = () => (tiedSeen() ? prefs.panelAllTied : prefs.panelAllWords);
 /** Everything as it comes with the app, but for what belongs to the dictionaries and to the history. */
 export function resetPrefs() {
-  const { groups, group, inLang, cards, picturesOffered, swipeTold, historySize } = prefs;
+  const { groups, group, inLang, cards, briefFrom, picturesOffered, swipeTold, historySize } = prefs;
   // A shorter history would lose words with the next one.
-  const kept = { groups, group, inLang, cards, picturesOffered, swipeTold, historySize: Math.max(historySize, defaults.historySize) };
+  const kept = { groups, group, inLang, cards, briefFrom, picturesOffered, swipeTold, historySize: Math.max(historySize, defaults.historySize) };
   Object.assign(prefs, JSON.parse(JSON.stringify(defaults)), kept);
 }
 /** The palette of the system. The last one is kept, so that a start does not blink. */
