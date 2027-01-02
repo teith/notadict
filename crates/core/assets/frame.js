@@ -434,7 +434,11 @@
       if (e.source !== parent) return;
       if (e.data.type === 'brief') on = e.data.on;
       else if (!brief || brief.turn !== e.data.turn) return;
-      else if (e.data.type === 'briefly') shut();
+      else if (e.data.type === 'briefly') {
+        // The page scrolls under the finger: nothing stays selected without a menu.
+        if (from) getSelection().removeAllRanges();
+        shut();
+      }
       else if (e.data.type === 'lifted') lift(e.data.far);
     });
     addEventListener('touchstart', (e) => {
@@ -446,6 +450,7 @@
     addEventListener('contextmenu', (e) => {
       const el = e.target;
       // A second one comes when the finger has gone on and is lifted: that is the menu of the selected text.
+      if (brief) brief.menu = true;
       if (!from || held || brief || (el.closest && el.closest('input,select,textarea,audio,video'))) return;
       const found = {}, say = apart(...from.at, found);
       if (!say) return;
@@ -476,9 +481,14 @@
       post({ type: 'select', text: String(getSelection()).trim().slice(0, 200) });
     };
     /** `far`: it has gone so far from where it came down. */
-    const lift = (far) => {
+    const lift = (far, waited) => {
       if (from && brief) {
-        if (far > 12) return select();
+        const { menu, turn } = brief, text = String(getSelection());
+        // The menu may come a little after the finger is gone.
+        if (far > 12 && text && !menu && !waited) return void setTimeout(() => brief && brief.turn === turn && lift(far, true), 150);
+        // A finger that moves just when the long press comes drags no selection, and no menu follows: then the
+        // translation stays, not a selected word that cannot be copied.
+        if (far > 12 && (menu || !text)) return select();
         getSelection().removeAllRanges();
         brief.shown = mark(brief.rects);
       }
@@ -487,10 +497,6 @@
     // While the system selects, it keeps the finger to itself: a touchcancel comes at once, though the finger is
     // still there, and nothing after it. That it is lifted the app is told by Android then, see `lifted`.
     document.addEventListener('selectionchange', () => { if (from && brief && !brief.still()) select(); });
-    addEventListener('touchmove', (e) => {
-      const t = e.touches[0];
-      if (from && brief && Math.hypot(t.screenX - from.x, t.screenY - from.y) > 12) select();
-    }, { passive: true });
     addEventListener('touchend', (e) => {
       const t = e.changedTouches[0];
       if (from) lift(Math.hypot(t.screenX - from.x, t.screenY - from.y));
