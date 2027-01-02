@@ -24,15 +24,16 @@ the readings speak for the rest of them.
 
 A later web has other lists. Pairs that were read before stay (`move`), and only some of those that are new are drawn and read.
 
-The first three are of 21 languages, out of the 1,353 dictionaries of one reader. He has bought them, so neither the lists nor the readings are here. The last one,
+The first four are of 21 languages, out of the 1,353 dictionaries of one reader. He has bought them, so neither the lists nor the readings are here. The last one,
 of ten languages, can be repeated: `small.tsv` has the words, what was read, and what the web believed (a - where the word is in no web and only the lists of 0.8.2
 have it).
 
 | lists | read | main list, right | right words for each asked | possible ones, right | right words |
 |---|---|---|---|---|---|
-| 0.8.2, one dictionary at a time | 167 | 94.3 % (92.4 to 95.8) | 15.9 | | |
+| those of 0.8.2, where each dictionary finds its own | 167 | 94.3 % (92.4 to 95.8) | 15.9 | | |
 | the first web that was given out | 679 | 96.1 % (94.9 to 97.2) | 34.5 | 79.5 % (76.6 to 82.4) | 3.9 |
 | the web of January 2027, with stricter limits | 272, and 422 of those above | 97.3 % (96.2 to 98.1) | 28.6 | 86.2 % (84.0 to 88.4) | 7.7 |
+| the same with a place in a row for whoever is worth most | 137, and 636 of those above | 97.3 % (96.3 to 98.3) | 29.2 | 86.2 % (83.9 to 88.3) | 8.5 |
 | 69 free dictionaries on a phone with 700 MB free | 202 (`small.tsv`) | 98.3 % (96.7 to 99.1) | 11.1 | 87.2 % (83.7 to 90.4) | 10.1 |
 
 Each language counts as much as any other. The limits that were chosen with these numbers are in `engine/related/shared/answer.rs`; how the share of right

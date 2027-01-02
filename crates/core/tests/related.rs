@@ -1388,7 +1388,10 @@ fn letters_that_answer_to_each_other() {
         let before = |all: &Value| all.as_array().unwrap().iter().filter(|a| a["place"] == 0 && a["roots"].as_u64().unwrap() > 6).map(|a| format!("{}~{}", a["two"][0].as_str().unwrap(), a["two"][1].as_str().unwrap())).collect::<BTreeSet<_>>();
         assert_eq!(before(&all), ["pf~p", "z~t"].map(String::from).into());
         let z = all.as_array().unwrap().iter().find(|a| a["two"][0] == "z").unwrap();
-        assert!(z["pairs"].as_array().unwrap().contains(&json!(["zing", "tinge"])) && z["sure"].as_u64() <= z["roots"].as_u64() && z["of"] == z["roots"] && z["usual"] == false, "{z}");
+        // A root counts once: "zing ~ tinge" or what is made of them.
+        let starts = |p: &Value, a: &str, b: &str| p[0].as_str().unwrap().starts_with(a) && p[1].as_str().unwrap().starts_with(b);
+        assert_eq!(z["pairs"].as_array().unwrap().iter().filter(|p| starts(p, "zing", "ting")).count(), 1, "{z}");
+        assert!(z["sure"].as_u64() <= z["roots"].as_u64() && z["of"] == z["roots"] && z["usual"] == false, "{z}");
         // The other way round it is the same.
         assert_eq!(before(&sounds(json!({ "lang": "en", "other": "de" }))), ["p~pf", "t~z"].map(String::from).into());
         // Nothing out of dictionaries that are not asked, and nothing of a language without a web.
