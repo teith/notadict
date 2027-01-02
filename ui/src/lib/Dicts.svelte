@@ -12,6 +12,7 @@
   import { languageName, pairCodes, pairName } from './lang';
   import { language } from './language.svelte';
   import { opened } from './opened';
+  import { addPin } from './pins';
   import { ask, isAsked, roomOf } from './prepare.svelte.ts';
   import Prepared from './Prepared.svelte';
   import { prefs, type Group } from './settings.svelte.ts';
@@ -225,10 +226,6 @@
     if (prefs.group === g.id) prefs.group = '';
     chosen = '';
   }
-  async function pin() {
-    const name = group ? group.name.trim() || t('groupUnnamed') : langLabel(lang);
-    if (!(await backend.pin!(chosen, name, lettersOf(chosen, group)).catch(() => false))) onsay(t('groupPinNo'));
-  }
   // Also when this screen is left right after a change. Backups bring groups too, and the next visit sees to them.
   let wait = 0;
   $effect(() => {
@@ -356,13 +353,13 @@
           {#each favorites.folders as f (f.id)}<option value={f.id}>★ {f.name}</option>{/each}
         </select>
       {/if}
-      {#if backend.pin && !naming}<button class="do" onclick={pin}><Icon name="phone" />{t('groupPin')}</button>{/if}
+      {#if backend.pin && !naming}<button class="do pin" onclick={() => addPin(chosen, onsay)}><Icon name="phone" />{t('groupPin')}</button>{/if}
       <button class="do bad" onclick={() => remove(group!)}><Icon name="trash" />{t('remove')}</button>
     </div>
   {/if}
   {#if lang && lang !== 'lang:' && lang !== 'lang:?'}
     <div class="about"><button class={['do', { used: prefs.group === lang }]} aria-pressed={prefs.group === lang} onclick={() => onuse(prefs.group === lang ? '' : lang)}><Icon name={prefs.group === lang ? 'check' : 'search'} />{t('langUse', langLabel(lang))}</button>
-      {#if backend.pin}<button class="do" onclick={pin}><Icon name="phone" />{t('groupPin')}</button>{/if}</div>
+      {#if backend.pin}<button class="do pin" onclick={() => addPin(chosen, onsay)}><Icon name="phone" />{t('groupPin')}</button>{/if}</div>
   {/if}
   {#if fresh}
     <div class="fresh">
@@ -568,6 +565,9 @@
     flex-wrap: wrap;
     align-items: center;
     margin: 0 10px 8px;
+  }
+  .do.pin {
+    color: var(--accent);
   }
   .do.used {
     color: var(--accent);

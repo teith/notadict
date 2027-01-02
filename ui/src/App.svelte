@@ -2004,7 +2004,8 @@
   {:else if overlay === 'close'}
     <Sheet title={t('tabsCloseWhich')} onclose={lower}><CloseTabs {tabs} {tab} onclose={closeTabs} /></Sheet>
   {:else if overlay === 'groups'}
-    <Sheet title={t('groups')} onclose={lower}><GroupPick {dicts} onchoose={choose} onmanage={() => { managed = prefs.group; go({ at: 'dicts' }); }} /></Sheet>
+    <Sheet title={t('groups')} onclose={lower}><GroupPick {dicts} onchoose={choose} onmanage={() => { managed = prefs.group; go({ at: 'dicts' }); }}
+      onpin={backend.pin && !popup ? (id) => { lower(); void more.addPin?.(id, say); } : undefined} /></Sheet>
   {:else if overlay === 'note'}
     <Sheet title={noting} onclose={lower}><NoteEdit word={noting} onclose={lower} /></Sheet>
   {:else if overlay === 'folders'}
