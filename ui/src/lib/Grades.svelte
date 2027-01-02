@@ -8,6 +8,7 @@
   // many roots do the same. Or what answers to what in words of one origin of two languages: "z" and "t" in "zehn" and
   // "ten". See `related_grades` and `related_sounds` in the core.
   import { backend, type Answer, type Grade } from './backend';
+  import { csv } from './csv';
   import { number, t } from './i18n';
   import Icon from './Icon.svelte';
   import { languageName } from './lang';
@@ -75,17 +76,10 @@
 
   /** For a spreadsheet: a line for each pair of words. */
   async function save() {
-    const [of, by] = [lang, other];
-    const cell = (x: string | number | undefined) => (typeof x === 'string' ? `"${x.replace(/"/g, '""')}"` : x ?? '');
-    const names = by ? [of, by] : ['1', '2'];
-    const lines = [['place', ...names.map((n) => `sound_${n}`), 'roots', 'of', 'sure', ...names.map((n) => `word_${n}`)].join(',')];
-    for (const { name, rows, usual } of all ?? []) {
-      for (const g of [...rows, ...usual]) {
-        g.pairs.forEach((pair, n) => lines.push([PLACES[name], ...g.two, g.roots, g.of, n < g.sure ? 1 : 0, ...pair].map(cell).join(',')));
-      }
-    }
-    const file = by ? `correspondences-${of}-${by}.csv` : `alternations-${of}.csv`;
-    if (await backend.save(file, lines.join('\n') + '\n').catch(onfail)) onsay(t('saved'));
+    const [of, by] = [lang, other], names = by ? [of, by] : ['1', '2'];
+    const lines = (all ?? []).flatMap(({ name, rows, usual }) => [...rows, ...usual].flatMap((g) => g.pairs.map((pair, n) => [PLACES[name], ...g.two, g.roots, g.of, n < g.sure ? 1 : 0, ...pair])));
+    const text = csv(['place', ...names.map((n) => `sound_${n}`), 'roots', 'of', 'sure', ...names.map((n) => `word_${n}`)], lines);
+    if (await backend.save(by ? `correspondences-${of}-${by}.csv` : `alternations-${of}.csv`, text).catch(onfail)) onsay(t('saved'));
   }
 </script>
 

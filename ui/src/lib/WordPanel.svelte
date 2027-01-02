@@ -13,7 +13,7 @@
   import { language } from './language.svelte';
   import { allSeen, prefs, tiedSeen } from './settings.svelte.ts';
 
-  let { dicts, dict = $bindable(), word, names, meant, found, reached, width, sizing, most, lined, dark, below, onsize, onname, onopen, ongrades, onapart, onfail }: {
+  let { dicts, dict = $bindable(), word, names, meant, found, reached, width, sizing, most, lined, dark, below, onsize, onname, onopen, ongrades, onapart, onsay, onfail }: {
     /** Those that can be leafed through. */
     dicts: Dict[];
     /** Id of the one whose words are here. */
@@ -48,6 +48,7 @@
     ongrades: (langs: string[]) => void;
     /** In a tab of its own. */
     onapart: (word: string, e: Event, id?: string) => void;
+    onsay: (text: string) => void;
     onfail: (e: unknown) => void;
   } = $props();
 
@@ -452,7 +453,7 @@
   </div>
   {#if tied && whole}
     <!-- It stays as it is under the list of dictionaries. -->
-    <div class={{ covered: choosing || picked }}><RelatedAll of={sources} among={dicts.map((d) => d.id)} nameOf={(id) => dicts.find((d) => d.id === id)?.name ?? ''} names={kin.map((v) => v.name)} chosen={kinAt} onname={mean} read={reading} goes={!prefs.panelAsk && reading !== main} sizing={sizing !== undefined} onopen={openTied} {ongrades} onapart={(w, e) => onapart(w, e)} {onfail} /></div>
+    <div class={{ covered: choosing || picked }}><RelatedAll of={sources} among={dicts.map((d) => d.id)} nameOf={(id) => dicts.find((d) => d.id === id)?.name ?? ''} names={kin.map((v) => v.name)} chosen={kinAt} onname={mean} read={reading} goes={!prefs.panelAsk && reading !== main} sizing={sizing !== undefined} onopen={openTied} {ongrades} onapart={(w, e) => onapart(w, e)} {onsay} {onfail} /></div>
   {:else if tied && !choosing}<RelatedWords {dict} {word} {names} {meant} {onname} bind:along sizing={sizing !== undefined} onopen={(w) => onopen(w, dict)} onapart={(w, e) => onapart(w, e, dict)} {onfail} />{/if}
   {#if picked && !choosing}
     <div class="list picked">

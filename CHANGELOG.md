@@ -6,6 +6,7 @@
 - "Shared word network" compares all of your dictionaries and finds related words that none of them connects on its own, such as "Flug" for "fliegen". Less certain words are listed under "Possibly related". Turn it on under Dictionaries or in Settings → Side panel. It runs in the background, and your dictionaries stay prepared.
 - See why a word is listed, compare any two words, view a word family as a tree, or open "Alternations", a table of the vowel and consonant changes found in your dictionaries ("Tag ~ täglich", "foot ~ feet").
 - In "Alternations", pick a second language to see its sound correspondences with the first one: "z ~ t" in "zehn ~ ten" and "Zunge ~ tongue", with the number of roots that show each. Both tables can be saved as CSV files for a spreadsheet.
+- Related words of the same root can be saved as a CSV file too, with how likely each one is, the word it is made from, and what speaks for it.
 - If a word doesn't belong, tap "Mark" above the list and then the word. A second tap marks it as related. Your marks overrule the dictionaries, apply to both word families, and are included in backups.
 
 **Updates**

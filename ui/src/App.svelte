@@ -1883,7 +1883,7 @@
     {#if leafing || (moving && !popup)}
       <div class={['leaves', { still: !moving }]} style:width={`${edging ? sizing : panelWidth}px`} style:transition={gliding ? `transform ${pace}, opacity ${pace}` : null}
         style:transform={moving ? across((out - 1) * 32) : null} style:opacity={moving ? 0.3 + 0.7 * out : null}>
-        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} names={leafNames} meant={!!leaningTo || !!now && now.word !== now.word.toLowerCase()} onname={(name) => (leaning = { of: now!.word, name })} {found} reached={page?.reached ?? ''} width={panelWidth} {sizing} {most} {lined} {dark} {below} onsize={resize} onopen={leafTo} ongrades={(langs) => { graded = langs; raise('grades'); }} onapart={(word, e, id) => { e.preventDefault(); aside(word, undefined, id, stays(id)); }} onfail={fail} />
+        <WordPanel dicts={leaves} bind:dict={panelDict} word={leafWord} names={leafNames} meant={!!leaningTo || !!now && now.word !== now.word.toLowerCase()} onname={(name) => (leaning = { of: now!.word, name })} {found} reached={page?.reached ?? ''} width={panelWidth} {sizing} {most} {lined} {dark} {below} onsize={resize} onopen={leafTo} ongrades={(langs) => { graded = langs; raise('grades'); }} onapart={(word, e, id) => { e.preventDefault(); aside(word, undefined, id, stays(id)); }} onsay={say} onfail={fail} />
       </div>
     {/if}
     {#if showList && !leafing}<nav class="list" bind:this={list} {onscroll}>{@render words()}</nav>{/if}

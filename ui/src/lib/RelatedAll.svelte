@@ -4,6 +4,7 @@
   // RelatedWords.svelte for the list of one dictionary.
   import { tick, untrack, type Snippet } from 'svelte';
   import { backend, type Abroad, type All, type Beside, type Book, type Nested, type Related, type Two, type Why } from './backend';
+  import { csv, type Cell } from './csv';
   import { number, percent, reads, t } from './i18n';
   import Icon from './Icon.svelte';
   import { languageName, languageNames } from './lang';
@@ -13,7 +14,7 @@
   import { prefs, webOn } from './settings.svelte.ts';
   import Variants from './Variants.svelte';
 
-  let { of, among, names, chosen, read, goes, nameOf, sizing = false, onname, onopen, ongrades, onapart, onfail }: {
+  let { of, among, names, chosen, read, goes, nameOf, sizing = false, onname, onopen, ongrades, onapart, onsay, onfail }: {
     /** The dictionaries, and how each writes the word that the list belongs to. */
     of: Book[];
     /** All that the reader searches in. */
@@ -35,6 +36,7 @@
     ongrades: (langs: string[]) => void;
     /** In a tab of its own. */
     onapart: (word: string, e: Event) => void;
+    onsay: (text: string) => void;
     onfail: (e: unknown) => void;
   } = $props();
 
@@ -156,6 +158,36 @@
       set(was);
       onfail(e);
     });
+  }
+  /** For a spreadsheet: the words of the family, how likely each of them belongs there, what it is made of and what speaks for it. */
+  let saving = $state(false);
+  const MANY = 40;
+  async function save() {
+    const list = got!, rows: Cell[][] = [];
+    const plain = (text: string) => text.replace(/[\u2068\u2069]/g, '');
+    saving = true;
+    try {
+      // Those that are only possible stand in a group of their own where the others are many.
+      const all = list.groups.flatMap((g) => g.parts.filter((p) => g.kind === 'family' || kindOf(g.kind, p.by) === 'family').map((p) => ({ ...p, sure: g.kind === 'family' && p.by !== MAYBE })));
+      for (const p of all.filter((p) => p.sure || !prefs.relatedOff.includes('maybe'))) {
+        const lang = langOf(p), own = list.langs.find((l) => l.lang === lang)?.word ?? list.word!, words = p.words.filter((w) => !isOwn(w));
+        const nest = webOn() && p.sure ? await backend.call('related_nest', { lang, words: [...new Set([own, ...words])] }) : [];
+        for (let i = 0; i < words.length; i += MANY) {
+          const some = words.slice(i, i + MANY), said = await backend.call('related_why', { of, dicts: among, words: some, meaning: false });
+          if (list !== got) return;
+          for (const w of some) {
+            const why = said[w] ?? NONE, mark = markOf(lang, w), at = nest.findIndex((n) => n.word === w), one = nest[at];
+            const above = one && nest.slice(0, at).reverse().find((n) => n.deep < one.deep)?.word;
+            rows.push([lang, own, w, why.likely === null ? undefined : +why.likely.toFixed(3), +p.sure, mark === undefined ? mark : +mark, above, one?.by ? plain(made(one.by)) : undefined, plain(reasons(why, own, w, 'family', nameOf).join('; '))]);
+          }
+        }
+      }
+      if (await backend.save(`${list.word}.csv`, csv(['language', 'word', 'related', 'likely', 'sure', 'marked', 'made_of', 'change', 'reasons'], rows))) onsay(t('saved'));
+    } catch (e) {
+      onfail(e);
+    } finally {
+      saving = false;
+    }
   }
   /** Words that the reader compares with this one, the last one first, and the field for them. */
   let pairs = $state.raw<{ word: string; two: Two | null; beside?: Beside[] }[]>([]);
@@ -345,6 +377,7 @@
             {/if}
           {/each}
           {#if g.rest}<button class="more" onclick={() => (more[g.kind] = (more[g.kind] ?? SOME) + 3 * SOME)}>{t('relMore', number(g.rest))}</button>{/if}
+          {#if g.open && g.kind === 'family'}<div class="asks"><button class="why" disabled={saving} onclick={save}>{t('statsSave')}</button></div>{/if}
         </section>
       {:else}
         {#if got}<p>{!got.word ? t('notIn') : got.groups.length ? t('relHidden') : t('relNothingAll')}</p>{/if}
@@ -380,7 +413,7 @@
   {/key}
 </div>
 {#if fresh}<button class="fresh" onclick={() => put(fresh!)}>{t('relFresh')}</button>{/if}
-{#if busy}<i class={['line', { still: prefs.reader }]}></i>{/if}
+{#if busy || saving}<i class={['line', { still: prefs.reader }]}></i>{/if}
 
 <style>
   .box {
