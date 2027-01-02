@@ -26,6 +26,12 @@
   const EDGE = 40, SLOW = 5, FAST = 16;
   /** The next tab is chosen a little beyond the middle between two, or a finger that rests there would choose them in turn. */
   const HOLD = 0.6;
+  /**
+   * A swipe to the next tab and a finger that looks for a tab go the same way. The first never stops and is soon over:
+   * until the finger has been slower than this (pixels in a millisecond) for a moment, or stays too long for a swipe,
+   * it leads to the next tab and no farther, however long it is.
+   */
+  const SLOWLY = 0.25, MOMENT = 80, LONG = 450;
 
   const here = untrack(() => tabs.findIndex((t) => t.id === tab)), last = untrack(() => tabs.length - 1);
   /** So far a finger goes from one tab to the next: the more of them, the closer they are. */
@@ -38,6 +44,7 @@
   /** Where the tabs are, and how many have gone by without the finger. */
   let at = here, drift = 0;
   let frame = 0, before = 0, held = 0, resting = 0;
+  let seeks = false, age = 0, slow = 0, lastX = 0;
 
   const clamp = (x: number, by = 0) => Math.max(-by, Math.min(last + by, x));
   const put = () => (row.style.transform = `translateX(${turned * at * WIDE}%)`);
@@ -49,13 +56,22 @@
     resting = window.setTimeout(() => onrest(tabs[near]), 140);
   }
   /** Where the finger wants the tabs. */
-  const goal = () => clamp(here + (swipe.x * turned) / step + drift, 0.2);
+  function goal() {
+    const by = (swipe.x * turned) / step;
+    return clamp(here + (seeks ? by + drift : Math.max(-1, Math.min(1, by))), 0.2);
+  }
   function run(now: number) {
     // A late frame may tell a time from before the touch; counted backwards, tabs would jump the wrong way.
     const past = before ? Math.max(0, Math.min(50, now - before)) : 0;
     before = now;
+    if (!seeks && past) {
+      age += past;
+      slow = Math.abs(swipe.x - lastX) < SLOWLY * past ? slow + past : 0;
+      lastX = swipe.x;
+      seeks = slow > MOMENT || age > LONG;
+    }
     const x = (swipe.from ?? innerWidth / 2) + swipe.x;
-    const side = x > innerWidth - EDGE && swipe.x > 0 ? 1 : x < EDGE && swipe.x < 0 ? -1 : 0;
+    const side = !seeks ? 0 : x > innerWidth - EDGE && swipe.x > 0 ? 1 : x < EDGE && swipe.x < 0 ? -1 : 0;
     held = side ? held + past : 0;
     // Not beyond the last one, or the way back would begin late.
     if (side && goal() === clamp(goal())) drift += (side * turned * Math.min(FAST, SLOW + held / 120) * past) / 1000;

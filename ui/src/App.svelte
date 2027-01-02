@@ -2251,6 +2251,11 @@
   form .icon {
     width: 44px;
   }
+  /* As far from the round end as the picture at the other one. */
+  form .icon:last-child {
+    width: 50px;
+    padding-right: 6px;
+  }
   form .icon.on {
     color: var(--accent);
   }
