@@ -1,6 +1,6 @@
 // Groups with conditions: which dictionaries meet them.
 import type { Dict } from './backend';
-import { guessKinds, nameOf, type Kind } from './kinds';
+import { guessKinds, KINDS, nameOf, type Kind } from './kinds';
 import { soundsNow } from './recordings.svelte.ts';
 import { prefs, type Group, type Rule } from './settings.svelte.ts';
 
@@ -9,6 +9,12 @@ export const asksNothing = (r: Rule) => !r.sound && ![r.from, r.to, r.kinds, r.h
 
 /** What the reader has chosen for a dictionary, or else what its name tells. */
 export const kindsOf = (d: Dict): Kind[] => prefs.kinds[d.id] ?? guessKinds(d);
+
+/** The one that a list sorted by kind has it under: slang is slang, in two languages as well. */
+export function mainKind(d: Dict): Kind | undefined {
+  const all = kindsOf(d);
+  return KINDS.find((k) => all.includes(k) && k !== 'explains' && k !== 'translates') ?? all[0];
+}
 
 /** Where only one language is known, it stands for both. */
 export const sidesOf = (d: Dict) => [d.from || d.to, d.to || d.from] as const;

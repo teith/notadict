@@ -18,6 +18,7 @@
 - With ten or more dictionaries, the Dictionaries screen has a row of languages at the top: tap one to see and search only its dictionaries.
 - You can create a group by conditions, such as language or subject. New dictionaries that match are added to it automatically.
 - If the app gets the type of a dictionary wrong, you can set it yourself on the dictionary's page. Groups by type are updated right away.
+- The Dictionaries screen can sort dictionaries by type, with a heading for each. This changes only the list, not the order of search.
 - A group or a language can have its own icon on the home screen that opens the app in it (Android 8 or newer).
 - LSD dictionaries made for Lingvo 7 and 9 now open. Before, the app refused them as unsupported.
 - Some older Babylon (BGL) dictionaries showed unreadable characters instead of Russian or Polish text. They are now read correctly, with their own name, languages and icon. If words with special letters still can't be found in such a dictionary, prepare it again on its page.

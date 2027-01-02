@@ -181,7 +181,7 @@ const defaults = {
   /** The languages searched in last, as a group that the app makes up itself. Its id is `lang:en` or `lang:en-ru`. */
   inLang: null as Group | null,
   /** How the list of dictionaries is shown. The order of search is the reader's own in any case. */
-  dictsBy: '' as '' | 'name' | 'date' | 'words',
+  dictsBy: '' as '' | 'name' | 'date' | 'words' | 'kind',
   /** How open tabs are shown on a phone: a strip above the article or at the bottom, or a number that leads to cards. */
   tabs: 'strip' as 'cards' | 'strip' | 'low',
   /** What the screen with all open tabs looks like. */

@@ -7,8 +7,9 @@
   import { favorites } from './favorites.svelte.ts';
   import GroupBuild from './GroupBuild.svelte';
   import { inLang, isLang, keepLang, langLabel, langsOf, lettersOf, newId, setMember, sizeOf, sortOut } from './groups.svelte';
-  import { count, date, formatName, number, problem, t } from './i18n';
+  import { count, date, formatName, number, problem, t, type Key } from './i18n';
   import Icon from './Icon.svelte';
+  import { KINDS, type Kind } from './kinds';
   import { languageName, pairCodes, pairName } from './lang';
   import { language } from './language.svelte';
   import { opened } from './opened';
@@ -18,6 +19,7 @@
   import Pull from './Pull.svelte';
   import { hasSound, learnSounds } from './recordings.svelte.ts';
   import Rows from './Rows.svelte';
+  import { mainKind } from './rules';
   import Sortable from './Sortable.svelte';
 
   let { dicts = $bindable(), chosen = $bindable(), dark, working, busy, onadd, oninfo, onfolders, onrefresh, onindex, onsay, onuse }: {
@@ -96,13 +98,26 @@
     if (by === 'date') void learnDates(dicts);
   });
   let names = $derived(new Intl.Collator(language.code, { numeric: true, sensitivity: 'base' }));
+  const place = (d: Dict) => (KINDS.indexOf(mainKind(d)!) + KINDS.length + 1) % (KINDS.length + 1);
   /** Only for the eyes: the order of search stays. */
   function sorted(list: Dict[]) {
     if (!by) return list;
     const byName = (a: Dict, b: Dict) => names.compare(a.name, b.name) || names.compare(a.format, b.format);
-    return [...list].sort((a, b) => (by === 'date' ? (changed(b) ?? 0) - (changed(a) ?? 0) : by === 'words' ? b.words - a.words : 0) || byName(a, b));
+    const places = by === 'kind' ? new Map(list.map((d) => [d.id, place(d)])) : undefined;
+    return [...list].sort((a, b) => (places ? places.get(a.id)! - places.get(b.id)! : by === 'date' ? (changed(b) ?? 0) - (changed(a) ?? 0) : by === 'words' ? b.words - a.words : 0) || byName(a, b));
   }
   let shown = $derived(sorted(members.filter(fits)));
+  /** The same list in parts with the names of kinds above them. */
+  let parts = $derived.by(() => {
+    if (by !== 'kind') return [{ kind: undefined as Kind | undefined, list: shown }];
+    const all = new Map<Kind | undefined, Dict[]>();
+    for (const d of shown) {
+      const kind = mainKind(d), list = all.get(kind);
+      if (list) list.push(d);
+      else all.set(kind, [d]);
+    }
+    return [...all].map(([kind, list]) => ({ kind, list }));
+  });
   let others = $derived(sorted(group ? dicts.filter((d) => !group.dicts.includes(d.id) && fits(d)) : []));
 
   /** Of all dictionaries or of the group on the screen. Being turned off means nothing in a group. Those not indexed yet have a line of their own. */
@@ -379,12 +394,16 @@
         <option value="name">{t('sortName')}</option>
         {#if !backend.copies}<option value="date">{t('sortDate')}</option>{/if}
         <option value="words">{t('sortWords')}</option>
+        <option value="kind">{t('sortKind')}</option>
         {#if someHeard || heard}<option value="sound">{t('onlySound')}</option>{/if}
       </select>
     </div>
   {/if}
   {#if shown.length && by}
-    <ul class="grouped"><Rows items={shown} id={(d) => d.id}>{#snippet row(d)}<li>{@render line(d, group ? true : d.enabled)}</li>{/snippet}</Rows></ul>
+    {#each parts as p (p.kind ?? '')}
+      {#if by === 'kind'}<h2 class="rest">{p.kind ? t(`kind_${p.kind}` as Key) : t('kindNone')}<small>{number(p.list.length)}</small></h2>{/if}
+      <ul class="grouped"><Rows items={p.list} id={(d) => d.id}>{#snippet row(d)}<li>{@render line(d, group ? true : d.enabled)}</li>{/snippet}</Rows></ul>
+    {/each}
   {:else if shown.length}
     <Sortable bind:this={sortable} items={shown} bind:marked={() => marked, (ids) => (selected = ids)} onmove={move}>
       {#snippet row(d, mark)}{@render line(d, group ? true : d.enabled, mark)}{/snippet}
@@ -538,6 +557,11 @@
   .groups .plus :global(svg) {
     width: 20px;
     height: 20px;
+  }
+  .rest small {
+    margin-inline-start: 8px;
+    color: var(--dim);
+    font-weight: 400;
   }
   .numbers {
     display: flex;
