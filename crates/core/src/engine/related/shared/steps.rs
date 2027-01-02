@@ -43,6 +43,9 @@ struct Lang {
     own: BTreeSet<String>,
     /// There is a web, not only too few words for one.
     made: bool,
+    /// See [`doubted`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    doubted: BTreeMap<String, Vec<u8>>,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Notes {
@@ -95,6 +98,10 @@ impl Notes {
     pub(super) fn main(&self, ids: &[&str]) -> Option<&str> {
         let many = |l: &Lang| ids.iter().filter(|id| l.own.contains(**id)).count();
         self.langs.iter().map(|(name, l)| (many(l), &name[..])).filter(|l| l.0 > 0).rev().max_by_key(|l| l.0).map(|l| l.1)
+    }
+    /// The kinds of places where a dictionary names words for other reasons than that they are akin.
+    pub(super) fn doubted(&self, lang: &str, id: &str) -> &[u8] {
+        self.langs.get(lang).and_then(|l| l.doubted.get(id)).map_or(&[], |d| d)
     }
     pub(super) fn has(&self, lang: &str, id: &str) -> bool {
         self.langs.get(lang).is_some_and(|l| l.own.contains(id))
@@ -344,7 +351,7 @@ impl Engine {
     fn gives_up(&self, w: &mut Work, lang: &str, need: u64) -> Result<()> {
         self.store.give_back();
         let (made, before) = (self.notes().langs.get(lang).is_some_and(|l| l.made), self.notes().short.get(lang).copied());
-        self.woven(w, lang, made)?;
+        self.woven(w, lang, made, None)?;
         // It was not enough for it the last time either.
         self.note(|n| _ = n.short.insert(lang.into(), need.max(before.unwrap_or(0) / 2 * 3)))?;
         w.done += 2.0;
@@ -553,7 +560,7 @@ impl Engine {
                 self.gives_up(w, &lang, need)?;
                 return Ok(true);
             }
-            self.woven(w, &lang, true)?;
+            self.woven(w, &lang, true, Some(&trust))?;
             w.done += 2.0;
             self.store.give_back();
             return Ok(true);
@@ -601,13 +608,13 @@ impl Engine {
                 Ok(mut ready) => {
                     self.tell_signs(&w.dicts, &lang, &mut ready.tongue, threads);
                     let parts = ready.tongue.words.len().div_ceil(SOME[short as usize]).clamp(1, 64);
-                    w.now = Some(Now { lang, ready, parts, at: 0, pairs: vec![], first: None, trust: vec![] });
+                    w.now = Some(Now { lang, ready, parts, at: 0, pairs: vec![], first: None, trust: Trust::new() });
                 }
                 Err(need) if need > 0 => self.gives_up(w, &lang, need)?,
                 Err(_) => {
                     // An old one is better than none.
                     let made = self.notes().skip.contains(&lang) && self.notes().langs.get(&lang).is_some_and(|l| l.made);
-                    self.woven(w, &lang, made)?;
+                    self.woven(w, &lang, made, None)?;
                     w.done += 2.0;
                 }
             }
@@ -666,10 +673,11 @@ impl Engine {
         }
         Ok(true)
     }
-    /// Puts down that a language is done.
-    fn woven(&self, w: &Work, lang: &str, made: bool) -> Result<()> {
-        let new = Lang { made, ..with(&w.dicts, lang) };
+    /// Puts down that a language is done. `trust`: what its dictionaries are worth, if the web is a new one.
+    fn woven(&self, w: &Work, lang: &str, made: bool, trust: Option<&Trust>) -> Result<()> {
         self.note(|n| {
+            let before = || n.langs.get(lang).map(|l| l.doubted.clone()).unwrap_or_default();
+            let new = Lang { made, doubted: trust.map_or_else(before, stated::doubted), ..with(&w.dicts, lang) };
             let old = n.langs.insert(lang.into(), new.clone()).unwrap_or_default();
             // When one that was off meanwhile comes back, this web lacks it.
             old.with.difference(&new.with).for_each(|d| _ = n.seen.remove(d));
@@ -701,6 +709,6 @@ fn with(dicts: &[Of], lang: &str) -> Lang {
     Lang {
         with: some(|d, l| d.from == l || d.to == l).map(|d| Engine::cache_name(&d.info, "")).collect(),
         own: some(|d, l| d.from == l).map(|d| d.info.id.clone()).collect(),
-        made: false,
+        ..Lang::default()
     }
 }

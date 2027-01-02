@@ -856,7 +856,7 @@ impl Engine {
         }
         done(&format!("{lang}: {} relatives after the first look", first.len()));
         let books = to.filter(|_| one.is_some() && net::knob("origins", 0.0) > 0.0).map_or(&[][..], |t| t.0);
-        let trust = if books.is_empty() || net::knob("trust", 1.0) == 0.0 { vec![] } else { self.trust(books, lang, t, &first, threads) };
+        let trust = if books.is_empty() || net::knob("trust", 1.0) == 0.0 { Default::default() } else { self.trust(books, lang, t, &first, threads) };
         if let Some(trees) = four.filter(|_| parts == 1 && net::knob("again", 1.0) > 0.0) {
             let learned = learned(t, &first, &sources(r, lang, akin), self.told_by(books, lang, t, &trust), threads);
             let pairs = again(t, &first, &learned, &told, [&trees, five.as_ref().unwrap_or(&Trees::own()[4])], &(0..n as u32), threads);

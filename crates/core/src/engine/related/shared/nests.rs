@@ -50,7 +50,7 @@ impl Engine {
         let plain: Vec<String> = words.iter().map(|w| net::plain_text(w)).collect();
         let at: HashMap<&str, usize> = plain.iter().enumerate().map(|(i, w)| (&w[..], i)).collect();
         let mut names: HashMap<String, u32> = HashMap::new();
-        let stated = each(books.iter().collect(), |b: &Stated| plain.iter().map(|w| b.of(w)).collect::<Vec<_>>());
+        let stated = each(books.iter().collect(), |b: &Stated| plain.iter().map(|w| b.of(w, &[])).collect::<Vec<_>>());
         web.among(words).into_iter().zip(words).enumerate().map(|(i, (m, word))| {
             let (heard, row) = m.unwrap_or_default();
             let mut new = Member { word: word.encode_utf16().collect(), heard, row, ..Member::default() };

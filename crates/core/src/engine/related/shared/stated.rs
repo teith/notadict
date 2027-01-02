@@ -10,8 +10,15 @@ const KINDS: [&str; 2] = ["signs", "from"];
 /// So many articles are read in one step.
 const SOME: usize = 40_000;
 
-/// How much is to be believed at each kind of place of each book that states anything.
-pub(super) type Trust = Vec<Vec<f32>>;
+/// How much is to be believed at each kind of place of each book that states anything, by the id of the book.
+pub(super) type Trust = BTreeMap<String, Vec<f32>>;
+/// What is believed less than that is not told to the reader for an origin.
+const DOUBTED: f32 = 0.5;
+/// The kinds of places where books most likely name words for other reasons than that these are akin.
+pub(super) fn doubted(trust: &Trust) -> BTreeMap<String, Vec<u8>> {
+    let some = |t: &[f32]| t.iter().zip(0..).filter(|t| *t.0 < DOUBTED).map(|t| t.1).collect::<Vec<u8>>();
+    trust.iter().map(|(id, t)| (id.clone(), some(t))).filter(|d| !d.1.is_empty()).collect()
+}
 
 /// A dictionary that is being read.
 pub(super) struct Book {
@@ -96,29 +103,28 @@ impl Engine {
         KINDS.iter().find_map(|kind| Stated::open(self.store.get(&Self::cache_name(info, kind))?).ok())
     }
     /// What the dictionaries of a language state, as far as they were read.
-    fn all_stated<'a>(&'a self, dicts: &'a [Of], lang: &'a str) -> impl Iterator<Item = Stated> + 'a {
-        dicts.iter().filter(move |d| d.from == lang && states(d)).filter_map(|d| self.stated(&d.info))
+    fn all_stated<'a>(&'a self, dicts: &'a [Of], lang: &'a str) -> impl Iterator<Item = (&'a str, Stated)> + 'a {
+        dicts.iter().filter(move |d| d.from == lang && states(d)).filter_map(|d| Some((&d.info.id[..], self.stated(&d.info)?)))
     }
-    /// How much of it is to be believed, for each of them in their order and for each kind of place where they name words: what the first look has found tells
-    /// that. See [`Stated::places`].
+    /// How much of it is to be believed at each kind of place where they name words: what the first look has found tells that. See [`Stated::places`].
     pub(super) fn trust(&self, dicts: &[Of], lang: &str, t: &Tongue, rows: &Rows, threads: usize) -> Trust {
         let alike = origins::Alike::of_tongue(t);
-        let books: Vec<Stated> = self.all_stated(dicts, lang).collect();
-        let places = each(threads, books.len(), |i| books[i].places(t, rows, &alike, |head| of_web(lang, head)));
-        let trust = origins::trust(&places);
-        done(&format!("{lang}: {} of {} kinds of places in {} books are of little worth", trust.iter().flatten().filter(|t| **t < 0.5).count(), trust.iter().map(Vec::len).sum::<usize>(), books.len()));
+        let books: Vec<(&str, Stated)> = self.all_stated(dicts, lang).collect();
+        let places = each(threads, books.len(), |i| books[i].1.places(t, rows, &alike, |head| of_web(lang, head)));
+        let trust: Trust = books.iter().map(|b| b.0.to_string()).zip(origins::trust(&places)).collect();
+        done(&format!("{lang}: {} of {} kinds of places in {} books are of little worth", doubted(&trust).values().map(Vec::len).sum::<usize>(), trust.values().map(Vec::len).sum::<usize>(), books.len()));
         trust
     }
     /// All of it together.
     pub(super) fn told_by(&self, dicts: &[Of], lang: &str, t: &Tongue, trust: &Trust) -> Told {
         let mut told = Told::default();
-        self.all_stated(dicts, lang).enumerate().for_each(|(i, s)| told.add(t, &s, trust.get(i).map_or(&[], |t| &t[..]), |head| of_web(lang, head)));
+        self.all_stated(dicts, lang).for_each(|(id, s)| told.add(t, &s, trust.get(id).map_or(&[], |t| &t[..]), |head| of_web(lang, head)));
         told
     }
     /// Which signs of Chinese its words are made of, if it is a language of such words.
     pub(super) fn tell_signs(&self, dicts: &[Of], lang: &str, t: &mut Tongue, threads: usize) {
         if signs::speaks(lang) {
-            let books = self.all_stated(dicts, lang).map(|s| origins::signs(t, &s, |head| of_web(lang, head))).collect();
+            let books = self.all_stated(dicts, lang).map(|(_, s)| origins::signs(t, &s, |head| of_web(lang, head))).collect();
             t.roots = Roots::find(t, books, threads);
             done(&format!("{lang}: {} words have signs of Chinese", t.roots.len()));
         }

@@ -713,10 +713,11 @@ impl Stated {
     fn line<'a>(block: &'a str, word: &str) -> impl Iterator<Item = (&'a str, f32, u8)> + use<'a> {
         block.lines().find_map(|l| l.split_once('\t').filter(|l| l.0 == word)).into_iter().flat_map(|l| Stated::marks(l.1))
     }
-    /// What the article of a folded word states: words of its origin, and how likely others with these are relatives. The best first.
-    pub fn of(&self, word: &str) -> Vec<(String, f32)> {
+    /// What the article of a folded word states: words of its origin, and how likely others with these are relatives. The best first. Without those at the
+    /// kinds of places that are `doubted`.
+    pub fn of(&self, word: &str, doubted: &[u8]) -> Vec<(String, f32)> {
         let text = self.place(word).and_then(|b| self.block(b)).unwrap_or_default();
-        Stated::line(&text, word).map(|(name, rate, _)| (name.to_string(), rate)).collect()
+        Stated::line(&text, word).filter(|m| !doubted.contains(&m.2)).map(|(name, rate, _)| (name.to_string(), rate)).collect()
     }
     /// How a text writes these words, or as they are where it does not have them.
     pub fn written(text: &str, words: &[String]) -> Vec<String> {
@@ -1419,7 +1420,7 @@ mod tests {
         let mut s = Stated::open(std::sync::Arc::new(m.write())).unwrap();
         for w in all.iter().map(|x| &x.0[..]).chain(["", "aaa", "basa", "zzz"]) {
             let own: Vec<_> = m.all.iter().filter(|x| m.heads.get(x.of) == w).map(|x| (m.names.get(x.item), x.rate)).collect();
-            let kept = s.of(w);
+            let kept = s.of(w, &[]);
             assert_eq!(kept.len(), own.len(), "{w}");
             kept.iter().zip(own).for_each(|(a, b)| assert!(a.0 == b.0 && (a.1 - b.1).abs() < 0.01, "{w}: {a:?} {b:?}"));
         }
@@ -1614,7 +1615,7 @@ mod tests {
     fn a_book_that_says_nothing_has_a_file_too() {
         let texts = Texts::new(vec![]);
         let s = Stated::open(std::sync::Arc::new(marks(&texts, false, 1).write())).unwrap();
-        assert!(s.of("word").is_empty());
+        assert!(s.of("word", &[]).is_empty());
         s.each(|_, _, _, _| panic!());
     }
 

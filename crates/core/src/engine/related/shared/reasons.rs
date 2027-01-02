@@ -52,10 +52,11 @@ struct Known {
     texts: Texts,
     web: Option<Arc<Web>>,
 }
-/// A dictionary that states origins, and that of the word that the list belongs to.
+/// A dictionary that states origins, and that of the word that the list belongs to. `doubted`: where it names words for other reasons, "hom. foi, fois".
 struct Origin<'a> {
     asked: &'a Asked,
     stated: Stated,
+    doubted: &'a [u8],
     own: Vec<(String, f32)>,
 }
 /// Two texts of a language that speak for two words.
@@ -133,7 +134,7 @@ fn from(all: &[Origin], form: impl Fn(&str) -> bool, lang: &str, word: &str, oth
     let key = net::plain_text(&answer::key(lang, other));
     let mut best: Option<(f32, &Origin, [Vec<String>; 3])> = None;
     for o in all {
-        let theirs = o.stated.of(&key);
+        let theirs = o.stated.of(&key, o.doubted);
         let is_head = |w: &str| o.asked.live.words().some(w, 1).is_ok_and(|e| !e.is_empty());
         let both = |a: &(String, f32)| theirs.iter().find(|b| b.0 == a.0).map(|b| (a.0.clone(), (a.1 * b.1).sqrt())).filter(|b| b.1 >= COMMON);
         // One of its own words may be there for what it means.
@@ -216,8 +217,9 @@ impl Engine {
         let of = langs.first().map_or("", |l| l.0);
         let origins: Vec<Origin> = asked.iter().zip(stated).filter_map(|(asked, stated)| {
             let stated = stated?;
-            let own = stated.of(&net::plain_text(&answer::key(of, &word)));
-            own.iter().any(|w| w.1 >= COMMON).then_some(Origin { asked, stated, own })
+            let doubted = notes.doubted(of, &asked.id);
+            let own = stated.of(&net::plain_text(&answer::key(of, &word)), doubted);
+            own.iter().any(|w| w.1 >= COMMON).then_some(Origin { asked, stated, doubted, own })
         }).collect();
         let there: Vec<&Asked> = asked.iter().filter(|a| a.open.is_some()).collect();
         let shown = |w: &str| written(&there, w, &[], false);

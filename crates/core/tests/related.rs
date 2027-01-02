@@ -1770,14 +1770,23 @@ fn letters_that_are_written_as_marks() {
 fn origins_are_read_once() {
     let roots: Vec<String> = "bl br fl gr kl kr pf schl schn schr st str tr w z".split(' ').flat_map(|a| ["acht", "eld", "ing", "ock", "und", "ehr"].map(|b| format!("{a}{b}"))).collect();
     let words = |make: &dyn Fn(usize, String) -> String| roots.iter().enumerate().flat_map(|(i, root)| ["", "be", "ver", "aus"].map(|start| (i, format!("{start}{root}en")))).map(|(i, w)| make(i, w)).collect::<String>();
+    // Some sound alike, three at a time, and say so.
+    let sounds: Vec<[String; 3]> = "olg erb umf irk alt onz emp usk ift arg olm ebs".split(' ').map(|b| ["qu", "kw", "cv"].map(|a| format!("{a}{b}en"))).collect();
     let files = Mem::default();
-    files.put("a.dsl", dsl("German", "English", &words(&|i, w| format!("{w}\n\t[m1][trn]meaning{i}[/trn], [trn]over{w}[/trn][/m]\n"))).as_bytes()).unwrap();
-    // Of the roots that end alike each has an origin of its own. The names of places stand in articles that have nothing to do with one another.
-    let stated = |i: usize, w: String| {
+    let translated = |w: &String| format!("{w}\n\t[m1][trn]sound{w}[/trn], [trn]{w}ing[/trn][/m]\n");
+    let all = words(&|i, w| format!("{w}\n\t[m1][trn]meaning{i}[/trn], [trn]over{w}[/trn][/m]\n")) + &sounds.iter().flatten().map(translated).collect::<String>();
+    files.put("a.dsl", dsl("German", "English", &all).as_bytes()).unwrap();
+    // Of the roots that end alike each has an origin of its own, and some articles name the word that theirs is made of. The names of places stand in articles that
+    // have nothing to do with one another.
+    let stated = |i: usize, w: &str, [of, note]: [&str; 2], root: &str| {
         let [a, b] = [30, 29].map(|n| w.bytes().fold(7, |h, b| (h * 31 + b as usize) % 10_007) % n).map(|n| format!("{}{}", (b'a' + n as u8 % 5) as char, (b'a' + n as u8 / 5) as char));
-        format!("{w}\n\t[m1]ein Wort, das {} mit sich bringt [aus Gor{}um]. Es steht hier und da, bei Qu{a}hausen und in Wy{b}dorf.[/m]\n", ["Haus", "Baum", "Tisch"][i % 3], roots[i].chars().rev().collect::<String>())
+        format!("{w}\n\t[m1]ein Wort{of}, das {} mit sich bringt [aus Gor{}um]. Es steht hier und da, bei Qu{a}hausen und in Wy{b}dorf.{note}[/m]\n", ["Haus", "Baum", "Tisch"][i % 3], root.chars().rev().collect::<String>())
     };
-    files.put("own.dsl", dsl("German", "German", &words(&stated)).as_bytes()).unwrap();
+    let notes = sounds.iter().enumerate().flat_map(|(i, three)| (0..3).map(move |k| (i, k, three))).map(|(i, k, three)| {
+        let note = format!(" Mehr darüber weiß in der Gegend niemand. Homophon: {}, {}", three[(k + 1) % 3], three[(k + 2) % 3]);
+        stated(i, &three[k], ["", &note], &three[k])
+    });
+    files.put("own.dsl", dsl("German", "German", &(words(&|i, w| stated(i, &w, [&if w.starts_with("aus") { format!(", zu {}en", roots[i]) } else { String::new() }, ""], &roots[i])) + &notes.collect::<String>())).as_bytes()).unwrap();
     let (files, store) = (Arc::new(files), Arc::new(Mem::default()));
     let engine = Engine::new(files.clone(), store.clone());
     let call = |method: &str, args: Value| engine.call(method, &args).unwrap();
@@ -1804,6 +1813,9 @@ fn origins_are_read_once() {
     let why = call("related_why", json!({ "of": of("blachten"), "words": ["beblachten", "brachten"] }));
     assert_eq!(why["beblachten"]["from"], json!({ "in": own, "same": ["Gorthcalbum"], "one": [], "other": [] }), "{why}");
     assert_eq!(why["brachten"]["from"], json!({ "in": own, "same": [], "one": ["Gorthcalbum"], "other": ["Gorthcarbum"] }), "{why}");
+    // What sounds like both is nothing that they come from.
+    let sound = call("related_why", json!({ "of": of("quolgen"), "words": ["kwolgen"] }));
+    assert_eq!(sound["kwolgen"]["from"], json!({ "in": own, "same": [], "one": ["Gorneglouqum"], "other": ["Gorneglowkum"] }), "{sound}");
     // The same words as a nest: each stands below the one that it is made of, and every other root of the language is made longer in that way too.
     let nest = call("related_nest", json!({ "lang": "de", "words": ["beblachten", "verblachten", "blachten", "ausblachten"] }));
     let made = |put: &str| json!({ "gone": "", "put": put, "end": false, "often": roots.len() });
