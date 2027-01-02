@@ -10,6 +10,7 @@
   import { t } from './i18n';
   import { noteOf } from './notes.svelte';
   import { opened } from './opened';
+  import { prefs } from './settings.svelte.ts';
 
   let { word, box, dicts, above, below, onopen, onclose }: {
     word: string;
@@ -23,13 +24,22 @@
   } = $props();
 
   let text = $state.raw<string>();
+  let sound = $state.raw('');
+  let dict = $state.raw('');
   $effect(() => {
     let late = false;
     const mine = noteOf(word)?.mine;
-    backend.call('card', { word, ...within(dicts) }).then(
-      (c) => late || (text = mine || c.text),
-      () => late || (text = mine ?? ''),
-    );
+    const most = prefs.briefMost;
+    const chosen = prefs.briefFrom.filter((id) => dicts.some((d) => d.id === id && d.enabled));
+    const all = () => backend.call('card', { word, most, ...within(dicts) });
+    // What the chosen ones do not know, the others may.
+    const first = chosen.length ? backend.call('card', { word, most, strict: true, dicts: chosen }) : all();
+    first.then(async (c) => {
+      const more = chosen.length && (!c.text || (prefs.briefSound && !c.sound)) ? await all() : c;
+      if (late) return;
+      const from = c.text ? c : more;
+      [sound, dict, text] = [c.sound || more.sound, mine ? '' : from.name, mine || from.text];
+    }).catch(() => late || (text = mine ?? ''));
     return () => (late = true);
   });
 
@@ -60,10 +70,14 @@
   });
 </script>
 
-<!-- The word itself has a mark in the article, so there is nothing here but what it means. -->
+<!-- The word itself has a mark in the article, so by default there is nothing here but what it means. -->
 <button class={['brief', { there: text !== undefined && height > 0, under: !over }]} aria-label={`${word}: ${text || t('briefNone')}`} bind:offsetWidth={width} bind:offsetHeight={height}
-  style:top={`${top}px`} style:--x={`${left}px`} style:--tip={`${tip}px`} onclick={() => { onopen(); onclose(); }}>
+  style:top={`${top}px`} style:--x={`${left}px`} style:--tip={`${tip}px`} style:--size={`${prefs.briefSize}px`} style:--most={`${Math.round(prefs.briefSize * 19)}px`} onclick={() => { onopen(); onclose(); }}>
+  {#if prefs.briefWord || (prefs.briefSound && sound)}
+    <small dir="auto">{#if prefs.briefWord}<b>{word}</b>{/if}{#if prefs.briefSound && sound}<bdi>[{sound}]</bdi>{/if}</small>
+  {/if}
   <span class={{ none: !text }} dir="auto">{text === undefined ? '' : text || t('briefNone')}</span>
+  {#if prefs.briefDict && dict && text}<small class="dict" dir="auto">{dict}</small>{/if}
 </button>
 
 <style>
@@ -74,7 +88,7 @@
     z-index: 4;
     width: max-content;
     max-width: 280px;
-    max-width: min(280px, calc(100vw - 16px));
+    max-width: min(var(--most), calc(100vw - 16px));
     padding: 8px 14px;
     border-radius: 12px;
     background: var(--m3-inverse-surface);
@@ -110,12 +124,29 @@
     line-clamp: 4;
     overflow: hidden;
     font-size: 15px;
+    font-size: var(--size);
     line-height: 1.35;
     text-align: start;
     overflow-wrap: break-word;
   }
   .none {
     opacity: 0.7;
-    font-size: 14px;
+  }
+  small {
+    display: block;
+    font-size: calc(var(--size) * 0.82);
+    line-height: 1.35;
+    opacity: 0.75;
+    text-align: start;
+    overflow-wrap: break-word;
+  }
+  b + bdi {
+    margin: 0 6px;
+  }
+  .dict {
+    margin-top: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>

@@ -113,7 +113,7 @@ A group or a language can have an icon on the home screen (`Pins.kt`, from Andro
 
 ## Cards for other apps
 
-`engine/card.rs` finds the transcription of a word and a few short translations. It reads articles with the reader of related words, but needs nothing prepared: the languages of a dictionary tell which pieces are translations. A dictionary that explains words in their own language gives a definition instead (`defs.rs`). It is used when no dictionary translates the word, or, with `strict`, when it stands before those that do: so the reader's own order counts (`prefs.cards`, chosen in `Cards.svelte`).
+`engine/card.rs` finds the transcription of a word and a few short translations. It reads articles with the reader of related words, but needs nothing prepared: the languages of a dictionary tell which pieces are translations. A dictionary that explains words in their own language gives a definition instead (`defs.rs`). It is used when no dictionary translates the word, or, with `strict`, when it stands before those that do: so the reader's own order counts (`prefs.cards`, chosen in `Cards.svelte`, and `prefs.briefFrom` for the quick translation of `Brief.svelte`).
 
 `defs.rs` leaves out menus, links inside the article, examples, labels and grammar. Then it takes what the dictionary marks as a definition by its class (`is_def`; a name that is missing is one more line there), or else lines behind numbers, or else the first line that looks like a sentence. When nothing does, the card has the beginning of the article.
 

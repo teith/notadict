@@ -1142,6 +1142,9 @@ fn cards() {
     let b = Book::new("a.dsl", &dsl("English", "Russian", "happy\n\t[ˈhæpɪ]\n\t1) счастливый, довольный\n\t[ex]happy man — счастливец[/ex]\n\t2) удачный\n"));
     assert_eq!(card(&b, "happy"), some("ˈhæpɪ", "счастливый, довольный, удачный", true));
     assert_eq!(card(&b, "sad"), some("", "", false));
+    let one = b.engine.call("card", &json!({ "word": "happy", "most": 1 })).unwrap();
+    assert_eq!(one["text"], "счастливый");
+    assert!(!one["name"].as_str().unwrap().is_empty());
     // Definitions are no translations.
     let b = Book::new("a.dsl", &dsl("English", "English", "happy\n\tglad, merry\n"));
     assert_eq!(card(&b, "happy"), some("", "glad, merry", false));

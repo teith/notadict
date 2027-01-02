@@ -7,6 +7,7 @@ import { t, type Key } from '../i18n';
 import { languages } from '../languages';
 import { panelOn, prefs, setList, setPanel, type Prefs } from '../settings.svelte.ts';
 import SiteList from '../SiteList.svelte';
+import BriefFrom from './BriefFrom.svelte';
 import BarsLink from './BarsLink.svelte';
 import About from './About.svelte';
 import Backup from './Backup.svelte';
@@ -62,6 +63,8 @@ export type Option = Common &
 
 const android = () => native && /Android/.test(navigator.userAgent);
 const numbers = (...all: number[]) => all.map((n) => [n, String(n)] as const);
+/** Holding a word shows its translation. */
+const briefly = () => prefs.holdBrief && !prefs.holdTab;
 const few = () => [[0, t('all')] as const, ...numbers(1, 2, 3, 5, 7, 10, 15, 20)];
 
 export const options: Option[] = [
@@ -103,6 +106,12 @@ export const options: Option[] = [
   { part: 'touch', head: 'headWord', name: 'setHoldBrief', about: 'setHoldBriefAbout', find: 'findHold', when: () => !prefs.holdTab, kind: 'toggle', key: 'holdBrief' },
   { part: 'touch', head: 'headWord', name: 'setSwipeTab', about: 'setSwipeTabAbout', find: 'findSwipe', kind: 'toggle', key: 'swipeTab' },
   { part: 'touch', head: 'headWord', name: 'setSwipePhrase', about: 'setSwipePhraseAbout', find: 'findSwipe', when: () => prefs.swipeTab && !prefs.holdTab, kind: 'toggle', key: 'swipePhrase' },
+  { part: 'touch', head: 'headBrief', name: 'briefFrom', find: 'findHold', when: briefly, kind: 'view', view: BriefFrom },
+  { part: 'touch', head: 'headBrief', name: 'briefMost', about: 'briefMostAbout', find: 'findHold', when: briefly, kind: 'choose', key: 'briefMost', choices: () => numbers(1, 2, 4) },
+  { part: 'touch', head: 'headBrief', name: 'briefSize', about: 'briefSizeAbout', find: 'findHold', when: briefly, kind: 'choose', key: 'briefSize', choices: () => [[13, t('sizeSmall')], [15, t('sizeUsual')], [18, t('sizeLarge')], [22, t('sizeHuge')]] },
+  { part: 'touch', head: 'headBrief', name: 'briefWord', about: 'briefWordAbout', find: 'findHold', when: briefly, kind: 'toggle', key: 'briefWord' },
+  { part: 'touch', head: 'headBrief', name: 'briefSound', about: 'briefSoundAbout', find: 'findHold', when: briefly, kind: 'toggle', key: 'briefSound' },
+  { part: 'touch', head: 'headBrief', name: 'briefDict', about: 'briefDictAbout', find: 'findHold', when: briefly, kind: 'toggle', key: 'briefDict' },
   { part: 'touch', head: 'headGestures', name: 'setDouble', about: 'setDoubleAbout', find: 'findDouble', kind: 'toggle', key: 'doubleTap' },
   { part: 'touch', head: 'headGestures', name: 'setPinch', about: 'setPinchAbout', find: 'findScale', kind: 'choose', key: 'pinch', choices: () => [['one', t('pinchOne')], ['all', t('pinchAll')], ['', t('off')]] },
   { part: 'touch', head: 'headKeys', name: 'setVolume', about: 'setVolumeAbout', when: android, kind: 'toggle', key: 'volumeKeys' },
