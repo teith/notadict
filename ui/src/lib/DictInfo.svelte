@@ -3,15 +3,20 @@
   import { backend, type Dict } from './backend';
   import { changed, learnDates } from './dates.svelte.ts';
   import DictLook from './DictLook.svelte';
-  import { arrow, date, formatName, number, problem, size, t } from './i18n';
+  import { arrow, date, formatName, number, problem, size, t, type Key } from './i18n';
   import Icon from './Icon.svelte';
   import IconPick from './IconPick.svelte';
+  import { guessKinds, KINDS, type Kind } from './kinds';
   import { languageName } from './lang';
   import { language } from './language.svelte';
   import { ask, isAsked, now, refuse } from './prepare.svelte.ts';
+  import { keepRules, kindsOf } from './rules';
+  import { prefs } from './settings.svelte.ts';
 
-  let { dict, onchange, onreindex, onremove, onwords, onsay }: {
+  let { dict, dicts, onchange, onreindex, onremove, onwords, onsay }: {
     dict: Dict;
+    /** All of them: groups with conditions depend on what each is about. */
+    dicts: Dict[];
     onchange: (all: Dict[]) => void;
     onreindex: () => void;
     onremove: () => void;
@@ -73,6 +78,16 @@
   async function set(from?: string, to?: string) {
     onchange(await backend.call('languages', { id: dict.id, from, to }));
   }
+
+  let kinds = $derived(kindsOf(dict));
+  const kindName = (k: Kind) => t(`kind_${k}` as Key);
+  /** Without any it goes back to what the name tells. */
+  function setKinds(to?: Kind[]) {
+    if (to) prefs.kinds[dict.id] = to;
+    else delete prefs.kinds[dict.id];
+    void keepRules(dicts);
+  }
+  const flip = (k: Kind) => setKinds(KINDS.filter((x) => kinds.includes(x) !== (x === k)));
 </script>
 
 {#if naming}
@@ -109,6 +124,13 @@
 </div>
 {#if dict.own}
   <button class="item" onclick={() => set()}>{t('langOwn', `${languageName(dict.own[0])} ${arrow()} ${languageName(dict.own[1])}`)}</button>
+{/if}
+<div class="kinds" role="group" aria-labelledby="dict-kind">
+  <p id="dict-kind">{t('ruleKind')}</p>
+  {#each KINDS as k (k)}<button class={{ on: kinds.includes(k) }} aria-pressed={kinds.includes(k)} onclick={() => flip(k)}>{kindName(k)}</button>{/each}
+</div>
+{#if prefs.kinds[dict.id]}
+  <button class="item" onclick={() => setKinds()}>{t('kindOwn', guessKinds(dict).map(kindName).join(', ') || '—')}</button>
 {/if}
 <IconPick {dict} {onsay} />
 {#if dict.state === 'ready'}
@@ -208,6 +230,32 @@
   .langs select {
     width: 100%;
     margin-top: 4px;
+  }
+  .kinds {
+    display: flex;
+    flex-wrap: wrap;
+    padding: 0 16px 4px 24px;
+  }
+  .kinds p {
+    width: 100%;
+    margin: 0 0 6px;
+    color: var(--dim);
+    font-size: 13px;
+  }
+  .kinds button {
+    min-height: 40px;
+    margin: 0 8px 8px 0;
+    padding: 4px 13px;
+    border: 1px solid var(--m3-outline-variant);
+    border-radius: 12px;
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .kinds .on {
+    border-color: transparent;
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
+    font-weight: 600;
   }
   .item {
     display: block;

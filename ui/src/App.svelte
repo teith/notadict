@@ -2015,7 +2015,7 @@
     </Sheet>
   {:else if overlay === 'dict' && chosen}
     <Sheet title={chosen.name} onclose={lower}>
-      <DictInfo dict={chosen} onchange={described} onreindex={() => reindex(chosen!)} onremove={() => remove(chosen!)}
+      <DictInfo dict={chosen} {dicts} onchange={described} onreindex={() => reindex(chosen!)} onremove={() => remove(chosen!)}
         onwords={() => go({ at: 'headwords', id: chosen!.id, list: new WordList() })}
         onsay={say} />
     </Sheet>

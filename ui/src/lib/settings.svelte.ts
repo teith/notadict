@@ -1,4 +1,5 @@
 // What the reader has chosen. Kept in the browser storage of the app itself.
+import type { Kind } from './kinds';
 import type { ButtonId, Place } from './bars.svelte';
 import * as colors from './colors';
 import { later } from './later';
@@ -171,6 +172,8 @@ const defaults = {
   deep: 1,
   /** The reader's own sets of dictionaries. */
   groups: [] as Group[],
+  /** What dictionaries are about where the reader knows better than their names, by ids. */
+  kinds: {} as Record<string, Kind[]>,
   /** Ids of dictionaries that cards for other apps are made from, the first one first; empty for the order of the search. */
   cards: [] as string[],
   /** Id of the group in use; empty for all dictionaries. */
@@ -275,9 +278,9 @@ export const tiedSeen = () => prefs.panelTied && (prefs.panelRelated || !prefs.p
 export const allSeen = () => (tiedSeen() ? prefs.panelAllTied : prefs.panelAllWords);
 /** Everything as it comes with the app, but for what belongs to the dictionaries and to the history. */
 export function resetPrefs() {
-  const { groups, group, inLang, cards, picturesOffered, swipeTold, historySize } = prefs;
+  const { groups, kinds, group, inLang, cards, picturesOffered, swipeTold, historySize } = prefs;
   // A shorter history would lose words with the next one.
-  const kept = { groups, group, inLang, cards, picturesOffered, swipeTold, historySize: Math.max(historySize, defaults.historySize) };
+  const kept = { groups, kinds, group, inLang, cards, picturesOffered, swipeTold, historySize: Math.max(historySize, defaults.historySize) };
   Object.assign(prefs, JSON.parse(JSON.stringify(defaults)), kept);
 }
 /** The palette of the system. The last one is kept, so that a start does not blink. */

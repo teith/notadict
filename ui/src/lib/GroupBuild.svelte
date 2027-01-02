@@ -5,12 +5,12 @@
   import { langLabel, newId, pairOf } from './groups.svelte';
   import { count, formatName, number, t, type Key } from './i18n';
   import Icon from './Icon.svelte';
-  import { KINDS, kindsOf, type Kind } from './kinds';
+  import { KINDS, type Kind } from './kinds';
   import { languageName, pairName } from './lang';
   import { opened } from './opened';
   import { hasSound } from './recordings.svelte.ts';
   import Rows from './Rows.svelte';
-  import { asksNothing, meets, noRule, sidesOf, sift } from './rules';
+  import { asksNothing, kindsOf, meets, noRule, sidesOf, sift } from './rules';
   import type { Group, Rule } from './settings.svelte.ts';
 
   let { dicts: listed, group, ondone, onclose, onhand }: {

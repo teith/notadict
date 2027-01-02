@@ -1,11 +1,14 @@
 // Groups with conditions: which dictionaries meet them.
 import type { Dict } from './backend';
-import { kindsOf, nameOf, type Kind } from './kinds';
+import { guessKinds, nameOf, type Kind } from './kinds';
 import { soundsNow } from './recordings.svelte.ts';
 import { prefs, type Group, type Rule } from './settings.svelte.ts';
 
 export const noRule = (): Rule => ({ from: [], to: [], both: false, kinds: [], has: [], not: [], formats: [], sound: false });
 export const asksNothing = (r: Rule) => !r.sound && ![r.from, r.to, r.kinds, r.has, r.not, r.formats].some((l) => l.length);
+
+/** What the reader has chosen for a dictionary, or else what its name tells. */
+export const kindsOf = (d: Dict): Kind[] => prefs.kinds[d.id] ?? guessKinds(d);
 
 /** Where only one language is known, it stands for both. */
 export const sidesOf = (d: Dict) => [d.from || d.to, d.to || d.from] as const;
