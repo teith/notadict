@@ -4,8 +4,11 @@ import type { Dict } from './backend';
 /** In the order of the screen. Beginnings of words; one with "!" is a whole word, one with "*" may stand anywhere in it.
     Accents do not count, see `fold`. */
 const WORDS = {
-  slang: `*slang slangu сленг жаргон jargon argot jerga gíria gergo gwar dialect dialekt диалект діалект urban injures ругат матерн mat! bad! informal! colloquial umgangssprach просторечн vulgar obscen
+  slang: `*slang slangu сленг жаргон jargon argot jerga gíria gergo młodzież urban injures ругат матерн mat! bad! informal! colloquial umgangssprach jugendsprach просторечн vulgar obscen
     cockney lunfardo *俚语 *俚語 *スラング`,
+  dialects: `*dialect *dialekt dialett диалект діалект *mundart *方言 patois говор! говоров говоры говір говірок областной gwar regionalism regiolekt canary! quebecois québécois
+    bairisch bayerisch bayrisch boarisch schwäbisch schwaebisch *schweizerdeutsch schwyzer schwiizer schwizer alemannisch österreichisch oesterreichisch austriazism helvetism wienerisch wiener! tirolerisch kärntnerisch steirisch
+    sächsisch saechsisch kölsch koelsch berlinerisch berlinisch fränkisch fraenkisch hessisch pfälzisch pfaelzisch ruhrdeutsch ruhrpott plattdeutsch plattdüütsch niederdeutsch cockney`,
   idioms: `*idiom идиом ідіом phrase! phrases! phrasal phraseolog phraséolog frazeolog фраз modism locuci dichos refran proverb пословиц поговор прислів przysł крылат redewend redensart sprichw quotation citas citat цитат
     афоризм aforism aphoris expressions setexpress wikiquote *成语 *成語 *ことわざ *慣用句`,
   phrasebook: 'phrasebook разговорник розмовник razgovornik rozmówki sprachführer',
