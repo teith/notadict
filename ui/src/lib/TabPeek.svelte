@@ -1,5 +1,6 @@
 <script lang="ts">
-  // Tabs that pass by above the buttons while a finger goes over them. The one in the middle opens when it is lifted.
+  // A quick swipe over the buttons leads to the next tab. A finger that stays there brings up the tabs, which pass by
+  // above the buttons, and the one in the middle opens when it is lifted.
   // The finger tells where they should be, and they get there by themselves from frame to frame: touches come
   // unevenly, and tabs that jumped with each of them would shake.
   import { onMount, untrack } from 'svelte';
@@ -9,11 +10,13 @@
   import type { Swipe } from './swipe';
   import type { Tab } from './tabs';
 
-  let { tabs, tab, swipe, onrest, onpick, ondone }: {
+  let { tabs, tab, swipe, article, onrest, onpick, ondone }: {
     tabs: Tab[];
     /** The one being read. */
     tab: number;
     swipe: Swipe;
+    /** What stands still while the tabs are up, and moves without them. */
+    article?: HTMLElement;
     /** The finger stays at a tab: how its article begins is of use now. */
     onrest: (t: Tab) => void;
     onpick: (t: Tab) => void;
@@ -27,11 +30,14 @@
   /** The next tab is chosen a little beyond the middle between two, or a finger that rests there would choose them in turn. */
   const HOLD = 0.6;
   /**
-   * A swipe to the next tab and a finger that looks for a tab go the same way. The first never stops and is soon over:
-   * until the finger has been slower than this (pixels in a millisecond) for a moment, or stays too long for a swipe,
-   * it leads to the next tab and no farther, however long it is.
+   * A swipe to the next tab and a finger that looks for a tab begin in the same way. So the first one moves the
+   * article itself and leads to the next tab only, however long it is. Once the finger has stayed in one place for
+   * MOMENT (slower than SLOWLY, in pixels in a millisecond) or is there for LONG, the tabs come up and it goes through
+   * them from there on. Fingers slow down before they are lifted, so the moment must not be too short.
    */
-  const SLOWLY = 0.25, MOMENT = 80, LONG = 450;
+  const SLOWLY = 0.12, MOMENT = 170, LONG = 600;
+  /** How far the article goes with the finger. */
+  const pull = (x: number) => Math.sign(x) * 64 * (1 - Math.exp(-Math.abs(x) / 110));
 
   const here = untrack(() => tabs.findIndex((t) => t.id === tab)), last = untrack(() => tabs.length - 1);
   /** So far a finger goes from one tab to the next: the more of them, the closer they are. */
@@ -43,8 +49,12 @@
   let row: HTMLElement;
   /** Where the tabs are, and how many have gone by without the finger. */
   let at = here, drift = 0;
-  let frame = 0, before = 0, held = 0, resting = 0;
-  let seeks = false, age = 0, slow = 0, lastX = 0;
+  let frame = 0, before = 0, held = 0, resting = 0, over = 0;
+  /** The tabs are up. */
+  let seeks = $state(false);
+  /** Where the finger was then, so that no tab is skipped at that moment. */
+  let origin = 0;
+  let age = 0, slow = 0, lastX = 0;
 
   const clamp = (x: number, by = 0) => Math.max(-by, Math.min(last + by, x));
   const put = () => (row.style.transform = `translateX(${turned * at * WIDE}%)`);
@@ -57,8 +67,30 @@
   }
   /** Where the finger wants the tabs. */
   function goal() {
-    const by = (swipe.x * turned) / step;
-    return clamp(here + (seeks ? by + drift : Math.max(-1, Math.min(1, by))), 0.2);
+    return clamp(here + ((swipe.x - origin) * turned) / step + drift, 0.2);
+  }
+  /** Moves the article, at once or in so many milliseconds. */
+  function drag(x: number, ms = 0) {
+    if (!article || prefs.reader) return;
+    article.style.transition = ms ? `transform ${ms}ms ease-out` : 'none';
+    article.style.transform = x ? `translateX(${x}px)` : '';
+  }
+  /** The finger was lifted before the tabs came up. */
+  function leap({ x, speed }: Swipe) {
+    const way = Math.sign(x), to = here + way * turned;
+    // A finger that has come back to where it began is some pixels off by now, see `start` in swipe.ts.
+    const far = Math.abs(x) > 36 || (Math.abs(x) > 16 && Math.abs(speed) > 0.3);
+    gone = true;
+    if (!x || !far || speed * x < 0 || !tabs[to]) {
+      drag(0, 160);
+      return void (over = window.setTimeout(ondone, 180));
+    }
+    if (prefs.tickPower) backend.tick(prefs.tickPower);
+    onpick(tabs[to]);
+    // The other article comes in from where the finger has pulled it.
+    drag(-way * 48);
+    requestAnimationFrame(() => requestAnimationFrame(() => drag(0, 180)));
+    over = window.setTimeout(ondone, 260);
   }
   function run(now: number) {
     // A late frame may tell a time from before the touch; counted backwards, tabs would jump the wrong way.
@@ -68,10 +100,16 @@
       age += past;
       slow = Math.abs(swipe.x - lastX) < SLOWLY * past ? slow + past : 0;
       lastX = swipe.x;
-      seeks = slow > MOMENT || age > LONG;
+      if (slow > MOMENT || age > LONG) {
+        seeks = true;
+        origin = swipe.x;
+        if (prefs.tickPower) backend.tick(prefs.tickPower);
+        drag(0, 160);
+      } else drag(pull(swipe.x));
     }
+    if (!seeks) return void (frame = requestAnimationFrame(run));
     const x = (swipe.from ?? innerWidth / 2) + swipe.x;
-    const side = !seeks ? 0 : x > innerWidth - EDGE && swipe.x > 0 ? 1 : x < EDGE && swipe.x < 0 ? -1 : 0;
+    const side = x > innerWidth - EDGE && swipe.x > 0 ? 1 : x < EDGE && swipe.x < 0 ? -1 : 0;
     held = side ? held + past : 0;
     // Not beyond the last one, or the way back would begin late.
     if (side && goal() === clamp(goal())) drift += (side * turned * Math.min(FAST, SLOW + held / 120) * past) / 1000;
@@ -83,18 +121,17 @@
   }
   function finish({ x, speed }: Swipe) {
     cancelAnimationFrame(frame);
+    if (!seeks) return leap({ x, speed });
     // Without a way and a speed the swipe was called off.
     const to = x || speed ? goal() : here;
     if (Math.abs(to - near) > HOLD) choose(clamp(Math.round(to)));
-    // A short quick swipe leads to the next one, as in browsers.
-    if (near === here && Math.abs(speed) > 0.3 && speed * x > 0) choose(clamp(here + Math.sign(x) * turned));
     at = near;
     gone = true;
     if (!prefs.reader) row.style.transition = 'transform 0.14s ease-out';
     put();
     // The article is put on the page when this movement is under way already, and cannot be held up by it.
     if (near !== here) requestAnimationFrame(() => requestAnimationFrame(() => onpick(tabs[near])));
-    setTimeout(ondone, prefs.reader ? 50 : 260);
+    over = window.setTimeout(ondone, prefs.reader ? 50 : 260);
   }
 
   $effect(() => {
@@ -106,11 +143,14 @@
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(resting);
+      // The next swipe may have begun.
+      clearTimeout(over);
+      if (article) article.style.transition = article.style.transform = '';
     };
   });
 </script>
 
-<div class={['peek', { gone, calm: prefs.reader }]} aria-hidden="true">
+<div class={['peek', { hidden: !seeks, gone, calm: prefs.reader }]} aria-hidden="true">
   <div class="what"><b dir="auto">{tabs[near]?.word}</b><span dir="auto">{tabs[near]?.gist || '\u00a0'}</span></div>
   <div class="row" bind:this={row}>
     {#each tabs as item, i (item.id)}
@@ -137,6 +177,9 @@
     box-shadow: var(--bar-shadow);
     pointer-events: none;
     animation: come 0.12s ease-out;
+  }
+  .hidden {
+    display: none;
   }
   .what {
     padding: 11px 20px 3px;

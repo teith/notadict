@@ -32,7 +32,7 @@
 - You can open a whole phrase in a new tab with a swipe: select a few words, put your finger on them and swipe left. This is off by default: Settings → Touch and buttons → "Swipe from selected text to open all of it". Turn on the swipe from a word first.
 
 **Tabs**
-- Swipe across the buttons below an article to switch tabs. A preview above them shows where you will land: a quick swipe goes to the next tab, moving your finger more slowly goes through several, and holding your finger at the edge of the screen keeps going, however many tabs are open. The phone gives a light tick for each tab; a slider in the settings makes it weaker, stronger or turns it off. Turn it off in Settings → Tabs and bars.
+- Swipe across the buttons below an article to open the next tab. To go further, pause without lifting your finger: your tabs appear above the buttons, and you can move to the one you want and let go. Holding your finger at the edge of the screen keeps going, however many tabs are open. The phone gives a light tick for each tab; a slider in the settings makes it weaker, stronger or turns it off. Turn it off in Settings → Tabs and bars.
 - "Close…" in the tab overview closes the tabs you haven't opened today, for a week or for a month, or all except the current one. "Undo" brings them back.
 - The tab count always stays a square, and turns into :P from 100 tabs on.
 - The tab overview can be a list instead of cards. Switch with the button at the top of that screen.

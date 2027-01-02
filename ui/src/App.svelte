@@ -228,12 +228,21 @@
   async function ahead(seen: Tab[]) {
     const mine = ++glance;
     const wanted = () => mine === glance && screen.at === 'tabs';
-    const has = (x: Tab) => pages.find((p) => p.tab === x.id && p.word === x.word && p.from === x.from);
     await Promise.all(seen.map(sum));
     // The nearest to the one being read first. That one keeps its page anyway.
     const here = seen.findIndex((x) => x.id === tab);
     const near = seen.map((x, i) => ({ x, far: Math.abs(i - Math.max(0, here)) })).sort((a, b) => a.far - b.far).map((o) => o.x).filter((x) => x.id !== tab).slice(0, ROOM - 1);
     // Others make room for the new ones.
+    await prepare(near, wanted);
+    // One by one: whatever is asked for meanwhile does not wait for all of them.
+    for (const x of [...tabs]) {
+      if (!wanted()) return;
+      await sum(x);
+    }
+  }
+  /** Makes the pages of these tabs, as long as they are wanted. */
+  async function prepare(near: Tab[], wanted: () => boolean) {
+    const has = (x: Tab) => pages.find((p) => p.tab === x.id && p.word === x.word && p.from === x.from);
     for (const x of near) {
       const p = has(x);
       if (p) p.seen = ++clock;
@@ -251,12 +260,15 @@
       p.ahead = true;
       await fill(p);
     }
-    // One by one: whatever is asked for meanwhile does not wait for all of them.
-    for (const x of [...tabs]) {
-      if (!wanted()) return;
-      await sum(x);
-    }
   }
+  /** The tabs on both sides of the one being read: a swipe leads there at once. */
+  $effect(() => {
+    if (!tabSwipes || !reading || ROOM < 4) return;
+    const id = tab, i = tabs.findIndex((x) => x.id === id);
+    const near = [tabs[i + 1], tabs[i - 1]].filter(Boolean);
+    const wait = setTimeout(() => void prepare(near, () => tab === id && screen.at === 'word' && !peek), 1200);
+    return () => clearTimeout(wait);
+  });
 
   /** A finger goes over the buttons under an article: tabs pass by above them, see TabPeek.svelte. The last that is known of it. */
   let peek = $state.raw<Swipe>();
@@ -1991,7 +2003,7 @@
   {#if edges.buttons}<div class="fade buttons"></div>{/if}
   {#if prefs.reader && footed}<div class="fade paper"></div>{/if}
   <div class={['foot', { alone: !footed }]} {@attach tall((h) => footed && cover('below', h), at, stripAt, iconsAt, edges.bottom)}>
-    {#if peek && TabPeek}{#key peeks}<TabPeek {tabs} {tab} swipe={peek} onrest={sum} onpick={(x) => openTab(x.id)} ondone={() => (peek = undefined)} />{/key}{/if}
+    {#if peek && TabPeek}{#key peeks}<TabPeek {tabs} {tab} swipe={peek} article={stage} onrest={sum} onpick={(x) => openTab(x.id)} ondone={() => (peek = undefined)} />{/key}{/if}
     <div class={{ dock: docked }} bind:this={dock} style:transform={shift ? `translateY(${-shift}px)` : null}
       onfocusin={guess} onfocusout={fallBack}>
       {#if iconsAt === 'bottom'}{@render dictIcons()}{/if}
